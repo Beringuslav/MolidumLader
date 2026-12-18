@@ -288,6 +288,43 @@ void TestDefaultDatVcsDirectives() {
         "DEFAULT.DAT did not retain VCS directive sections, paths and COLFILE levels.");
 }
 
+void TestCustomArchiveAutoRegistration() {
+    g_overlay.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
+
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the VCS data fixture folder.");
+    WriteText(g_game_path + "data\\gta_vcs.dat",
+        "IMG models\\gta3.img\\r\\n"
+        "IDE data\\default.ide\\r\\n");
+
+    OverlayEntry directory;
+    directory.full_path = g_game_path + "mods\\qaz\\custom.dir";
+    directory.mod_id = 51;
+    directory.priority = 80;
+    OverlayEntry image;
+    image.full_path = g_game_path + "mods\\qaz\\custom.img";
+    image.mod_id = 51;
+    image.priority = 80;
+    AddOverlayCandidate(g_overlay, "qaz\\custom.dir", directory);
+    AddOverlayCandidate(g_overlay, "qaz\\custom.img", image);
+
+    std::string cache_path;
+    Require(EnsureDataCacheBuilt(kDataSpecs[0], cache_path),
+        "A custom IMG pair did not cause a VCS DAT cache to be generated.");
+    const std::string merged = ReadText(cache_path);
+    Require(merged ==
+        "IMG models\\gta3.img\\r\\n"
+        "IDE data\\default.ide\\r\\n"
+        "IMG qaz\\custom.img\\r\\n",
+        "The custom IMG pair was not appended to the VCS IMG load list.");
+
+    g_overlay.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
+}
+
 void TestArchivePairPathMapping() {
     std::string directory;
     std::string image;
@@ -601,6 +638,7 @@ int main() {
         TestImgV1Overlay();
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
+        TestCustomArchiveAutoRegistration();
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();
         TestUpstreamStreamResourceClassification();

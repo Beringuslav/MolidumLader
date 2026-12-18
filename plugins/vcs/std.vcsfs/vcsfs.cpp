@@ -409,6 +409,21 @@ struct DataDirective {
     bool has_path = false;
 };
 
+struct CustomArchiveRegistration {
+    std::string image_path;
+    std::uint32_t priority = 50;
+    std::uint64_t mod_id = 0;
+};
+
+bool GetArchivePairInfo(
+    const std::string& relative_key,
+    std::string& directory_relative,
+    std::string& image_relative,
+    std::string& archive_id);
+bool IsStockArchiveId(const std::string& archive_id);
+std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
+bool HasCustomArchiveRegistrations();
+
 constexpr DataSpec kDataSpecs[] = {
     {"gta_vcs", "data\\gta_vcs.dat"},
     {"default", "data\\default.dat"},
@@ -537,7 +552,7 @@ bool BuildDataCacheLocked(
     const DataSpec& spec,
     const std::unordered_map<std::string, OverlayEntry>& overlays,
     std::string& cache_path) {
-    if (overlays.empty() || g_game_path.empty()) return false;
+    if (g_game_path.empty()) return false;
 
     const char* const* section_order = spec.id == std::string("default")
         ? kDefaultDatSections : kGtaDatSections;
@@ -610,6 +625,32 @@ bool BuildDataCacheLocked(
         if (!merge_file(item.second.full_path)) return false;
     }
 
+    // The VCS level loader consumes IMG directives from gta_vcs.dat. Register
+    // complete custom .dir/.img pairs here so archives in arbitrary mod folders
+    // become visible to the game's native streaming loader without hard-coded
+    // executable addresses.
+    if (spec.id == std::string("gta_vcs")) {
+        std::size_t img_section = 0;
+        while (img_section < section_count &&
+               std::strcmp(section_order[img_section], "IMG") != 0) ++img_section;
+        if (img_section < section_count) {
+            for (const CustomArchiveRegistration& archive :
+                 CollectCustomArchiveRegistrations()) {
+                DataDirective directive;
+                directive.section = "IMG";
+                directive.path = NormalizeDataPath(archive.image_path);
+                directive.has_path = !directive.path.empty();
+                if (!directive.has_path) continue;
+
+                const std::string key = DataDirectiveKey(directive);
+                if (indices.find(key) != indices.end()) continue;
+                const std::size_t item_index = sections[img_section].size();
+                sections[img_section].push_back(std::move(directive));
+                indices.emplace(key, std::make_pair(img_section, item_index));
+            }
+        }
+    }
+
     const std::string cache_directory = g_game_path + "modloader\\.data\\cache\\vcs-data";
     if (!EnsureDirectoryA(cache_directory)) return false;
     cache_path = cache_directory + "\\vcsml_" + spec.id + ".dat";
@@ -666,15 +707,23 @@ bool EnsureDataCacheBuilt(const DataSpec& spec, std::string& cache_path) {
     }
 
     const auto data = g_data_overlays.find(spec.id);
-    if (data == g_data_overlays.end() || data->second.empty()) {
+    const bool has_data_overlays =
+        data != g_data_overlays.end() && !data->second.empty();
+    const bool has_custom_archives =
+        spec.id == std::string("gta_vcs") && HasCustomArchiveRegistrations();
+    if (!has_data_overlays && !has_custom_archives) {
         state.ready = false;
         state.dirty = false;
         ReleaseSRWLockExclusive(&g_data_lock);
         return false;
     }
 
+    static const std::unordered_map<std::string, OverlayEntry> empty_overlays;
+    const auto& selected_overlays =
+        has_data_overlays ? data->second : empty_overlays;
+
     std::string built_path;
-    const bool built = BuildDataCacheLocked(spec, data->second, built_path);
+    const bool built = BuildDataCacheLocked(spec, selected_overlays, built_path);
     state.ready = built;
     state.dirty = false;
     if (built) {
@@ -1096,6 +1145,73 @@ bool GetArchivePairInfo(
         }
     }
     return true;
+}
+
+bool IsStockArchiveId(const std::string& archive_id) {
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (archive_id == spec.id) return true;
+    }
+    return false;
+}
+
+std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
+    std::vector<CustomArchiveRegistration> registrations;
+
+    AcquireSRWLockShared(&g_overlay_lock);
+    for (const auto& candidate : g_overlay) {
+        const std::string& key = candidate.first;
+        const std::size_t dot = key.find_last_of('.');
+        if (dot == std::string::npos ||
+            _stricmp(key.c_str() + dot + 1, "dir") != 0) continue;
+
+        std::string directory_relative;
+        std::string image_relative;
+        std::string archive_id;
+        if (!GetArchivePairInfo(
+                key, directory_relative, image_relative, archive_id) ||
+            directory_relative != key || IsStockArchiveId(archive_id)) continue;
+
+        const auto directory = g_overlay.find(directory_relative);
+        const auto image = g_overlay.find(image_relative);
+        if (directory == g_overlay.end() || image == g_overlay.end()) continue;
+
+        const OverlayEntry* selected_directory = nullptr;
+        const OverlayEntry* selected_image = nullptr;
+        if (!FindMatchingArchivePair(
+                &directory->second, &image->second,
+                selected_directory, selected_image)) continue;
+
+        CustomArchiveRegistration registration;
+        registration.image_path = image_relative;
+        registration.priority = std::min(
+            selected_directory->priority, selected_image->priority);
+        registration.mod_id = selected_directory->mod_id;
+        registrations.push_back(std::move(registration));
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    std::sort(registrations.begin(), registrations.end(),
+        [](const CustomArchiveRegistration& left,
+           const CustomArchiveRegistration& right) {
+            if (left.priority != right.priority)
+                return left.priority < right.priority;
+            if (left.image_path != right.image_path)
+                return _stricmp(left.image_path.c_str(), right.image_path.c_str()) < 0;
+            return left.mod_id < right.mod_id;
+        });
+
+    registrations.erase(
+        std::unique(registrations.begin(), registrations.end(),
+            [](const CustomArchiveRegistration& left,
+               const CustomArchiveRegistration& right) {
+                return _stricmp(left.image_path.c_str(), right.image_path.c_str()) == 0;
+            }),
+        registrations.end());
+    return registrations;
+}
+
+bool HasCustomArchiveRegistrations() {
+    return !CollectCustomArchiveRegistrations().empty();
 }
 
 bool IsArchiveRelativePath(const std::string& relative_key) {
@@ -1589,6 +1705,23 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     return MODLOADER_BEHAVIOUR_YES;
 }
 
+void MarkCustomArchiveDataDirty(const std::string& archive_id) {
+    if (IsStockArchiveId(archive_id)) return;
+
+    AcquireSRWLockExclusive(&g_data_lock);
+    DataState& state = g_data_states["gta_vcs"];
+    state.dirty = true;
+    if (state.used && state.ready) {
+        if (!state.restart_log_sent) {
+            LogVcsfs("std.vcsfs: custom IMG archive pair changed after gta_vcs.dat was opened; restart the game to apply it.");
+            state.restart_log_sent = true;
+        }
+    } else {
+        state.ready = false;
+    }
+    ReleaseSRWLockExclusive(&g_data_lock);
+}
+
 int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
     std::string full_path;
@@ -1673,6 +1806,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             ReleaseSRWLockExclusive(&g_archive_lock);
             InterlockedIncrement(&g_diag_archive_pairs_installed);
         }
+        MarkCustomArchiveDataDirty(pair_archive_id);
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
@@ -1776,6 +1910,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             }
             ReleaseSRWLockExclusive(&g_archive_lock);
         }
+        MarkCustomArchiveDataDirty(pair_archive_id);
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);

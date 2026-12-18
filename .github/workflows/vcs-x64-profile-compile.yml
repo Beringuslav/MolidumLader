@@ -7,6 +7,15 @@ on:
     branches:
       - Molidum
     paths:
+      - "src/**"
+      - "include/**"
+      - "tests/**"
+      - "tools/**"
+      - "plugins/vcs/**"
+      - "patches/vcs-x64/**"
+      - "bridge/**"
+      - "premake5.lua"
+      - "deps/**"
       - "include/modloader/vcs_x64/**"
       - "include/modloader/vcs_bridge/**"
       - "bridge/**"

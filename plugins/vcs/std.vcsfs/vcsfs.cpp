@@ -342,13 +342,10 @@ bool ParseGtaDatLine(
             break;
         }
     }
-    // The original Mod Loader's GTA DAT preloader ignores lines whose
-    // directive is not part of its known section table. Do the same instead
-    // of rejecting the entire merge because of an unrelated VCS directive.
-    if (!known_section) {
-        ignored_line = true;
-        return false;
-    }
+    // Do not silently drop an unknown directive: this merger only supports
+    // the verified section table. Reject the cache and leave the stock file
+    // untouched until the additional directive's semantics are implemented.
+    if (!known_section) return false;
 
     directive = DataDirective{};
     directive.section = section;

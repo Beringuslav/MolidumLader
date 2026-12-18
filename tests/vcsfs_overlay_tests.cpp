@@ -1,0 +1,405 @@
+#include "../plugins/vcs/std.vcsfs/vcsfs.cpp"
+#include "../include/modloader/vcs_x64/stream_resource_classification.hpp"
+
+#include <cassert>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+void Require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string MakeTempRoot() {
+    char temp_path[MAX_PATH] = {};
+    char temp_file[MAX_PATH] = {};
+    if (!GetTempPathA(MAX_PATH, temp_path) ||
+        !GetTempFileNameA(temp_path, "vcs", 0, temp_file)) {
+        throw std::runtime_error("Could not allocate a temporary test directory.");
+    }
+    DeleteFileA(temp_file);
+    if (!CreateDirectoryA(temp_file, nullptr))
+        throw std::runtime_error("Could not create the temporary test directory.");
+    std::string root = temp_file;
+    root.push_back('\\');
+    return root;
+}
+
+void WriteBytes(const std::string& path, const std::vector<char>& bytes) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    if (!output) throw std::runtime_error("Could not create fixture: " + path);
+    if (!bytes.empty())
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!output) throw std::runtime_error("Could not write fixture: " + path);
+}
+
+void WriteText(const std::string& path, const std::string& text) {
+    std::vector<char> bytes(text.begin(), text.end());
+    WriteBytes(path, bytes);
+}
+
+std::vector<char> ReadBytes(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Could not read generated file: " + path);
+    input.seekg(0, std::ios::end);
+    const std::streamoff size = input.tellg();
+    if (size < 0) throw std::runtime_error("Could not size generated file: " + path);
+    input.seekg(0, std::ios::beg);
+    std::vector<char> bytes(static_cast<std::size_t>(size));
+    if (!bytes.empty())
+        input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!input && !input.eof())
+        throw std::runtime_error("Could not read generated file: " + path);
+    return bytes;
+}
+
+void TestImgV1Overlay() {
+    Require(EnsureDirectoryA(g_game_path + "models"), "Could not create models fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high"), "Could not create mod fixture folder.");
+
+    ImgV1DirectoryEntry base_entry{};
+    base_entry.offset_blocks = 0;
+    base_entry.size_blocks = 1;
+    std::memcpy(base_entry.filename, "base.dff", 8);
+    std::vector<char> base_directory(sizeof(base_entry));
+    std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
+    WriteBytes(g_game_path + "models\\gta3.dir", base_directory);
+
+    std::vector<char> base_image(2048, 0);
+    std::memcpy(base_image.data(), "BASEIMG", 7);
+    WriteBytes(g_game_path + "models\\gta3.img", base_image);
+
+    std::vector<char> mod_bytes(3000, 0x5A);
+    std::memcpy(mod_bytes.data(), "MODRESOURCE", 11);
+    const std::string mod_path = g_game_path + "mods\\high\\custom.dff";
+    WriteBytes(mod_path, mod_bytes);
+
+    OverlayMap overlays;
+    OverlayEntry overlay;
+    overlay.full_path = mod_path;
+    overlay.mod_id = 7;
+    overlay.priority = 100;
+    AddOverlayCandidate(overlays, "custom.dff", overlay);
+
+    std::string cache_directory;
+    std::string cache_image;
+    Require(BuildArchiveCacheLocked(
+        kArchiveSpecs[0], overlays, cache_directory, cache_image),
+        "IMG V1 cache construction failed.");
+
+    const std::vector<char> directory_bytes =
+        ReadBytes(cache_directory + "\\vcsml_gta3.dir");
+    Require(directory_bytes.size() == sizeof(ImgV1DirectoryEntry) * 2,
+        "IMG V1 directory did not contain the base and added entries.");
+
+    ImgV1DirectoryEntry entries[2]{};
+    std::memcpy(entries, directory_bytes.data(), directory_bytes.size());
+    Require(EntryFilenameLower(entries[0]) == "base.dff",
+        "Base IMG V1 entry was not preserved.");
+    Require(EntryFilenameLower(entries[1]) == "custom.dff",
+        "Added IMG V1 entry has the wrong filename.");
+    Require(entries[1].offset_blocks == 1,
+        "Added IMG V1 entry does not start on the next 2048-byte sector.");
+    Require(entries[1].size_blocks == 2,
+        "Added IMG V1 entry has the wrong 16-bit sector count.");
+    Require(entries[1].compressed_size_blocks == 0,
+        "Uncompressed IMG V1 entry has a nonzero compressed-size field.");
+
+    const std::vector<char> image_bytes = ReadBytes(cache_image);
+    Require(image_bytes.size() == 6144,
+        "Generated IMG image does not have the expected sector-aligned size.");
+    Require(std::memcmp(image_bytes.data(), "BASEIMG", 7) == 0,
+        "Base IMG image data was not preserved.");
+    Require(std::memcmp(image_bytes.data() + 2048, mod_bytes.data(), mod_bytes.size()) == 0,
+        "Mod resource bytes were not appended at the directory offset.");
+    for (std::size_t i = 2048 + mod_bytes.size(); i < image_bytes.size(); ++i)
+        Require(image_bytes[i] == 0, "IMG sector padding is not zero-filled.");
+
+    std::vector<char> ver2_directory(32, 0);
+    std::memcpy(ver2_directory.data(), "VER2", 4);
+    WriteBytes(g_game_path + "models\\gta3.dir", ver2_directory);
+    Require(!BuildArchiveCacheLocked(
+        kArchiveSpecs[0], overlays, cache_directory, cache_image),
+        "IMG V2/VER2 directory was incorrectly accepted as IMG V1.");
+}
+
+void TestGtaDatMerge() {
+    Require(EnsureDirectoryA(g_game_path + "data"), "Could not create data fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\low\\data"),
+        "Could not create low-priority data mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
+        "Could not create high-priority data mod folder.");
+
+    WriteText(g_game_path + "data\\gta_vcs.dat",
+        "IMG models\\gta3.img\r\n"
+        "IDE data\\default.ide\r\n"
+        "COLFILE 0 models\\map.col\r\n"
+        "EXIT data\\exit.ipl\r\n");
+
+    const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";
+    const std::string high_path = g_game_path + "mods\\high\\data\\gta_vc.dat";
+    WriteText(low_path,
+        "IDE data\\custom.ide\r\n"
+        "COLFILE 1 models\\map.col\r\n"
+        "EXIT data\\custom_exit.ipl\r\n");
+    WriteText(high_path,
+        "IDE DATA/CUSTOM.IDE\r\n"
+        "COLFILE 2 models/map.col\r\n");
+
+    std::unordered_map<std::string, OverlayEntry> overlays;
+    OverlayEntry low;
+    low.full_path = low_path;
+    low.mod_id = 10;
+    low.priority = 50;
+    overlays.emplace("data\\gta.dat#10", low);
+
+    OverlayEntry high;
+    high.full_path = high_path;
+    high.mod_id = 20;
+    high.priority = 100;
+    overlays.emplace("data\\gta_vc.dat#20", high);
+
+    std::string cache_path;
+    Require(BuildDataCacheLocked(kDataSpecs[0], overlays, cache_path),
+        "GTA DAT path-keyed merge failed.");
+
+    const std::vector<char> merged_bytes = ReadBytes(cache_path);
+    const std::string merged(merged_bytes.begin(), merged_bytes.end());
+    const std::string expected =
+        "IMG models\\gta3.img\r\n"
+        "IDE data\\default.ide\r\n"
+        "IDE data\\custom.ide\r\n"
+        "COLFILE 2 models\\map.col\r\n"
+        "EXIT data\\exit.ipl\r\n"
+        "EXIT data\\custom_exit.ipl\r\n";
+    Require(merged == expected,
+        "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
+
+    std::string target;
+    Require(GetDataTargetForPath("data\\gta.dat", target) && target == "gta_vcs",
+        "GTA SA gta.dat alias was not mapped to GTA_VCS.DAT.");
+    Require(GetDataTargetForPath("data\\gta_vc.dat", target) && target == "gta_vcs",
+        "GTA VC gta_vc.dat alias was not mapped to GTA_VCS.DAT.");
+    Require(GetDataTargetForPath("data\\gta3.dat", target) && target == "gta_vcs",
+        "GTA III gta3.dat alias was not mapped to GTA_VCS.DAT.");
+    Require(GetDataTargetForPath("data\\default.dat", target) && target == "default",
+        "default.dat was not mapped to DEFAULT.DAT.");
+
+    const std::string bad_path = g_game_path + "mods\\high\\data\\gta3.dat";
+    WriteText(bad_path, "UNKNOWN_DIRECTIVE data\\bad.dat\r\n");
+    OverlayEntry bad;
+    bad.full_path = bad_path;
+    bad.mod_id = 30;
+    bad.priority = 150;
+    overlays.emplace("data\\gta3.dat#30", bad);
+    Require(!BuildDataCacheLocked(kDataSpecs[0], overlays, cache_path),
+        "Unknown GTA DAT directives were silently accepted.");
+}
+
+
+void TestDefaultDatVcsDirectives() {
+    Require(EnsureDirectoryA(g_game_path + "data"), "Could not create default data fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\default\\data"),
+        "Could not create default data mod folder.");
+
+    WriteText(g_game_path + "data\\default.dat",
+        "IDE DATA\\DEFAULT.IDE\r\n"
+        "TEXDICTION MODELS\\GENERIC\\WHEELS.TXD\r\n"
+        "TEXDICTION MODELS\\GENERIC.TXD\r\n"
+        "MODELFILE MODELS\\GENERIC\\AIR_VLO.DFF\r\n"
+        "MODELFILE MODELS\\GENERIC\\WHEELS.DFF\r\n"
+        "COLFILE 0 MODELS\\COLL\\VEHICLES.COL\r\n"
+        "COLFILE 0 MODELS\\COLL\\WEAPONS.COL\r\n");
+
+    const std::string mod_path = g_game_path + "mods\\default\\data\\default.dat";
+    WriteText(mod_path,
+        "IDE DATA/EXTRA.IDE\r\n"
+        "TEXDICTION MODELS/EXTRA.TXD\r\n"
+        "MODELFILE MODELS/EXTRA.DFF\r\n"
+        "COLFILE 1 MODELS/EXTRA.COL\r\n");
+
+    std::unordered_map<std::string, OverlayEntry> overlays;
+    OverlayEntry mod;
+    mod.full_path = mod_path;
+    mod.mod_id = 41;
+    mod.priority = 100;
+    overlays.emplace("data\\default.dat#41", mod);
+
+    std::string cache_path;
+    Require(BuildDataCacheLocked(kDataSpecs[1], overlays, cache_path),
+        "DEFAULT.DAT VCS directive merge failed.");
+
+    const std::vector<char> bytes = ReadBytes(cache_path);
+    const std::string merged(bytes.begin(), bytes.end());
+    const std::string expected =
+        "IDE data\\default.ide\r\n"
+        "IDE data\\extra.ide\r\n"
+        "TEXDICTION models\\generic\\wheels.txd\r\n"
+        "TEXDICTION models\\generic.txd\r\n"
+        "TEXDICTION models\\extra.txd\r\n"
+        "MODELFILE models\\generic\\air_vlo.dff\r\n"
+        "MODELFILE models\\generic\\wheels.dff\r\n"
+        "MODELFILE models\\extra.dff\r\n"
+        "COLFILE 0 models\\coll\\vehicles.col\r\n"
+        "COLFILE 0 models\\coll\\weapons.col\r\n"
+        "COLFILE 1 models\\extra.col\r\n";
+    Require(merged == expected,
+        "DEFAULT.DAT did not retain VCS directive sections, paths and COLFILE levels.");
+}
+
+void TestOverlayPriorityAndFallback() {
+    OverlayMap overlays;
+    OverlayEntry low;
+    low.mod_id = 1;
+    low.priority = 25;
+    low.full_path = g_game_path + "mods\\low\\shared.txd";
+    OverlayEntry high;
+    high.mod_id = 2;
+    high.priority = 90;
+    high.full_path = g_game_path + "mods\\high\\shared.txd";
+    AddOverlayCandidate(overlays, "models\\shared.txd", low);
+    AddOverlayCandidate(overlays, "models\\shared.txd", high);
+    auto selected = overlays.find("models\\shared.txd");
+    Require(selected != overlays.end(), "Overlay candidates were not retained.");
+    const OverlayEntry* winner = FindBestOverlay(selected->second);
+    Require(winner && winner->mod_id == 2,
+        "The higher-priority mod did not win the resource conflict.");
+    RemoveOverlayCandidate(overlays, "models\\shared.txd", 2);
+    selected = overlays.find("models\\shared.txd");
+    Require(selected != overlays.end(), "Removing the winner discarded the fallback.");
+    winner = FindBestOverlay(selected->second);
+    Require(winner && winner->mod_id == 1,
+        "Uninstalling the winner did not restore the next-highest-priority mod.");
+}
+
+void TestUpstreamStreamResourceClassification() {
+    using modloader::vcs_x64::ClassifyStreamResourcePath;
+    using modloader::vcs_x64::StreamResourceType;
+
+    Require(ClassifyStreamResourcePath("car.dff") == StreamResourceType::Model,
+        "A root-level DFF was not recognized as a loose model resource.");
+    Require(ClassifyStreamResourcePath("xyz\\\\car.dff") == StreamResourceType::Model,
+        "A DFF in an arbitrary xyz directory was not recognized.");
+    Require(ClassifyStreamResourcePath("models\\\\custom\\\\vehicle.txd") ==
+        StreamResourceType::TextureDictionary,
+        "A TXD in an arbitrary nested directory was not recognized.");
+    Require(ClassifyStreamResourcePath("collision.col") == StreamResourceType::Collision,
+        "A root-level COL was not recognized as a collision resource.");
+    Require(ClassifyStreamResourcePath("anim\\\\custom.ifp") == StreamResourceType::Animation,
+        "A loose IFP was not recognized as an animation resource.");
+    Require(ClassifyStreamResourcePath("models\\\\custom.img") == StreamResourceType::ImgArchive,
+        "A custom IMG archive was not recognized by extension.");
+    Require(ClassifyStreamResourcePath("ped.ifp") == StreamResourceType::PedAnimation,
+        "ped.ifp did not retain its dedicated upstream behaviour.");
+    Require(ClassifyStreamResourcePath("xyz\\\\readme.txt") == StreamResourceType::None,
+        "An unrelated TXT file was incorrectly classified as a stream resource.");
+    Require(ClassifyStreamResourcePath("scripts\\\\main.scm") == StreamResourceType::None,
+        "SCM was enabled without a verified VCS script-streaming implementation.");
+    Require(ClassifyStreamResourcePath("data\\\\map.ipl") == StreamResourceType::None,
+        "IPL was enabled without a verified VCS-specific upstream behaviour.");
+}
+
+void TestResourceRouting() {
+    std::string archive;
+    std::string filename;
+
+    Require(!GetStreamArchiveForPath("models\\car.dff", archive, filename),
+        "A loose DFF must not be assigned to an archive by extension.");
+    Require(!GetStreamArchiveForPath("models\\collision.col", archive, filename),
+        "A loose COL must not be assigned to an archive by extension.");
+    Require(!GetStreamArchiveForPath("models\\custom.txd", archive, filename),
+        "A loose TXD must not be assigned to a synthetic txd.img archive.");
+
+    Require(GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename) &&
+        archive == "gta3" && filename == "car.dff",
+        "A resource in gta3.img directory was not routed by its parent directory.");
+    Require(GetStreamArchiveForPath("models\\mainla.img\\custom.txd", archive, filename) &&
+        archive == "mainla" && filename == "custom.txd",
+        "A TXD in mainla.img directory was not routed by its parent directory.");
+    Require(GetStreamArchiveForPath("models\\mall.img\\collision.col", archive, filename) &&
+        archive == "mall" && filename == "collision.col",
+        "A COL in mall.img directory was not routed by its parent directory.");
+    Require(GetStreamArchiveForPath("models\\beach.img\\custom.dff", archive, filename) &&
+        archive == "beach" && filename == "custom.dff",
+        "A DFF in beach.img directory was not routed by its parent directory.");
+    Require(GetStreamArchiveForPath("anim\\cuts.img\\cutscene.ifp", archive, filename) &&
+        archive == "cuts" && filename == "cutscene.ifp",
+        "An IFP in cuts.img directory was not routed by its parent directory.");
+    Require(!GetStreamArchiveForPath("anim\\cuts.img\\ped.ifp", archive, filename),
+        "ped.ifp must remain on its special non-IMG path.");
+    Require(!GetStreamArchiveForPath(
+        "models\\gta3.img\\a_resource_filename_longer_than_23_bytes.dff", archive, filename),
+        "An IMG V1 filename longer than 23 bytes was incorrectly accepted.");
+    Require(!GetStreamArchiveForPath("models\\unknown.img\\car.dff", archive, filename),
+        "An unknown archive name was accepted without a verified VCS archive pair.");
+    Require(IsUnsupportedBinaryOrScriptPath("scripts\\main.scm"),
+        "SCM script files must not be treated as loose resources.");
+    Require(IsUnsupportedBinaryOrScriptPath("cleo\\main.cs"),
+        "CLEO CS script files must not be treated as loose resources.");
+}
+
+void TestArchivePairGuard() {
+    g_overlay.clear();
+    g_archive_states.clear();
+
+    Require(!IsIncompleteArchiveOverride("models\\gta3.dir"),
+        "An archive without overrides was incorrectly considered incomplete.");
+
+    OverlayEntry directory;
+    directory.full_path = g_game_path + "mods\\dir\\gta3.dir";
+    directory.mod_id = 7;
+    AddOverlayCandidate(g_overlay, "models\\gta3.dir", directory);
+    Require(IsIncompleteArchiveOverride("models\\gta3.dir"),
+        "A single .dir override was not rejected.");
+
+    OverlayEntry image;
+    image.full_path = g_game_path + "mods\\dir\\gta3.img";
+    image.mod_id = 8;
+    AddOverlayCandidate(g_overlay, "models\\gta3.img", image);
+    Require(IsIncompleteArchiveOverride("models\\gta3.img"),
+        "A cross-mod .dir/.img pair was incorrectly accepted.");
+
+    image.mod_id = 7;
+    AddOverlayCandidate(g_overlay, "models\\gta3.img", image);
+    Require(!IsIncompleteArchiveOverride("models\\gta3.img"),
+        "A matching same-mod .dir/.img pair was incorrectly rejected.");
+
+    MarkExplicitArchivePairUsed(kArchiveSpecs[0]);
+    const std::string original_directory_path = directory.full_path;
+    OverlayEntry updated_directory = directory;
+    OverlayEntry updated_image = image;
+    updated_directory.full_path = g_game_path + "mods\\new\\gta3.dir";
+    updated_image.full_path = g_game_path + "mods\\new\\gta3.img";
+    AddOverlayCandidate(g_overlay, "models\\gta3.dir", updated_directory);
+    AddOverlayCandidate(g_overlay, "models\\gta3.img", updated_image);
+
+    std::string pinned_path;
+    Require(FindExplicitArchivePathA("models\\gta3.dir", pinned_path),
+        "The explicit archive directory path was not pinned.");
+    Require(pinned_path == original_directory_path,
+        "An active explicit archive path changed after a watcher update.");
+
+    g_overlay.clear();
+    g_archive_states.clear();
+}
+
+} // namespace
+
+int main() {
+    try {
+        g_game_path = MakeTempRoot();
+        TestImgV1Overlay();
+        TestGtaDatMerge();
+        TestDefaultDatVcsDirectives();
+        TestOverlayPriorityAndFallback();
+        TestUpstreamStreamResourceClassification();
+        TestResourceRouting();
+        TestArchivePairGuard();
+        std::cout << "VCS std.vcsfs overlay tests passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "VCS std.vcsfs overlay tests failed: " << error.what() << "\n";
+        return 1;
+    }
+}

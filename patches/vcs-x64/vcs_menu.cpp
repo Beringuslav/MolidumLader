@@ -670,7 +670,20 @@ private:
             }
         }
 
-        if (mods_page) ProcessKeyboardSearch();
+        if (mods_page) {
+            ProcessKeyboardSearch();
+
+            // The upstream ModsPageEvents consumes the mouse wheel to cycle
+            // through pages instead of allowing native menu scrolling.
+            if (info.wheel > 0) {
+                BuildCurrentModsPage(1);
+                return false;
+            }
+            if (info.wheel < 0) {
+                BuildCurrentModsPage(-1);
+                return false;
+            }
+        }
         return true;
     }
 

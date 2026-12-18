@@ -27,23 +27,18 @@ namespace {
 constexpr std::size_t kModsPerPage = 9;
 constexpr std::uint64_t kMegabyte = 1024ull * 1024ull;
 constexpr std::size_t kModsControlFirst = kModsPerPage;
-constexpr std::size_t kModsSearchEntry = kModsControlFirst + 3;
-constexpr std::size_t kModsPageInfoEntry = kModsControlFirst + 4;
 constexpr std::chrono::seconds kSearchTimeout(2);
 
-static_assert(kModsPageInfoEntry < kEntryCount,
-    "Mod Loader search and page-status entries must fit the native VCS menu page");
+static_assert(kModsControlFirst + 2 < kEntryCount,
+    "The original Mod Loader page needs nine mod rows and three navigation entries");
 
 enum class MenuCommand {
     OpenMods,
-    ToggleEnableMenu,
-    ToggleEnablePlugins,
     ToggleEnableLog,
     ToggleImmediateFlush,
     ToggleAutoRefresh,
     ChangeMaxLogSize,
     Rescan,
-    ExitManager,
     ModsPrevious,
     ModsNext,
     ModEnabled,
@@ -207,34 +202,28 @@ private:
     }
 
     void BuildRootPage(MenuScreen* page, MenuScreen* mods_page) {
-        // Keep the original San Andreas Mod Loader presentation order while
-        // letting VCS own the page structure, navigation and input handling.
-        SetEntry(page, 0, "VCSM0002", ToggleLabel("Enable menu", loader_.bEnableMenu), kActionNothing);
-        SetEntry(page, 1, "VCSM0003", ToggleLabel("Enable plugins", loader_.bEnablePlugins), kActionNothing);
-        SetEntry(page, 2, "VCSM0004", ToggleLabel("Enable logging", loader_.bEnableLog), kActionNothing);
-        SetEntry(page, 3, "VCSM0005", ToggleLabel("Immediate log flush", loader_.bImmediateFlush), kActionNothing);
-        SetEntry(page, 4, "VCSM0007", MaxLogLabel(), kActionNothing);
-        SetEntry(page, 5, "VCSM0008", "Rescan modifications", kActionNothing);
-        SetEntry(page, 6, "VCSM0006", ToggleLabel("Automatic refresh", loader_.bAutoRefresh), kActionNothing);
-        SetTargetEntry(page, 7, "VCSM0001", "Modifications", mods_page);
-        SetBackEntry(page, 8, "VCSM0009", "Back");
+        // Page contents and order are taken from the original
+        // src/core/extras/gta3/menu.cpp StaticPages definition.
+        SetEntry(page, 0, "ML_F0EL", ToggleLabel("Enable logging", loader_.bEnableLog), kActionNothing);
+        SetEntry(page, 1, "ML_F0LF", ToggleLabel("Immediate log flush", loader_.bImmediateFlush), kActionNothing);
+        SetEntry(page, 2, "ML_F0LS", MaxLogLabel(), kActionNothing);
+        SetEntry(page, 3, "ML_F0RR", "Rescan modifications", kActionNothing);
+        SetEntry(page, 4, "ML_F0RA", ToggleLabel("Automatic refresh", loader_.bAutoRefresh), kActionNothing);
+        SetTargetEntry(page, 5, "ML_F0MM", "Modifications", mods_page);
+        SetBackEntry(page, 6, "ML_FTB", "Back");
 
-        // Match the San Andreas manager's left-column rhythm. VCS still owns
-        // the page ABI, selection and navigation; only the content geometry
-        // follows the upstream manager presentation.
-        for (std::size_t i = 0; i < 8; ++i)
+        // The original SA page has seven entries: five settings/actions,
+        // Modifications, and Back. Do not add VCS-only menu controls here.
+        for (std::size_t i = 0; i < 6; ++i)
             PositionEntry(page, i, 57, static_cast<std::uint16_t>(100 + i * 30));
-        PositionEntry(page, 8, 490, 380, 1);
+        PositionEntry(page, 6, 490, 380, 1);
 
-        Bind(&page->entries[0], MenuCommand::ToggleEnableMenu);
-        Bind(&page->entries[1], MenuCommand::ToggleEnablePlugins);
-        Bind(&page->entries[2], MenuCommand::ToggleEnableLog);
-        Bind(&page->entries[3], MenuCommand::ToggleImmediateFlush);
-        Bind(&page->entries[4], MenuCommand::ChangeMaxLogSize);
-        Bind(&page->entries[5], MenuCommand::Rescan);
-        Bind(&page->entries[6], MenuCommand::ToggleAutoRefresh);
-        Bind(&page->entries[7], MenuCommand::OpenMods);
-        Bind(&page->entries[8], MenuCommand::ExitManager);
+        Bind(&page->entries[0], MenuCommand::ToggleEnableLog);
+        Bind(&page->entries[1], MenuCommand::ToggleImmediateFlush);
+        Bind(&page->entries[2], MenuCommand::ChangeMaxLogSize);
+        Bind(&page->entries[3], MenuCommand::Rescan);
+        Bind(&page->entries[4], MenuCommand::ToggleAutoRefresh);
+        Bind(&page->entries[5], MenuCommand::OpenMods);
     }
 
     void BuildModsPage(MenuScreen* page, MenuScreen* detail_page) {
@@ -250,19 +239,13 @@ private:
         SetEntry(page, kModsControlFirst, "VCSM019", "Previous page", kActionNothing);
         SetBackEntry(page, kModsControlFirst + 1, "VCSM020", "Back");
         SetEntry(page, kModsControlFirst + 2, "VCSM021", "Next page", kActionNothing);
-        SetEntry(page, kModsSearchEntry, "VCSM022", "Search: type to filter", kActionNothing);
-        SetEntry(page, kModsPageInfoEntry, "VCSM023", "Page 0 / 0", kActionNothing);
-
-        // Nine modification rows follow the original SA list's vertical
-        // spacing. Search feedback stays above the list and the page counter
-        // remains separate from the bottom navigation controls.
+        // Original SA layout: nine mod rows, then Previous / Back / Next.
+        // Search is keyboard-driven and is not an additional menu row.
         for (std::size_t i = 0; i < kModsPerPage; ++i)
             PositionEntry(page, i, 30, static_cast<std::uint16_t>(90 + i * 30));
         PositionEntry(page, kModsControlFirst, 30, 380, 1);
         PositionEntry(page, kModsControlFirst + 1, 320, 380, 3);
         PositionEntry(page, kModsControlFirst + 2, 500, 380, 1);
-        PositionEntry(page, kModsSearchEntry, 30, 58, 1);
-        PositionEntry(page, kModsPageInfoEntry, 250, 410, 3);
 
         Bind(&page->entries[kModsControlFirst], MenuCommand::ModsPrevious);
         Bind(&page->entries[kModsControlFirst + 2], MenuCommand::ModsNext);
@@ -271,9 +254,9 @@ private:
     void BuildDetailPage(MenuScreen* page) {
         page->previous_page = backend_->GetPageIndex(
             page == detail_start_ ? mods_start_ : mods_pause_);
-        SetEntry(page, 0, "VCSM030", "Enabled: unavailable", kActionNothing);
-        SetEntry(page, 1, "VCSM031", "Priority: unavailable", kActionNothing);
-        SetBackEntry(page, 2, "VCSM032", "Back");
+        SetEntry(page, 0, "ML_FYE0", "Enabled: unavailable", kActionNothing);
+        SetEntry(page, 1, "ML_FYPR", "Priority: unavailable", kActionNothing);
+        SetBackEntry(page, 2, "ML_FTB", "Back");
         PositionEntry(page, 0, 60, 110);
         PositionEntry(page, 1, 60, 140);
         PositionEntry(page, 2, 490, 380, 1);
@@ -291,12 +274,10 @@ private:
     }
 
     void RefreshRootLabels(MenuScreen* page) {
-        labels_[&page->entries[0]] = ToggleLabel("Enable menu", loader_.bEnableMenu);
-        labels_[&page->entries[1]] = ToggleLabel("Enable plugins", loader_.bEnablePlugins);
-        labels_[&page->entries[2]] = ToggleLabel("Enable logging", loader_.bEnableLog);
-        labels_[&page->entries[3]] = ToggleLabel("Immediate log flush", loader_.bImmediateFlush);
-        labels_[&page->entries[4]] = MaxLogLabel();
-        labels_[&page->entries[6]] = ToggleLabel("Automatic refresh", loader_.bAutoRefresh);
+        labels_[&page->entries[0]] = ToggleLabel("Enable logging", loader_.bEnableLog);
+        labels_[&page->entries[1]] = ToggleLabel("Immediate log flush", loader_.bImmediateFlush);
+        labels_[&page->entries[2]] = MaxLogLabel();
+        labels_[&page->entries[4]] = ToggleLabel("Automatic refresh", loader_.bAutoRefresh);
     }
 
     void RefreshRootLabels() {
@@ -395,22 +376,6 @@ private:
                 pause_entry.action = kActionNothing;
             }
         }
-
-        // Match the upstream manager's typed-search helper with an explicit
-        // visible line. The native VCS menu has no SA-style helper-text API.
-        const std::string search_label = search_text_.empty()
-            ? "Search: type to filter"
-            : "Search: " + search_text_ + "_";
-        labels_[&mods_start_->entries[kModsSearchEntry]] = search_label;
-        labels_[&mods_pause_->entries[kModsSearchEntry]] = search_label;
-
-        const std::size_t total_pages =
-            (mods_.size() + kModsPerPage - 1) / kModsPerPage;
-        const std::string page_label = "Page " +
-            std::to_string(total_pages == 0 ? 0 : current_mods_page_ + 1) +
-            " / " + std::to_string(total_pages);
-        labels_[&mods_start_->entries[kModsPageInfoEntry]] = page_label;
-        labels_[&mods_pause_->entries[kModsPageInfoEntry]] = page_label;
 
         if (current_page_mods_.empty()) {
             const std::string empty_label = search_text_.empty()
@@ -521,8 +486,7 @@ private:
         const MenuCommand command = found->second;
         // These transitions are prepared in OnUserInput before VCS changes
         // the current page/entry. Let the native frontend perform navigation.
-        if (command == MenuCommand::OpenMods ||
-            command == MenuCommand::ExitManager) return true;
+        if (command == MenuCommand::OpenMods) return true;
 
         if (command == MenuCommand::Rescan) {
             if (info.enter) {
@@ -548,18 +512,6 @@ private:
         // Boolean entries are activated by Enter only. Wheel input belongs to
         // stateful entries (log size and mod priority) and must never toggle
         // unrelated settings as a side effect of native VCS wheel handling.
-        case MenuCommand::ToggleEnableMenu:
-            if (!info.enter) break;
-            loader_.bEnableMenu = !loader_.bEnableMenu;
-            loader_.SaveBasicConfig();
-            RefreshRootLabels();
-            break;
-        case MenuCommand::ToggleEnablePlugins:
-            if (!info.enter) break;
-            loader_.bEnablePlugins = !loader_.bEnablePlugins;
-            loader_.SaveBasicConfig();
-            RefreshRootLabels();
-            break;
         case MenuCommand::ToggleEnableLog:
             if (!info.enter) break;
             loader_.bEnableLog = !loader_.bEnableLog;
@@ -654,9 +606,7 @@ private:
                     }
                     loader_.Log("VCS menu: original mod list populated with %u modifications",
                         static_cast<unsigned>(mods_.size()));
-                } else if (command->second == MenuCommand::ExitManager) {
-                    EndSession();
-                }
+
             }
 
             if (mods_page) {

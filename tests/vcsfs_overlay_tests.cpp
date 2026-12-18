@@ -319,7 +319,9 @@ void TestResourceRouting() {
     Require(!GetStreamArchiveForPath("models\\collision.col", archive, filename),
         "A loose COL must not be assigned to an archive by extension.");
     Require(!GetStreamArchiveForPath("models\\custom.txd", archive, filename),
-        "A loose TXD must not be assigned to a synthetic txd.img archive.");
+        "A loose TXD must not be assigned to an archive by extension.");
+    Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
+        "The statically observed TXD archive path must remain disabled until its on-disk pair and format are verified.");
 
     Require(GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename) &&
         archive == "gta3" && filename == "car.dff",

@@ -1354,11 +1354,11 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 
         std::string directory_relative;
         std::string image_relative;
-        std::string archive_id;
+        std::string pair_archive_id;
         if (GetArchivePairInfo(
-                key, directory_relative, image_relative, archive_id)) {
+                key, directory_relative, image_relative, pair_archive_id)) {
             AcquireSRWLockExclusive(&g_archive_lock);
-            ArchiveState& state = g_archive_states[archive_id];
+            ArchiveState& state = g_archive_states[pair_archive_id];
             state.dirty = true;
             if (state.used) {
                 if (!state.restart_log_sent) {
@@ -1444,11 +1444,11 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 
         std::string directory_relative;
         std::string image_relative;
-        std::string archive_id;
+        std::string pair_archive_id;
         if (GetArchivePairInfo(
-                key, directory_relative, image_relative, archive_id)) {
+                key, directory_relative, image_relative, pair_archive_id)) {
             AcquireSRWLockExclusive(&g_archive_lock);
-            ArchiveState& state = g_archive_states[archive_id];
+            ArchiveState& state = g_archive_states[pair_archive_id];
             state.dirty = true;
             if (state.used) {
                 if (!state.restart_log_sent) {

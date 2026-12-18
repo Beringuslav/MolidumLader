@@ -74,7 +74,7 @@ void TestLongPathResolution(const std::string& root) {
     WriteFileContents(resource_file, "long-resource");
 
     std::string resolved;
-    Require(module_directory.size() + std::strlen("\\\\resource.ini") > MAX_PATH,
+    Require(module_directory.size() + std::strlen("\\resource.ini") > MAX_PATH,
         "Long-path fixture did not exceed MAX_PATH.");
     Require(vcsml_module_path::ResolveExistingA(
         root, module_directory, "resource.ini", resolved),
@@ -83,9 +83,6 @@ void TestLongPathResolution(const std::string& root) {
         "ANSI long-path resolver returned an unexpected path.");
 
     std::wstring wide_resolved;
-    std::wstring wide_directory;
-    Require(vcsml_module_path::ToWide(module_directory, wide_directory),
-        "Could not convert the long module directory to UTF-16.");
     Require(vcsml_module_path::ResolveExistingW(
         root, module_directory, L"resource.ini", wide_resolved),
         "UTF-16 resolver did not find a resource beyond MAX_PATH.");
@@ -101,7 +98,7 @@ void TestLongPathResolution(const std::string& root) {
         const std::size_t end = module_directory.find_last_of('\\');
         if (end == std::string::npos) break;
         RemoveDirectoryA(vcsml_module_path::ExtendedLengthPathA(
-            module_directory.substr(0, module_directory.size()).c_str()).c_str());
+            module_directory.c_str()).c_str());
         module_directory.resize(end);
     }
     RemoveDirectoryA((root + "\\long_mod").c_str());

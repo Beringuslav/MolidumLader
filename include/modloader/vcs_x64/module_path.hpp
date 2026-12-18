@@ -107,7 +107,7 @@ inline bool FullPathA(const std::string& input, std::string& output) {
     std::vector<char> cwd_buffer(cwd_required);
     const DWORD cwd_length = GetCurrentDirectoryA(cwd_required, cwd_buffer.data());
     if (!cwd_length || cwd_length >= cwd_required) return false;
-    return resolve(std::string(cwd_buffer.data(), cwd_length) + "\\\\" + input, output);
+    return resolve(std::string(cwd_buffer.data(), cwd_length) + "\\" + input, output);
 }
 
 inline DWORD GetPathAttributesA(const std::string& path) {
@@ -402,16 +402,16 @@ inline bool FullPathW(const std::wstring& input, std::wstring& output) {
 
     const std::wstring normalized = input;
     const bool absolute = (!normalized.empty() &&
-        (normalized[0] == L'\\\\' || normalized[0] == L'/')) ||
+        (normalized[0] == L'\\' || normalized[0] == L'/')) ||
         (normalized.size() >= 3 && normalized[1] == L':' &&
-         (normalized[2] == L'\\\\' || normalized[2] == L'/'));
+         (normalized[2] == L'\\' || normalized[2] == L'/'));
     if (absolute) return false;
     const DWORD cwd_required = GetCurrentDirectoryW(0, nullptr);
     if (!cwd_required) return false;
     std::vector<wchar_t> cwd_buffer(cwd_required);
     const DWORD cwd_length = GetCurrentDirectoryW(cwd_required, cwd_buffer.data());
     if (!cwd_length || cwd_length >= cwd_required) return false;
-    return resolve(std::wstring(cwd_buffer.data(), cwd_length) + L"\\\\" + input, output);
+    return resolve(std::wstring(cwd_buffer.data(), cwd_length) + L"\\" + input, output);
 }
 
 inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root) {

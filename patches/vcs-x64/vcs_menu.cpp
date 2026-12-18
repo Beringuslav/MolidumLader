@@ -606,7 +606,7 @@ private:
                     }
                     loader_.Log("VCS menu: original mod list populated with %u modifications",
                         static_cast<unsigned>(mods_.size()));
-
+                }
             }
 
             if (mods_page) {

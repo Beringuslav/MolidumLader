@@ -80,6 +80,37 @@ inline bool IsAbsolute(const std::string& path) {
     return !path.empty() && path[0] == '\\';
 }
 
+inline bool NormalizeAbsolutePathA(const std::string& input, std::string& output) {
+    std::string path = NormalizeSeparators(input);
+    if (path.compare(0, 8, "\\\\?\\UNC\\") == 0) path = "\\\\" + path.substr(8);
+    else if (path.compare(0, 4, "\\\\?\\") == 0) path.erase(0, 4);
+    std::string root, remainder;
+    if (path.size() >= 3 && path[1] == ':' && path[2] == '\\') {
+        root = path.substr(0, 3); remainder = path.substr(3);
+    } else if (path.size() >= 2 && path[0] == '\\' && path[1] == '\\') {
+        const auto server = path.find('\\', 2);
+        if (server == std::string::npos || server == 2) return false;
+        const auto share = path.find('\\', server + 1);
+        if (share == server + 1) return false;
+        root = share == std::string::npos ? path : path.substr(0, share);
+        if (share != std::string::npos) remainder = path.substr(share + 1);
+    } else return false;
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= remainder.size()) {
+        const auto end = remainder.find('\\', start);
+        const auto part = remainder.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part.empty() || part == ".") {}
+        else if (part == "..") { if (parts.empty()) return false; parts.pop_back(); }
+        else parts.push_back(part);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    output = root;
+    for (const auto& part : parts) { if (!output.empty() && output.back() != '\\') output.push_back('\\'); output += part; }
+    return true;
+}
+
 inline bool FullPathA(const std::string& input, std::string& output) {
     auto resolve = [](const std::string& value, std::string& result) {
         const std::string extended = ExtendedLengthPathA(value);
@@ -98,16 +129,16 @@ inline bool FullPathA(const std::string& input, std::string& output) {
     };
 
     if (resolve(input, output)) return true;
-
-    // GetFullPathNameA may reject long relative paths before it can apply
-    // the extended-length prefix. Anchor them to the current directory first.
-    if (IsAbsolute(NormalizeSeparators(input))) return false;
+    const std::string normalized = NormalizeSeparators(input);
+    if (IsAbsolute(normalized)) return NormalizeAbsolutePathA(normalized, output);
     const DWORD cwd_required = GetCurrentDirectoryA(0, nullptr);
     if (!cwd_required) return false;
     std::vector<char> cwd_buffer(cwd_required);
     const DWORD cwd_length = GetCurrentDirectoryA(cwd_required, cwd_buffer.data());
     if (!cwd_length || cwd_length >= cwd_required) return false;
-    return resolve(std::string(cwd_buffer.data(), cwd_length) + "\\" + input, output);
+    const std::string anchored = std::string(cwd_buffer.data(), cwd_length) + "\\" + input;
+    if (resolve(anchored, output)) return true;
+    return NormalizeAbsolutePathA(anchored, output);
 }
 
 inline DWORD GetPathAttributesA(const std::string& path) {
@@ -387,6 +418,38 @@ inline bool ToWide(const std::string& input, std::wstring& output) {
     return true;
 }
 
+inline bool NormalizeAbsolutePathW(const std::wstring& input, std::wstring& output) {
+    std::wstring path = input;
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    if (path.compare(0, 8, L"\\\\?\\UNC\\") == 0) path = L"\\\\" + path.substr(8);
+    else if (path.compare(0, 4, L"\\\\?\\") == 0) path.erase(0, 4);
+    std::wstring root, remainder;
+    if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') {
+        root = path.substr(0, 3); remainder = path.substr(3);
+    } else if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\') {
+        const auto server = path.find(L'\\', 2);
+        if (server == std::wstring::npos || server == 2) return false;
+        const auto share = path.find(L'\\', server + 1);
+        if (share == server + 1) return false;
+        root = share == std::wstring::npos ? path : path.substr(0, share);
+        if (share != std::wstring::npos) remainder = path.substr(share + 1);
+    } else return false;
+    std::vector<std::wstring> parts;
+    std::size_t start = 0;
+    while (start <= remainder.size()) {
+        const auto end = remainder.find(L'\\', start);
+        const auto part = remainder.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+        if (part.empty() || part == L".") {}
+        else if (part == L"..") { if (parts.empty()) return false; parts.pop_back(); }
+        else parts.push_back(part);
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    output = root;
+    for (const auto& part : parts) { if (!output.empty() && output.back() != L'\\') output.push_back(L'\\'); output += part; }
+    return true;
+}
+
 inline bool FullPathW(const std::wstring& input, std::wstring& output) {
     auto resolve = [](const std::wstring& value, std::wstring& result) {
         const std::wstring extended = ExtendedLengthPathW(value);
@@ -405,19 +468,21 @@ inline bool FullPathW(const std::wstring& input, std::wstring& output) {
     };
 
     if (resolve(input, output)) return true;
-
-    const std::wstring normalized = input;
+    std::wstring normalized = input;
+    std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
     const bool absolute = (!normalized.empty() &&
         (normalized[0] == L'\\' || normalized[0] == L'/')) ||
         (normalized.size() >= 3 && normalized[1] == L':' &&
          (normalized[2] == L'\\' || normalized[2] == L'/'));
-    if (absolute) return false;
+    if (absolute) return NormalizeAbsolutePathW(normalized, output);
     const DWORD cwd_required = GetCurrentDirectoryW(0, nullptr);
     if (!cwd_required) return false;
     std::vector<wchar_t> cwd_buffer(cwd_required);
     const DWORD cwd_length = GetCurrentDirectoryW(cwd_required, cwd_buffer.data());
     if (!cwd_length || cwd_length >= cwd_required) return false;
-    return resolve(std::wstring(cwd_buffer.data(), cwd_length) + L"\\" + input, output);
+    const std::wstring anchored = std::wstring(cwd_buffer.data(), cwd_length) + L"\\" + input;
+    if (resolve(anchored, output)) return true;
+    return NormalizeAbsolutePathW(anchored, output);
 }
 
 inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root) {

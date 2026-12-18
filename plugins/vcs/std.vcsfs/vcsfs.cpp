@@ -45,6 +45,15 @@ struct ImgV1DirectoryEntry {
 static_assert(sizeof(ImgV1DirectoryEntry) == 32, "VCS IMG V1 directory entry must be 32 bytes");
 constexpr std::size_t kImgV1FilenameLength = 24;
 
+struct RedirectedHandleInfo {
+    std::string path;
+    BY_HANDLE_FILE_INFORMATION identity{};
+    bool first_read_logged = false;
+};
+
+SRWLOCK g_redirected_handles_lock = SRWLOCK_INIT;
+std::unordered_map<HANDLE, RedirectedHandleInfo> g_redirected_handles;
+
 struct ArchiveSpec {
     const char* id;
     const char* directory_relative;
@@ -150,6 +159,9 @@ volatile LONG g_diag_uninstalled = 0;
 volatile LONG g_diag_redirect_attempts = 0;
 volatile LONG g_diag_redirect_successes = 0;
 volatile LONG g_diag_redirect_failures = 0;
+volatile LONG g_diag_redirected_read_handles = 0;
+volatile LONG g_diag_redirect_read_calls = 0;
+volatile LONG g_diag_redirect_read_bytes = 0;
 volatile LONG g_diag_redirect_log_budget = 0;
 
 void LogVcsfs(const char* message) {
@@ -161,6 +173,7 @@ void LogVcsfs(const char* message) {
 
 IatHook g_create_file_a_hook;
 IatHook g_create_file_w_hook;
+IatHook g_read_file_hook;
 IatHook g_find_first_file_a_hook;
 IatHook g_find_first_file_ex_w_hook;
 
@@ -171,6 +184,7 @@ using CreateFileWFn = HANDLE(WINAPI*)(
 using FindFirstFileAFn = HANDLE(WINAPI*)(LPCSTR, LPWIN32_FIND_DATAA);
 using FindFirstFileExWFn = HANDLE(WINAPI*)(
     LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
 
 void LogRedirect(const char* api, const char* requested,
                   const std::string& replacement, bool opened, DWORD error) {
@@ -192,6 +206,72 @@ void LogRedirect(const char* api, const char* requested,
         message += std::to_string(error);
     }
     LogVcsfs(message.c_str());
+}
+
+void TrackRedirectedHandle(HANDLE handle, const std::string& path) {
+    if (handle == INVALID_HANDLE_VALUE) return;
+    RedirectedHandleInfo info;
+    info.path = path;
+    if (!GetFileInformationByHandle(handle, &info.identity)) return;
+    AcquireSRWLockExclusive(&g_redirected_handles_lock);
+    g_redirected_handles[handle] = std::move(info);
+    ReleaseSRWLockExclusive(&g_redirected_handles_lock);
+}
+
+BOOL WINAPI HookReadFile(
+    HANDLE file, LPVOID buffer, DWORD bytes_to_read,
+    LPDWORD bytes_read, LPOVERLAPPED overlapped) {
+    const auto original = reinterpret_cast<ReadFileFn>(g_read_file_hook.original);
+    if (!original) return ::ReadFile(file, buffer, bytes_to_read, bytes_read, overlapped);
+
+    const BOOL result = original(file, buffer, bytes_to_read, bytes_read, overlapped);
+    if (!result || !bytes_read || *bytes_read == 0) return result;
+
+    RedirectedHandleInfo tracked;
+    bool found = false;
+    AcquireSRWLockShared(&g_redirected_handles_lock);
+    const auto it = g_redirected_handles.find(file);
+    if (it != g_redirected_handles.end()) {
+        tracked = it->second;
+        found = true;
+    }
+    ReleaseSRWLockShared(&g_redirected_handles_lock);
+    if (!found) return result;
+
+    BY_HANDLE_FILE_INFORMATION current{};
+    const bool same_file = GetFileInformationByHandle(file, &current) &&
+        current.dwVolumeSerialNumber == tracked.identity.dwVolumeSerialNumber &&
+        current.nFileIndexHigh == tracked.identity.nFileIndexHigh &&
+        current.nFileIndexLow == tracked.identity.nFileIndexLow;
+    if (!same_file) {
+        AcquireSRWLockExclusive(&g_redirected_handles_lock);
+        g_redirected_handles.erase(file);
+        ReleaseSRWLockExclusive(&g_redirected_handles_lock);
+        return result;
+    }
+
+    InterlockedIncrement(&g_diag_redirect_read_calls);
+    InterlockedExchangeAdd(&g_diag_redirect_read_bytes, static_cast<LONG>(*bytes_read));
+
+    bool log_first_read = false;
+    AcquireSRWLockExclusive(&g_redirected_handles_lock);
+    const auto current_it = g_redirected_handles.find(file);
+    if (current_it != g_redirected_handles.end() &&
+        !current_it->second.first_read_logged) {
+        current_it->second.first_read_logged = true;
+        log_first_read = true;
+    }
+    ReleaseSRWLockExclusive(&g_redirected_handles_lock);
+
+    if (log_first_read) {
+        InterlockedIncrement(&g_diag_redirected_read_handles);
+        std::string message = "std.vcsfs: runtime ReadFile CONFIRMED path='";
+        message += tracked.path;
+        message += "' first_read_bytes=";
+        message += std::to_string(*bytes_read);
+        LogVcsfs(message.c_str());
+    }
+    return result;
 }
 
 bool IsAbsolutePathA(const char* path) {
@@ -1134,7 +1214,10 @@ HANDLE WINAPI HookCreateFileA(
             const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
             LogRedirect("CreateFileA", file_name, mod_path,
                         handle != INVALID_HANDLE_VALUE, error);
-            if (handle != INVALID_HANDLE_VALUE) return handle;
+            if (handle != INVALID_HANDLE_VALUE) {
+                TrackRedirectedHandle(handle, mod_path);
+                return handle;
+            }
         }
     }
 
@@ -1166,7 +1249,10 @@ HANDLE WINAPI HookCreateFileW(
             const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
             LogRedirect("CreateFileW", ansi_path.c_str(), mod_path_a,
                         handle != INVALID_HANDLE_VALUE, error);
-            if (handle != INVALID_HANDLE_VALUE) return handle;
+            if (handle != INVALID_HANDLE_VALUE) {
+                TrackRedirectedHandle(handle, mod_path_a);
+                return handle;
+            }
         }
     }
 
@@ -1273,10 +1359,19 @@ int OnStartup(modloader_plugin_t* data) {
         if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook FindFirstFileExW.");
         return 1;
     }
+    if (!InstallIatHook(g_target.read_file_iat,
+                        reinterpret_cast<PVOID>(&HookReadFile), g_read_file_hook)) {
+        RemoveIatHook(g_find_first_file_ex_w_hook);
+        RemoveIatHook(g_find_first_file_a_hook);
+        RemoveIatHook(g_create_file_w_hook);
+        RemoveIatHook(g_create_file_a_hook);
+        if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook ReadFile; runtime byte-read diagnostics unavailable.");
+        return 1;
+    }
 
     g_started = true;
     if (data->loader->Log)
-        data->loader->Log("std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; 4 game IAT hooks installed.");
+        data->loader->Log("std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; 5 game IAT hooks installed (including ReadFile runtime verification).");
     return 0;
 }
 
@@ -1291,15 +1386,23 @@ int OnShutdown(modloader_plugin_t* data) {
             " redirect_attempts=" + std::to_string(g_diag_redirect_attempts) +
             " redirect_open_successes=" + std::to_string(g_diag_redirect_successes) +
             " redirect_open_failures=" + std::to_string(g_diag_redirect_failures) +
+            " redirected_handles_read=" + std::to_string(g_diag_redirected_read_handles) +
+            " redirected_read_calls=" + std::to_string(g_diag_redirect_read_calls) +
+            " redirected_read_bytes=" + std::to_string(g_diag_redirect_read_bytes) +
             " detailed_redirect_logs=" + std::to_string(
                 g_diag_redirect_log_budget < 128 ? g_diag_redirect_log_budget : 128);
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_read_file_hook.installed) okay = RemoveIatHook(g_read_file_hook) && okay;
     if (g_find_first_file_ex_w_hook.installed) okay = RemoveIatHook(g_find_first_file_ex_w_hook) && okay;
     if (g_find_first_file_a_hook.installed) okay = RemoveIatHook(g_find_first_file_a_hook) && okay;
     if (g_create_file_w_hook.installed) okay = RemoveIatHook(g_create_file_w_hook) && okay;
     if (g_create_file_a_hook.installed) okay = RemoveIatHook(g_create_file_a_hook) && okay;
+
+    AcquireSRWLockExclusive(&g_redirected_handles_lock);
+    g_redirected_handles.clear();
+    ReleaseSRWLockExclusive(&g_redirected_handles_lock);
 
     AcquireSRWLockExclusive(&g_overlay_lock);
     g_overlay.clear();

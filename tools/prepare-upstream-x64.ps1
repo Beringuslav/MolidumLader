@@ -36,7 +36,9 @@ if ($LASTEXITCODE -ne 0) {
 $helperSource = Join-Path $repoRoot "include\modloader\vcs_x64"
 $helperDestination = Join-Path $UpstreamPath "include\modloader\vcs_x64"
 New-Item -ItemType Directory -Force -Path $helperDestination | Out-Null
-Copy-Item -Path (Join-Path $helperSource "*") -Destination $helperDestination -Recurse -Force
+if ([System.IO.Path]::GetFullPath($helperSource) -ne [System.IO.Path]::GetFullPath($helperDestination)) {
+    Copy-Item -Path (Join-Path $helperSource "*") -Destination $helperDestination -Recurse -Force
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot "patches\vcs-x64\vcs_bootstrap.cpp") -Destination (Join-Path $UpstreamPath "src\core\vcs_bootstrap.cpp") -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot "patches\vcs-x64\vcs_bootstrap.hpp") -Destination (Join-Path $UpstreamPath "src\core\vcs_bootstrap.hpp") -Force
 $vcsMenuDirectory = Join-Path $UpstreamPath "src\core\extras\vcs"

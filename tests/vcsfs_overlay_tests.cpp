@@ -111,6 +111,11 @@ void TestImgV1Overlay() {
     Require(entries[1].compressed_size_blocks == 0,
         "Uncompressed IMG V1 entry has a nonzero compressed-size field.");
 
+    Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "A successful IMG cache build left its temporary image behind.");
+    Require(GetFileAttributesA((cache_directory + "\\\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "A successful IMG cache build left its temporary directory behind.");
+
     const std::vector<char> image_bytes = ReadBytes(cache_image);
     Require(image_bytes.size() == 6144,
         "Generated IMG image does not have the expected sector-aligned size.");

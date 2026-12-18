@@ -537,7 +537,7 @@ bool FindDataCachePathA(const std::string& relative_key, std::string& cache_path
 
 bool GetStreamArchiveForPath(
     const std::string& key, std::string& archive_id, std::string& filename) {
-    const std::size_t slash = key.find_last_of('\\\\');
+    const std::size_t slash = key.find_last_of('\\');
     if (slash == std::string::npos || slash + 1 >= key.size()) return false;
 
     filename = key.substr(slash + 1);
@@ -549,7 +549,7 @@ bool GetStreamArchiveForPath(
     if (_stricmp(filename.c_str(), "ped.ifp") == 0) return false;
 
     const std::size_t parent_end = slash;
-    const std::size_t parent_start = key.find_last_of('\\\\', parent_end == 0 ? 0 : parent_end - 1);
+    const std::size_t parent_start = key.find_last_of('\\', parent_end == 0 ? 0 : parent_end - 1);
     const std::size_t component_start = parent_start == std::string::npos ? 0 : parent_start + 1;
     const std::string parent = key.substr(component_start, parent_end - component_start);
     const std::size_t dot = parent.find_last_of('.');

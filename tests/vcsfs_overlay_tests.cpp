@@ -462,27 +462,30 @@ void TestFileAttributeOverlayHooks() {
     missing_overlay.mod_id = 62;
     missing_overlay.priority = 90;
     AddOverlayCandidate(g_overlay, "models\\missing.txd", missing_overlay);
+    std::wstring base_file_w;
+    Require(AnsiToWide(base_file, base_file_w),
+        "Could not convert the base fallback path to UTF-16.");
 
     g_get_file_attributes_a_hook.original =
         reinterpret_cast<PVOID>(&GetFileAttributesA);
-    Require(HookGetFileAttributesA("models\\missing.txd") != INVALID_FILE_ATTRIBUTES,
+    Require(HookGetFileAttributesA(base_file.c_str()) != INVALID_FILE_ATTRIBUTES,
         "GetFileAttributesA did not fall back to the base file after a stale overlay path.");
     g_get_file_attributes_w_hook.original =
         reinterpret_cast<PVOID>(&GetFileAttributesW);
-    Require(HookGetFileAttributesW(L"models\\missing.txd") != INVALID_FILE_ATTRIBUTES,
+    Require(HookGetFileAttributesW(base_file_w.c_str()) != INVALID_FILE_ATTRIBUTES,
         "GetFileAttributesW did not fall back to the base file after a stale overlay path.");
 
     g_get_file_attributes_ex_a_hook.original =
         reinterpret_cast<PVOID>(&GetFileAttributesExA);
     WIN32_FILE_ATTRIBUTE_DATA fallback_a{};
     Require(HookGetFileAttributesExA(
-        "models\\missing.txd", GetFileExInfoStandard, &fallback_a) != FALSE,
+        base_file.c_str(), GetFileExInfoStandard, &fallback_a) != FALSE,
         "GetFileAttributesExA did not fall back to the base file after a stale overlay path.");
     g_get_file_attributes_ex_w_hook.original =
         reinterpret_cast<PVOID>(&GetFileAttributesExW);
     WIN32_FILE_ATTRIBUTE_DATA fallback_w{};
     Require(HookGetFileAttributesExW(
-        L"models\\missing.txd", GetFileExInfoStandard, &fallback_w) != FALSE,
+        base_file_w.c_str(), GetFileExInfoStandard, &fallback_w) != FALSE,
         "GetFileAttributesExW did not fall back to the base file after a stale overlay path.");
 
     g_get_file_attributes_a_hook.original = nullptr;

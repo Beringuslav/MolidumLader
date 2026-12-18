@@ -44,7 +44,7 @@ The VCS work is separated into target-specific components:
 
 The private `VCS-ModLoader` repository is retained separately as a backup of the development history. The integration files are carried in this repository's `Molidum` branch; the upstream `master` branch remains the original-based baseline.
 
-**Status:** experimental. Automated compilation and unit tests must pass, and live-game validation is still required. The VCS port is not yet feature-complete relative to the original Mod Loader. Do not treat successful compilation as proof that all original plugins, resource types, or third-party mods work in VCS.
+**Status:** experimental. GitHub Actions run [#12](https://github.com/Beringuslav/MolidumLader/actions/runs/50352687030) successfully compiled the original core in the VCS x64 profile, built the VCS plugins and x86 bridge worker, passed the automated test suite, and packaged the artifacts. Live-game validation is still required, and the VCS port is not yet feature-complete relative to the original Mod Loader. See [the CI validation record](docs/VCS_X64_CI_VALIDATION.md) and [the upstream feature parity audit](docs/UPSTREAM_FEATURE_PARITY_AUDIT.md). Do not treat successful compilation as proof that all original plugins, resource types, or third-party mods work in VCS.
 
 ## Contributions
 

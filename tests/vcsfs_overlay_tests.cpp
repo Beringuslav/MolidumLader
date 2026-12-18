@@ -296,8 +296,8 @@ void TestCustomArchiveAutoRegistration() {
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the VCS data fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "IMG models\\gta3.img\\r\\n"
-        "IDE data\\default.ide\\r\\n");
+        "IMG models\\gta3.img\r\n"
+        "IDE data\\default.ide\r\n");
 
     OverlayEntry directory;
     directory.full_path = g_game_path + "mods\\qaz\\custom.dir";
@@ -315,9 +315,9 @@ void TestCustomArchiveAutoRegistration() {
         "A custom IMG pair did not cause a VCS DAT cache to be generated.");
     const std::string merged = ReadText(cache_path);
     Require(merged ==
-        "IMG models\\gta3.img\\r\\n"
-        "IDE data\\default.ide\\r\\n"
-        "IMG qaz\\custom.img\\r\\n",
+        "IMG models\\gta3.img\r\n"
+        "IDE data\\default.ide\r\n"
+        "IMG qaz\\custom.img\r\n",
         "The custom IMG pair was not appended to the VCS IMG load list.");
 
     g_overlay.clear();

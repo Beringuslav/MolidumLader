@@ -95,4 +95,6 @@ The bridge can host bridge-aware x86 modules that use its exported services. Bro
 
 ## Current truth
 
-The VCS port is an experimental integration with a working CI build/bridge smoke test. It is not yet feature-complete relative to original Mod Loader and has not been validated in a live VCS session. This audit is the baseline for closing those gaps without replacing the original loader.
+The VCS port is an experimental integration. GitHub Actions run [#12](https://github.com/Beringuslav/MolidumLader/actions/runs/50352687030) successfully compiled the original Mod Loader core in the VCS x64 profile, built the VCS plugins and x86 bridge worker, passed the automated IPC/hook/path/menu/module/overlay tests, and packaged the artifacts. See [VCS x64 CI validation](VCS_X64_CI_VALIDATION.md) for the run SHA, artifact sizes and digests, and explicit limits of that evidence.
+
+This successful CI run is not a live VCS session and does not establish feature parity. The port is not yet feature-complete relative to original Mod Loader; native VCS streaming registration, full `std.data` trait merging, remaining `std.asi` translator/runtime work, and live-game menu/module validation remain outstanding. This audit is the baseline for closing those gaps without replacing the original loader.

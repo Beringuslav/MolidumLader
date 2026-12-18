@@ -135,6 +135,23 @@ void TestCleoModuleBehaviour() {
         "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
 }
 
+void TestOriginalModuleExtensionFiltering() {
+    Require(IsModuleExtension("mods\\plugins\\visual.asi"),
+        "An ASI plugin extension was rejected.");
+    Require(IsModuleExtension("mods\\cleo\\plugin.cleo"),
+        "A CLEO plugin extension was rejected.");
+    Require(IsModuleExtension("mods\\d3d9.dll"),
+        "The original Direct3D 9 proxy DLL was rejected.");
+    Require(!IsModuleExtension("mods\\helper.dll"),
+        "An arbitrary DLL was incorrectly claimed as an original std.asi plugin.");
+    Require(!IsModuleExtension("mods\\scripts\\mission.cs"),
+        "A CLEO script was incorrectly treated as a native module.");
+    Require(!IsModuleExtension("mods\\scripts\\mission.cs3"),
+        "A versioned CLEO script was incorrectly treated as a native module.");
+    Require(!IsModuleExtension("mods\\scripts\\mission.cm"),
+        "A custom mission was incorrectly treated as a native module.");
+}
+
 void TestOriginalBehaviourOverrideSemantics() {
     modloader_mod_t first_mod{};
     modloader_mod_t second_mod{};
@@ -216,6 +233,7 @@ int main() {
         TestMalformedOptionalHeaderRejected();
         TestOriginalBehaviourOverrideSemantics();
         TestCleoModuleBehaviour();
+        TestOriginalModuleExtensionFiltering();
         TestGetModuleFileNameCompatibility();
         TestRelativePathValidation();
         std::cout << "VCS native module tests passed.\n";

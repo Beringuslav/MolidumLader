@@ -408,6 +408,37 @@ void TestArchivePairPathMapping() {
     g_archive_states.clear();
 }
 
+void TestExtendedLengthPathHelpers() {
+    const std::string short_path = "C:\\mods\\fronten1.txd";
+    Require(ExtendedLengthPathA(short_path) == short_path,
+        "A short ANSI path was unexpectedly extended.");
+
+    const std::string long_path =
+        "C:\\mods\\" + std::string(MAX_PATH, 'a') + "\\fronten1.txd";
+    const std::string extended_path = ExtendedLengthPathA(long_path);
+    Require(extended_path.compare(0, 4, "\\\\?\\") == 0 &&
+            extended_path.substr(4) == long_path,
+        "A long drive-letter ANSI path did not receive the extended-length prefix.");
+
+    const std::string unc_path =
+        "\\\\server\\share\\" + std::string(MAX_PATH, 'b') + "\\fronten1.txd";
+    const std::string extended_unc = ExtendedLengthPathA(unc_path);
+    Require(extended_unc.compare(0, 8, "\\\\?\\UNC\\") == 0 &&
+            extended_unc.substr(8) == unc_path.substr(2),
+        "A long UNC ANSI path did not receive the extended UNC prefix.");
+
+    const std::wstring long_path_w =
+        L"C:\\mods\\" + std::wstring(MAX_PATH, L'c') + L"\\fronten1.txd";
+    const std::wstring extended_path_w = ExtendedLengthPathW(long_path_w);
+    Require(extended_path_w.compare(0, 4, L"\\\\?\\") == 0 &&
+            extended_path_w.substr(4) == long_path_w,
+        "A long drive-letter UTF-16 path did not receive the extended-length prefix.");
+
+    const std::string already_extended = "\\\\?\\C:\\mods\\file.txd";
+    Require(ExtendedLengthPathA(already_extended) == already_extended,
+        "An already extended ANSI path received a duplicate prefix.");
+}
+
 void TestFileAttributeOverlayHooks() {
     Require(EnsureDirectoryA(g_game_path + "mods\\attribute_test\\models"),
         "Could not create file-attribute overlay fixture.");
@@ -780,6 +811,7 @@ int main() {
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
         TestCustomArchiveAutoRegistration();
+        TestExtendedLengthPathHelpers();
         TestFileAttributeOverlayHooks();
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();

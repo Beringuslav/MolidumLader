@@ -1406,6 +1406,28 @@ bool WideToAnsi(LPCWSTR input, std::string& output) {
     return true;
 }
 
+std::string ExtendedLengthPathA(const std::string& path) {
+    if (path.size() < MAX_PATH || path.compare(0, 4, "\\\\?\\") == 0)
+        return path;
+    if (path.size() >= 2 && path[0] == '\\' && path[1] == '\\')
+        return "\\\\?\\UNC\\" + path.substr(2);
+    if (path.size() >= 3 && path[1] == ':' &&
+        (path[2] == '\\' || path[2] == '/'))
+        return "\\\\?\\" + path;
+    return path;
+}
+
+std::wstring ExtendedLengthPathW(const std::wstring& path) {
+    if (path.size() < MAX_PATH || path.compare(0, 4, L"\\\\?\\") == 0)
+        return path;
+    if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\')
+        return L"\\\\?\\UNC\\" + path.substr(2);
+    if (path.size() >= 3 && path[1] == L':' &&
+        (path[2] == L'\\' || path[2] == L'/'))
+        return L"\\\\?\\" + path;
+    return path;
+}
+
 bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     std::string key;
     if (!ResolveGamePathA(input, key)) return false;
@@ -1462,7 +1484,7 @@ HANDLE WINAPI HookFindFirstFileExA(
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
-        HANDLE handle = original(mod_path.c_str(), info_level, find_data,
+        HANDLE handle = original(ExtendedLengthPathA(mod_path).c_str(), info_level, find_data,
                                  search_op, search_filter, additional_flags);
         if (handle != INVALID_HANDLE_VALUE) {
             if (virtual_file_path && find_data) {
@@ -1486,7 +1508,7 @@ DWORD WINAPI HookGetFileAttributesA(LPCSTR file_name) {
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
-        const DWORD attributes = original(mod_path.c_str());
+        const DWORD attributes = original(ExtendedLengthPathA(mod_path).c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES) return attributes;
     }
     return original(file_name);
@@ -1503,7 +1525,7 @@ DWORD WINAPI HookGetFileAttributesW(LPCWSTR file_name) {
     if (WideToAnsi(file_name, ansi_path) &&
         FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
         AnsiToWide(mod_path_a, mod_path_w)) {
-        const DWORD attributes = original(mod_path_w.c_str());
+        const DWORD attributes = original(ExtendedLengthPathW(mod_path_w).c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES) return attributes;
     }
     return original(file_name);
@@ -1517,7 +1539,7 @@ BOOL WINAPI HookGetFileAttributesExA(
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path) &&
-        original(mod_path.c_str(), info_level, information))
+        original(ExtendedLengthPathA(mod_path).c_str(), info_level, information))
         return TRUE;
     return original(file_name, info_level, information);
 }
@@ -1534,7 +1556,7 @@ BOOL WINAPI HookGetFileAttributesExW(
     if (WideToAnsi(file_name, ansi_path) &&
         FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
         AnsiToWide(mod_path_a, mod_path_w) &&
-        original(mod_path_w.c_str(), info_level, information))
+        original(ExtendedLengthPathW(mod_path_w).c_str(), info_level, information))
         return TRUE;
     return original(file_name, info_level, information);
 }
@@ -1553,7 +1575,7 @@ HANDLE WINAPI HookCreateFileA(
         std::string mod_path;
         if (FindOverlayPathA(file_name, mod_path)) {
             InterlockedIncrement(&g_diag_redirect_attempts);
-            HANDLE handle = original(mod_path.c_str(), desired_access, share_mode,
+            HANDLE handle = original(ExtendedLengthPathA(mod_path).c_str(), desired_access, share_mode,
                                      security_attributes, creation_disposition,
                                      flags_and_attributes, template_file);
             const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
@@ -1588,7 +1610,7 @@ HANDLE WINAPI HookCreateFileW(
             FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
             AnsiToWide(mod_path_a, mod_path_w)) {
             InterlockedIncrement(&g_diag_redirect_attempts);
-            HANDLE handle = original(mod_path_w.c_str(), desired_access, share_mode,
+            HANDLE handle = original(ExtendedLengthPathW(mod_path_w).c_str(), desired_access, share_mode,
                                      security_attributes, creation_disposition,
                                      flags_and_attributes, template_file);
             const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
@@ -1616,7 +1638,7 @@ HANDLE WINAPI HookFindFirstFileA(LPCSTR file_name, LPWIN32_FIND_DATAA find_data)
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
-        HANDLE handle = original(mod_path.c_str(), find_data);
+        HANDLE handle = original(ExtendedLengthPathA(mod_path).c_str(), find_data);
         if (handle != INVALID_HANDLE_VALUE) {
             if (virtual_file_path && find_data) {
                 strncpy_s(find_data->cFileName, sizeof(find_data->cFileName),
@@ -1649,7 +1671,7 @@ HANDLE WINAPI HookFindFirstFileExW(
 
     if (converted && FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
         AnsiToWide(mod_path_a, mod_path_w)) {
-        HANDLE handle = original(mod_path_w.c_str(), info_level, find_data,
+        HANDLE handle = original(ExtendedLengthPathW(mod_path_w).c_str(), info_level, find_data,
                                  search_op, search_filter, additional_flags);
         if (handle != INVALID_HANDLE_VALUE) {
             if (virtual_file_path && find_data) {

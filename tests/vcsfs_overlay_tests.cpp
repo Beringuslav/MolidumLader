@@ -182,6 +182,16 @@ void TestGtaDatMerge() {
         "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");
+    const std::string original_cache = ReadText(cache_path);
+    const std::string temporary_blocker = cache_path + ".tmp";
+    Require(CreateDirectoryA(temporary_blocker.c_str(), nullptr),
+        "Could not create the temporary-path blocker fixture.");
+    Require(!BuildDataCacheLocked(kDataSpecs[0], overlays, cache_path),
+        "DAT cache construction unexpectedly succeeded when its temporary path was unavailable.");
+    Require(ReadText(cache_path) == original_cache,
+        "A failed DAT cache write damaged the previously published cache.");
+    Require(RemoveDirectoryA(temporary_blocker.c_str()),
+        "Could not remove the temporary-path blocker fixture.");
 
     std::string target;
     Require(GetDataTargetForPath("data\\gta.dat", target) && target == "gta_vcs",

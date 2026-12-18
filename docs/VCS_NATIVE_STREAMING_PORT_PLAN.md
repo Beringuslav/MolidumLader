@@ -57,6 +57,8 @@ The current `plugins/vcs/std.vcsfs/vcsfs.cpp` is a filesystem/cache adapter. It:
 - merges selected GTA DAT-family files into cache files;
 - redirects selected Win32 file opens/enumeration through validated IAT hooks.
 
+The current `kArchiveSpecs` enumerates `gta3`, `mainla`, `mall`, `beach`, and `cuts`. Separate static-string inspection of the exact target executable also found `MODELS/TXD.DIR` and `MODELS/TXD.IMG`; this pair is not currently configured in `kArchiveSpecs`, and the actual on-disk TXD directory/image files have not been inspected. Therefore the plugin does not currently route `txd.img` resource folders into a TXD cache pair. This is a concrete coverage gap to resolve only after the actual pair and its format are verified.
+
 It does **not** yet:
 
 - read and interpret the VCS executable's live CD-directory structures;
@@ -75,7 +77,7 @@ The current archive cache's headerless 32-byte IMG V1 assumptions remain unprove
 No code should patch VCS streaming state until each item below has a source-backed answer:
 
 1. **Target identity:** the exact supported executable must pass the existing target-profile verifier.
-2. **Archive directory format:** confirm the actual VCS `.dir` record size, field widths, filename encoding/termination, archive header/version, and whether compressed-size fields exist. Verify separately against representative `gta3`, `mainla`, `mall`, `beach`, and `cuts` directory files. Do not infer this from GTA III/VC/SA structures.
+2. **Archive directory format:** confirm the actual VCS `.dir` record size, field widths, filename encoding/termination, archive header/version, and whether compressed-size fields exist. Verify separately against representative `gta3`, `mainla`, `mall`, `beach`, and `cuts` directory files, and inspect `txd` if the statically referenced `MODELS/TXD.DIR` / `MODELS/TXD.IMG` pair is present in the target installation. Do not infer this from GTA III/VC/SA structures.
 3. **Archive identity:** identify how VCS associates a directory with its archive ID/handle. Confirm the runtime source of that ID; never infer it from a resource extension.
 4. **Streaming index registry:** identify the VCS table or registration function that maps a directory record to a model/resource index, including bounds, allocation behavior, and lifetime.
 5. **Read path:** identify the VCS streaming request/read path, including async I/O and worker-thread ownership. Confirm how a mod file can be read without violating alignment, buffer, or thread constraints.

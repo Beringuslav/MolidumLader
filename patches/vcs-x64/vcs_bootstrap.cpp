@@ -19,6 +19,7 @@
 extern Loader loader;
 
 modloader::vcs_x64::menu::MenuExtenderBackend* GetVcsMenuExtenderBackend();
+void MaintainVcsMenuEntries();
 
 namespace {
 
@@ -611,6 +612,10 @@ HRESULT WINAPI BootstrapPresent(
             }
         }
     }
+    // Keep the Mod Loader entry persistent if the game rebuilds its
+    // native frontend rows during a menu transition.
+    if (InterlockedCompareExchange(&menu_table_state, 0, 0) == 2)
+        MaintainVcsMenuEntries();
     loader.TickVcs();
     auto fn = reinterpret_cast<PresentFn>(g_present_hook.original);
     return fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region)

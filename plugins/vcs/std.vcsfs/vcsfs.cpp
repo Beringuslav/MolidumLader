@@ -8,6 +8,7 @@
 #include <modloader/modloader.h>
 #pragma warning(pop)
 #include <modloader/vcs_x64/target_profile.hpp>
+#include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
 
@@ -1408,25 +1409,11 @@ bool WideToAnsi(LPCWSTR input, std::string& output) {
 }
 
 std::string ExtendedLengthPathA(const std::string& path) {
-    if (path.size() < MAX_PATH || path.compare(0, 4, "\\\\?\\") == 0)
-        return path;
-    if (path.size() >= 2 && path[0] == '\\' && path[1] == '\\')
-        return "\\\\?\\UNC\\" + path.substr(2);
-    if (path.size() >= 3 && path[1] == ':' &&
-        (path[2] == '\\' || path[2] == '/'))
-        return "\\\\?\\" + path;
-    return path;
+    return vcsml_module_path::ExtendedLengthPathA(path);
 }
 
 std::wstring ExtendedLengthPathW(const std::wstring& path) {
-    if (path.size() < MAX_PATH || path.compare(0, 4, L"\\\\?\\") == 0)
-        return path;
-    if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\')
-        return L"\\\\?\\UNC\\" + path.substr(2);
-    if (path.size() >= 3 && path[1] == L':' &&
-        (path[2] == L'\\' || path[2] == L'/'))
-        return L"\\\\?\\" + path;
-    return path;
+    return vcsml_module_path::ExtendedLengthPathW(path);
 }
 
 bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {

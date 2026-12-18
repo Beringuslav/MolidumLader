@@ -193,8 +193,13 @@ void TestGtaDatMerge() {
     bad.mod_id = 30;
     bad.priority = 150;
     overlays.emplace("data\\gta3.dat#30", bad);
-    Require(!BuildDataCacheLocked(kDataSpecs[0], overlays, cache_path),
-        "Unknown GTA DAT directives were silently accepted.");
+    Require(BuildDataCacheLocked(kDataSpecs[0], overlays, cache_path),
+        "Unknown GTA DAT directives were rejected instead of being ignored like the upstream loader.");
+
+    const std::string merged_with_unknown = ReadText(cache_path);
+    Require(merged_with_unknown.find("UNKNOWN_DIRECTIVE") == std::string::npos &&
+            merged_with_unknown.find("bad.dat") == std::string::npos,
+        "An unknown GTA DAT directive leaked into the merged cache.");
 }
 
 

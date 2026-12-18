@@ -21,6 +21,28 @@ inline std::string NormalizeSeparators(std::string path) {
     std::replace(path.begin(), path.end(), '/', '\\');
     return path;
 }
+inline std::string ExtendedLengthPathA(const std::string& path) {
+    if (path.size() < MAX_PATH || path.compare(0, 4, "\\\\?\\") == 0)
+        return path;
+    if (path.size() >= 2 && path[0] == '\\' && path[1] == '\\')
+        return "\\\\?\\UNC\\" + path.substr(2);
+    if (path.size() >= 3 && path[1] == ':' &&
+        (path[2] == '\\' || path[2] == '/'))
+        return "\\\\?\\" + path;
+    return path;
+}
+
+inline std::wstring ExtendedLengthPathW(const std::wstring& path) {
+    if (path.size() < MAX_PATH || path.compare(0, 4, L"\\\\?\\") == 0)
+        return path;
+    if (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\')
+        return L"\\\\?\\UNC\\" + path.substr(2);
+    if (path.size() >= 3 && path[1] == L':' &&
+        (path[2] == L'\\' || path[2] == L'/'))
+        return L"\\\\?\\" + path;
+    return path;
+}
+
 
 inline std::string ParentDirectory(const std::string& path) {
     const std::string normalized = NormalizeSeparators(path);

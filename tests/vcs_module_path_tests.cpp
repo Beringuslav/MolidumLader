@@ -31,6 +31,32 @@ void WriteFileContents(const std::string& path, const char* contents) {
     Require(okay != FALSE && written == size, "Could not write path resolver fixture.");
 }
 
+void TestExtendedLengthPaths() {
+    const std::string short_path = "C:\\mods\\plugin.asi";
+    Require(vcsml_module_path::ExtendedLengthPathA(short_path) == short_path,
+        "A short ANSI path must remain unchanged.");
+
+    const std::string long_path =
+        "C:\\mods\\" + std::string(MAX_PATH, 'a') + "\\plugin.asi";
+    const std::string extended = vcsml_module_path::ExtendedLengthPathA(long_path);
+    Require(extended.compare(0, 4, "\\\\?\\") == 0 && extended.substr(4) == long_path,
+        "A long ANSI drive path must receive the extended-length prefix.");
+
+    const std::string unc_path =
+        "\\\\server\\share\\" + std::string(MAX_PATH, 'b') + "\\plugin.asi";
+    const std::string extended_unc = vcsml_module_path::ExtendedLengthPathA(unc_path);
+    Require(extended_unc.compare(0, 8, "\\\\?\\UNC\\") == 0 &&
+            extended_unc.substr(8) == unc_path.substr(2),
+        "A long ANSI UNC path must receive the extended UNC prefix.");
+
+    const std::wstring long_path_w =
+        L"C:\\mods\\" + std::wstring(MAX_PATH, L'c') + L"\\plugin.asi";
+    const std::wstring extended_w = vcsml_module_path::ExtendedLengthPathW(long_path_w);
+    Require(extended_w.compare(0, 4, L"\\\\?\\") == 0 &&
+            extended_w.substr(4) == long_path_w,
+        "A long UTF-16 drive path must receive the extended-length prefix.");
+}
+
 void TestSpecialDirectories(const std::string& root) {
     Require(vcsml_module_path::TranslationDirectory(
         root + "\\legacy-root.asi") == root,
@@ -334,6 +360,7 @@ int main() {
         Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
             "Could not set game-root working directory.");
 
+        TestExtendedLengthPaths();
         TestSpecialDirectories(root);
         TestRelativeResolution(root);
 

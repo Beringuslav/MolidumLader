@@ -429,16 +429,18 @@ void TestCustomArchivePairGuard() {
         "A custom archive with only its .dir file was not rejected.");
 
     OverlayEntry image;
-    image.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.img";
+    image.full_path = g_game_path + "mods\\other_mod\\models\\custom_assets.img";
     image.mod_id = 22;
     image.priority = 90;
     AddOverlayCandidate(g_overlay, image_key, image);
     Require(IsIncompleteArchiveOverride(image_key),
         "A custom archive pair assembled from different mods was incorrectly accepted.");
 
-    image.mod_id = 21;
-    image.priority = 10;
-    AddOverlayCandidate(g_overlay, image_key, image);
+    OverlayEntry custom_image = image;
+    custom_image.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.img";
+    custom_image.mod_id = 21;
+    custom_image.priority = 10;
+    AddOverlayCandidate(g_overlay, image_key, custom_image);
     Require(!IsIncompleteArchiveOverride(image_key),
         "A complete custom archive pair from one mod was incorrectly rejected.");
 

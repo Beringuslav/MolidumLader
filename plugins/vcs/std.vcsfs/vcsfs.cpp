@@ -833,12 +833,45 @@ bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_p
     return false;
 }
 
-bool IsArchiveRelativePath(const std::string& relative_key) {
+bool GetArchivePairInfo(
+    const std::string& relative_key,
+    std::string& directory_relative,
+    std::string& image_relative,
+    std::string& archive_id) {
+    const std::size_t slash = relative_key.find_last_of('\\\\');
+    const std::size_t dot = relative_key.find_last_of('.');
+    if (dot == std::string::npos ||
+        (slash != std::string::npos && dot < slash) ||
+        dot + 1 >= relative_key.size()) return false;
+
+    const std::string extension = relative_key.substr(dot + 1);
+    if (_stricmp(extension.c_str(), "dir") != 0 &&
+        _stricmp(extension.c_str(), "img") != 0) return false;
+
+    const std::string stem = relative_key.substr(0, dot);
+    if (stem.empty()) return false;
+
+    directory_relative = stem + ".dir";
+    image_relative = stem + ".img";
+    archive_id = stem;
+
+    // Preserve the short IDs used by the built-in archives.
     for (const ArchiveSpec& spec : kArchiveSpecs) {
-        if (relative_key == spec.directory_relative || relative_key == spec.image_relative)
-            return true;
+        if (directory_relative == spec.directory_relative &&
+            image_relative == spec.image_relative) {
+            archive_id = spec.id;
+            break;
+        }
     }
-    return false;
+    return true;
+}
+
+bool IsArchiveRelativePath(const std::string& relative_key) {
+    std::string directory_relative;
+    std::string image_relative;
+    std::string archive_id;
+    return GetArchivePairInfo(
+        relative_key, directory_relative, image_relative, archive_id);
 }
 
 bool IsDataRelativePath(const std::string& relative_key) {
@@ -851,31 +884,37 @@ bool IsDataRelativePath(const std::string& relative_key) {
 
 bool FindExplicitArchivePathA(
     const std::string& relative_key, std::string& explicit_path) {
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
-        if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
-            continue;
+    std::string directory_relative;
+    std::string image_relative;
+    std::string archive_id;
+    if (!GetArchivePairInfo(
+            relative_key, directory_relative, image_relative, archive_id)) return false;
 
-        AcquireSRWLockShared(&g_archive_lock);
-        const auto state = g_archive_states.find(spec.id);
-        if (state != g_archive_states.end() &&
-            state->second.explicit_pair_used && !state->second.ready) {
-            explicit_path = relative_key == spec.directory_relative
-                ? state->second.explicit_directory_path
-                : state->second.explicit_image_path;
-        }
-        ReleaseSRWLockShared(&g_archive_lock);
-        return !explicit_path.empty();
+    AcquireSRWLockShared(&g_archive_lock);
+    const auto state = g_archive_states.find(archive_id);
+    if (state != g_archive_states.end() &&
+        state->second.explicit_pair_used && !state->second.ready) {
+        explicit_path = relative_key == directory_relative
+            ? state->second.explicit_directory_path
+            : state->second.explicit_image_path;
     }
-    return false;
+    ReleaseSRWLockShared(&g_archive_lock);
+    return !explicit_path.empty();
 }
 
-void MarkExplicitArchivePairUsed(const ArchiveSpec& spec) {
+void MarkExplicitArchivePairUsed(const std::string& relative_key) {
+    std::string directory_relative;
+    std::string image_relative;
+    std::string archive_id;
+    if (!GetArchivePairInfo(
+            relative_key, directory_relative, image_relative, archive_id)) return;
+
     std::string directory_path;
     std::string image_path;
 
     AcquireSRWLockShared(&g_overlay_lock);
-    const auto directory = g_overlay.find(spec.directory_relative);
-    const auto image = g_overlay.find(spec.image_relative);
+    const auto directory = g_overlay.find(directory_relative);
+    const auto image = g_overlay.find(image_relative);
     const OverlayEntry* selected_directory = nullptr;
     const OverlayEntry* selected_image = nullptr;
     if (FindMatchingArchivePair(
@@ -890,7 +929,7 @@ void MarkExplicitArchivePairUsed(const ArchiveSpec& spec) {
     if (directory_path.empty() || image_path.empty()) return;
 
     AcquireSRWLockExclusive(&g_archive_lock);
-    ArchiveState& state = g_archive_states[spec.id];
+    ArchiveState& state = g_archive_states[archive_id];
     if (!state.ready && !state.explicit_pair_used) {
         state.used = true;
         state.explicit_pair_used = true;
@@ -901,37 +940,37 @@ void MarkExplicitArchivePairUsed(const ArchiveSpec& spec) {
 }
 
 bool IsIncompleteArchiveOverride(const std::string& relative_key) {
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
-        if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
-            continue;
+    std::string directory_relative;
+    std::string image_relative;
+    std::string archive_id;
+    if (!GetArchivePairInfo(
+            relative_key, directory_relative, image_relative, archive_id)) return false;
 
-        AcquireSRWLockShared(&g_overlay_lock);
-        const auto directory_it = g_overlay.find(spec.directory_relative);
-        const auto image_it = g_overlay.find(spec.image_relative);
-        const OverlayEntry* selected_directory = nullptr;
-        const OverlayEntry* selected_image = nullptr;
-        const bool has_directory_override = directory_it != g_overlay.end();
-        const bool has_image_override = image_it != g_overlay.end();
-        const bool has_complete_pair = FindMatchingArchivePair(
-            has_directory_override ? &directory_it->second : nullptr,
-            has_image_override ? &image_it->second : nullptr,
-            selected_directory, selected_image);
-        ReleaseSRWLockShared(&g_overlay_lock);
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto directory_it = g_overlay.find(directory_relative);
+    const auto image_it = g_overlay.find(image_relative);
+    const OverlayEntry* selected_directory = nullptr;
+    const OverlayEntry* selected_image = nullptr;
+    const bool has_directory_override = directory_it != g_overlay.end();
+    const bool has_image_override = image_it != g_overlay.end();
+    const bool has_complete_pair = FindMatchingArchivePair(
+        has_directory_override ? &directory_it->second : nullptr,
+        has_image_override ? &image_it->second : nullptr,
+        selected_directory, selected_image);
+    ReleaseSRWLockShared(&g_overlay_lock);
 
-        if (!has_directory_override && !has_image_override) return false;
-        if (has_complete_pair) return false;
+    if (!has_directory_override && !has_image_override) return false;
+    if (has_complete_pair) return false;
 
-        AcquireSRWLockExclusive(&g_archive_lock);
-        ArchiveState& state = g_archive_states[spec.id];
-        const bool should_log = !state.incomplete_override_log_sent;
-        state.incomplete_override_log_sent = true;
-        ReleaseSRWLockExclusive(&g_archive_lock);
-        if (should_log) {
-            LogVcsfs("std.vcsfs: an IMG archive override must provide both matching .dir and .img files; ignoring the incomplete pair.");
-        }
-        return true;
+    AcquireSRWLockExclusive(&g_archive_lock);
+    ArchiveState& state = g_archive_states[archive_id];
+    const bool should_log = !state.incomplete_override_log_sent;
+    state.incomplete_override_log_sent = true;
+    ReleaseSRWLockExclusive(&g_archive_lock);
+    if (should_log) {
+        LogVcsfs("std.vcsfs: an IMG archive override must provide both matching .dir and .img files from the same mod; ignoring the incomplete pair.");
     }
-    return false;
+    return true;
 }
 
 const char* BasenameA(const char* path) {
@@ -1017,14 +1056,8 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     }
     ReleaseSRWLockShared(&g_overlay_lock);
 
-    if (!mod_path.empty() && IsArchiveRelativePath(key)) {
-        for (const ArchiveSpec& spec : kArchiveSpecs) {
-            if (key == spec.directory_relative || key == spec.image_relative) {
-                MarkExplicitArchivePairUsed(spec);
-                break;
-            }
-        }
-    }
+    if (!mod_path.empty() && IsArchiveRelativePath(key))
+        MarkExplicitArchivePairUsed(key);
 
     return !mod_path.empty();
 }
@@ -1319,16 +1352,13 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AddOverlayCandidate(g_overlay, key, entry);
         ReleaseSRWLockExclusive(&g_overlay_lock);
 
-        const ArchiveSpec* matched_spec = nullptr;
-        for (const ArchiveSpec& spec : kArchiveSpecs) {
-            if (key == spec.directory_relative || key == spec.image_relative) {
-                matched_spec = &spec;
-                break;
-            }
-        }
-        if (matched_spec) {
+        std::string directory_relative;
+        std::string image_relative;
+        std::string archive_id;
+        if (GetArchivePairInfo(
+                key, directory_relative, image_relative, archive_id)) {
             AcquireSRWLockExclusive(&g_archive_lock);
-            ArchiveState& state = g_archive_states[matched_spec->id];
+            ArchiveState& state = g_archive_states[archive_id];
             state.dirty = true;
             if (state.used) {
                 if (!state.restart_log_sent) {
@@ -1412,10 +1442,13 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         ReleaseSRWLockExclusive(&g_overlay_lock);
 
-        for (const ArchiveSpec& spec : kArchiveSpecs) {
-            if (key != spec.directory_relative && key != spec.image_relative) continue;
+        std::string directory_relative;
+        std::string image_relative;
+        std::string archive_id;
+        if (GetArchivePairInfo(
+                key, directory_relative, image_relative, archive_id)) {
             AcquireSRWLockExclusive(&g_archive_lock);
-            ArchiveState& state = g_archive_states[spec.id];
+            ArchiveState& state = g_archive_states[archive_id];
             state.dirty = true;
             if (state.used) {
                 if (!state.restart_log_sent) {
@@ -1426,7 +1459,6 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
                 state.ready = false;
             }
             ReleaseSRWLockExclusive(&g_archive_lock);
-            break;
         }
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);

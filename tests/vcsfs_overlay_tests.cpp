@@ -40,7 +40,7 @@ void WriteText(const std::string& path, const std::string& text) {
 }
 
 std::vector<char> ReadBytes(const std::string& path) {
-    std::ifstream input(path, std::ios::binary);
+    std::ifstream input(ExtendedLengthPathA(path), std::ios::binary);
     if (!input) throw std::runtime_error("Could not read generated file: " + path);
     input.seekg(0, std::ios::end);
     const std::streamoff size = input.tellg();

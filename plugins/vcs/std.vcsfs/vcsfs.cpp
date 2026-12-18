@@ -1080,10 +1080,17 @@ bool GetArchivePairInfo(
     image_relative = stem + ".img";
     archive_id = stem;
 
-    // Preserve the short IDs used by the built-in archives.
+    // A mod folder may contain a complete replacement pair such as
+    // "qaz\\gta3.dir" + "qaz\\gta3.img". The game still opens the stock
+    // archive paths, so route known archive basenames to their real VCS paths.
+    const std::size_t stem_slash = stem.find_last_of('\\\\');
+    const std::string archive_name = stem_slash == std::string::npos
+        ? stem : stem.substr(stem_slash + 1);
     for (const ArchiveSpec& spec : kArchiveSpecs) {
-        if (directory_relative == spec.directory_relative &&
-            image_relative == spec.image_relative) {
+        const std::string spec_name = spec.id;
+        if (_stricmp(archive_name.c_str(), spec_name.c_str()) == 0) {
+            directory_relative = spec.directory_relative;
+            image_relative = spec.image_relative;
             archive_id = spec.id;
             break;
         }
@@ -1635,15 +1642,23 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_archive_lock);
         InterlockedIncrement(&g_diag_img_entries_installed);
     } else if (IsArchiveRelativePath(key)) {
-        AcquireSRWLockExclusive(&g_overlay_lock);
-        AddOverlayCandidate(g_overlay, key, entry);
-        ReleaseSRWLockExclusive(&g_overlay_lock);
-
         std::string directory_relative;
         std::string image_relative;
         std::string pair_archive_id;
-        if (GetArchivePairInfo(
-                key, directory_relative, image_relative, pair_archive_id)) {
+        if (!GetArchivePairInfo(
+                key, directory_relative, image_relative, pair_archive_id)) return 1;
+
+        const std::size_t dot = key.find_last_of('.');
+        const bool is_directory_file = dot != std::string::npos &&
+            _stricmp(key.c_str() + dot + 1, "dir") == 0;
+        const std::string target_key = is_directory_file
+            ? directory_relative : image_relative;
+
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        AddOverlayCandidate(g_overlay, target_key, entry);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+
+        {
             AcquireSRWLockExclusive(&g_archive_lock);
             ArchiveState& state = g_archive_states[pair_archive_id];
             state.dirty = true;
@@ -1731,15 +1746,23 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         ReleaseSRWLockExclusive(&g_overlay_lock);
     } else if (IsArchiveRelativePath(key)) {
-        AcquireSRWLockExclusive(&g_overlay_lock);
-        RemoveOverlayCandidate(g_overlay, key, mod_id);
-        ReleaseSRWLockExclusive(&g_overlay_lock);
-
         std::string directory_relative;
         std::string image_relative;
         std::string pair_archive_id;
-        if (GetArchivePairInfo(
-                key, directory_relative, image_relative, pair_archive_id)) {
+        if (!GetArchivePairInfo(
+                key, directory_relative, image_relative, pair_archive_id)) return 1;
+
+        const std::size_t dot = key.find_last_of('.');
+        const bool is_directory_file = dot != std::string::npos &&
+            _stricmp(key.c_str() + dot + 1, "dir") == 0;
+        const std::string target_key = is_directory_file
+            ? directory_relative : image_relative;
+
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        RemoveOverlayCandidate(g_overlay, target_key, mod_id);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+
+        { 
             AcquireSRWLockExclusive(&g_archive_lock);
             ArchiveState& state = g_archive_states[pair_archive_id];
             state.dirty = true;

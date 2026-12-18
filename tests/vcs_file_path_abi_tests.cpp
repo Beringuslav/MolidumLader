@@ -1,4 +1,3 @@
-#define _CRT_SECURE_NO_WARNINGS
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
 #include <cassert>

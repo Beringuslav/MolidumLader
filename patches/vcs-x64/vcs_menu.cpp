@@ -646,7 +646,12 @@ private:
                     search_text_.clear();
                     current_mods_page_ = 0;
                     RetrieveModsList();
-                    BuildCurrentModsPage();
+                    if (!BuildCurrentModsPage()) {
+                        loader_.Log("VCS menu: original Mod Loader manager found no modifications to display");
+                        return false;
+                    }
+                    loader_.Log("VCS menu: original mod list populated with %u modifications",
+                        static_cast<unsigned>(mods_.size()));
                 } else if (command->second == MenuCommand::ExitManager) {
                     EndSession();
                 }

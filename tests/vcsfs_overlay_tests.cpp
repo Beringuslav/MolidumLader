@@ -452,6 +452,17 @@ void TestFileAttributeOverlayHooks() {
 
     g_get_file_attributes_ex_a_hook.original = nullptr;
     g_get_file_attributes_ex_w_hook.original = nullptr;
+
+    g_find_first_file_ex_a_hook.original =
+        reinterpret_cast<PVOID>(&FindFirstFileExA);
+    WIN32_FIND_DATAA find_data{};
+    HANDLE find_handle = HookFindFirstFileExA(
+        "models\\fronten1.txd", FindExInfoStandard, &find_data,
+        FindExSearchNameMatch, nullptr, 0);
+    Require(find_handle != INVALID_HANDLE_VALUE,
+        "FindFirstFileExA did not resolve a loose mod overlay.");
+    FindClose(find_handle);
+    g_find_first_file_ex_a_hook.original = nullptr;
     g_overlay.clear();
 }
 

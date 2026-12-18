@@ -62,6 +62,7 @@ struct TargetProfile {
     PVOID* get_file_attributes_w_iat = nullptr;
     PVOID* get_file_attributes_ex_a_iat = nullptr;
     PVOID* get_file_attributes_ex_w_iat = nullptr;
+    PVOID* find_first_file_ex_a_iat = nullptr;
 };
 
 namespace detail {
@@ -553,6 +554,8 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExA");
     candidate.get_file_attributes_ex_w_iat =
         detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExW");
+    candidate.find_first_file_ex_a_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "FindFirstFileExA");
 
     const std::uint32_t entity_prefix[] = {0x3AA94F, 0x3B121D, 0x3A8965, 0x3A7588};
     const std::uint32_t building_prefix[] = {0x3AA94F, 0x3AF93B, 0x3A8965, 0x3A7588};

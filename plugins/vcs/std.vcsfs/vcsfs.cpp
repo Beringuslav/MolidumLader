@@ -211,7 +211,10 @@ IatHook g_get_file_attributes_a_hook;
 IatHook g_get_file_attributes_w_hook;
 IatHook g_get_file_attributes_ex_a_hook;
 IatHook g_get_file_attributes_ex_w_hook;
+IatHook g_find_first_file_ex_a_hook;
 
+using FindFirstFileExAFn = HANDLE(WINAPI*)(
+    LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
 using GetFileAttributesAFn = DWORD(WINAPI*)(LPCSTR);
 using GetFileAttributesWFn = DWORD(WINAPI*)(LPCWSTR);
 using GetFileAttributesExAFn = BOOL(WINAPI*)(LPCSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
@@ -1442,6 +1445,40 @@ bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     return (desired_access & write_access) == 0;
 }
 
+HANDLE WINAPI HookFindFirstFileExA(
+    LPCSTR file_name, FINDEX_INFO_LEVELS info_level, LPVOID find_data,
+    FINDEX_SEARCH_OPS search_op, LPVOID search_filter, DWORD additional_flags) {
+    const auto original =
+        reinterpret_cast<FindFirstFileExAFn>(g_find_first_file_ex_a_hook.original);
+    if (!original) {
+        return ::FindFirstFileExA(file_name, info_level, find_data,
+                                  search_op, search_filter, additional_flags);
+    }
+
+    std::string relative_key;
+    const bool virtual_file_path =
+        ResolveGamePathA(file_name, relative_key) &&
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+
+    std::string mod_path;
+    if (FindOverlayPathA(file_name, mod_path)) {
+        HANDLE handle = original(mod_path.c_str(), info_level, find_data,
+                                 search_op, search_filter, additional_flags);
+        if (handle != INVALID_HANDLE_VALUE) {
+            if (virtual_file_path && find_data) {
+                auto* data = static_cast<LPWIN32_FIND_DATAA>(find_data);
+                strncpy_s(data->cFileName, sizeof(data->cFileName),
+                          BasenameA(file_name), _TRUNCATE);
+                data->cAlternateFileName[0] = '\\0';
+            }
+            return handle;
+        }
+    }
+
+    return original(file_name, info_level, find_data,
+                    search_op, search_filter, additional_flags);
+}
+
 DWORD WINAPI HookGetFileAttributesA(LPCSTR file_name) {
     const auto original =
         reinterpret_cast<GetFileAttributesAFn>(g_get_file_attributes_a_hook.original);
@@ -1704,6 +1741,14 @@ int OnStartup(modloader_plugin_t* data) {
     } else if (g_target.get_file_attributes_ex_w_iat) {
         LogVcsfs("std.vcsfs: optional GetFileAttributesExW hook could not be installed.");
     }
+    if (g_target.find_first_file_ex_a_iat &&
+        InstallIatHook(g_target.find_first_file_ex_a_iat,
+                       reinterpret_cast<PVOID>(&HookFindFirstFileExA),
+                       g_find_first_file_ex_a_hook)) {
+        ++optional_hooks;
+    } else if (g_target.find_first_file_ex_a_iat) {
+        LogVcsfs("std.vcsfs: optional FindFirstFileExA hook could not be installed.");
+    }
 
     g_started = true;
     if (data->loader->Log) {
@@ -1735,6 +1780,8 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_find_first_file_ex_a_hook.installed)
+        okay = RemoveIatHook(g_find_first_file_ex_a_hook) && okay;
     if (g_get_file_attributes_ex_w_hook.installed)
         okay = RemoveIatHook(g_get_file_attributes_ex_w_hook) && okay;
     if (g_get_file_attributes_ex_a_hook.installed)

@@ -308,6 +308,30 @@ void TestArchivePairPathMapping() {
             image == "qaz\\custom.img" &&
             archive_id == "qaz\\custom",
         "An unknown archive name was incorrectly mapped to a stock archive.");
+
+    g_overlay.clear();
+    g_archive_states.clear();
+    OverlayEntry mod_directory;
+    mod_directory.full_path = g_game_path + "mods\\qaz\\gta3.dir";
+    mod_directory.mod_id = 41;
+    mod_directory.priority = 80;
+    OverlayEntry mod_image;
+    mod_image.full_path = g_game_path + "mods\\qaz\\gta3.img";
+    mod_image.mod_id = 41;
+    mod_image.priority = 80;
+    AddOverlayCandidate(g_overlay, "models\\gta3.dir", mod_directory);
+    AddOverlayCandidate(g_overlay, "models\\gta3.img", mod_image);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("models\\gta3.dir", selected_path) &&
+            selected_path == mod_directory.full_path,
+        "A mod-folder gta3.dir was not redirected from the stock archive path.");
+    Require(FindOverlayPathA("models\\gta3.img", selected_path) &&
+            selected_path == mod_image.full_path,
+        "The matching mod-folder gta3.img was not pinned with its .dir partner.");
+
+    g_overlay.clear();
+    g_archive_states.clear();
 }
 
 void TestOverlayPriorityAndFallback() {
@@ -578,7 +602,7 @@ int main() {
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
         TestArchivePairPathMapping();
-    TestOverlayPriorityAndFallback();
+        TestOverlayPriorityAndFallback();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
         TestLooseStreamResourceFilenameLookup();

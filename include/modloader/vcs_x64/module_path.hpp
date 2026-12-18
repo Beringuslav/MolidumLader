@@ -1,0 +1,422 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace vcsml_module_path {
+
+inline std::string NormalizeSeparators(std::string path) {
+    std::replace(path.begin(), path.end(), '/', '\\');
+    return path;
+}
+
+inline std::string ParentDirectory(const std::string& path) {
+    const std::string normalized = NormalizeSeparators(path);
+    const std::size_t slash = normalized.find_last_of('\\');
+    if (slash == std::string::npos) return {};
+    if (slash == 2 && normalized.size() >= 3 && normalized[1] == ':')
+        return normalized.substr(0, 3);
+    return normalized.substr(0, slash);
+}
+
+inline bool IsSpecialParent(const std::string& directory) {
+    return _stricmp(directory.c_str(), "scripts") == 0 ||
+           _stricmp(directory.c_str(), "plugins") == 0 ||
+           _stricmp(directory.c_str(), "mss") == 0;
+}
+
+// LINK/2012 std.asi keeps the module folder for loading but translates its
+// resources one directory higher for modules stored in scripts/plugins/mss.
+inline std::string TranslationDirectory(const std::string& module_path,
+                                         bool apply_asi_special_parent = true) {
+    const std::string folder = ParentDirectory(module_path);
+    if (folder.empty() || !apply_asi_special_parent) return folder;
+    const std::size_t slash = folder.find_last_of('\\');
+    const std::string leaf = slash == std::string::npos
+        ? folder : folder.substr(slash + 1);
+    return IsSpecialParent(leaf) ? ParentDirectory(folder) : folder;
+}
+
+inline bool IsAbsolute(const std::string& path) {
+    if (path.size() >= 3 &&
+        ((path[0] >= 'A' && path[0] <= 'Z') ||
+         (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':' && path[2] == '\\')
+        return true;
+    return !path.empty() && path[0] == '\\';
+}
+
+inline bool FullPathA(const std::string& input, std::string& output) {
+    const DWORD required = GetFullPathNameA(input.c_str(), 0, nullptr, nullptr);
+    if (!required) return false;
+    std::vector<char> buffer(required);
+    const DWORD length = GetFullPathNameA(input.c_str(), required, buffer.data(), nullptr);
+    if (!length || length >= required) return false;
+    output.assign(buffer.data(), length);
+    return true;
+}
+
+inline bool IsWithinRoot(const std::string& candidate, const std::string& game_root) {
+    std::string root = NormalizeSeparators(game_root);
+    std::string path = NormalizeSeparators(candidate);
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    if (path.size() <= root.size() ||
+        _strnicmp(path.c_str(), root.c_str(), root.size()) != 0)
+        return false;
+    return path[root.size()] == '\\';
+}
+
+inline bool ToWide(const std::string& input, std::wstring& output);
+inline bool FullPathW(const std::wstring& input, std::wstring& output);
+inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root);
+
+inline bool CurrentDirectoryRelativeA(const std::string& game_root,
+                                      std::string& relative) {
+    relative.clear();
+    const DWORD required = GetCurrentDirectoryA(0, nullptr);
+    if (!required) return false;
+    std::vector<char> buffer(required);
+    const DWORD length = GetCurrentDirectoryA(required, buffer.data());
+    if (!length || length >= required) return false;
+
+    std::string current;
+    std::string root;
+    if (!FullPathA(std::string(buffer.data(), length), current) ||
+        !FullPathA(game_root, root))
+        return false;
+    current = NormalizeSeparators(std::move(current));
+    root = NormalizeSeparators(std::move(root));
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    if (_stricmp(current.c_str(), root.c_str()) == 0) return true;
+    if (current.size() <= root.size() ||
+        _strnicmp(current.c_str(), root.c_str(), root.size()) != 0 ||
+        current[root.size()] != '\\')
+        return false;
+    relative = current.substr(root.size() + 1);
+    return true;
+}
+
+inline bool CurrentDirectoryRelativeW(const std::string& game_root,
+                                      std::wstring& relative) {
+    relative.clear();
+    const DWORD required = GetCurrentDirectoryW(0, nullptr);
+    if (!required) return false;
+    std::vector<wchar_t> buffer(required);
+    const DWORD length = GetCurrentDirectoryW(required, buffer.data());
+    if (!length || length >= required) return false;
+
+    std::wstring root_wide;
+    if (!ToWide(game_root, root_wide)) return false;
+    std::wstring current;
+    std::wstring root;
+    if (!FullPathW(std::wstring(buffer.data(), length), current) ||
+        !FullPathW(root_wide, root))
+        return false;
+    std::replace(current.begin(), current.end(), L'/', L'\\');
+    std::replace(root.begin(), root.end(), L'/', L'\\');
+    while (!root.empty() && root.back() == L'\\') root.pop_back();
+    if (_wcsicmp(current.c_str(), root.c_str()) == 0) return true;
+    if (current.size() <= root.size() ||
+        _wcsnicmp(current.c_str(), root.c_str(), root.size()) != 0 ||
+        current[root.size()] != L'\\')
+        return false;
+    relative = current.substr(root.size() + 1);
+    return true;
+}
+
+inline bool BuildAbsoluteCandidateA(const std::string& game_root,
+                                    const std::string& translation_directory,
+                                    const char* requested, std::string& candidate) {
+    std::string absolute;
+    std::string root;
+    if (!FullPathA(requested, absolute) || !FullPathA(game_root, root))
+        return false;
+    absolute = NormalizeSeparators(std::move(absolute));
+    root = NormalizeSeparators(std::move(root));
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    if (!IsWithinRoot(absolute, root)) return false;
+    const std::string relative = absolute.substr(root.size() + 1);
+    std::string full;
+    if (!FullPathA(translation_directory + "\\" + relative, full) ||
+        !IsWithinRoot(full, root))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+inline bool BuildAbsoluteCandidateW(const std::string& game_root,
+                                    const std::string& translation_directory,
+                                    const wchar_t* requested, std::wstring& candidate) {
+    std::wstring root_wide;
+    std::wstring directory_wide;
+    if (!ToWide(game_root, root_wide) ||
+        !ToWide(translation_directory, directory_wide))
+        return false;
+    std::wstring absolute;
+    std::wstring root;
+    if (!FullPathW(requested, absolute) || !FullPathW(root_wide, root))
+        return false;
+    std::replace(absolute.begin(), absolute.end(), L'/', L'\\');
+    std::replace(root.begin(), root.end(), L'/', L'\\');
+    while (!root.empty() && root.back() == L'\\') root.pop_back();
+    if (!IsWithinRoot(absolute, root)) return false;
+    const std::wstring relative = absolute.substr(root.size() + 1);
+    std::wstring full;
+    if (!FullPathW(directory_wide + L"\\" + relative, full) ||
+        !IsWithinRoot(full, root))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+inline bool BuildCandidateA(const std::string& game_root,
+                            const std::string& translation_directory,
+                            const char* requested, std::string& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string relative = NormalizeSeparators(requested);
+    if (IsAbsolute(relative) || relative.find(':') != std::string::npos) return false;
+
+    std::string current_relative;
+    if (!CurrentDirectoryRelativeA(game_root, current_relative)) return false;
+    std::string joined = translation_directory + "\\";
+    if (!current_relative.empty()) joined += current_relative + "\\";
+    joined += relative;
+
+    std::string full;
+    if (!FullPathA(joined, full) || !IsWithinRoot(full, game_root))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+inline bool BuildSearchPatternA(const std::string& game_root,
+                                const std::string& translation_directory,
+                                const char* requested, std::string& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized = NormalizeSeparators(requested);
+    if (IsAbsolute(normalized))
+        return BuildAbsoluteCandidateA(game_root, translation_directory, requested, candidate);
+    return BuildCandidateA(game_root, translation_directory, requested, candidate);
+}
+
+
+inline bool BuildCandidateW(const std::string& game_root,
+                            const std::string& translation_directory,
+                            const wchar_t* requested, std::wstring& candidate);
+
+inline bool BuildOutputCandidateA(const std::string& game_root,
+                                  const std::string& translation_directory,
+                                  const char* requested, std::string& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized = NormalizeSeparators(requested);
+    if (IsAbsolute(normalized)) {
+        if (GetFileAttributesA(requested) != INVALID_FILE_ATTRIBUTES)
+            return false;
+        return BuildAbsoluteCandidateA(game_root, translation_directory, requested, candidate);
+    }
+    return BuildCandidateA(game_root, translation_directory, requested, candidate);
+}
+
+inline bool BuildOutputCandidateW(const std::string& game_root,
+                                  const std::string& translation_directory,
+                                  const wchar_t* requested, std::wstring& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::wstring value(requested);
+    const bool absolute = (value.size() >= 2 && value[0] == L'\\' && value[1] == L'\\') ||
+        (value.size() >= 3 && value[1] == L':' && (value[2] == L'\\' || value[2] == L'/')) ||
+        value[0] == L'\\' || value[0] == L'/';
+    if (absolute) {
+        if (GetFileAttributesW(requested) != INVALID_FILE_ATTRIBUTES)
+            return false;
+        return BuildAbsoluteCandidateW(game_root, translation_directory, requested, candidate);
+    }
+    return BuildCandidateW(game_root, translation_directory, requested, candidate);
+}
+
+
+inline bool ResolveCreatePathA(const std::string& game_root,
+                               const std::string& translation_directory,
+                               const char* requested, DWORD creation_disposition,
+                               std::string& resolved) {
+    resolved.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized = NormalizeSeparators(requested);
+    const bool absolute = IsAbsolute(normalized);
+    if (absolute) {
+        if (!BuildAbsoluteCandidateA(game_root, translation_directory, requested, resolved))
+            return false;
+        if (GetFileAttributesA(resolved.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return true;
+        if (GetFileAttributesA(requested) != INVALID_FILE_ATTRIBUTES)
+            return false;
+    } else if (!BuildCandidateA(game_root, translation_directory, requested, resolved)) {
+        return false;
+    }
+    if (creation_disposition == CREATE_NEW ||
+        creation_disposition == CREATE_ALWAYS ||
+        creation_disposition == OPEN_ALWAYS)
+        return true;
+    return GetFileAttributesA(resolved.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+inline bool ResolveCreatePathW(const std::string& game_root,
+                               const std::string& translation_directory,
+                               const wchar_t* requested, DWORD creation_disposition,
+                               std::wstring& resolved) {
+    resolved.clear();
+    if (!requested || !requested[0]) return false;
+    const std::wstring value(requested);
+    const bool absolute = (value.size() >= 2 && value[0] == L'\\' && value[1] == L'\\') ||
+        (value.size() >= 3 && value[1] == L':' && (value[2] == L'\\' || value[2] == L'/')) ||
+        value[0] == L'\\' || value[0] == L'/';
+    if (absolute) {
+        if (!BuildAbsoluteCandidateW(game_root, translation_directory, requested, resolved))
+            return false;
+        if (GetFileAttributesW(resolved.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return true;
+        if (GetFileAttributesW(requested) != INVALID_FILE_ATTRIBUTES)
+            return false;
+    } else if (!BuildCandidateW(game_root, translation_directory, requested, resolved)) {
+        return false;
+    }
+    if (creation_disposition == CREATE_NEW ||
+        creation_disposition == CREATE_ALWAYS ||
+        creation_disposition == OPEN_ALWAYS)
+        return true;
+    return GetFileAttributesW(resolved.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+inline bool ResolveExistingA(const std::string& game_root,
+                             const std::string& translation_directory,
+                             const char* requested, std::string& resolved) {
+    std::string candidate;
+    if (!requested || !requested[0]) return false;
+    if (IsAbsolute(NormalizeSeparators(requested))) {
+        if (!BuildAbsoluteCandidateA(game_root, translation_directory, requested, candidate))
+            return false;
+    } else if (!BuildCandidateA(game_root, translation_directory, requested, candidate)) {
+        return false;
+    }
+    if (GetFileAttributesA(candidate.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    resolved = std::move(candidate);
+    return true;
+}
+
+inline bool ToWide(const std::string& input, std::wstring& output) {
+    const int required = MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, nullptr, 0);
+    if (required <= 1) return false;
+    std::vector<wchar_t> buffer(static_cast<std::size_t>(required));
+    if (!MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, buffer.data(), required))
+        return false;
+    output.assign(buffer.data());
+    return true;
+}
+
+inline bool FullPathW(const std::wstring& input, std::wstring& output) {
+    const DWORD required = GetFullPathNameW(input.c_str(), 0, nullptr, nullptr);
+    if (!required) return false;
+    std::vector<wchar_t> buffer(required);
+    const DWORD length = GetFullPathNameW(input.c_str(), required, buffer.data(), nullptr);
+    if (!length || length >= required) return false;
+    output.assign(buffer.data(), length);
+    return true;
+}
+
+inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root) {
+    std::wstring root = game_root;
+    std::wstring path = candidate;
+    std::replace(root.begin(), root.end(), L'/', L'\\');
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    while (!root.empty() && root.back() == L'\\') root.pop_back();
+    if (path.size() <= root.size() ||
+        _wcsnicmp(path.c_str(), root.c_str(), root.size()) != 0)
+        return false;
+    return path[root.size()] == L'\\';
+}
+
+inline bool BuildCandidateW(const std::string& game_root,
+                            const std::string& translation_directory,
+                            const wchar_t* requested, std::wstring& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::wstring relative(requested);
+    if ((relative.size() >= 2 && relative[0] == L'\\' && relative[1] == L'\\') ||
+        (relative.size() >= 3 && relative[1] == L':' && relative[2] == L'\\') ||
+        relative[0] == L'\\' || relative[0] == L'/' ||
+        relative.find(L':') != std::wstring::npos)
+        return false;
+
+    std::wstring root_wide;
+    std::wstring directory_wide;
+    std::wstring current_relative;
+    if (!ToWide(game_root, root_wide) ||
+        !ToWide(translation_directory, directory_wide) ||
+        !CurrentDirectoryRelativeW(game_root, current_relative))
+        return false;
+
+    std::wstring joined = directory_wide + L"\\";
+    if (!current_relative.empty()) joined += current_relative + L"\\";
+    joined += relative;
+    std::replace(joined.begin(), joined.end(), L'/', L'\\');
+    std::wstring full;
+    if (!FullPathW(joined, full) || !IsWithinRoot(full, root_wide))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+inline bool BuildSearchPatternW(const std::string& game_root,
+                                const std::string& translation_directory,
+                                const wchar_t* requested, std::wstring& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::wstring value(requested);
+    const bool absolute = (value.size() >= 2 && value[0] == L'\\' && value[1] == L'\\') ||
+        (value.size() >= 3 && value[1] == L':' && (value[2] == L'\\' || value[2] == L'/')) ||
+        value[0] == L'\\' || value[0] == L'/';
+    if (absolute)
+        return BuildAbsoluteCandidateW(game_root, translation_directory, requested, candidate);
+    return BuildCandidateW(game_root, translation_directory, requested, candidate);
+}
+
+inline bool ResolveExistingW(const std::string& game_root,
+                             const std::string& translation_directory,
+                             const wchar_t* requested, std::wstring& resolved) {
+    std::wstring candidate;
+    if (!requested || !requested[0]) return false;
+    const std::wstring requested_path(requested);
+    const bool absolute = (requested_path.size() >= 2 &&
+        requested_path[0] == L'\\' && requested_path[1] == L'\\') ||
+        (requested_path.size() >= 3 && requested_path[1] == L':' &&
+         requested_path[2] == L'\\') || requested_path[0] == L'\\' ||
+        requested_path[0] == L'/';
+    if (absolute) {
+        if (!BuildAbsoluteCandidateW(game_root, translation_directory, requested, candidate))
+            return false;
+    } else if (!BuildCandidateW(game_root, translation_directory, requested, candidate)) {
+        return false;
+    }
+    if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+    resolved = std::move(candidate);
+    return true;
+}
+
+} // namespace vcsml_module_path

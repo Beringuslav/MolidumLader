@@ -16,12 +16,14 @@ void Require(bool value, const char* message) {
 }
 
 bool MakeDirectory(const std::string& path) {
-    return CreateDirectoryA(path.c_str(), nullptr) != FALSE ||
+    const std::string extended = vcsml_module_path::ExtendedLengthPathA(path);
+    return CreateDirectoryA(extended.c_str(), nullptr) != FALSE ||
         GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
 void WriteFileContents(const std::string& path, const char* contents) {
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
+    const std::string extended = vcsml_module_path::ExtendedLengthPathA(path);
+    HANDLE file = CreateFileA(extended.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     Require(file != INVALID_HANDLE_VALUE, "Could not create path resolver fixture.");
     DWORD written = 0;
@@ -55,6 +57,54 @@ void TestExtendedLengthPaths() {
     Require(extended_w.compare(0, 4, L"\\\\?\\") == 0 &&
             extended_w.substr(4) == long_path_w,
         "A long UTF-16 drive path must receive the extended-length prefix.");
+}
+
+void TestLongPathResolution(const std::string& root) {
+    std::string module_directory = root + "\\long_mod";
+    Require(MakeDirectory(module_directory), "Could not create long-path test root.");
+    for (char segment = 'a'; segment <= 'h'; ++segment) {
+        module_directory += "\\" + std::string(40, segment);
+        Require(MakeDirectory(module_directory),
+            "Could not create a long module directory segment.");
+    }
+
+    const std::string module_file = module_directory + "\\long-plugin.asi";
+    const std::string resource_file = module_directory + "\\resource.ini";
+    WriteFileContents(module_file, "module");
+    WriteFileContents(resource_file, "long-resource");
+
+    std::string resolved;
+    Require(module_directory.size() + std::strlen("\\\\resource.ini") > MAX_PATH,
+        "Long-path fixture did not exceed MAX_PATH.");
+    Require(vcsml_module_path::ResolveExistingA(
+        root, module_directory, "resource.ini", resolved),
+        "ANSI resolver did not find a resource beyond MAX_PATH.");
+    Require(resolved == resource_file,
+        "ANSI long-path resolver returned an unexpected path.");
+
+    std::wstring wide_resolved;
+    std::wstring wide_directory;
+    Require(vcsml_module_path::ToWide(module_directory, wide_directory),
+        "Could not convert the long module directory to UTF-16.");
+    Require(vcsml_module_path::ResolveExistingW(
+        root, module_directory, L"resource.ini", wide_resolved),
+        "UTF-16 resolver did not find a resource beyond MAX_PATH.");
+    std::wstring expected_wide;
+    Require(vcsml_module_path::ToWide(resource_file, expected_wide),
+        "Could not convert the expected long resource path.");
+    Require(_wcsicmp(wide_resolved.c_str(), expected_wide.c_str()) == 0,
+        "UTF-16 long-path resolver returned an unexpected path.");
+
+    DeleteFileA(vcsml_module_path::ExtendedLengthPathA(resource_file).c_str());
+    DeleteFileA(vcsml_module_path::ExtendedLengthPathA(module_file).c_str());
+    for (int segment = 0; segment < 8; ++segment) {
+        const std::size_t end = module_directory.find_last_of('\\');
+        if (end == std::string::npos) break;
+        RemoveDirectoryA(vcsml_module_path::ExtendedLengthPathA(
+            module_directory.substr(0, module_directory.size()).c_str()).c_str());
+        module_directory.resize(end);
+    }
+    RemoveDirectoryA((root + "\\long_mod").c_str());
 }
 
 void TestSpecialDirectories(const std::string& root) {
@@ -361,6 +411,7 @@ int main() {
             "Could not set game-root working directory.");
 
         TestExtendedLengthPaths();
+        TestLongPathResolution(root);
         TestSpecialDirectories(root);
         TestRelativeResolution(root);
 

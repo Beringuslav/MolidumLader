@@ -58,6 +58,31 @@ void WriteVcsMenuDiagnostic(const char* message) {
     std::fclose(file);
 }
 
+void FormatReadableBytes(const void* address, char* output, std::size_t output_size) {
+    if (!output || output_size == 0) return;
+    output[0] = '\0';
+    if (!address) {
+        strcpy_s(output, output_size, "(null)");
+        return;
+    }
+
+    unsigned char bytes[16]{};
+    SIZE_T bytes_read = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), address, bytes, sizeof(bytes), &bytes_read) ||
+        bytes_read == 0) {
+        strcpy_s(output, output_size, "(unreadable)");
+        return;
+    }
+
+    std::size_t used = 0;
+    for (SIZE_T i = 0; i < bytes_read && used + 4 < output_size; ++i) {
+        const int written = sprintf_s(output + used, output_size - used,
+            i == 0 ? "%02X" : " %02X", bytes[i]);
+        if (written <= 0) break;
+        used += static_cast<std::size_t>(written);
+    }
+}
+
 void WriteVcsMenuImageDiagnostics(HMODULE module) {
     if (!module) { WriteVcsMenuDiagnostic("PE diagnostics: null game module"); return; }
     const auto* base = reinterpret_cast<const std::uint8_t*>(module);
@@ -384,11 +409,16 @@ const char* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry)
     if (std::strcmp(gxtentry, "VCSDETL") == 0) return "Modification";
     const char* result = original(ctext, gxtentry);
     if (log_call) {
-        char line[384]{};
+        char key_bytes[64]{};
+        char result_bytes[64]{};
+        FormatReadableBytes(gxtentry, key_bytes, sizeof(key_bytes));
+        FormatReadableBytes(result, result_bytes, sizeof(result_bytes));
+        char line[640]{};
         sprintf_s(line,
-            "StateText #%ld: key not resolved to custom entry; ctext=%p key_ptr=%p result=%p text='%.*s'",
-            call_number, ctext, static_cast<const void*>(gxtentry),
-            static_cast<const void*>(result), result ? 96 : 0, result ? result : "");
+            "StateText #%ld: key not resolved to custom entry; ctext=%p key_ptr=%p key_bytes=[%s] result=%p result_bytes=[%s] ansi_text='%.*s'",
+            call_number, ctext, static_cast<const void*>(gxtentry), key_bytes,
+            static_cast<const void*>(result), result_bytes,
+            result ? 48 : 0, result ? result : "");
         WriteVcsMenuDiagnostic(line);
     }
     return result;

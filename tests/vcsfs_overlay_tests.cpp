@@ -316,8 +316,8 @@ void TestCustomArchiveAutoRegistration() {
     const std::string merged = ReadText(cache_path);
     Require(merged ==
         "IMG models\\gta3.img\r\n"
-        "IDE data\\default.ide\r\n"
-        "IMG qaz\\custom.img\r\n",
+        "IMG qaz\\custom.img\r\n"
+        "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended to the VCS IMG load list.");
 
     g_overlay.clear();

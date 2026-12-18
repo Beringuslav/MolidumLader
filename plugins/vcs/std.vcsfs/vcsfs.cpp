@@ -207,7 +207,11 @@ IatHook g_create_file_w_hook;
 IatHook g_read_file_hook;
 IatHook g_find_first_file_a_hook;
 IatHook g_find_first_file_ex_w_hook;
+IatHook g_get_file_attributes_a_hook;
+IatHook g_get_file_attributes_w_hook;
 
+using GetFileAttributesAFn = DWORD(WINAPI*)(LPCSTR);
+using GetFileAttributesWFn = DWORD(WINAPI*)(LPCWSTR);
 using CreateFileAFn = HANDLE(WINAPI*)(
     LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileWFn = HANDLE(WINAPI*)(
@@ -1434,6 +1438,32 @@ bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     return (desired_access & write_access) == 0;
 }
 
+DWORD WINAPI HookGetFileAttributesA(LPCSTR file_name) {
+    const auto original =
+        reinterpret_cast<GetFileAttributesAFn>(g_get_file_attributes_a_hook.original);
+    if (!original) return ::GetFileAttributesA(file_name);
+
+    std::string mod_path;
+    if (FindOverlayPathA(file_name, mod_path))
+        return original(mod_path.c_str());
+    return original(file_name);
+}
+
+DWORD WINAPI HookGetFileAttributesW(LPCWSTR file_name) {
+    const auto original =
+        reinterpret_cast<GetFileAttributesWFn>(g_get_file_attributes_w_hook.original);
+    if (!original) return ::GetFileAttributesW(file_name);
+
+    std::string ansi_path;
+    std::string mod_path_a;
+    std::wstring mod_path_w;
+    if (WideToAnsi(file_name, ansi_path) &&
+        FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
+        AnsiToWide(mod_path_a, mod_path_w))
+        return original(mod_path_w.c_str());
+    return original(file_name);
+}
+
 HANDLE WINAPI HookCreateFileA(
     LPCSTR file_name, DWORD desired_access, DWORD share_mode,
     LPSECURITY_ATTRIBUTES security_attributes, DWORD creation_disposition,
@@ -1609,9 +1639,32 @@ int OnStartup(modloader_plugin_t* data) {
         return 1;
     }
 
+    unsigned optional_hooks = 0;
+    if (g_target.get_file_attributes_a_iat &&
+        InstallIatHook(g_target.get_file_attributes_a_iat,
+                       reinterpret_cast<PVOID>(&HookGetFileAttributesA),
+                       g_get_file_attributes_a_hook)) {
+        ++optional_hooks;
+    } else if (g_target.get_file_attributes_a_iat) {
+        LogVcsfs("std.vcsfs: optional GetFileAttributesA hook could not be installed.");
+    }
+    if (g_target.get_file_attributes_w_iat &&
+        InstallIatHook(g_target.get_file_attributes_w_iat,
+                       reinterpret_cast<PVOID>(&HookGetFileAttributesW),
+                       g_get_file_attributes_w_hook)) {
+        ++optional_hooks;
+    } else if (g_target.get_file_attributes_w_iat) {
+        LogVcsfs("std.vcsfs: optional GetFileAttributesW hook could not be installed.");
+    }
+
     g_started = true;
-    if (data->loader->Log)
-        data->loader->Log("std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; 5 game IAT hooks installed (including ReadFile runtime verification).");
+    if (data->loader->Log) {
+        const std::string message =
+            "std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; " +
+            std::to_string(5 + optional_hooks) +
+            " game IAT hooks installed (including ReadFile verification and optional attributes).";
+        data->loader->Log(message.c_str());
+    }
     return 0;
 }
 
@@ -1634,6 +1687,10 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_get_file_attributes_w_hook.installed)
+        okay = RemoveIatHook(g_get_file_attributes_w_hook) && okay;
+    if (g_get_file_attributes_a_hook.installed)
+        okay = RemoveIatHook(g_get_file_attributes_a_hook) && okay;
     if (g_read_file_hook.installed) okay = RemoveIatHook(g_read_file_hook) && okay;
     if (g_find_first_file_ex_w_hook.installed) okay = RemoveIatHook(g_find_first_file_ex_w_hook) && okay;
     if (g_find_first_file_a_hook.installed) okay = RemoveIatHook(g_find_first_file_a_hook) && okay;

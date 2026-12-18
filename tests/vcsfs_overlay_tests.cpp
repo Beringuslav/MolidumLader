@@ -408,6 +408,36 @@ void TestArchivePairPathMapping() {
     g_archive_states.clear();
 }
 
+void TestFileAttributeOverlayHooks() {
+    Require(EnsureDirectoryA(g_game_path + "mods\\attribute_test\\models"),
+        "Could not create file-attribute overlay fixture.");
+    const std::string mod_file = g_game_path + "mods\\attribute_test\\models\\fronten1.txd";
+    WriteText(mod_file, "overlay texture fixture");
+
+    g_overlay.clear();
+    OverlayEntry overlay;
+    overlay.full_path = mod_file;
+    overlay.mod_id = 61;
+    overlay.priority = 75;
+    AddOverlayCandidate(g_overlay, "models\\fronten1.txd", overlay);
+
+    g_get_file_attributes_a_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesA);
+    const DWORD attributes_a = HookGetFileAttributesA("models\\fronten1.txd");
+    Require(attributes_a != INVALID_FILE_ATTRIBUTES,
+        "GetFileAttributesA did not resolve a loose mod overlay.");
+
+    g_get_file_attributes_w_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesW);
+    const DWORD attributes_w = HookGetFileAttributesW(L"models\\fronten1.txd");
+    Require(attributes_w != INVALID_FILE_ATTRIBUTES,
+        "GetFileAttributesW did not resolve a loose mod overlay.");
+
+    g_get_file_attributes_a_hook.original = nullptr;
+    g_get_file_attributes_w_hook.original = nullptr;
+    g_overlay.clear();
+}
+
 void TestOverlayPriorityAndFallback() {
     OverlayMap overlays;
     OverlayEntry low;
@@ -676,6 +706,7 @@ int main() {
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
         TestCustomArchiveAutoRegistration();
+        TestFileAttributeOverlayHooks();
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();
         TestUpstreamStreamResourceClassification();

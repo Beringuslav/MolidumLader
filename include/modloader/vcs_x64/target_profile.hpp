@@ -58,6 +58,8 @@ struct TargetProfile {
     PVOID* get_file_size_iat = nullptr;
     PVOID* set_file_pointer_ex_iat = nullptr;
     PVOID* delete_file_a_iat = nullptr;
+    PVOID* get_file_attributes_a_iat = nullptr;
+    PVOID* get_file_attributes_w_iat = nullptr;
 };
 
 namespace detail {
@@ -539,6 +541,12 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         candidate.*(check.member) = slot;
     }
 
+    // These imports are optional in the target executable. When present, hook
+    // them so existence checks see the same loose-file/DAT/IMG overlays as opens.
+    candidate.get_file_attributes_a_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesA");
+    candidate.get_file_attributes_w_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesW");
 
     const std::uint32_t entity_prefix[] = {0x3AA94F, 0x3B121D, 0x3A8965, 0x3A7588};
     const std::uint32_t building_prefix[] = {0x3AA94F, 0x3AF93B, 0x3A8965, 0x3A7588};

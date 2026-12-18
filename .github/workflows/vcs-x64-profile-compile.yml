@@ -63,6 +63,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           cl /nologo /std:c++14 /EHsc /W4 /WX /c tests\compile_vcs_x64_profile.cpp /I include /Fo:build\compile_vcs_x64_profile.obj
+      - name: Test read-only VCS archive directory inspector
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p "test_vcs_img_inspector.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "VCS archive inspector tests failed." }
       - name: Check offline verifier syntax
         shell: pwsh
         run: |

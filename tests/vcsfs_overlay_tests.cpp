@@ -423,6 +423,7 @@ void TestCustomArchivePairGuard() {
     OverlayEntry directory;
     directory.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.dir";
     directory.mod_id = 21;
+    directory.priority = 100;
     AddOverlayCandidate(g_overlay, directory_key, directory);
     Require(IsIncompleteArchiveOverride(directory_key),
         "A custom archive with only its .dir file was not rejected.");
@@ -430,17 +431,39 @@ void TestCustomArchivePairGuard() {
     OverlayEntry image;
     image.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.img";
     image.mod_id = 22;
+    image.priority = 90;
     AddOverlayCandidate(g_overlay, image_key, image);
     Require(IsIncompleteArchiveOverride(image_key),
         "A custom archive pair assembled from different mods was incorrectly accepted.");
 
     image.mod_id = 21;
+    image.priority = 10;
     AddOverlayCandidate(g_overlay, image_key, image);
     Require(!IsIncompleteArchiveOverride(image_key),
         "A complete custom archive pair from one mod was incorrectly rejected.");
 
+    OverlayEntry other_directory = directory;
+    other_directory.full_path = g_game_path + "mods\\other_mod\\models\\custom_assets.dir";
+    other_directory.mod_id = 22;
+    other_directory.priority = 90;
+    AddOverlayCandidate(g_overlay, directory_key, other_directory);
+
+    const OverlayEntry* highest_directory = FindBestOverlay(g_overlay[directory_key]);
+    Require(highest_directory && highest_directory->mod_id == 21,
+        "The fixture did not create a higher-priority individual .dir candidate.");
+
+    std::string first_open_path = highest_directory->full_path;
+    PinExplicitArchivePairPath(directory_key, first_open_path);
+    Require(first_open_path == other_directory.full_path,
+        "The first opened archive file did not use the highest-ranked matching pair.");
+
+    std::string pinned_image_path;
+    Require(FindExplicitArchivePathA(image_key, pinned_image_path) &&
+        pinned_image_path == image.full_path,
+        "The .img half was not pinned to the same matching mod as the .dir half.");
+
     MarkExplicitArchivePairUsed(image_key);
-    OverlayEntry updated_directory = directory;
+    OverlayEntry updated_directory = other_directory;
     OverlayEntry updated_image = image;
     updated_directory.full_path = g_game_path + "mods\\replacement\\models\\custom_assets.dir";
     updated_image.full_path = g_game_path + "mods\\replacement\\models\\custom_assets.img";

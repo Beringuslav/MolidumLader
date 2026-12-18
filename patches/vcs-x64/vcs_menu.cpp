@@ -626,7 +626,32 @@ private:
         if (!info.parsing_entry) return true;
         const auto found = labels_.find(info.parsing_entry);
         if (found == labels_.end()) return true;
-        info.text = found->second.c_str();
+
+        // The VCS frontend state-text routine returns UTF-16, not an ANSI/UTF-8
+        // byte string. Keep a per-entry wide buffer alive for the renderer.
+        std::wstring& wide = wide_labels_[info.parsing_entry];
+        wide.clear();
+        if (!found->second.empty()) {
+            const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                found->second.data(), static_cast<int>(found->second.size()),
+                nullptr, 0);
+            if (required > 0) {
+                wide.resize(static_cast<std::size_t>(required));
+                MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                    found->second.data(), static_cast<int>(found->second.size()),
+                    &wide[0], required);
+            } else {
+                const int fallback = MultiByteToWideChar(CP_ACP, 0,
+                    found->second.data(), static_cast<int>(found->second.size()),
+                    nullptr, 0);
+                if (fallback > 0) {
+                    wide.resize(static_cast<std::size_t>(fallback));
+                    MultiByteToWideChar(CP_ACP, 0, found->second.data(),
+                        static_cast<int>(found->second.size()), &wide[0], fallback);
+                }
+            }
+        }
+        info.text = wide.c_str();
         return true;
     }
 
@@ -645,6 +670,7 @@ private:
     void* state_handle_ = nullptr;
 
     std::unordered_map<MenuEntry*, std::string> labels_;
+    std::unordered_map<MenuEntry*, std::wstring> wide_labels_;
     std::unordered_map<MenuEntry*, MenuCommand> commands_;
     std::unordered_map<MenuEntry*, std::size_t> row_indices_;
 

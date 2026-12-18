@@ -117,7 +117,8 @@ public:
         const DWORD length = GetCurrentDirectoryA(required, buffer.data());
         if (!length || length >= required) return;
         previous_.assign(buffer.data(), length);
-        active_ = SetCurrentDirectoryA(directory.c_str()) != FALSE;
+        active_ = SetCurrentDirectoryA(
+            vcsml_module_path::ExtendedLengthPathA(directory).c_str()) != FALSE;
     }
 
     ~ScopedCurrentDirectory() {
@@ -895,7 +896,7 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileSectionA(
     std::string resolved;
     if (CanTranslatePathA(context, file_path) && vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, file_path, resolved))
-        return ::WritePrivateProfileSectionA(app, section, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+        return ::WritePrivateProfileSectionA(app, section, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileSectionA(app, section, file_path);
 }
 
@@ -915,7 +916,7 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStringA(
     std::string resolved;
     if (CanTranslatePathA(context, file_path) && vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, file_path, resolved))
-        return ::WritePrivateProfileStringA(app, key, value, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+        return ::WritePrivateProfileStringA(app, key, value, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileStringA(app, key, value, file_path);
 }
 
@@ -935,7 +936,7 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructA(
     std::string resolved;
     if (CanTranslatePathA(context, file_path) && vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, file_path, resolved))
-        return ::WritePrivateProfileStructA(app, key, buffer, size, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+        return ::WritePrivateProfileStructA(app, key, buffer, size, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileStructA(app, key, buffer, size, file_path);
 }
 

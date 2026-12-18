@@ -169,7 +169,7 @@ using MenuInputFn = void(__fastcall*)(
 using MenuActionWheelFn = void(__fastcall*)(void*, int);
 using MenuActionEnterFn = void(__fastcall*)(void*);
 using MenuDrawFn = void(__fastcall*)(void*, std::uint8_t);
-using MenuStateTextFn = const char*(__fastcall*)(void*, const char*);
+using MenuStateTextFn = const wchar_t*(__fastcall*)(void*, const char*);
 
 constexpr std::uint32_t kMenuDrawRoutineRva = 0x0060D860u;
 constexpr std::uint32_t kMenuStateTextRoutineRva = 0x00895E00u;
@@ -340,17 +340,17 @@ bool InstallMenuDrawHook(HMODULE game_module) {
         g_menu_draw_hook, sizeof(kMenuDrawRoutinePrologue));
 }
 
-const char* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry) {
+const wchar_t* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry) {
     auto original = reinterpret_cast<MenuStateTextFn>(g_menu_state_text_hook.trampoline);
     if (!original) return nullptr;
 
-    // Keep diagnostics bounded: the frontend can request text many times per
-    // frame. Unknown pointers are logged as addresses only and are never
-    // dereferenced here because they may not reference a terminated GXT key.
+    // The VCS frontend returns UTF-16 strings. Custom Mod Loader labels must
+    // use the same representation or the renderer interprets byte pairs as
+    // wide characters, producing blank rows and isolated glyphs.
     const LONG call_number = InterlockedIncrement(&g_menu_state_text_calls);
     const bool log_call = call_number <= 48;
     if (!gxtentry) {
-        const char* result = original(ctext, gxtentry);
+        const wchar_t* result = original(ctext, gxtentry);
         if (log_call) {
             char line[256]{};
             sprintf_s(line, "StateText #%ld: null key; ctext=%p result=%p",
@@ -362,7 +362,6 @@ const char* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry)
 
     // Entry keys occupy a fixed eight-byte VCS field and may have no trailing
     // NUL byte. Resolve that exact field before treating the key as a C string.
-    // This prevents strcmp from reading into the following entry members.
     auto* backend = GetVcsMenuExtenderBackend();
     if (backend) {
         modloader::vcs_x64::menu::MenuScreen* page = nullptr;
@@ -377,37 +376,29 @@ const char* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry)
 
             const bool continue_lookup = backend->DispatchStateText(info);
             if (log_call) {
-                char line[512]{};
+                char line[640]{};
                 sprintf_s(line,
-                    "StateText #%ld: resolved custom entry; ctext=%p key='%.*s' page=%p entry=%p dispatch_continue=%u raw_text='%.*s'",
-                    call_number, ctext, 8, entry->name, static_cast<void*>(page),
+                    "StateText #%ld: custom entry; key='%.*s' page=%p entry=%p continue=%u wide_text='%ls'",
+                    call_number, 8, entry->name, static_cast<void*>(page),
                     static_cast<void*>(entry), continue_lookup ? 1u : 0u,
-                    info.text ? 96 : 0, info.text ? info.text : "");
+                    info.text ? info.text : L"(null)");
                 WriteVcsMenuDiagnostic(line);
             }
             if (!continue_lookup || info.text) return info.text;
 
             const char* replacement_key = info.gxtentry ? info.gxtentry : "";
-            const char* result = original(ctext, replacement_key);
-            if (log_call) {
-                char line[384]{};
-                sprintf_s(line,
-                    "StateText #%ld: custom entry used native GXT fallback; replacement_key='%.*s' result=%p text='%.*s'",
-                    call_number, 8, entry->name, static_cast<const void*>(result),
-                    result ? 96 : 0, result ? result : "");
-                WriteVcsMenuDiagnostic(line);
-            }
+            const wchar_t* result = original(ctext, replacement_key);
             if (!replacement_key[0] && result && !result[0]) return nullptr;
             return result;
         }
     }
 
-    // Page-name keys and the native Modloader entry are shorter than the
-    // eight-byte field and remain NUL-terminated by the VCS page initializer.
-    if (std::strcmp(gxtentry, "ML_VCS") == 0) return "Modloader";
-    if (std::strcmp(gxtentry, "VCSMODS") == 0) return "Modifications";
-    if (std::strcmp(gxtentry, "VCSDETL") == 0) return "Modification";
-    const char* result = original(ctext, gxtentry);
+    // These are custom page-name keys. The state-text ABI is UTF-16.
+    if (std::strcmp(gxtentry, "ML_VCS") == 0) return L"Modloader";
+    if (std::strcmp(gxtentry, "VCSMODS") == 0) return L"Modifications";
+    if (std::strcmp(gxtentry, "VCSDETL") == 0) return L"Modification";
+
+    const wchar_t* result = original(ctext, gxtentry);
     if (log_call) {
         char key_bytes[64]{};
         char result_bytes[64]{};
@@ -415,10 +406,10 @@ const char* __fastcall VcsMenuStateTextDetour(void* ctext, const char* gxtentry)
         FormatReadableBytes(result, result_bytes, sizeof(result_bytes));
         char line[640]{};
         sprintf_s(line,
-            "StateText #%ld: key not resolved to custom entry; ctext=%p key_ptr=%p key_bytes=[%s] result=%p result_bytes=[%s] ansi_text='%.*s'",
+            "StateText #%ld: native lookup; ctext=%p key_ptr=%p key_bytes=[%s] result=%p result_bytes=[%s] wide_text='%ls'",
             call_number, ctext, static_cast<const void*>(gxtentry), key_bytes,
             static_cast<const void*>(result), result_bytes,
-            result ? 48 : 0, result ? result : "");
+            result ? result : L"(null)");
         WriteVcsMenuDiagnostic(line);
     }
     return result;

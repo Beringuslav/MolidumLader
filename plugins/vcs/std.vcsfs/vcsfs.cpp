@@ -973,6 +973,14 @@ bool IsIncompleteArchiveOverride(const std::string& relative_key) {
     return true;
 }
 
+void PinExplicitArchivePairPath(
+    const std::string& relative_key, std::string& selected_path) {
+    MarkExplicitArchivePairUsed(relative_key);
+    std::string pinned_path;
+    if (FindExplicitArchivePathA(relative_key, pinned_path))
+        selected_path = std::move(pinned_path);
+}
+
 const char* BasenameA(const char* path) {
     const char* basename = path;
     if (!path) return "";
@@ -1057,7 +1065,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     ReleaseSRWLockShared(&g_overlay_lock);
 
     if (!mod_path.empty() && IsArchiveRelativePath(key))
-        MarkExplicitArchivePairUsed(key);
+        PinExplicitArchivePairPath(key, mod_path);
 
     return !mod_path.empty();
 }

@@ -516,34 +516,9 @@ private:
         }
 
         const auto found = commands_.find(info.entry);
-        if (found == commands_.end()) {
-            const auto row = row_indices_.find(info.entry);
-            if (row != row_indices_.end()) {
-                if (info.enter) {
-                    const bool pause_branch = info.page == mods_pause_;
-                    SelectMod(row->second, pause_branch);
-                }
-                return true;
-            }
-            return true;
-        }
+        if (found == commands_.end()) return true;
 
         const MenuCommand command = found->second;
-        if (command == MenuCommand::OpenMods) {
-            if (info.enter) {
-                search_text_.clear();
-                current_mods_page_ = 0;
-                RetrieveModsList();
-                BuildCurrentModsPage();
-            }
-            return true;
-        }
-
-        if (command == MenuCommand::ExitManager) {
-            if (info.enter) EndSession();
-            return true;
-        }
-
         if (command == MenuCommand::Rescan) {
             if (info.enter) {
                 changed_mods_.clear();
@@ -653,41 +628,34 @@ private:
         const bool mods_page = info.page == mods_start_ || info.page == mods_pause_;
         const bool pause_branch = info.page == root_pause_ || info.page == mods_pause_;
 
-        // Populate the modification list from the input callback, before the
-        // native frontend changes pages. The action callback can run after
-        // the native current-page/current-entry fields have already changed;
-        // relying on it alone leaves empty row labels and an unbound detail
-        // page even though the game successfully navigates to that page.
-        if (root_page) {
-            if (info.exit) EndSession();
-            if (info.enter && info.entry == &info.page->entries[7]) {
-                BeginSession();
-                search_text_.clear();
-                current_mods_page_ = 0;
-                RetrieveModsList();
-                BuildCurrentModsPage();
-                loader_.Log("VCS menu: modifications page populated before native navigation; discovered " +
-                    std::to_string(mods_.size()) + " mod entries");
-            }
-        }
+        // The VCS frontend exposes the highlighted source entry here, before
+        // its native page transition. Resolve it by the same entry bindings
+        // used by the manager instead of relying on a hard-coded row number.
+        if (root_page && info.exit) EndSession();
 
-        // Capture the selected row while the modifications page is still the
-        // active native page. This preserves the selected ModInformation
-        // reference before the frontend switches to the detail page.
-        if (mods_page && info.enter && info.entry) {
-            for (std::size_t i = 0; i < kModsPerPage; ++i) {
-                if (info.entry == &info.page->entries[i]) {
-                    if (i < current_page_mods_.size()) {
-                        SelectMod(i, pause_branch);
-                        loader_.Log("VCS menu: selected modification row " +
-                            std::to_string(i) + " ('" +
-                            current_page_mods_[i].get().GetName() + "') before native navigation");
-                    } else {
-                        loader_.Log("VCS menu: empty modification row selected; visible rows=" +
-                            std::to_string(current_page_mods_.size()) +
-                            ", discovered mods=" + std::to_string(mods_.size()));
+        if (info.enter && info.entry) {
+            const auto command = commands_.find(info.entry);
+            if (root_page && command != commands_.end()) {
+                if (command->second == MenuCommand::OpenMods) {
+                    BeginSession();
+                    search_text_.clear();
+                    current_mods_page_ = 0;
+                    RetrieveModsList();
+                    BuildCurrentModsPage();
+                } else if (command->second == MenuCommand::ExitManager) {
+                    EndSession();
+                }
+            }
+
+            if (mods_page) {
+                const auto row = row_indices_.find(info.entry);
+                if (row != row_indices_.end()) {
+                    SelectMod(row->second, pause_branch);
+                    if (working_mod_) {
+                        loader_.Log("VCS menu: selected modification row %u ('%s')",
+                            static_cast<unsigned>(row->second),
+                            working_mod_->GetName().c_str());
                     }
-                    break;
                 }
             }
         }

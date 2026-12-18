@@ -27,7 +27,12 @@ namespace {
 constexpr std::size_t kModsPerPage = 9;
 constexpr std::uint64_t kMegabyte = 1024ull * 1024ull;
 constexpr std::size_t kModsControlFirst = kModsPerPage;
+constexpr std::size_t kModsSearchEntry = kModsControlFirst + 3;
+constexpr std::size_t kModsPageInfoEntry = kModsControlFirst + 4;
 constexpr std::chrono::seconds kSearchTimeout(2);
+
+static_assert(kModsPageInfoEntry < kEntryCount,
+    "Mod Loader search and page-status entries must fit the native VCS menu page");
 
 enum class MenuCommand {
     OpenMods,
@@ -245,14 +250,19 @@ private:
         SetEntry(page, kModsControlFirst, "VCSM019", "Previous page", kActionNothing);
         SetBackEntry(page, kModsControlFirst + 1, "VCSM020", "Back");
         SetEntry(page, kModsControlFirst + 2, "VCSM021", "Next page", kActionNothing);
+        SetEntry(page, kModsSearchEntry, "VCSM022", "Search: type to filter", kActionNothing);
+        SetEntry(page, kModsPageInfoEntry, "VCSM023", "Page 0 / 0", kActionNothing);
 
         // Nine modification rows follow the original SA list's vertical
-        // spacing; paging controls remain on the bottom navigation line.
+        // spacing. Search feedback stays above the list and the page counter
+        // remains separate from the bottom navigation controls.
         for (std::size_t i = 0; i < kModsPerPage; ++i)
             PositionEntry(page, i, 30, static_cast<std::uint16_t>(90 + i * 30));
         PositionEntry(page, kModsControlFirst, 30, 380, 1);
         PositionEntry(page, kModsControlFirst + 1, 320, 380, 3);
         PositionEntry(page, kModsControlFirst + 2, 500, 380, 1);
+        PositionEntry(page, kModsSearchEntry, 30, 58, 1);
+        PositionEntry(page, kModsPageInfoEntry, 250, 410, 3);
 
         Bind(&page->entries[kModsControlFirst], MenuCommand::ModsPrevious);
         Bind(&page->entries[kModsControlFirst + 2], MenuCommand::ModsNext);
@@ -385,6 +395,31 @@ private:
                 pause_entry.action = kActionNothing;
             }
         }
+
+        // Match the upstream manager's typed-search helper with an explicit
+        // visible line. The native VCS menu has no SA-style helper-text API.
+        const std::string search_label = search_text_.empty()
+            ? "Search: type to filter"
+            : "Search: " + search_text_ + "_";
+        labels_[&mods_start_->entries[kModsSearchEntry]] = search_label;
+        labels_[&mods_pause_->entries[kModsSearchEntry]] = search_label;
+
+        const std::size_t total_pages =
+            (mods_.size() + kModsPerPage - 1) / kModsPerPage;
+        const std::string page_label = "Page " +
+            std::to_string(total_pages == 0 ? 0 : current_mods_page_ + 1) +
+            " / " + std::to_string(total_pages);
+        labels_[&mods_start_->entries[kModsPageInfoEntry]] = page_label;
+        labels_[&mods_pause_->entries[kModsPageInfoEntry]] = page_label;
+
+        if (current_page_mods_.empty()) {
+            const std::string empty_label = search_text_.empty()
+                ? "No modifications found"
+                : "No modifications match search";
+            labels_[&mods_start_->entries[0]] = empty_label;
+            labels_[&mods_pause_->entries[0]] = empty_label;
+        }
+
         labels_[&mods_start_->entries[kModsControlFirst]] = "Previous page";
         labels_[&mods_pause_->entries[kModsControlFirst]] = "Previous page";
         labels_[&mods_start_->entries[kModsControlFirst + 1]] = "Back";

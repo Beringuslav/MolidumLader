@@ -93,6 +93,13 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
+      - name: Build and run file-path ABI regression tests with x86 compiler
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI test compilation failed." }
+          build\vcs_file_path_abi_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI tests failed." }
       - name: Build isolated x86 bridge worker
         shell: pwsh
         run: |

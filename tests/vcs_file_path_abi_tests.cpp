@@ -1,4 +1,7 @@
+#pragma warning(push)
+#pragma warning(disable: 4201)
 #include <modloader/modloader.hpp>
+#pragma warning(pop)
 #include <cassert>
 #include <cstdint>
 #include <string>

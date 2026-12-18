@@ -289,24 +289,24 @@ void TestUpstreamStreamResourceClassification() {
 
     Require(ClassifyStreamResourcePath("car.dff") == StreamResourceType::Model,
         "A root-level DFF was not recognized as a loose model resource.");
-    Require(ClassifyStreamResourcePath("xyz\\\\car.dff") == StreamResourceType::Model,
+    Require(ClassifyStreamResourcePath("xyz\\car.dff") == StreamResourceType::Model,
         "A DFF in an arbitrary xyz directory was not recognized.");
-    Require(ClassifyStreamResourcePath("models\\\\custom\\\\vehicle.txd") ==
+    Require(ClassifyStreamResourcePath("models\\custom\\vehicle.txd") ==
         StreamResourceType::TextureDictionary,
         "A TXD in an arbitrary nested directory was not recognized.");
     Require(ClassifyStreamResourcePath("collision.col") == StreamResourceType::Collision,
         "A root-level COL was not recognized as a collision resource.");
-    Require(ClassifyStreamResourcePath("anim\\\\custom.ifp") == StreamResourceType::Animation,
+    Require(ClassifyStreamResourcePath("anim\\custom.ifp") == StreamResourceType::Animation,
         "A loose IFP was not recognized as an animation resource.");
-    Require(ClassifyStreamResourcePath("models\\\\custom.img") == StreamResourceType::ImgArchive,
+    Require(ClassifyStreamResourcePath("models\\custom.img") == StreamResourceType::ImgArchive,
         "A custom IMG archive was not recognized by extension.");
     Require(ClassifyStreamResourcePath("ped.ifp") == StreamResourceType::PedAnimation,
         "ped.ifp did not retain its dedicated upstream behaviour.");
-    Require(ClassifyStreamResourcePath("xyz\\\\readme.txt") == StreamResourceType::None,
+    Require(ClassifyStreamResourcePath("xyz\\readme.txt") == StreamResourceType::None,
         "An unrelated TXT file was incorrectly classified as a stream resource.");
-    Require(ClassifyStreamResourcePath("scripts\\\\main.scm") == StreamResourceType::None,
+    Require(ClassifyStreamResourcePath("scripts\\main.scm") == StreamResourceType::None,
         "SCM was enabled without a verified VCS script-streaming implementation.");
-    Require(ClassifyStreamResourcePath("data\\\\map.ipl") == StreamResourceType::None,
+    Require(ClassifyStreamResourcePath("data\\map.ipl") == StreamResourceType::None,
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
 
@@ -383,7 +383,7 @@ void TestArchivePairGuard() {
     Require(!IsIncompleteArchiveOverride("models\\gta3.img"),
         "A matching same-mod .dir/.img pair was incorrectly rejected.");
 
-    MarkExplicitArchivePairUsed("models\\\\gta3.dir");
+    MarkExplicitArchivePairUsed("models\\gta3.dir");
     const std::string original_directory_path = directory.full_path;
     OverlayEntry updated_directory = directory;
     OverlayEntry updated_image = image;
@@ -406,8 +406,8 @@ void TestCustomArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
 
-    const std::string directory_key = "models\\\\custom_assets.dir";
-    const std::string image_key = "models\\\\custom_assets.img";
+    const std::string directory_key = "models\\custom_assets.dir";
+    const std::string image_key = "models\\custom_assets.img";
     std::string parsed_directory;
     std::string parsed_image;
     std::string archive_id;
@@ -415,20 +415,20 @@ void TestCustomArchivePairGuard() {
         image_key, parsed_directory, parsed_image, archive_id),
         "A custom IMG archive pair was not recognized.");
     Require(parsed_directory == directory_key && parsed_image == image_key &&
-        archive_id == "models\\\\custom_assets",
+        archive_id == "models\\custom_assets",
         "A custom IMG archive pair was mapped to incorrect relative paths.");
     Require(IsArchiveRelativePath(directory_key) && IsArchiveRelativePath(image_key),
         "Custom .dir/.img files were not recognized as an archive pair.");
 
     OverlayEntry directory;
-    directory.full_path = g_game_path + "mods\\\\custom_mod\\\\models\\\\custom_assets.dir";
+    directory.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.dir";
     directory.mod_id = 21;
     AddOverlayCandidate(g_overlay, directory_key, directory);
     Require(IsIncompleteArchiveOverride(directory_key),
         "A custom archive with only its .dir file was not rejected.");
 
     OverlayEntry image;
-    image.full_path = g_game_path + "mods\\\\custom_mod\\\\models\\\\custom_assets.img";
+    image.full_path = g_game_path + "mods\\custom_mod\\models\\custom_assets.img";
     image.mod_id = 22;
     AddOverlayCandidate(g_overlay, image_key, image);
     Require(IsIncompleteArchiveOverride(image_key),
@@ -442,8 +442,8 @@ void TestCustomArchivePairGuard() {
     MarkExplicitArchivePairUsed(image_key);
     OverlayEntry updated_directory = directory;
     OverlayEntry updated_image = image;
-    updated_directory.full_path = g_game_path + "mods\\\\replacement\\\\models\\\\custom_assets.dir";
-    updated_image.full_path = g_game_path + "mods\\\\replacement\\\\models\\\\custom_assets.img";
+    updated_directory.full_path = g_game_path + "mods\\replacement\\models\\custom_assets.dir";
+    updated_image.full_path = g_game_path + "mods\\replacement\\models\\custom_assets.img";
     AddOverlayCandidate(g_overlay, directory_key, updated_directory);
     AddOverlayCandidate(g_overlay, image_key, updated_image);
 

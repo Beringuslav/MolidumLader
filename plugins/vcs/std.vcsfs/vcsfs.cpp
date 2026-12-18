@@ -121,9 +121,11 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
 }
 
 // These are the archive pairs declared by the VCS game data / installed VCS layout.
-// Resource routing is based on the upstream Mod Loader convention: a resource
+// Resource routing follows the upstream Mod Loader convention: a resource
 // inside an *.img directory belongs to that directory's archive. File extensions
-// alone never select an archive (in particular, there is no synthetic txd.img).
+// alone never select an archive. Only archive pairs explicitly verified and listed
+// in kArchiveSpecs are currently supported; the target's statically observed TXD
+// pair is intentionally not enabled until its on-disk files and format are checked.
 constexpr ArchiveSpec kArchiveSpecs[] = {
     {"gta3", "models\\gta3.dir", "models\\gta3.img"},
     {"mainla", "models\\mainla.dir", "models\\mainla.img"},

@@ -351,18 +351,19 @@ std::string NormalizeRelativePath(const char* path, std::size_t length) {
 }
 
 bool GetRelativeKeyFromFile(const modloader_file_t* file, std::string& key) {
-    if (!file || !file->buffer || (file->flags & MODLOADER_FF_IS_DIRECTORY) ||
-        file->pos_filedir > file->pos_eos) return false;
-
-    const std::size_t length = static_cast<std::size_t>(file->pos_eos - file->pos_filedir);
-    key = NormalizeRelativePath(file->buffer + file->pos_filedir, length);
+    if (!file || !file->buffer || (file->flags & MODLOADER_FF_IS_DIRECTORY)) return false;
+    const uint32_t path_length = modloader_file_path_length(file);
+    const uint32_t relative_offset = modloader_file_mod_relative_offset(file);
+    if (relative_offset > path_length) return false;
+    const std::size_t length = static_cast<std::size_t>(path_length - relative_offset);
+    key = NormalizeRelativePath(file->buffer + relative_offset, length);
     return !key.empty();
 }
 
 bool BuildModFilePath(const modloader_file_t* file, std::string& full_path) {
     if (!file || !file->buffer || !g_game_path.size()) return false;
 
-    const std::size_t length = file->pos_eos;
+    const std::size_t length = modloader_file_path_length(file);
     if (!length) return false;
 
     const std::string stored_path(file->buffer, length);

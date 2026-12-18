@@ -73,6 +73,13 @@ jobs:
         run: |
           python -m py_compile tools\verify-vcs-target.py
           python tools\verify-vcs-target.py --help | Out-Null
+      - name: Build and run original file-path ABI regression tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "File-path ABI test compilation failed." }
+          build\vcs_file_path_abi_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "File-path ABI tests failed." }
       - name: Build VCS x64 file, IMG V1 and GTA DAT overlay plugin
         shell: pwsh
         run: |

@@ -395,22 +395,28 @@ $newFileBufferSetup = @'
 
             const size_t filename_offset = static_cast<size_t>(filename_offset_signed);
             const size_t filext_offset = static_cast<size_t>(filext_offset_signed);
-            if (filepath.length() > 0xFFu || filedir_length > 0xFFu ||
-                filedir_length + filename_offset > 0xFFu ||
-                filedir_length + filext_offset > 0xFFu)
+            const size_t filename_absolute_offset = filedir_length + filename_offset;
+            const size_t filext_absolute_offset = filedir_length + filext_offset;
+            if (filepath.length() >= 0x80000000ull ||
+                filedir_length >= 0x80000000ull ||
+                filename_absolute_offset >= 0x80000000ull ||
+                filext_absolute_offset >= 0x80000000ull)
             {
-                Log("Skipping mod file with a path longer than the original 8-bit plugin ABI can represent: \"%s\"", file.filebuf);
+                Log("Skipping mod file whose path exceeds the extended VCS x64 path limit: \"%s\"", file.filebuf);
                 return true;
             }
 
+            // Keep the original 8-bit fields bounded; VCS plugins read full offsets through modloader.h.
             m.buffer       = filepath.data();
-            m.pos_eos      = static_cast<uint8_t>(filepath.length());
-            m.pos_filedir  = static_cast<uint8_t>(filedir_length);
-            m.pos_filename = static_cast<uint8_t>(filedir_length + filename_offset);
-            m.pos_filext   = static_cast<uint8_t>(filedir_length + filext_offset);
-            m.hash         = static_cast<uint32_t>(modloader::hash(filepath.data() + m.pos_filename));
+            m.pos_eos      = static_cast<uint8_t>(filepath.length() > 0xFFu ? 0xFFu : filepath.length());
+            m.pos_filedir  = static_cast<uint8_t>(filedir_length > 0xFFu ? 0xFFu : filedir_length);
+            m.pos_filename = static_cast<uint8_t>(filename_absolute_offset > 0xFFu ? 0xFFu : filename_absolute_offset);
+            m.pos_filext   = static_cast<uint8_t>(filext_absolute_offset > 0xFFu ? 0xFFu : filext_absolute_offset);
+            m.hash         = static_cast<uint32_t>(modloader::hash(filepath.data() + filename_absolute_offset));
 '@
 $modinfoCpp = Replace-Once $modinfoCpp $oldFileBufferSetup $newFileBufferSetup "x64-safe original file buffer offsets"
+$modinfoCpp = Replace-Once $modinfoCpp "m._rsv1   = 0;" "m._rsv1   = MODLOADER_FILE_EXTENDED_PATH_FLAG | static_cast<uint32_t>(filedir_length);" "extended VCS file path metadata"
+$modinfoCpp = Replace-Once $modinfoCpp "std::forward_as_tuple(std::string(m.filedir()))," "std::forward_as_tuple(filedir)," "full-length mod-relative file map key"
 Write-Utf8NoBom $modinfoCppPath $modinfoCpp
 
 $profilesCppPath = Join-Path $UpstreamPath "src\core\profiles.cpp"

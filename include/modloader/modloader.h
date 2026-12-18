@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <string.h>
 
 #ifdef	__cplusplus
 extern "C" {
@@ -93,6 +94,57 @@ typedef struct
     uint64_t            behaviour;      /* The file behaviour */
 
 } modloader_file_t;
+
+/* Extended path metadata for VCS x64 plugins; the original structure layout is unchanged. */
+#define MODLOADER_FILE_EXTENDED_PATH_FLAG        0x80000000u
+#define MODLOADER_FILE_EXTENDED_PATH_OFFSET_MASK 0x7FFFFFFFu
+
+static inline int modloader_file_has_extended_path(const modloader_file_t* file)
+{
+    return file && (file->_rsv1 & MODLOADER_FILE_EXTENDED_PATH_FLAG) != 0;
+}
+static inline uint32_t modloader_file_path_length(const modloader_file_t* file)
+{
+    if (!file || !file->buffer) return 0;
+    if (modloader_file_has_extended_path(file)) {
+        const size_t length = strlen(file->buffer);
+        return length > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)length;
+    }
+    return file->pos_eos;
+}
+static inline uint32_t modloader_file_mod_relative_offset(const modloader_file_t* file)
+{
+    if (!file) return 0;
+    return modloader_file_has_extended_path(file)
+        ? (file->_rsv1 & MODLOADER_FILE_EXTENDED_PATH_OFFSET_MASK)
+        : file->pos_filedir;
+}
+static inline uint32_t modloader_file_filename_offset(const modloader_file_t* file)
+{
+    if (!file) return 0;
+    if (!modloader_file_has_extended_path(file)) return file->pos_filename;
+    const uint32_t length = modloader_file_path_length(file);
+    const uint32_t relative = modloader_file_mod_relative_offset(file);
+    if (relative > length) return length;
+    uint32_t filename = relative;
+    for (uint32_t i = relative; i < length; ++i) {
+        if (file->buffer[i] == '/' || file->buffer[i] == '\\')
+            filename = i + 1;
+    }
+    return filename;
+}
+static inline uint32_t modloader_file_extension_offset(const modloader_file_t* file)
+{
+    if (!file) return 0;
+    if (!modloader_file_has_extended_path(file)) return file->pos_filext;
+    const uint32_t length = modloader_file_path_length(file);
+    const uint32_t filename = modloader_file_filename_offset(file);
+    uint32_t extension = length;
+    for (uint32_t i = filename; i < length; ++i) {
+        if (file->buffer[i] == '.') extension = i + 1;
+    }
+    return extension;
+}
 
 
 

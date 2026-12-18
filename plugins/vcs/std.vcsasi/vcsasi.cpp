@@ -168,21 +168,23 @@ bool NormalizeRelative(const char* input, std::size_t length, std::string& outpu
 
 bool GetRelativeKey(const modloader_file_t* file, std::string& key) {
     if (!file || !file->buffer ||
-        (file->flags & MODLOADER_FF_IS_DIRECTORY) ||
-        file->pos_filedir > file->pos_eos) {
+        (file->flags & MODLOADER_FF_IS_DIRECTORY)) {
         return false;
     }
-
+    const uint32_t path_length = modloader_file_path_length(file);
+    const uint32_t relative_offset = modloader_file_mod_relative_offset(file);
+    if (relative_offset > path_length) return false;
     const std::size_t length =
-        static_cast<std::size_t>(file->pos_eos - file->pos_filedir);
-    return NormalizeRelative(file->buffer + file->pos_filedir, length, key);
+        static_cast<std::size_t>(path_length - relative_offset);
+    return NormalizeRelative(file->buffer + relative_offset, length, key);
 }
 
 bool BuildAbsoluteModPath(const modloader_file_t* file, std::string& path) {
-    if (!file || !file->buffer || g_game_root.empty() || file->pos_eos == 0)
+    if (!file || !file->buffer || g_game_root.empty())
         return false;
-
-    const std::string stored(file->buffer, file->pos_eos);
+    const uint32_t path_length = modloader_file_path_length(file);
+    if (path_length == 0) return false;
+    const std::string stored(file->buffer, path_length);
     if (stored.empty()) return false;
 
     if (IsAbsolutePath(stored)) {

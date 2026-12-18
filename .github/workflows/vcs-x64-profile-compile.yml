@@ -43,6 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           submodules: false
       - uses: ilammy/msvc-dev-cmd@v1
         with:

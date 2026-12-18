@@ -345,6 +345,18 @@ void TestCustomArchiveAutoRegistration() {
         "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended to the VCS IMG load list.");
 
+    RemoveOverlayCandidate(g_overlay, "qaz\\custom.dir", 51);
+    RemoveOverlayCandidate(g_overlay, "qaz\\custom.img", 51);
+    MarkCustomArchiveDataDirty("qaz\\custom");
+    const auto state = g_data_states.find("gta_vcs");
+    Require(state != g_data_states.end() && state->second.dirty &&
+            state->second.ready && state->second.used && state->second.restart_log_sent,
+        "Removing a loaded custom IMG pair did not preserve the active cache and request a restart.");
+    std::string active_cache_path;
+    Require(EnsureDataCacheBuilt(kDataSpecs[0], active_cache_path) &&
+            ReadText(active_cache_path) == merged,
+        "The active VCS DAT cache changed before restart after custom archive removal.");
+
     g_overlay.clear();
     g_data_overlays.clear();
     g_data_states.clear();

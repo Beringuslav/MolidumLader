@@ -383,7 +383,7 @@ void TestArchivePairGuard() {
     Require(!IsIncompleteArchiveOverride("models\\gta3.img"),
         "A matching same-mod .dir/.img pair was incorrectly rejected.");
 
-    MarkExplicitArchivePairUsed(kArchiveSpecs[0]);
+    MarkExplicitArchivePairUsed("models\\\\gta3.dir");
     const std::string original_directory_path = directory.full_path;
     OverlayEntry updated_directory = directory;
     OverlayEntry updated_image = image;
@@ -402,6 +402,61 @@ void TestArchivePairGuard() {
     g_archive_states.clear();
 }
 
+void TestCustomArchivePairGuard() {
+    g_overlay.clear();
+    g_archive_states.clear();
+
+    const std::string directory_key = "models\\\\custom_assets.dir";
+    const std::string image_key = "models\\\\custom_assets.img";
+    std::string parsed_directory;
+    std::string parsed_image;
+    std::string archive_id;
+    Require(GetArchivePairInfo(
+        image_key, parsed_directory, parsed_image, archive_id),
+        "A custom IMG archive pair was not recognized.");
+    Require(parsed_directory == directory_key && parsed_image == image_key &&
+        archive_id == "models\\\\custom_assets",
+        "A custom IMG archive pair was mapped to incorrect relative paths.");
+    Require(IsArchiveRelativePath(directory_key) && IsArchiveRelativePath(image_key),
+        "Custom .dir/.img files were not recognized as an archive pair.");
+
+    OverlayEntry directory;
+    directory.full_path = g_game_path + "mods\\\\custom_mod\\\\models\\\\custom_assets.dir";
+    directory.mod_id = 21;
+    AddOverlayCandidate(g_overlay, directory_key, directory);
+    Require(IsIncompleteArchiveOverride(directory_key),
+        "A custom archive with only its .dir file was not rejected.");
+
+    OverlayEntry image;
+    image.full_path = g_game_path + "mods\\\\custom_mod\\\\models\\\\custom_assets.img";
+    image.mod_id = 22;
+    AddOverlayCandidate(g_overlay, image_key, image);
+    Require(IsIncompleteArchiveOverride(image_key),
+        "A custom archive pair assembled from different mods was incorrectly accepted.");
+
+    image.mod_id = 21;
+    AddOverlayCandidate(g_overlay, image_key, image);
+    Require(!IsIncompleteArchiveOverride(image_key),
+        "A complete custom archive pair from one mod was incorrectly rejected.");
+
+    MarkExplicitArchivePairUsed(image_key);
+    OverlayEntry updated_directory = directory;
+    OverlayEntry updated_image = image;
+    updated_directory.full_path = g_game_path + "mods\\\\replacement\\\\models\\\\custom_assets.dir";
+    updated_image.full_path = g_game_path + "mods\\\\replacement\\\\models\\\\custom_assets.img";
+    AddOverlayCandidate(g_overlay, directory_key, updated_directory);
+    AddOverlayCandidate(g_overlay, image_key, updated_image);
+
+    std::string pinned_path;
+    Require(FindExplicitArchivePathA(image_key, pinned_path),
+        "The custom IMG path was not pinned after the game opened its archive pair.");
+    Require(pinned_path == image.full_path,
+        "An active custom IMG archive pair changed paths after a watcher update.");
+
+    g_overlay.clear();
+    g_archive_states.clear();
+}
+
 } // namespace
 
 int main() {
@@ -414,6 +469,7 @@ int main() {
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
         TestArchivePairGuard();
+        TestCustomArchivePairGuard();
         std::cout << "VCS std.vcsfs overlay tests passed.\n";
         return 0;
     } catch (const std::exception& error) {

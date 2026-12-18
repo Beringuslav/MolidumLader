@@ -1,5 +1,5 @@
 param(
-    [string]$UpstreamPath = (Join-Path $PSScriptRoot "..\third_party\modloader-upstream"),
+    [string]$UpstreamPath = (Join-Path $PSScriptRoot ".."),
     [string]$OutputPath = (Join-Path $PSScriptRoot "..\build\vcs-x64")
 )
 
@@ -26,9 +26,10 @@ function Write-Utf8NoBom([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.UTF8Encoding]::new($false))
 }
 
-$actualUpstream = (& git -C $UpstreamPath rev-parse HEAD).Trim()
-if ($actualUpstream -ne $expectedUpstream) {
-    throw "Unexpected upstream revision. Expected $expectedUpstream, got $actualUpstream."
+$actualHead = (& git -C $UpstreamPath rev-parse HEAD).Trim()
+& git -C $UpstreamPath merge-base --is-ancestor $expectedUpstream $actualHead
+if ($LASTEXITCODE -ne 0) {
+    throw "The working tree is not based on the pinned original Mod Loader revision $expectedUpstream."
 }
 
 # Copy the VCS helpers and the bootstrap implementation into the temporary upstream checkout.

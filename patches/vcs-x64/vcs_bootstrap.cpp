@@ -46,6 +46,7 @@ modloader::vcs_x64::menu::MenuExtenderBackend g_menu_backend;
 volatile LONG g_startup_state = 0;
 volatile LONG g_menu_diagnostic_written = 0;
 volatile LONG g_menu_state_text_calls = 0;
+volatile LONG g_menu_input_diagnostic_count = 0;
 
 void WriteVcsMenuDiagnostic(const char* message) {
     FILE* file = nullptr;
@@ -256,6 +257,34 @@ void __fastcall VcsMenuInputDetour(
     scope.info.wheel = wheel;
     scope.enter_was_requested = enter != 0;
     if (backend && !backend->DispatchUserInput(scope.info)) return;
+
+    // Capture the raw directional flags and the highlighted native entry.
+    // VCS has separate up/down bytes; logging them before the original handler
+    // lets us distinguish a bad hook ABI from a frontend navigation issue.
+    if (backend && (scope.info.down != 0 || scope.info.up != 0)) {
+        const LONG diagnostic_number =
+            InterlockedIncrement(&g_menu_input_diagnostic_count);
+        if (diagnostic_number <= 96) {
+            char line[384]{};
+            const int entry_index = scope.info.page && scope.info.entry
+                ? static_cast<int>(scope.info.entry - scope.info.page->entries)
+                : -1;
+            sprintf_s(line,
+                "MenuInput #%ld: down=%u up=%u enter=%u exit=%u wheel=%d page='%.*s' entry='%.*s' row=%d",
+                diagnostic_number,
+                static_cast<unsigned>(scope.info.down),
+                static_cast<unsigned>(scope.info.up),
+                static_cast<unsigned>(scope.info.enter),
+                static_cast<unsigned>(scope.info.exit),
+                static_cast<int>(scope.info.wheel),
+                scope.info.page ? 8 : 0,
+                scope.info.page ? scope.info.page->name : "",
+                scope.info.entry ? 8 : 0,
+                scope.info.entry ? scope.info.entry->name : "",
+                entry_index);
+            WriteVcsMenuDiagnostic(line);
+        }
+    }
 
     auto original = reinterpret_cast<MenuInputFn>(g_menu_input_hook.trampoline);
     if (!original) return;

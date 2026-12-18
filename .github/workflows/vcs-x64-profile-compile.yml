@@ -1,11 +1,10 @@
 # VCS x64 compile and packaging checks.
-name: Build MolidumLader VCS x64
+name: Build MolidumLader
 
 on:
   push:
     branches:
-      - main
-      - vcs-x64-port
+      - Molidum
     paths:
       - "include/modloader/vcs_x64/**"
       - "include/modloader/vcs_bridge/**"

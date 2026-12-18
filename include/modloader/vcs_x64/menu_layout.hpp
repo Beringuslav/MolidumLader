@@ -230,6 +230,47 @@ inline bool InstallMenuEntries(MenuScreen* screens, MenuPatchState& state) {
     return true;
 }
 
+// Revalidate the two native menu rows while the frontend is alive. The game may
+// rebuild its menu table after frontend transitions; in that case the original
+// Exit Game row is restored and the Mod Loader row must be inserted again.
+inline bool EnsureMenuEntry(
+    MenuScreen* screens,
+    MenuScreen& screen,
+    std::uint32_t exit_index,
+    std::int32_t target_page,
+    MenuEntryBackup& backup) {
+    if (!screens) return false;
+
+    if (backup.installed) {
+        const MenuEntry& inserted = screen.entries[exit_index];
+        const MenuEntry& shifted_exit = screen.entries[exit_index + 1];
+        if (inserted.action == kActionChangeMenu &&
+            EqualKey(inserted.name, kModLoaderLabel) &&
+            inserted.target_menu == target_page &&
+            std::memcmp(&shifted_exit, &backup.original_exit, sizeof(MenuEntry)) == 0)
+            return true;
+
+        // A native frontend rebuild puts Exit Game back in its original slot.
+        // Discard only our stale backup when that exact clean state is present.
+        if (!ValidateExitEntry(screen, exit_index) ||
+            !IsEmptyEntry(screen.entries[exit_index + 1]))
+            return false;
+        backup = {};
+    }
+
+    return InstallEntryBeforeExit(screens, screen, exit_index, target_page, backup);
+}
+
+inline bool MaintainMenuEntries(MenuScreen* screens, MenuPatchState& state) {
+    if (!screens) return false;
+    const bool start_ok = EnsureMenuEntry(
+        screens, screens[kStartMenuPage], 2, kModLoaderRootPage, state.start);
+    const bool pause_ok = EnsureMenuEntry(
+        screens, screens[kPauseMenuPage], 6, kModLoaderPauseRootPage, state.pause);
+    state.installed = start_ok && pause_ok;
+    return state.installed;
+}
+
 inline bool RestoreMenuEntries(MenuPatchState& state) {
     if (!state.installed) return false;
     const bool pause_restored = RestoreEntry(state.pause);

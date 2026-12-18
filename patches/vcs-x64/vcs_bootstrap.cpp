@@ -300,9 +300,27 @@ void __fastcall VcsMenuActionWheelDetour(void* menu_manager, int wheel) {
 }
 
 void __fastcall VcsMenuActionEnterDetour(void* menu_manager) {
+    auto* backend = GetVcsMenuExtenderBackend();
     auto* input = g_current_menu_input;
     if (input && input->info.menumgr == menu_manager) {
         if (input->action_cancelled) return;
+
+        // Some VCS entries use the native "nothing" action and therefore do
+        // not pass through the common wheel/action dispatch call site. The
+        // original Mod Loader relies on Enter callbacks for boolean settings,
+        // rescanning and stateful entries, so dispatch Enter here when the
+        // wheel detour has not already delivered this input.
+        if (backend && input->enter_was_requested && !input->action_dispatched) {
+            input->action_dispatched = true;
+            modloader::vcs_x64::menu::ActionInfo info{};
+            info.menumgr = menu_manager;
+            info.enter = 1;
+            if (!backend->DispatchAction(info)) {
+                input->action_cancelled = true;
+                return;
+            }
+        }
+
         if (input->action_dispatched && input->enter_was_requested &&
             !input->info.enter) return;
     }

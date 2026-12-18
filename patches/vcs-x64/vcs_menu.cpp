@@ -599,28 +599,9 @@ private:
             break;
         }
         case MenuCommand::ModEnabled:
-            if (info.enter && working_mod_) {
-                const std::string& name = working_mod_->GetName();
-                auto& profile = working_mod_->Parent().Profile();
-                if (profile.IsOnIgnoringList(name)) profile.UnignoreMod(name);
-                else profile.IgnoreMod(name);
-                changed_mods_[name] = Loader::Status::Updated;
-                loader_.SaveFolderConfig();
-                RefreshDetailLabels();
-            }
-            break;
         case MenuCommand::ModPriority:
-            if (working_mod_ && info.wheel != 0) {
-                const std::string& name = working_mod_->GetName();
-                auto& profile = working_mod_->Parent().Profile();
-                const int maximum = loader_.mods.GetPriorityLimit();
-                const int current = profile.GetPriority(name);
-                const int next = std::max(0, std::min(maximum, current + info.wheel));
-                profile.SetPriority(name, next);
-                changed_mods_[name] = Loader::Status::Updated;
-                loader_.SaveFolderConfig();
-                RefreshDetailLabels();
-            }
+            // Stateful mod-page input is consumed in OnUserInput, before the
+            // VCS frontend advances or rewrites its current page/entry fields.
             break;
         default:
             break;
@@ -631,6 +612,7 @@ private:
     bool OnUserInput(UserInputInfo& info) {
         const bool root_page = info.page == root_start_ || info.page == root_pause_;
         const bool mods_page = info.page == mods_start_ || info.page == mods_pause_;
+        const bool detail_page = info.page == detail_start_ || info.page == detail_pause_;
         const bool pause_branch = info.page == root_pause_ || info.page == mods_pause_;
 
         // The VCS frontend exposes the highlighted source entry here, before
@@ -670,10 +652,48 @@ private:
             }
         }
 
+        if (detail_page && info.entry && working_mod_) {
+            // The original Mod Loader's stateful entries are driven by
+            // ActionInfo::wheel. VCS dispatches user input before its native
+            // action/page transition, so consume the same inputs here while
+            // the selected detail entry and working_mod_ are still valid.
+            if (info.entry == &info.page->entries[0] && info.enter) {
+                const std::string& name = working_mod_->GetName();
+                auto& profile = working_mod_->Parent().Profile();
+                const bool enabled = !profile.IsOnIgnoringList(name);
+                if (enabled) profile.IgnoreMod(name);
+                else profile.UnignoreMod(name);
+                changed_mods_[name] = Loader::Status::Updated;
+                loader_.SaveFolderConfig();
+                RefreshDetailLabels();
+                loader_.Log("VCS menu: modification '%s' enabled state changed to %s",
+                    name.c_str(), enabled ? "OFF" : "ON");
+                return false;
+            }
+
+            if (info.entry == &info.page->entries[1] && info.wheel != 0) {
+                const std::string& name = working_mod_->GetName();
+                auto& profile = working_mod_->Parent().Profile();
+                const int maximum = loader_.mods.GetPriorityLimit();
+                const int current = profile.GetPriority(name);
+                const int next = std::max(0, std::min(maximum,
+                    current + static_cast<int>(info.wheel)));
+                if (next != current) {
+                    profile.SetPriority(name, next);
+                    changed_mods_[name] = Loader::Status::Updated;
+                    loader_.SaveFolderConfig();
+                    RefreshDetailLabels();
+                    loader_.Log("VCS menu: modification '%s' priority changed %d -> %d",
+                        name.c_str(), current, next);
+                }
+                return false;
+            }
+        }
+
         if (mods_page) {
             ProcessKeyboardSearch();
 
-            // The upstream ModsPageEvents consumes the mouse wheel to cycle
+            // The upstream ModsPageEvents consumes left/right input to cycle
             // through pages instead of allowing native menu scrolling.
             if (info.wheel > 0) {
                 BuildCurrentModsPage(1);

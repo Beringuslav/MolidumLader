@@ -135,6 +135,17 @@ public:
         return true;
     }
 
+    bool MaintainEntries() {
+        if (!backend_ || !backend_->IsInitialized()) return false;
+        const bool ok = MaintainMenuEntries(backend_->GetPage(0), menu_patch_);
+        if (!ok && !menu_entries_warning_logged_) {
+            loader_.Log("VCS menu: native Mod Loader menu rows need repair, but the current frontend rows are not in a safe state");
+            menu_entries_warning_logged_ = true;
+        }
+        if (ok) menu_entries_warning_logged_ = false;
+        return ok;
+    }
+
     void Stop() {
         EndSession();
         if (backend_) {
@@ -771,6 +782,7 @@ private:
     std::chrono::steady_clock::time_point last_search_input_{};
     std::array<bool, 256> key_down_{};
     bool session_active_ = false;
+    bool menu_entries_warning_logged_ = false;
 };
 
 namespace {
@@ -781,6 +793,10 @@ void StartVcsMenu(Loader& loader) {
     if (g_vcs_menu) return;
     auto menu = std::make_unique<VcsMenuManager>(loader);
     if (menu->Start()) g_vcs_menu = std::move(menu);
+}
+
+void MaintainVcsMenuEntries() {
+    if (g_vcs_menu) g_vcs_menu->MaintainEntries();
 }
 
 void StopVcsMenu() {

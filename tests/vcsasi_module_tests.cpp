@@ -1,0 +1,227 @@
+#include "../plugins/vcs/std.vcsasi/vcsasi.cpp"
+
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+void Require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+std::string CreatePeFixture(WORD machine, WORD optional_size, WORD optional_magic) {
+    char temp_path[MAX_PATH] = {};
+    char temp_file[MAX_PATH] = {};
+    if (!GetTempPathA(MAX_PATH, temp_path) ||
+        !GetTempFileNameA(temp_path, "vcs", 0, temp_file)) {
+        throw std::runtime_error("Could not create a temporary PE fixture path.");
+    }
+
+    std::vector<unsigned char> bytes(512, 0);
+    IMAGE_DOS_HEADER dos{};
+    dos.e_magic = IMAGE_DOS_SIGNATURE;
+    dos.e_lfanew = 0x80;
+    std::memcpy(bytes.data(), &dos, sizeof(dos));
+
+    const DWORD signature = IMAGE_NT_SIGNATURE;
+    IMAGE_FILE_HEADER header{};
+    header.Machine = machine;
+    header.NumberOfSections = 1;
+    header.SizeOfOptionalHeader = optional_size;
+    header.Characteristics = IMAGE_FILE_DLL;
+
+    std::memcpy(bytes.data() + dos.e_lfanew, &signature, sizeof(signature));
+    std::memcpy(bytes.data() + dos.e_lfanew + sizeof(signature), &header, sizeof(header));
+    std::memcpy(bytes.data() + dos.e_lfanew + sizeof(signature) + sizeof(header),
+                &optional_magic, sizeof(optional_magic));
+
+    HANDLE file = CreateFileA(temp_file, GENERIC_WRITE, 0, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        DeleteFileA(temp_file);
+        throw std::runtime_error("Could not open a temporary PE fixture.");
+    }
+
+    DWORD written = 0;
+    const BOOL okay = WriteFile(file, bytes.data(),
+        static_cast<DWORD>(bytes.size()), &written, nullptr);
+    CloseHandle(file);
+    if (!okay || written != bytes.size()) {
+        DeleteFileA(temp_file);
+        throw std::runtime_error("Could not write a temporary PE fixture.");
+    }
+
+    return temp_file;
+}
+
+void TestAmd64PeAccepted() {
+    const std::string path = CreatePeFixture(
+        IMAGE_FILE_MACHINE_AMD64,
+        sizeof(IMAGE_OPTIONAL_HEADER64),
+        IMAGE_NT_OPTIONAL_HDR64_MAGIC);
+
+    WORD machine = 0;
+    const bool accepted = IsAmd64PeImage(path, machine);
+    DeleteFileA(path.c_str());
+
+    Require(accepted, "A valid AMD64 PE32+ module was rejected.");
+    Require(machine == IMAGE_FILE_MACHINE_AMD64,
+        "The AMD64 machine type was not reported.");
+}
+
+void TestX86PeRejected() {
+    const std::string path = CreatePeFixture(
+        IMAGE_FILE_MACHINE_I386,
+        sizeof(IMAGE_OPTIONAL_HEADER32),
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+
+    WORD machine = 0;
+    const bool accepted = IsAmd64PeImage(path, machine);
+    DeleteFileA(path.c_str());
+
+    Require(!accepted, "A 32-bit x86 module was incorrectly accepted.");
+    Require(machine == IMAGE_FILE_MACHINE_I386,
+        "The rejected x86 machine type was not reported.");
+}
+
+void TestX86PeAcceptedByBridgeClassifier() {
+    const std::string path = CreatePeFixture(
+        IMAGE_FILE_MACHINE_I386,
+        sizeof(IMAGE_OPTIONAL_HEADER32),
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+
+    WORD machine = 0;
+    const bool accepted = IsX86PeImage(path, machine);
+    DeleteFileA(path.c_str());
+
+    Require(accepted, "A valid x86 PE32 bridge module was rejected.");
+    Require(machine == IMAGE_FILE_MACHINE_I386,
+        "The x86 bridge classifier did not report IMAGE_FILE_MACHINE_I386.");
+}
+
+void TestMalformedOptionalHeaderRejected() {
+    const std::string path = CreatePeFixture(
+        IMAGE_FILE_MACHINE_AMD64, 0, IMAGE_NT_OPTIONAL_HDR64_MAGIC);
+
+    WORD machine = 0;
+    const bool accepted = IsAmd64PeImage(path, machine);
+    DeleteFileA(path.c_str());
+
+    Require(!accepted, "A PE with no optional header was incorrectly accepted.");
+}
+
+void TestCleoModuleBehaviour() {
+    const std::string cleo_path = "modloader\\mods\\cleo-pack\\scripts\\example.cleo";
+    modloader_file_t cleo_file{};
+    cleo_file.buffer = cleo_path.c_str();
+    cleo_file.pos_eos = static_cast<std::uint8_t>(cleo_path.size());
+    cleo_file.pos_filedir = static_cast<std::uint8_t>(cleo_path.find("example.cleo"));
+    cleo_file.hash = 0x87654321u;
+
+    Require(GetBehaviour(nullptr, &cleo_file) == MODLOADER_BEHAVIOUR_YES,
+        "A .cleo module was not claimed by std.vcsasi.");
+    Require(cleo_file.behaviour == (0x87654321ull | kModuleBehaviourMask),
+        "A .cleo module did not use the original std.asi module behaviour mask.");
+
+    const std::string script_path = "modloader\\mods\\cleo-pack\\scripts\\example.cs";
+    modloader_file_t script_file{};
+    script_file.buffer = script_path.c_str();
+    script_file.pos_eos = static_cast<std::uint8_t>(script_path.size());
+    script_file.pos_filedir = static_cast<std::uint8_t>(script_path.find("example.cs"));
+    script_file.hash = 0x87654321u;
+    Require(GetBehaviour(nullptr, &script_file) == MODLOADER_BEHAVIOUR_NO,
+        "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
+}
+
+void TestOriginalBehaviourOverrideSemantics() {
+    modloader_mod_t first_mod{};
+    modloader_mod_t second_mod{};
+    first_mod.id = 1;
+    second_mod.id = 2;
+
+    const std::string first_path = "modloader\\mods\\first\\scripts\\shared.asi";
+    const std::string second_path = "modloader\\mods\\second\\scripts\\shared.asi";
+
+    modloader_file_t first_file{};
+    first_file.buffer = first_path.c_str();
+    first_file.pos_eos = static_cast<std::uint8_t>(first_path.size());
+    first_file.pos_filedir = static_cast<std::uint8_t>(first_path.find("scripts"));
+    first_file.hash = 0x12345678u;
+    first_file.parent = &first_mod;
+
+    modloader_file_t second_file{};
+    second_file.buffer = second_path.c_str();
+    second_file.pos_eos = static_cast<std::uint8_t>(second_path.size());
+    second_file.pos_filedir = static_cast<std::uint8_t>(second_path.find("scripts"));
+    second_file.hash = 0x12345678u;
+    second_file.parent = &second_mod;
+
+    Require(GetBehaviour(nullptr, &first_file) == MODLOADER_BEHAVIOUR_YES,
+        "A native ASI file was not claimed by std.vcsasi.");
+    Require(GetBehaviour(nullptr, &second_file) == MODLOADER_BEHAVIOUR_YES,
+        "A second native ASI file was not claimed by std.vcsasi.");
+    Require(first_file.behaviour == second_file.behaviour,
+        "Same-filename modules do not share the original Mod Loader override behaviour.");
+    Require(first_file.behaviour == (0x12345678ull | kModuleBehaviourMask),
+        "The module behaviour does not preserve the original std.asi filename-hash mask.");
+}
+
+void TestGetModuleFileNameCompatibility() {
+    ModulePathContext shell{};
+    shell.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x1234));
+    shell.module_name = "shell.asi";
+    Require(ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr),
+        "The original shell.asi NULL-module compatibility rule was not preserved.");
+
+    ModulePathContext render{};
+    render.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x5678));
+    render.module_name = "render.asi";
+    Require(ShouldUseCallerModuleForGetModuleFileName(&render, nullptr),
+        "The original Render.asi NULL-module compatibility rule was not preserved.");
+
+    ModulePathContext ordinary{};
+    ordinary.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x9ABC));
+    ordinary.module_name = "ordinary.asi";
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&ordinary, nullptr),
+        "Ordinary modules must retain GetModuleFileName(NULL) executable semantics.");
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, ordinary.module),
+        "An explicit GetModuleFileName module handle must never be overridden.");
+    Require(!ShouldUseCallerModuleForGetModuleFileName(nullptr, nullptr),
+        "A missing module context must not trigger the compatibility workaround.");
+    shell.module = nullptr;
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr),
+        "The workaround must not substitute a module before its handle is known.");
+}
+
+void TestRelativePathValidation() {
+    std::string normalized;
+    Require(NormalizeRelative("mods\\Visuals\\Sky.asi", sizeof("mods\\Visuals\\Sky.asi") - 1, normalized),
+        "A valid nested mod path was rejected.");
+    Require(normalized == "mods\\visuals\\sky.asi",
+        "A valid mod path was not normalized consistently.");
+
+    Require(!NormalizeRelative("mods\\..\\outside.asi", sizeof("mods\\..\\outside.asi") - 1, normalized),
+        "A path traversal component was incorrectly accepted.");
+}
+
+} // namespace
+
+int main() {
+    try {
+        TestAmd64PeAccepted();
+        TestX86PeRejected();
+        TestX86PeAcceptedByBridgeClassifier();
+        TestMalformedOptionalHeaderRejected();
+        TestOriginalBehaviourOverrideSemantics();
+        TestCleoModuleBehaviour();
+        TestGetModuleFileNameCompatibility();
+        TestRelativePathValidation();
+        std::cout << "VCS native module tests passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "VCS native module tests failed: " << error.what() << "\n";
+        return 1;
+    }
+}

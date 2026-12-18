@@ -437,6 +437,24 @@ void TestExtendedLengthPathHelpers() {
     const std::string already_extended = "\\\\?\\C:\\mods\\file.txd";
     Require(ExtendedLengthPathA(already_extended) == already_extended,
         "An already extended ANSI path received a duplicate prefix.");
+
+    std::string long_directory = g_game_path + "mods\\long_path";
+    for (char segment = 'a'; segment < 'i'; ++segment) {
+        long_directory += "\\" + std::string(40, segment);
+    }
+    Require(EnsureDirectoryA(long_directory),
+        "The VFS could not create a directory tree longer than MAX_PATH.");
+    const std::string long_file = long_directory + "\\fixture.bin";
+    {
+        std::ofstream output(ExtendedLengthPathA(long_file),
+            std::ios::binary | std::ios::trunc);
+        output << "long path fixture";
+        output.close();
+        Require(static_cast<bool>(output),
+            "The VFS could not write a file through an extended-length path.");
+    }
+    Require(ReadText(long_file) == "long path fixture",
+        "The VFS could not read a file through an extended-length path.");
 }
 
 void TestFileAttributeOverlayHooks() {

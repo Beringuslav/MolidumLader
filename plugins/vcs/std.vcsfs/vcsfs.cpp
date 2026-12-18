@@ -434,6 +434,7 @@ bool GetArchivePairInfo(
 bool IsStockArchiveId(const std::string& archive_id);
 std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
 bool HasCustomArchiveRegistrations();
+std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
     {"gta_vcs", "data\\gta_vcs.dat"},
@@ -573,7 +574,7 @@ bool BuildDataCacheLocked(
     std::vector<std::vector<DataDirective>> sections(section_count);
     std::unordered_map<std::string, std::pair<std::size_t, std::size_t>> indices;
     auto merge_file = [&](const std::string& path) -> bool {
-        std::ifstream input(path, std::ios::binary);
+        std::ifstream input(ExtendedLengthPathA(path), std::ios::binary);
         if (!input) return false;
 
         std::string line;
@@ -670,11 +671,11 @@ bool BuildDataCacheLocked(
     // merged DAT has been written. A failed write must never leave a truncated
     // cache that a later game file-open could mistake for a valid data file.
     const std::string temporary_path = cache_path + ".tmp";
-    SetFileAttributesA(cache_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(temporary_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    DeleteFileA(temporary_path.c_str());
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
-    std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
+    std::ofstream output(ExtendedLengthPathA(temporary_path), std::ios::binary | std::ios::trunc);
     if (!output) return false;
 
     for (std::size_t section_index = 0; section_index < section_count; ++section_index) {
@@ -693,14 +694,14 @@ bool BuildDataCacheLocked(
     const bool write_succeeded = static_cast<bool>(output);
     output.close();
     if (!write_succeeded || !output) {
-        DeleteFileA(temporary_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         return false;
     }
 
     if (!MoveFileExA(
-            temporary_path.c_str(), cache_path.c_str(),
+            ExtendedLengthPathA(temporary_path).c_str(), ExtendedLengthPathA(cache_path).c_str(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(temporary_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         return false;
     }
     return true;
@@ -827,7 +828,7 @@ bool EnsureDirectoryA(const std::string& path) {
         if (i != normalized.size() && normalized[i] != '\\') continue;
         const std::string directory = normalized.substr(0, i);
         if (directory.empty()) continue;
-        if (!CreateDirectoryA(directory.c_str(), nullptr) &&
+        if (!CreateDirectoryA(ExtendedLengthPathA(directory).c_str(), nullptr) &&
             GetLastError() != ERROR_ALREADY_EXISTS) return false;
     }
     return true;
@@ -857,7 +858,7 @@ bool BuildArchiveCacheLocked(
     const std::string base_directory_path = g_game_path + spec.directory_relative;
     const std::string base_image_path = g_game_path + spec.image_relative;
 
-    std::ifstream directory_input(base_directory_path, std::ios::binary);
+    std::ifstream directory_input(ExtendedLengthPathA(base_directory_path), std::ios::binary);
     if (!directory_input) return false;
     directory_input.seekg(0, std::ios::end);
     const std::streamoff directory_size = directory_input.tellg();
@@ -877,7 +878,7 @@ bool BuildArchiveCacheLocked(
     if (std::memcmp(entries.data(), "VER2", 4) == 0 ||
         std::memcmp(entries.data(), "VER1", 4) == 0) return false;
 
-    std::ifstream image_input(base_image_path, std::ios::binary);
+    std::ifstream image_input(ExtendedLengthPathA(base_image_path), std::ios::binary);
     if (!image_input) return false;
     image_input.seekg(0, std::ios::end);
     const std::streamoff base_image_size_signed = image_input.tellg();
@@ -904,25 +905,25 @@ bool BuildArchiveCacheLocked(
         bool keep = false;
         ~TemporaryCacheFiles() {
             if (!keep) {
-                DeleteFileA(image_path.c_str());
-                DeleteFileA(directory_path.c_str());
+                DeleteFileA(ExtendedLengthPathA(image_path).c_str());
+                DeleteFileA(ExtendedLengthPathA(directory_path).c_str());
             }
         }
     } temporary_files{temporary_image_path, temporary_dir_path};
 
-    SetFileAttributesA(cache_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(cache_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(temporary_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(temporary_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    DeleteFileA(temporary_image_path.c_str());
-    DeleteFileA(temporary_dir_path.c_str());
-    if (!CopyFileA(base_image_path.c_str(), temporary_image_path.c_str(), FALSE))
+    SetFileAttributesA(ExtendedLengthPathA(cache_image_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(cache_dir_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_image_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_dir_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+    DeleteFileA(ExtendedLengthPathA(temporary_dir_path).c_str());
+    if (!CopyFileA(ExtendedLengthPathA(base_image_path).c_str(), ExtendedLengthPathA(temporary_image_path).c_str(), FALSE))
         return false;
 
     std::fstream image_output(
-        temporary_image_path, std::ios::binary | std::ios::in | std::ios::out);
+        ExtendedLengthPathA(temporary_image_path), std::ios::binary | std::ios::in | std::ios::out);
     if (!image_output) {
-        DeleteFileA(temporary_image_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
         return false;
     }
     image_output.seekp(0, std::ios::end);
@@ -945,7 +946,7 @@ bool BuildArchiveCacheLocked(
         if (filename.empty() || filename.size() >= kImgV1FilenameLength)
             continue;
 
-        std::ifstream mod_input(overlay.full_path, std::ios::binary);
+        std::ifstream mod_input(ExtendedLengthPathA(overlay.full_path), std::ios::binary);
         if (!mod_input) return false;
         mod_input.seekg(0, std::ios::end);
         const std::streamoff mod_size_signed = mod_input.tellg();
@@ -989,14 +990,14 @@ bool BuildArchiveCacheLocked(
     const bool image_write_succeeded = static_cast<bool>(image_output);
     image_output.close();
     if (!image_write_succeeded || !image_output) {
-        DeleteFileA(temporary_image_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
         return false;
     }
 
-    std::ofstream directory_output(temporary_dir_path, std::ios::binary | std::ios::trunc);
+    std::ofstream directory_output(ExtendedLengthPathA(temporary_dir_path), std::ios::binary | std::ios::trunc);
     if (!directory_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_dir_path).c_str());
         return false;
     }
     directory_output.write(
@@ -1006,25 +1007,25 @@ bool BuildArchiveCacheLocked(
     const bool directory_write_succeeded = static_cast<bool>(directory_output);
     directory_output.close();
     if (!directory_write_succeeded || !directory_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_dir_path).c_str());
         return false;
     }
 
     // Publish the image first and its directory last. The runtime never marks
     // the pair ready unless both final files have been moved into place.
     if (!MoveFileExA(
-            temporary_image_path.c_str(), cache_image_path.c_str(),
+            ExtendedLengthPathA(temporary_image_path).c_str(), ExtendedLengthPathA(cache_image_path).c_str(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_dir_path).c_str());
         return false;
     }
     if (!MoveFileExA(
-            temporary_dir_path.c_str(), cache_dir_path.c_str(),
+            ExtendedLengthPathA(temporary_dir_path).c_str(), ExtendedLengthPathA(cache_dir_path).c_str(),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(cache_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
+        DeleteFileA(ExtendedLengthPathA(cache_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_dir_path).c_str());
         return false;
     }
 

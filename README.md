@@ -29,6 +29,23 @@ The presence of source code or a passing unit test does not establish compatibil
 
 The Windows build requires Visual Studio 2022 C++ tools, the Windows SDK, Premake 5, and the dependencies declared by the original project. The automated build and verification workflow is available from the repository's Actions tab.
 
+
+## VCS 20th Anniversary Edition x64 development track
+
+The `Molidum` branch contains an experimental adaptation for **GTA Vice City Stories 20th Anniversary Edition (x64)**. It is developed on top of the original Mod Loader core at the pinned baseline above; the original loader remains in the repository and is not replaced by a standalone imitation.
+
+The VCS work is separated into target-specific components:
+
+- `include/modloader/vcs_x64/` — executable profile, validated hooks, module paths, resource classification, and native menu support.
+- `patches/vcs-x64/` — VCS bootstrap and native menu integration applied conditionally to the original core during the x64 build.
+- `plugins/vcs/` — native x64 resource-overlay and module-loading plugins.
+- `bridge/` and `include/modloader/vcs_bridge/` — explicit IPC bridge for compatible x86 modules; this is not transparent in-process loading of arbitrary 32-bit ASI/DLL files.
+- `docs/UPSTREAM_FEATURE_PARITY_AUDIT.md` — source-backed checklist of original Mod Loader features and remaining VCS port gaps.
+
+The private `VCS-ModLoader` repository is retained separately as a backup of the development history. The integration files are carried in this repository's `Molidum` branch; the upstream `master` branch remains the original-based baseline.
+
+**Status:** experimental. Automated compilation and unit tests must pass, and live-game validation is still required. The VCS port is not yet feature-complete relative to the original Mod Loader. Do not treat successful compilation as proof that all original plugins, resource types, or third-party mods work in VCS.
+
 ## Contributions
 
 Contributions are welcome. Please keep changes focused, preserve upstream behaviour for the original supported games, and include tests or target-backed evidence for new functionality. Do not silently replace upstream functionality with approximations.

@@ -1469,7 +1469,7 @@ HANDLE WINAPI HookFindFirstFileExA(
                 auto* data = static_cast<LPWIN32_FIND_DATAA>(find_data);
                 strncpy_s(data->cFileName, sizeof(data->cFileName),
                           BasenameA(file_name), _TRUNCATE);
-                data->cAlternateFileName[0] = '\\0';
+                data->cAlternateFileName[0] = '\0';
             }
             return handle;
         }

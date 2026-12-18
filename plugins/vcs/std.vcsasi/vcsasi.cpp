@@ -210,7 +210,18 @@ bool IsModuleExtension(const std::string& key) {
         return false;
 
     const std::string extension = key.substr(dot + 1);
-    return extension == "asi" || extension == "dll" || extension == "cleo";
+    if (extension == "asi" || extension == "cleo")
+        return true;
+
+    // Match LINK/2012 std.asi: DLL entries are accepted only for the
+    // Direct3D 9 proxy. Arbitrary DLL files are not Mod Loader plugins.
+    if (extension == "dll") {
+        const std::string filename = key.substr(
+            slash == std::string::npos ? 0 : slash + 1);
+        return filename == "d3d9.dll";
+    }
+
+    return false;
 }
 
 bool IsCleoModule(const std::string& key) {

@@ -835,24 +835,16 @@ bool BuildArchiveCacheLocked(
     if (!EnsureDirectoryA(cache_directory_path)) return false;
     cache_image_path = cache_directory_path + "\\vcsml_" + spec.id + ".img";
     const std::string cache_dir_path = cache_directory_path + "\\vcsml_" + spec.id + ".dir";
-    const std::string temporary_image_path = cache_image_path + ".tmp";
-    const std::string temporary_dir_path = cache_dir_path + ".tmp";
 
     SetFileAttributesA(cache_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesA(cache_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(temporary_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    SetFileAttributesA(temporary_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    DeleteFileA(temporary_image_path.c_str());
-    DeleteFileA(temporary_dir_path.c_str());
-    if (!CopyFileA(base_image_path.c_str(), temporary_image_path.c_str(), FALSE))
-        return false;
+    DeleteFileA(cache_image_path.c_str());
+    DeleteFileA(cache_dir_path.c_str());
+    if (!CopyFileA(base_image_path.c_str(), cache_image_path.c_str(), FALSE)) return false;
 
     std::fstream image_output(
-        temporary_image_path, std::ios::binary | std::ios::in | std::ios::out);
-    if (!image_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        return false;
-    }
+        cache_image_path, std::ios::binary | std::ios::in | std::ios::out);
+    if (!image_output) return false;
     image_output.seekp(0, std::ios::end);
     const std::streampos end_position = image_output.tellp();
     if (end_position < 0) return false;
@@ -913,48 +905,12 @@ bool BuildArchiveCacheLocked(
         else entries.push_back(replacement);
     }
 
-    image_output.flush();
-    const bool image_write_succeeded = static_cast<bool>(image_output);
-    image_output.close();
-    if (!image_write_succeeded || !image_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        return false;
-    }
-
-    std::ofstream directory_output(temporary_dir_path, std::ios::binary | std::ios::trunc);
-    if (!directory_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
-        return false;
-    }
+    std::ofstream directory_output(cache_dir_path, std::ios::binary | std::ios::trunc);
+    if (!directory_output) return false;
     directory_output.write(
         reinterpret_cast<const char*>(entries.data()),
         static_cast<std::streamsize>(entries.size() * sizeof(ImgV1DirectoryEntry)));
-    directory_output.flush();
-    const bool directory_write_succeeded = static_cast<bool>(directory_output);
-    directory_output.close();
-    if (!directory_write_succeeded || !directory_output) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
-        return false;
-    }
-
-    // Publish the image first and its directory last. The runtime never marks
-    // the pair ready unless both final files have been moved into place.
-    if (!MoveFileExA(
-            temporary_image_path.c_str(), cache_image_path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(temporary_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
-        return false;
-    }
-    if (!MoveFileExA(
-            temporary_dir_path.c_str(), cache_dir_path.c_str(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(cache_image_path.c_str());
-        DeleteFileA(temporary_dir_path.c_str());
-        return false;
-    }
+    if (!directory_output) return false;
 
     return true;
 }

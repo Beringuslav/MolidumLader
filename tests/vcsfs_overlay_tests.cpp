@@ -113,7 +113,7 @@ void TestImgV1Overlay() {
 
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary image behind.");
-    Require(GetFileAttributesA((cache_directory + "\\\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+    Require(GetFileAttributesA((cache_directory + "\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary directory behind.");
 
     const std::vector<char> image_bytes = ReadBytes(cache_image);

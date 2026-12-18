@@ -1,0 +1,1468 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+
+#include <Windows.h>
+
+#pragma warning(push)
+#pragma warning(disable: 4201)
+#include <modloader/modloader.h>
+#pragma warning(pop)
+#include <modloader/vcs_x64/target_profile.hpp>
+#include <modloader/vcs_x64/iat_hook.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace modloader::vcs_x64;
+
+struct OverlayEntry {
+    std::string full_path;
+    std::uint64_t mod_id = 0;
+    std::uint32_t priority = 50;
+};
+
+#pragma pack(push, 1)
+struct ImgV1DirectoryEntry {
+    std::uint32_t offset_blocks;
+    std::uint16_t size_blocks;
+    std::uint16_t compressed_size_blocks;
+    char filename[24];
+};
+#pragma pack(pop)
+static_assert(sizeof(ImgV1DirectoryEntry) == 32, "VCS IMG V1 directory entry must be 32 bytes");
+constexpr std::size_t kImgV1FilenameLength = 24;
+
+struct ArchiveSpec {
+    const char* id;
+    const char* directory_relative;
+    const char* image_relative;
+};
+
+struct ArchiveState {
+    bool dirty = true;
+    bool ready = false;
+    bool used = false;
+    bool explicit_pair_used = false;
+    std::string explicit_directory_path;
+    std::string explicit_image_path;
+    bool restart_log_sent = false;
+    bool incomplete_override_log_sent = false;
+};
+
+using OverlayCandidates = std::unordered_map<std::uint64_t, OverlayEntry>;
+using OverlayMap = std::unordered_map<std::string, OverlayCandidates>;
+SRWLOCK g_overlay_lock = SRWLOCK_INIT;
+OverlayMap g_overlay;
+SRWLOCK g_archive_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, OverlayMap> g_archive_overlays;
+std::unordered_map<std::string, ArchiveState> g_archive_states;
+
+// Keep every installed mod candidate so priority selection and uninstall fallback
+// do not depend on the order in which the core dispatches behaviour callbacks.
+const OverlayEntry* FindBestOverlay(const OverlayCandidates& candidates) {
+    const OverlayEntry* best = nullptr;
+    for (const auto& candidate : candidates) {
+        const OverlayEntry& entry = candidate.second;
+        if (!best || entry.priority > best->priority ||
+            (entry.priority == best->priority &&
+             _stricmp(entry.full_path.c_str(), best->full_path.c_str()) > 0))
+            best = &entry;
+    }
+    return best;
+}
+void AddOverlayCandidate(OverlayMap& overlays, const std::string& key,
+                         const OverlayEntry& entry) {
+    overlays[key][entry.mod_id] = entry;
+}
+void RemoveOverlayCandidate(OverlayMap& overlays, const std::string& key,
+                            std::uint64_t mod_id) {
+    const auto found = overlays.find(key);
+    if (found == overlays.end()) return;
+    found->second.erase(mod_id);
+    if (found->second.empty()) overlays.erase(found);
+}
+bool FindMatchingArchivePair(const OverlayCandidates* directories,
+                             const OverlayCandidates* images,
+                             const OverlayEntry*& directory,
+                             const OverlayEntry*& image) {
+    directory = nullptr;
+    image = nullptr;
+    if (!directories || !images) return false;
+    std::uint32_t best_priority = 0;
+    std::uint64_t best_id = 0;
+    bool found = false;
+    for (const auto& candidate : *directories) {
+        const auto matching_image = images->find(candidate.first);
+        if (matching_image == images->end()) continue;
+        const std::uint32_t pair_priority = std::min(
+            candidate.second.priority, matching_image->second.priority);
+        if (!found || pair_priority > best_priority ||
+            (pair_priority == best_priority && candidate.first > best_id)) {
+            found = true;
+            best_priority = pair_priority;
+            best_id = candidate.first;
+            directory = &candidate.second;
+            image = &matching_image->second;
+        }
+    }
+    return found;
+}
+
+// These are the archive pairs declared by the VCS game data / installed VCS layout.
+// Resource routing is based on the upstream Mod Loader convention: a resource
+// inside an *.img directory belongs to that directory's archive. File extensions
+// alone never select an archive (in particular, there is no synthetic txd.img).
+constexpr ArchiveSpec kArchiveSpecs[] = {
+    {"gta3", "models\\gta3.dir", "models\\gta3.img"},
+    {"mainla", "models\\mainla.dir", "models\\mainla.img"},
+    {"mall", "models\\mall.dir", "models\\mall.img"},
+    {"beach", "models\\beach.dir", "models\\beach.img"},
+    {"cuts", "anim\\cuts.dir", "anim\\cuts.img"},
+};
+
+std::string g_game_path;
+modloader_plugin_t* g_plugin = nullptr;
+TargetProfile g_target;
+bool g_started = false;
+
+void LogVcsfs(const char* message) {
+    if (g_plugin && g_plugin->loader && g_plugin->loader->Log)
+        g_plugin->loader->Log(message);
+    else
+        OutputDebugStringA(message);
+}
+
+IatHook g_create_file_a_hook;
+IatHook g_create_file_w_hook;
+IatHook g_find_first_file_a_hook;
+IatHook g_find_first_file_ex_w_hook;
+
+using CreateFileAFn = HANDLE(WINAPI*)(
+    LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using CreateFileWFn = HANDLE(WINAPI*)(
+    LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using FindFirstFileAFn = HANDLE(WINAPI*)(LPCSTR, LPWIN32_FIND_DATAA);
+using FindFirstFileExWFn = HANDLE(WINAPI*)(
+    LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+
+bool IsAbsolutePathA(const char* path) {
+    if (!path || !path[0]) return false;
+    if (path[0] == '\\' || path[0] == '/') return true;
+    return path[1] == ':';
+}
+
+std::string NormalizeGameRoot(const char* path) {
+    if (!path || !path[0]) return {};
+    std::string root(path);
+    for (char& ch : root) {
+        if (ch == '/') ch = '\\';
+    }
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    if (root.empty()) return {};
+    root.push_back('\\');
+    return root;
+}
+
+std::string NormalizeRelativePath(const char* path, std::size_t length) {
+    if (!path || !length) return {};
+
+    std::string result;
+    std::size_t pos = 0;
+
+    while (pos < length) {
+        while (pos < length && (path[pos] == '\\' || path[pos] == '/')) ++pos;
+        const std::size_t start = pos;
+        while (pos < length && path[pos] != '\\' && path[pos] != '/') ++pos;
+        if (start == pos) continue;
+
+        std::string part(path + start, pos - start);
+        if (part == "." || part.empty()) continue;
+        if (part == ".." || part.find(':') != std::string::npos) return {};
+
+        for (char& ch : part) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+
+        if (!result.empty()) result.push_back('\\');
+        result += part;
+    }
+
+    return result;
+}
+
+bool GetRelativeKeyFromFile(const modloader_file_t* file, std::string& key) {
+    if (!file || !file->buffer || (file->flags & MODLOADER_FF_IS_DIRECTORY) ||
+        file->pos_filedir > file->pos_eos) return false;
+
+    const std::size_t length = static_cast<std::size_t>(file->pos_eos - file->pos_filedir);
+    key = NormalizeRelativePath(file->buffer + file->pos_filedir, length);
+    return !key.empty();
+}
+
+bool BuildModFilePath(const modloader_file_t* file, std::string& full_path) {
+    if (!file || !file->buffer || !g_game_path.size()) return false;
+
+    const std::size_t length = file->pos_eos;
+    if (!length) return false;
+
+    const std::string stored_path(file->buffer, length);
+    if (stored_path.empty()) return false;
+
+    if (IsAbsolutePathA(stored_path.c_str())) {
+        full_path = stored_path;
+    } else {
+        std::size_t first = 0;
+        while (first < stored_path.size() &&
+               (stored_path[first] == '\\' || stored_path[first] == '/')) ++first;
+        full_path = g_game_path + stored_path.substr(first);
+    }
+    return !full_path.empty();
+}
+
+std::uint64_t HashPath(const std::string& key) {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (unsigned char ch : key) {
+        hash ^= ch;
+        hash *= 1099511628211ull;
+    }
+    return hash ? hash : 1ull;
+}
+
+
+struct DataSpec {
+    const char* id;
+    const char* target_relative;
+};
+
+struct DataState {
+    bool dirty = true;
+    bool ready = false;
+    bool used = false;
+    bool restart_log_sent = false;
+};
+
+struct DataDirective {
+    std::string section;
+    std::uint32_t level = 0;
+    std::string path;
+    bool has_path = false;
+};
+
+constexpr DataSpec kDataSpecs[] = {
+    {"gta_vcs", "data\\gta_vcs.dat"},
+    {"default", "data\\default.dat"},
+};
+
+const char* const kGtaDatSections[] = {
+    "IMG", "CDIMAGE", "TEXDICTION", "MODELFILE", "IDE",
+    "COLFILE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+};
+
+const char* const kDefaultDatSections[] = {
+    "IDE", "TEXDICTION", "MODELFILE", "COLFILE",
+    "IMG", "CDIMAGE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+};
+
+SRWLOCK g_data_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
+std::unordered_map<std::string, DataState> g_data_states;
+
+std::string TrimAscii(const std::string& value) {
+    std::size_t first = 0;
+    while (first < value.size() &&
+           std::isspace(static_cast<unsigned char>(value[first]))) ++first;
+    std::size_t last = value.size();
+    while (last > first &&
+           std::isspace(static_cast<unsigned char>(value[last - 1]))) --last;
+    return value.substr(first, last - first);
+}
+
+std::string UpperAscii(std::string value) {
+    for (char& ch : value)
+        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return value;
+}
+
+std::string NormalizeDataPath(std::string value) {
+    value = TrimAscii(value);
+    for (char& ch : value) {
+        if (ch == '/') ch = '\\';
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return value;
+}
+
+bool GetDataTargetForPath(const std::string& key, std::string& target_id) {
+    const std::size_t slash = key.find_last_of('\\');
+    const std::string filename = slash == std::string::npos
+        ? key : key.substr(slash + 1);
+
+    if (filename == "gta.dat" || filename == "gta_vc.dat" ||
+        filename == "gta3.dat" || filename == "gta_vcs.dat") {
+        target_id = "gta_vcs";
+        return true;
+    }
+    if (filename == "default.dat") {
+        target_id = "default";
+        return true;
+    }
+    return false;
+}
+
+bool ParseGtaDatLine(
+    const std::string& raw_line, DataDirective& directive, bool& ignored_line) {
+    const std::string line = TrimAscii(raw_line);
+    ignored_line = false;
+    if (line.empty() || line[0] == '#' || line[0] == ';' ||
+        (line.size() > 1 && line[0] == '/' && line[1] == '/')) {
+        ignored_line = true;
+        return false;
+    }
+
+    const std::size_t section_end = line.find_first_of(" \t");
+    const std::string section = UpperAscii(
+        section_end == std::string::npos ? line : line.substr(0, section_end));
+
+    bool known_section = false;
+    for (const char* known : kGtaDatSections) {
+        if (section == known) {
+            known_section = true;
+            break;
+        }
+    }
+    // The original Mod Loader's GTA DAT preloader ignores lines whose
+    // directive is not part of its known section table. Do the same instead
+    // of rejecting the entire merge because of an unrelated VCS directive.
+    if (!known_section) {
+        ignored_line = true;
+        return false;
+    }
+
+    directive = DataDirective{};
+    directive.section = section;
+
+    std::string remainder = section_end == std::string::npos
+        ? std::string() : TrimAscii(line.substr(section_end + 1));
+
+    if (section == "COLFILE") {
+        const std::size_t level_end = remainder.find_first_of(" \t");
+        if (level_end == std::string::npos) return false;
+        const std::string level_text = remainder.substr(0, level_end);
+        char* parse_end = nullptr;
+        const unsigned long long level = std::strtoull(level_text.c_str(), &parse_end, 10);
+        if (!parse_end || *parse_end || level > 0xFFFFFFFFull) return false;
+        directive.level = static_cast<std::uint32_t>(level);
+        remainder = TrimAscii(remainder.substr(level_end + 1));
+    }
+
+    if (remainder.empty()) return false;
+    directive.path = NormalizeDataPath(remainder);
+    directive.has_path = !directive.path.empty();
+    return directive.has_path;
+}
+
+std::string DataDirectiveKey(const DataDirective& directive) {
+    std::string key = directive.section;
+    key.push_back('|');
+    // COLFILE's level is part of the semantic identity. The same collision
+    // file may intentionally be registered for more than one level.
+    if (directive.section == "COLFILE") {
+        key += std::to_string(directive.level);
+        key.push_back('|');
+    }
+    key += directive.path;
+    return key;
+}
+
+bool EnsureDirectoryA(const std::string& path);
+
+bool BuildDataCacheLocked(
+    const DataSpec& spec,
+    const std::unordered_map<std::string, OverlayEntry>& overlays,
+    std::string& cache_path) {
+    if (overlays.empty() || g_game_path.empty()) return false;
+
+    const char* const* section_order = spec.id == std::string("default")
+        ? kDefaultDatSections : kGtaDatSections;
+    const std::size_t section_count = spec.id == std::string("default")
+        ? sizeof(kDefaultDatSections) / sizeof(kDefaultDatSections[0])
+        : sizeof(kGtaDatSections) / sizeof(kGtaDatSections[0]);
+    std::vector<std::vector<DataDirective>> sections(section_count);
+    std::unordered_map<std::string, std::pair<std::size_t, std::size_t>> indices;
+    auto merge_file = [&](const std::string& path) -> bool {
+        std::ifstream input(path, std::ios::binary);
+        if (!input) return false;
+
+        std::string line;
+        bool first_line = true;
+        while (std::getline(input, line)) {
+            if (first_line && line.size() >= 3 &&
+                static_cast<unsigned char>(line[0]) == 0xEF &&
+                static_cast<unsigned char>(line[1]) == 0xBB &&
+                static_cast<unsigned char>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+            first_line = false;
+
+            DataDirective directive;
+            bool ignored_line = false;
+            if (!ParseGtaDatLine(line, directive, ignored_line)) {
+                if (ignored_line) continue;
+                const std::string message =
+                    "std.vcsfs: unsupported or malformed GTA DAT directive in " +
+                    path + ": " + TrimAscii(line);
+                LogVcsfs(message.c_str());
+                return false;
+            }
+            std::size_t section_index = 0;
+            while (section_index < section_count &&
+                   directive.section != section_order[section_index]) ++section_index;
+            if (section_index >= section_count) continue;
+
+            const std::string key = DataDirectiveKey(directive);
+            const auto existing = indices.find(key);
+            if (existing != indices.end()) {
+                sections[existing->second.first][existing->second.second] = std::move(directive);
+            } else {
+                const std::size_t item_index = sections[section_index].size();
+                sections[section_index].push_back(std::move(directive));
+                indices.emplace(key, std::make_pair(section_index, item_index));
+            }
+
+            // EXIT is a path-bearing DAT section in the upstream data_traits parser.
+            // Keep it in its declared final section; do not truncate the source file.
+        }
+        return input.eof() || input.good();
+    };
+
+    const std::string base_path = g_game_path + spec.target_relative;
+    if (!merge_file(base_path)) return false;
+
+    std::vector<std::pair<std::string, OverlayEntry>> ordered_overlays;
+    ordered_overlays.reserve(overlays.size());
+    for (const auto& item : overlays) ordered_overlays.push_back(item);
+    std::sort(ordered_overlays.begin(), ordered_overlays.end(),
+        [](const auto& left, const auto& right) {
+            if (left.second.priority != right.second.priority)
+                return left.second.priority < right.second.priority;
+            return _stricmp(
+                left.second.full_path.c_str(), right.second.full_path.c_str()) < 0;
+        });
+
+    for (const auto& item : ordered_overlays) {
+        if (!merge_file(item.second.full_path)) return false;
+    }
+
+    const std::string cache_directory = g_game_path + "modloader\\.data\\cache\\vcs-data";
+    if (!EnsureDirectoryA(cache_directory)) return false;
+    cache_path = cache_directory + "\\vcsml_" + spec.id + ".dat";
+
+    SetFileAttributesA(cache_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    std::ofstream output(cache_path, std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+
+    for (std::size_t section_index = 0; section_index < section_count; ++section_index) {
+        for (const DataDirective& directive : sections[section_index]) {
+            output << directive.section;
+            if (directive.section == "COLFILE") {
+                output << ' ' << directive.level << ' ' << directive.path;
+            } else if (directive.has_path) {
+                output << ' ' << directive.path;
+            }
+            output << "\r\n";
+        }
+    }
+    return static_cast<bool>(output);
+}
+
+bool EnsureDataCacheBuilt(const DataSpec& spec, std::string& cache_path) {
+    AcquireSRWLockExclusive(&g_data_lock);
+    DataState& state = g_data_states[spec.id];
+    if (state.ready && (state.used || !state.dirty)) {
+        cache_path = g_game_path + "modloader\\.data\\cache\\vcs-data\\vcsml_" +
+                     spec.id + ".dat";
+        state.used = true;
+        ReleaseSRWLockExclusive(&g_data_lock);
+        return true;
+    }
+
+    const auto data = g_data_overlays.find(spec.id);
+    if (data == g_data_overlays.end() || data->second.empty()) {
+        state.ready = false;
+        state.dirty = false;
+        ReleaseSRWLockExclusive(&g_data_lock);
+        return false;
+    }
+
+    std::string built_path;
+    const bool built = BuildDataCacheLocked(spec, data->second, built_path);
+    state.ready = built;
+    state.dirty = false;
+    if (built) {
+        cache_path = built_path;
+        state.used = true;
+    }
+    ReleaseSRWLockExclusive(&g_data_lock);
+
+    if (built) {
+        const std::string message = std::string("std.vcsfs: merged VCS data file ") +
+                                    spec.id + ".";
+        LogVcsfs(message.c_str());
+    } else {
+        LogVcsfs("std.vcsfs: data merge failed; using the original game data file.");
+    }
+    return built;
+}
+
+bool FindDataCachePathA(const std::string& relative_key, std::string& cache_path) {
+    for (const DataSpec& spec : kDataSpecs) {
+        if (relative_key != spec.target_relative) continue;
+        return EnsureDataCacheBuilt(spec, cache_path);
+    }
+    return false;
+}
+
+
+bool GetStreamArchiveForPath(
+    const std::string& key, std::string& archive_id, std::string& filename) {
+    const std::size_t slash = key.find_last_of('\\\\');
+    if (slash == std::string::npos || slash + 1 >= key.size()) return false;
+
+    filename = key.substr(slash + 1);
+    if (filename.empty() || filename.size() >= kImgV1FilenameLength) return false;
+
+    // Upstream std.stream accepts resources placed inside a directory whose
+    // name has the .img extension. The parent directory, not the resource
+    // extension, identifies the archive. Keep ped.ifp on its special path.
+    if (_stricmp(filename.c_str(), "ped.ifp") == 0) return false;
+
+    const std::size_t parent_end = slash;
+    const std::size_t parent_start = key.find_last_of('\\\\', parent_end == 0 ? 0 : parent_end - 1);
+    const std::size_t component_start = parent_start == std::string::npos ? 0 : parent_start + 1;
+    const std::string parent = key.substr(component_start, parent_end - component_start);
+    const std::size_t dot = parent.find_last_of('.');
+    if (dot == std::string::npos || dot + 1 >= parent.size() ||
+        _stricmp(parent.c_str() + dot + 1, "img") != 0) return false;
+
+    const std::string candidate_id = parent.substr(0, dot);
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (_stricmp(candidate_id.c_str(), spec.id) == 0) {
+            archive_id = spec.id;
+            return true;
+        }
+    }
+    return false;
+}
+std::string EntryFilenameLower(const ImgV1DirectoryEntry& entry) {
+    std::size_t length = 0;
+    while (length < sizeof(entry.filename) && entry.filename[length]) ++length;
+    std::string result(entry.filename, length);
+    for (char& ch : result)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return result;
+}
+
+bool EnsureDirectoryA(const std::string& path) {
+    if (path.empty()) return false;
+    std::string normalized = path;
+    for (char& ch : normalized) if (ch == '/') ch = '\\';
+
+    std::size_t start = 0;
+    if (normalized.size() >= 3 && normalized[1] == ':' && normalized[2] == '\\') {
+        start = 3;
+    } else if (normalized.size() >= 2 && normalized[0] == '\\' && normalized[1] == '\\') {
+        const std::size_t server_end = normalized.find('\\', 2);
+        if (server_end == std::string::npos) return false;
+        const std::size_t share_end = normalized.find('\\', server_end + 1);
+        if (share_end == std::string::npos) return false;
+        start = share_end + 1;
+    }
+
+    for (std::size_t i = start; i <= normalized.size(); ++i) {
+        if (i != normalized.size() && normalized[i] != '\\') continue;
+        const std::string directory = normalized.substr(0, i);
+        if (directory.empty()) continue;
+        if (!CreateDirectoryA(directory.c_str(), nullptr) &&
+            GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    }
+    return true;
+}
+
+bool WriteArchivePadding(std::fstream& output, std::uint64_t& position) {
+    const std::uint64_t aligned = (position + 2047ull) & ~2047ull;
+    static const char zeros[2048] = {};
+    while (position < aligned) {
+        const std::size_t count = static_cast<std::size_t>(
+            (aligned - position) < sizeof(zeros) ? (aligned - position) : sizeof(zeros));
+        output.seekp(static_cast<std::streamoff>(position), std::ios::beg);
+        output.write(zeros, static_cast<std::streamsize>(count));
+        if (!output) return false;
+        position += count;
+    }
+    return true;
+}
+
+bool BuildArchiveCacheLocked(
+    const ArchiveSpec& spec,
+    const OverlayMap& overlays,
+    std::string& cache_directory_path,
+    std::string& cache_image_path) {
+    if (overlays.empty() || g_game_path.empty()) return false;
+
+    const std::string base_directory_path = g_game_path + spec.directory_relative;
+    const std::string base_image_path = g_game_path + spec.image_relative;
+
+    std::ifstream directory_input(base_directory_path, std::ios::binary);
+    if (!directory_input) return false;
+    directory_input.seekg(0, std::ios::end);
+    const std::streamoff directory_size = directory_input.tellg();
+    if (directory_size <= 0 ||
+        directory_size % static_cast<std::streamoff>(sizeof(ImgV1DirectoryEntry)) != 0)
+        return false;
+    directory_input.seekg(0, std::ios::beg);
+
+    std::vector<ImgV1DirectoryEntry> entries(
+        static_cast<std::size_t>(directory_size / sizeof(ImgV1DirectoryEntry)));
+    directory_input.read(
+        reinterpret_cast<char*>(entries.data()), static_cast<std::streamsize>(directory_size));
+    if (!directory_input || entries.empty()) return false;
+
+    // The target's .dir files have not yet been inspected. This adapter accepts only
+    // the original VC-compatible, headerless 32-byte IMG V1 layout.
+    if (std::memcmp(entries.data(), "VER2", 4) == 0 ||
+        std::memcmp(entries.data(), "VER1", 4) == 0) return false;
+
+    std::ifstream image_input(base_image_path, std::ios::binary);
+    if (!image_input) return false;
+    image_input.seekg(0, std::ios::end);
+    const std::streamoff base_image_size_signed = image_input.tellg();
+    if (base_image_size_signed <= 0) return false;
+    const std::uint64_t base_image_size = static_cast<std::uint64_t>(base_image_size_signed);
+
+    for (const ImgV1DirectoryEntry& entry : entries) {
+        if (!entry.filename[0]) continue;
+        const std::uint64_t offset = static_cast<std::uint64_t>(entry.offset_blocks) * 2048ull;
+        const std::uint64_t size = static_cast<std::uint64_t>(entry.size_blocks) * 2048ull;
+        if (offset > base_image_size || size > base_image_size - offset) return false;
+    }
+
+    cache_directory_path = g_game_path + "modloader\\.data\\cache\\vcs-stream";
+    if (!EnsureDirectoryA(cache_directory_path)) return false;
+    cache_image_path = cache_directory_path + "\\vcsml_" + spec.id + ".img";
+    const std::string cache_dir_path = cache_directory_path + "\\vcsml_" + spec.id + ".dir";
+
+    SetFileAttributesA(cache_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(cache_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(cache_image_path.c_str());
+    DeleteFileA(cache_dir_path.c_str());
+    if (!CopyFileA(base_image_path.c_str(), cache_image_path.c_str(), FALSE)) return false;
+
+    std::fstream image_output(
+        cache_image_path, std::ios::binary | std::ios::in | std::ios::out);
+    if (!image_output) return false;
+    image_output.seekp(0, std::ios::end);
+    const std::streampos end_position = image_output.tellp();
+    if (end_position < 0) return false;
+    std::uint64_t position = static_cast<std::uint64_t>(end_position);
+
+    std::vector<std::pair<std::string, OverlayEntry>> ordered_overlays;
+    ordered_overlays.reserve(overlays.size());
+    for (const auto& item : overlays) {
+        const OverlayEntry* selected = FindBestOverlay(item.second);
+        if (selected) ordered_overlays.emplace_back(item.first, *selected);
+    }
+    std::sort(ordered_overlays.begin(), ordered_overlays.end(),
+        [](const auto& left, const auto& right) { return left.first < right.first; });
+
+    for (const auto& item : ordered_overlays) {
+        const std::string& filename = item.first;
+        const OverlayEntry& overlay = item.second;
+        if (filename.empty() || filename.size() >= kImgV1FilenameLength)
+            continue;
+
+        std::ifstream mod_input(overlay.full_path, std::ios::binary);
+        if (!mod_input) return false;
+        mod_input.seekg(0, std::ios::end);
+        const std::streamoff mod_size_signed = mod_input.tellg();
+        if (mod_size_signed <= 0) return false;
+        const std::uint64_t mod_size = static_cast<std::uint64_t>(mod_size_signed);
+        const std::uint64_t size_blocks = (mod_size + 2047ull) / 2048ull;
+        if (size_blocks > 65535ull) return false;
+
+        if (!WriteArchivePadding(image_output, position)) return false;
+        const std::uint64_t offset_blocks = position / 2048ull;
+        if (offset_blocks > std::numeric_limits<std::uint32_t>::max()) return false;
+
+        mod_input.clear();
+        mod_input.seekg(0, std::ios::beg);
+        image_output.seekp(static_cast<std::streamoff>(position), std::ios::beg);
+        char buffer[64 * 1024];
+        while (mod_input) {
+            mod_input.read(buffer, sizeof(buffer));
+            const std::streamsize count = mod_input.gcount();
+            if (count > 0) image_output.write(buffer, count);
+            if (!image_output) return false;
+        }
+        position += mod_size;
+        if (!WriteArchivePadding(image_output, position)) return false;
+
+        ImgV1DirectoryEntry replacement{};
+        replacement.offset_blocks = static_cast<std::uint32_t>(offset_blocks);
+        replacement.size_blocks = static_cast<std::uint16_t>(size_blocks);
+        replacement.compressed_size_blocks = 0;
+        std::memcpy(replacement.filename, filename.data(), filename.size());
+
+        const auto existing = std::find_if(entries.begin(), entries.end(),
+            [&filename](const ImgV1DirectoryEntry& entry) {
+                return EntryFilenameLower(entry) == filename;
+            });
+        if (existing != entries.end()) *existing = replacement;
+        else entries.push_back(replacement);
+    }
+
+    std::ofstream directory_output(cache_dir_path, std::ios::binary | std::ios::trunc);
+    if (!directory_output) return false;
+    directory_output.write(
+        reinterpret_cast<const char*>(entries.data()),
+        static_cast<std::streamsize>(entries.size() * sizeof(ImgV1DirectoryEntry)));
+    if (!directory_output) return false;
+
+    return true;
+}
+
+bool EnsureArchiveCacheBuilt(
+    const ArchiveSpec& spec, std::string& cache_directory_path, std::string& cache_image_path) {
+    AcquireSRWLockExclusive(&g_archive_lock);
+    ArchiveState& state = g_archive_states[spec.id];
+    if (state.ready && (state.used || !state.dirty)) {
+        cache_directory_path = g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_" +
+                               spec.id + ".dir";
+        cache_image_path = g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_" +
+                           spec.id + ".img";
+        state.used = true;
+        ReleaseSRWLockExclusive(&g_archive_lock);
+        return true;
+    }
+
+    const auto archive = g_archive_overlays.find(spec.id);
+    if (archive == g_archive_overlays.end() || archive->second.empty()) {
+        state.ready = false;
+        state.dirty = false;
+        ReleaseSRWLockExclusive(&g_archive_lock);
+        return false;
+    }
+
+    std::string cache_directory;
+    std::string cache_image;
+    const bool built = BuildArchiveCacheLocked(
+        spec, archive->second, cache_directory, cache_image);
+    state.ready = built;
+    state.dirty = false;
+    if (built) {
+        cache_directory_path = cache_directory + "\\vcsml_" + spec.id + ".dir";
+        cache_image_path = cache_image;
+        state.used = true;
+    }
+    ReleaseSRWLockExclusive(&g_archive_lock);
+
+    if (built) {
+        const std::string message = std::string("std.vcsfs: built IMG V1 cache for ") +
+                                    spec.id + ".";
+        LogVcsfs(message.c_str());
+    } else {
+        LogVcsfs("std.vcsfs: IMG V1 cache could not be built; using the original archive paths.");
+    }
+    return built;
+}
+
+bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_path) {
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
+            continue;
+
+        bool cache_already_active = false;
+        bool explicit_pair_already_used = false;
+        AcquireSRWLockShared(&g_archive_lock);
+        const auto state_it = g_archive_states.find(spec.id);
+        if (state_it != g_archive_states.end()) {
+            cache_already_active = state_it->second.ready && state_it->second.used;
+            explicit_pair_already_used =
+                state_it->second.used && state_it->second.explicit_pair_used &&
+                !state_it->second.ready;
+        }
+        ReleaseSRWLockShared(&g_archive_lock);
+
+        if (explicit_pair_already_used) return false;
+
+        if (!cache_already_active) {
+            AcquireSRWLockShared(&g_overlay_lock);
+            const auto directory_it = g_overlay.find(spec.directory_relative);
+            const auto image_it = g_overlay.find(spec.image_relative);
+            const bool has_directory_override = directory_it != g_overlay.end();
+            const bool has_image_override = image_it != g_overlay.end();
+            ReleaseSRWLockShared(&g_overlay_lock);
+            if (has_directory_override || has_image_override) return false;
+        }
+
+        std::string cache_directory_path;
+        std::string cache_image_path;
+        if (!EnsureArchiveCacheBuilt(spec, cache_directory_path, cache_image_path))
+            return false;
+
+        cache_path = relative_key == spec.directory_relative
+            ? cache_directory_path : cache_image_path;
+        return true;
+    }
+    return false;
+}
+
+bool IsArchiveRelativePath(const std::string& relative_key) {
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (relative_key == spec.directory_relative || relative_key == spec.image_relative)
+            return true;
+    }
+    return false;
+}
+
+bool IsDataRelativePath(const std::string& relative_key) {
+    for (const DataSpec& spec : kDataSpecs) {
+        if (relative_key == spec.target_relative) return true;
+    }
+    return false;
+}
+
+
+bool FindExplicitArchivePathA(
+    const std::string& relative_key, std::string& explicit_path) {
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
+            continue;
+
+        AcquireSRWLockShared(&g_archive_lock);
+        const auto state = g_archive_states.find(spec.id);
+        if (state != g_archive_states.end() &&
+            state->second.explicit_pair_used && !state->second.ready) {
+            explicit_path = relative_key == spec.directory_relative
+                ? state->second.explicit_directory_path
+                : state->second.explicit_image_path;
+        }
+        ReleaseSRWLockShared(&g_archive_lock);
+        return !explicit_path.empty();
+    }
+    return false;
+}
+
+void MarkExplicitArchivePairUsed(const ArchiveSpec& spec) {
+    std::string directory_path;
+    std::string image_path;
+
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto directory = g_overlay.find(spec.directory_relative);
+    const auto image = g_overlay.find(spec.image_relative);
+    const OverlayEntry* selected_directory = nullptr;
+    const OverlayEntry* selected_image = nullptr;
+    if (FindMatchingArchivePair(
+            directory == g_overlay.end() ? nullptr : &directory->second,
+            image == g_overlay.end() ? nullptr : &image->second,
+            selected_directory, selected_image)) {
+        directory_path = selected_directory->full_path;
+        image_path = selected_image->full_path;
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (directory_path.empty() || image_path.empty()) return;
+
+    AcquireSRWLockExclusive(&g_archive_lock);
+    ArchiveState& state = g_archive_states[spec.id];
+    if (!state.ready && !state.explicit_pair_used) {
+        state.used = true;
+        state.explicit_pair_used = true;
+        state.explicit_directory_path = std::move(directory_path);
+        state.explicit_image_path = std::move(image_path);
+    }
+    ReleaseSRWLockExclusive(&g_archive_lock);
+}
+
+bool IsIncompleteArchiveOverride(const std::string& relative_key) {
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
+            continue;
+
+        AcquireSRWLockShared(&g_overlay_lock);
+        const auto directory_it = g_overlay.find(spec.directory_relative);
+        const auto image_it = g_overlay.find(spec.image_relative);
+        const OverlayEntry* selected_directory = nullptr;
+        const OverlayEntry* selected_image = nullptr;
+        const bool has_directory_override = directory_it != g_overlay.end();
+        const bool has_image_override = image_it != g_overlay.end();
+        const bool has_complete_pair = FindMatchingArchivePair(
+            has_directory_override ? &directory_it->second : nullptr,
+            has_image_override ? &image_it->second : nullptr,
+            selected_directory, selected_image);
+        ReleaseSRWLockShared(&g_overlay_lock);
+
+        if (!has_directory_override && !has_image_override) return false;
+        if (has_complete_pair) return false;
+
+        AcquireSRWLockExclusive(&g_archive_lock);
+        ArchiveState& state = g_archive_states[spec.id];
+        const bool should_log = !state.incomplete_override_log_sent;
+        state.incomplete_override_log_sent = true;
+        ReleaseSRWLockExclusive(&g_archive_lock);
+        if (should_log) {
+            LogVcsfs("std.vcsfs: an IMG archive override must provide both matching .dir and .img files; ignoring the incomplete pair.");
+        }
+        return true;
+    }
+    return false;
+}
+
+const char* BasenameA(const char* path) {
+    const char* basename = path;
+    if (!path) return "";
+    for (const char* current = path; *current; ++current)
+        if (*current == '\\' || *current == '/') basename = current + 1;
+    return basename;
+}
+
+const wchar_t* BasenameW(const wchar_t* path) {
+    const wchar_t* basename = path;
+    if (!path) return L"";
+    for (const wchar_t* current = path; *current; ++current)
+        if (*current == L'\\' || *current == L'/') basename = current + 1;
+    return basename;
+}
+
+bool ResolveGamePathA(LPCSTR input, std::string& key) {
+    if (!input || !input[0] || g_game_path.empty()) return false;
+    if (std::strchr(input, '*') || std::strchr(input, '?')) return false;
+
+    std::string combined;
+    if (IsAbsolutePathA(input)) combined = input;
+    else combined = g_game_path + input;
+
+    constexpr DWORD kPathCapacity = 32768;
+    std::vector<char> full_path(kPathCapacity);
+    const DWORD length = GetFullPathNameA(
+        combined.c_str(), kPathCapacity, full_path.data(), nullptr);
+    if (!length || length >= kPathCapacity) return false;
+
+    if (length < g_game_path.size() ||
+        _strnicmp(full_path.data(), g_game_path.c_str(), g_game_path.size()) != 0)
+        return false;
+
+    key = NormalizeRelativePath(
+        full_path.data() + g_game_path.size(),
+        static_cast<std::size_t>(length) - g_game_path.size());
+    return !key.empty();
+}
+
+bool AnsiToWide(const std::string& input, std::wstring& output) {
+    if (input.empty()) return false;
+    const int needed = MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, nullptr, 0);
+    if (needed <= 0) return false;
+
+    std::vector<wchar_t> buffer(static_cast<std::size_t>(needed));
+    if (!MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, buffer.data(), needed))
+        return false;
+
+    output.assign(buffer.data());
+    return true;
+}
+
+bool WideToAnsi(LPCWSTR input, std::string& output) {
+    if (!input || !input[0]) return false;
+    const int needed = WideCharToMultiByte(CP_ACP, 0, input, -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return false;
+
+    std::vector<char> buffer(static_cast<std::size_t>(needed));
+    if (!WideCharToMultiByte(CP_ACP, 0, input, -1, buffer.data(), needed, nullptr, nullptr))
+        return false;
+
+    output.assign(buffer.data());
+    return true;
+}
+
+bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
+    std::string key;
+    if (!ResolveGamePathA(input, key)) return false;
+
+    if (FindDataCachePathA(key, mod_path)) return true;
+    if (FindArchiveCachePathA(key, mod_path)) return true;
+    if (FindExplicitArchivePathA(key, mod_path)) return true;
+    if (IsIncompleteArchiveOverride(key)) return false;
+
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto it = g_overlay.find(key);
+    if (it != g_overlay.end()) {
+        const OverlayEntry* selected = FindBestOverlay(it->second);
+        if (selected) mod_path = selected->full_path;
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (!mod_path.empty() && IsArchiveRelativePath(key)) {
+        for (const ArchiveSpec& spec : kArchiveSpecs) {
+            if (key == spec.directory_relative || key == spec.image_relative) {
+                MarkExplicitArchivePairUsed(spec);
+                break;
+            }
+        }
+    }
+
+    return !mod_path.empty();
+}
+
+bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
+    if (creation_disposition != OPEN_EXISTING) return false;
+
+    const DWORD write_access =
+        GENERIC_WRITE | GENERIC_ALL | MAXIMUM_ALLOWED | DELETE | FILE_DELETE_CHILD |
+        WRITE_DAC | WRITE_OWNER | FILE_WRITE_DATA | FILE_APPEND_DATA |
+        FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
+    return (desired_access & write_access) == 0;
+}
+
+HANDLE WINAPI HookCreateFileA(
+    LPCSTR file_name, DWORD desired_access, DWORD share_mode,
+    LPSECURITY_ATTRIBUTES security_attributes, DWORD creation_disposition,
+    DWORD flags_and_attributes, HANDLE template_file) {
+    const auto original = reinterpret_cast<CreateFileAFn>(g_create_file_a_hook.original);
+    if (!original) {
+        return ::CreateFileA(file_name, desired_access, share_mode, security_attributes,
+                             creation_disposition, flags_and_attributes, template_file);
+    }
+
+    if (CanRedirectRead(desired_access, creation_disposition)) {
+        std::string mod_path;
+        if (FindOverlayPathA(file_name, mod_path)) {
+            HANDLE handle = original(mod_path.c_str(), desired_access, share_mode,
+                                     security_attributes, creation_disposition,
+                                     flags_and_attributes, template_file);
+            if (handle != INVALID_HANDLE_VALUE) return handle;
+        }
+    }
+
+    return original(file_name, desired_access, share_mode, security_attributes,
+                    creation_disposition, flags_and_attributes, template_file);
+}
+
+HANDLE WINAPI HookCreateFileW(
+    LPCWSTR file_name, DWORD desired_access, DWORD share_mode,
+    LPSECURITY_ATTRIBUTES security_attributes, DWORD creation_disposition,
+    DWORD flags_and_attributes, HANDLE template_file) {
+    const auto original = reinterpret_cast<CreateFileWFn>(g_create_file_w_hook.original);
+    if (!original) {
+        return ::CreateFileW(file_name, desired_access, share_mode, security_attributes,
+                             creation_disposition, flags_and_attributes, template_file);
+    }
+
+    if (CanRedirectRead(desired_access, creation_disposition)) {
+        std::string ansi_path;
+        std::string mod_path_a;
+        std::wstring mod_path_w;
+        if (WideToAnsi(file_name, ansi_path) &&
+            FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
+            AnsiToWide(mod_path_a, mod_path_w)) {
+            HANDLE handle = original(mod_path_w.c_str(), desired_access, share_mode,
+                                     security_attributes, creation_disposition,
+                                     flags_and_attributes, template_file);
+            if (handle != INVALID_HANDLE_VALUE) return handle;
+        }
+    }
+
+    return original(file_name, desired_access, share_mode, security_attributes,
+                    creation_disposition, flags_and_attributes, template_file);
+}
+
+HANDLE WINAPI HookFindFirstFileA(LPCSTR file_name, LPWIN32_FIND_DATAA find_data) {
+    const auto original = reinterpret_cast<FindFirstFileAFn>(g_find_first_file_a_hook.original);
+    if (!original) return ::FindFirstFileA(file_name, find_data);
+
+    std::string relative_key;
+    const bool virtual_file_path =
+        ResolveGamePathA(file_name, relative_key) &&
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+
+    std::string mod_path;
+    if (FindOverlayPathA(file_name, mod_path)) {
+        HANDLE handle = original(mod_path.c_str(), find_data);
+        if (handle != INVALID_HANDLE_VALUE) {
+            if (virtual_file_path && find_data) {
+                strncpy_s(find_data->cFileName, sizeof(find_data->cFileName),
+                          BasenameA(file_name), _TRUNCATE);
+                find_data->cAlternateFileName[0] = '\0';
+            }
+            return handle;
+        }
+    }
+    return original(file_name, find_data);
+}
+
+HANDLE WINAPI HookFindFirstFileExW(
+    LPCWSTR file_name, FINDEX_INFO_LEVELS info_level, LPVOID find_data,
+    FINDEX_SEARCH_OPS search_op, LPVOID search_filter, DWORD additional_flags) {
+    const auto original = reinterpret_cast<FindFirstFileExWFn>(g_find_first_file_ex_w_hook.original);
+    if (!original) {
+        return ::FindFirstFileExW(file_name, info_level, find_data,
+                                  search_op, search_filter, additional_flags);
+    }
+
+    std::string ansi_path;
+    std::string mod_path_a;
+    std::wstring mod_path_w;
+    const bool converted = WideToAnsi(file_name, ansi_path);
+    std::string relative_key;
+    const bool virtual_file_path =
+        converted && ResolveGamePathA(ansi_path.c_str(), relative_key) &&
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+
+    if (converted && FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
+        AnsiToWide(mod_path_a, mod_path_w)) {
+        HANDLE handle = original(mod_path_w.c_str(), info_level, find_data,
+                                 search_op, search_filter, additional_flags);
+        if (handle != INVALID_HANDLE_VALUE) {
+            if (virtual_file_path && find_data) {
+                auto* data = static_cast<LPWIN32_FIND_DATAW>(find_data);
+                wcsncpy_s(data->cFileName, MAX_PATH, BasenameW(file_name), _TRUNCATE);
+                data->cAlternateFileName[0] = L'\0';
+            }
+            return handle;
+        }
+    }
+
+    return original(file_name, info_level, find_data,
+                    search_op, search_filter, additional_flags);
+}
+
+int OnStartup(modloader_plugin_t* data) {
+    if (!data || !data->loader || !data->loader->gamepath) return 1;
+    g_plugin = data;
+
+    g_game_path = NormalizeGameRoot(data->loader->gamepath);
+    if (g_game_path.empty()) return 1;
+
+    if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
+        if (data->loader->Log)
+            data->loader->Log("std.vcsfs: unsupported or unverified VCS executable; file overlay disabled.");
+        return 1;
+    }
+
+    if (!InstallIatHook(g_target.create_file_a_iat,
+                        reinterpret_cast<PVOID>(&HookCreateFileA), g_create_file_a_hook)) {
+        if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook CreateFileA.");
+        return 1;
+    }
+    if (!InstallIatHook(g_target.create_file_w_iat,
+                        reinterpret_cast<PVOID>(&HookCreateFileW), g_create_file_w_hook)) {
+        RemoveIatHook(g_create_file_a_hook);
+        if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook CreateFileW.");
+        return 1;
+    }
+    if (!InstallIatHook(g_target.find_first_file_a_iat,
+                        reinterpret_cast<PVOID>(&HookFindFirstFileA), g_find_first_file_a_hook)) {
+        RemoveIatHook(g_create_file_w_hook);
+        RemoveIatHook(g_create_file_a_hook);
+        if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook FindFirstFileA.");
+        return 1;
+    }
+    if (!InstallIatHook(g_target.find_first_file_ex_w_iat,
+                        reinterpret_cast<PVOID>(&HookFindFirstFileExW), g_find_first_file_ex_w_hook)) {
+        RemoveIatHook(g_find_first_file_a_hook);
+        RemoveIatHook(g_create_file_w_hook);
+        RemoveIatHook(g_create_file_a_hook);
+        if (data->loader->Log) data->loader->Log("std.vcsfs: failed to hook FindFirstFileExW.");
+        return 1;
+    }
+
+    g_started = true;
+    if (data->loader->Log)
+        data->loader->Log("std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; 4 game IAT hooks installed.");
+    return 0;
+}
+
+int OnShutdown(modloader_plugin_t* data) {
+    bool okay = true;
+    if (g_find_first_file_ex_w_hook.installed) okay = RemoveIatHook(g_find_first_file_ex_w_hook) && okay;
+    if (g_find_first_file_a_hook.installed) okay = RemoveIatHook(g_find_first_file_a_hook) && okay;
+    if (g_create_file_w_hook.installed) okay = RemoveIatHook(g_create_file_w_hook) && okay;
+    if (g_create_file_a_hook.installed) okay = RemoveIatHook(g_create_file_a_hook) && okay;
+
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    g_overlay.clear();
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
+    AcquireSRWLockExclusive(&g_archive_lock);
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+    ReleaseSRWLockExclusive(&g_archive_lock);
+
+    AcquireSRWLockExclusive(&g_data_lock);
+    g_data_overlays.clear();
+    g_data_states.clear();
+    ReleaseSRWLockExclusive(&g_data_lock);
+
+    g_started = false;
+    g_plugin = nullptr;
+    if (!okay && data && data->loader && data->loader->Log)
+        data->loader->Log("std.vcsfs: one or more IAT hooks could not be restored.");
+    return okay ? 0 : 1;
+}
+
+bool IsUnsupportedBinaryOrScriptPath(const std::string& key) {
+    const std::size_t slash = key.find_last_of('\\');
+    const std::size_t dot = key.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+        return false;
+
+    const std::string extension = key.substr(dot + 1);
+    return extension == "asi" || extension == "dll" ||
+           extension == "cleo" || extension == "exe" ||
+           extension == "cs" || extension == "cm" || extension == "scm";
+}
+
+int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
+    if (!g_started || !file || !file->buffer ||
+        (file->flags & MODLOADER_FF_IS_DIRECTORY)) return MODLOADER_BEHAVIOUR_NO;
+
+    std::string key;
+    if (!GetRelativeKeyFromFile(file, key) || IsUnsupportedBinaryOrScriptPath(key))
+        return MODLOADER_BEHAVIOUR_NO;
+
+    std::string data_target;
+    if (GetDataTargetForPath(key, data_target)) {
+        const std::uint64_t mod_id = file->parent ? file->parent->id : 0;
+        file->behaviour = HashPath(
+            "data\\merge\\" + data_target + "\\" +
+            std::to_string(mod_id) + "\\" + key);
+        return MODLOADER_BEHAVIOUR_YES;
+    }
+
+    std::string archive_id;
+    std::string archive_filename;
+    if (GetStreamArchiveForPath(key, archive_id, archive_filename)) {
+        file->behaviour = HashPath("img\\" + archive_id + "\\" + archive_filename);
+    } else {
+        file->behaviour = HashPath(key);
+    }
+    return MODLOADER_BEHAVIOUR_YES;
+}
+
+int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
+    std::string key;
+    std::string full_path;
+    if (!GetRelativeKeyFromFile(file, key) || !BuildModFilePath(file, full_path))
+        return 1;
+
+    OverlayEntry entry;
+    entry.full_path = std::move(full_path);
+    entry.mod_id = file->parent ? file->parent->id : 0;
+    entry.priority = file->parent ? file->parent->priority : 50;
+
+    std::string data_target;
+    if (GetDataTargetForPath(key, data_target)) {
+        AcquireSRWLockExclusive(&g_data_lock);
+        const std::string overlay_key = key + "#" + std::to_string(entry.mod_id);
+        g_data_overlays[data_target][overlay_key] = entry;
+        DataState& state = g_data_states[data_target];
+        state.dirty = true;
+        if (state.used && state.ready) {
+            if (!state.restart_log_sent) {
+                LogVcsfs("std.vcsfs: gta.dat/default.dat overlay changed after data file open; restart the game to apply it.");
+                state.restart_log_sent = true;
+            }
+        } else {
+            state.ready = false;
+        }
+        ReleaseSRWLockExclusive(&g_data_lock);
+        return 0;
+    }
+
+    std::string archive_id;
+    std::string archive_filename;
+    if (GetStreamArchiveForPath(key, archive_id, archive_filename)) {
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        AddOverlayCandidate(g_overlay, key, entry);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+
+        AcquireSRWLockExclusive(&g_archive_lock);
+        AddOverlayCandidate(g_archive_overlays[archive_id], archive_filename, entry);
+        ArchiveState& state = g_archive_states[archive_id];
+        state.dirty = true;
+        if (state.used) {
+            if (!state.restart_log_sent) {
+                LogVcsfs("std.vcsfs: IMG V1 overlay changed after archive open; restart the game to apply it.");
+                state.restart_log_sent = true;
+            }
+        } else {
+            state.ready = false;
+        }
+        ReleaseSRWLockExclusive(&g_archive_lock);
+    } else if (IsArchiveRelativePath(key)) {
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        AddOverlayCandidate(g_overlay, key, entry);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+
+        const ArchiveSpec* matched_spec = nullptr;
+        for (const ArchiveSpec& spec : kArchiveSpecs) {
+            if (key == spec.directory_relative || key == spec.image_relative) {
+                matched_spec = &spec;
+                break;
+            }
+        }
+        if (matched_spec) {
+            AcquireSRWLockExclusive(&g_archive_lock);
+            ArchiveState& state = g_archive_states[matched_spec->id];
+            state.dirty = true;
+            if (state.used) {
+                if (!state.restart_log_sent) {
+                    LogVcsfs("std.vcsfs: whole IMG archive pair changed after archive open; restart the game to apply it.");
+                    state.restart_log_sent = true;
+                }
+            } else {
+                state.ready = false;
+            }
+            ReleaseSRWLockExclusive(&g_archive_lock);
+        }
+    } else {
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        AddOverlayCandidate(g_overlay, key, entry);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+    }
+    return 0;
+}
+
+int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
+    return InstallFile(data, file);
+}
+
+int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
+    std::string key;
+    if (!GetRelativeKeyFromFile(file, key)) return 1;
+
+    const std::uint64_t mod_id = file->parent ? file->parent->id : 0;
+    std::string data_target;
+    if (GetDataTargetForPath(key, data_target)) {
+        AcquireSRWLockExclusive(&g_data_lock);
+        const auto data = g_data_overlays.find(data_target);
+        if (data != g_data_overlays.end()) {
+            const std::string overlay_key = key + "#" + std::to_string(mod_id);
+            const auto item = data->second.find(overlay_key);
+            if (item != data->second.end() && item->second.mod_id == mod_id) {
+                data->second.erase(item);
+                DataState& state = g_data_states[data_target];
+                state.dirty = true;
+                if (state.used && state.ready) {
+                    if (!state.restart_log_sent) {
+                        LogVcsfs("std.vcsfs: gta.dat/default.dat overlay changed after data file open; restart the game to apply it.");
+                        state.restart_log_sent = true;
+                    }
+                } else {
+                    state.ready = false;
+                }
+            }
+        }
+        ReleaseSRWLockExclusive(&g_data_lock);
+        return 0;
+    }
+
+    std::string archive_id;
+    std::string archive_filename;
+    if (GetStreamArchiveForPath(key, archive_id, archive_filename)) {
+        AcquireSRWLockExclusive(&g_archive_lock);
+        const auto archive = g_archive_overlays.find(archive_id);
+        if (archive != g_archive_overlays.end()) {
+            RemoveOverlayCandidate(archive->second, archive_filename, mod_id);
+            {
+                ArchiveState& state = g_archive_states[archive_id];
+                state.dirty = true;
+                if (state.used) {
+                    if (!state.restart_log_sent) {
+                        LogVcsfs("std.vcsfs: IMG V1 overlay changed after archive open; restart the game to apply it.");
+                        state.restart_log_sent = true;
+                    }
+                } else {
+                    state.ready = false;
+                }
+            }
+        }
+        ReleaseSRWLockExclusive(&g_archive_lock);
+
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        RemoveOverlayCandidate(g_overlay, key, mod_id);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+    } else if (IsArchiveRelativePath(key)) {
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        RemoveOverlayCandidate(g_overlay, key, mod_id);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+
+        for (const ArchiveSpec& spec : kArchiveSpecs) {
+            if (key != spec.directory_relative && key != spec.image_relative) continue;
+            AcquireSRWLockExclusive(&g_archive_lock);
+            ArchiveState& state = g_archive_states[spec.id];
+            state.dirty = true;
+            if (state.used) {
+                if (!state.restart_log_sent) {
+                    LogVcsfs("std.vcsfs: whole IMG archive pair changed after archive open; restart the game to apply it.");
+                    state.restart_log_sent = true;
+                }
+            } else {
+                state.ready = false;
+            }
+            ReleaseSRWLockExclusive(&g_archive_lock);
+            break;
+        }
+    } else {
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        RemoveOverlayCandidate(g_overlay, key, mod_id);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
+    }
+    return 0;
+}
+
+void Update(modloader_plugin_t*) {}
+
+const char* GetVersion(modloader_plugin_t*) {
+    return "0.5";
+}
+
+const char* GetAuthor(modloader_plugin_t*) {
+    return "VCS-ModLoader project";
+}
+
+} // namespace
+
+extern "C" __declspec(dllexport)
+void GetLoaderVersion(std::uint8_t* major, std::uint8_t* minor, std::uint8_t* revision) {
+    if (major) *major = MODLOADER_VERSION_MAJOR;
+    if (minor) *minor = MODLOADER_VERSION_MINOR;
+    if (revision) *revision = MODLOADER_VERSION_REVISION;
+}
+
+extern "C" __declspec(dllexport)
+void GetPluginData(modloader_plugin_t* data) {
+    if (!data) return;
+    data->priority = 100;
+    data->GetAuthor = &GetAuthor;
+    data->GetVersion = &GetVersion;
+    data->OnStartup = &OnStartup;
+    data->OnShutdown = &OnShutdown;
+    data->GetBehaviour = &GetBehaviour;
+    data->InstallFile = &InstallFile;
+    data->ReinstallFile = &ReinstallFile;
+    data->UninstallFile = &UninstallFile;
+    data->Update = &Update;
+    data->extable = nullptr;
+    data->extable_len = 0;
+}

@@ -1,5 +1,30 @@
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#if defined(_WIN64)
+static_assert(sizeof(void*) == 8, "x64 ABI test must use 64-bit pointers");
+static_assert(offsetof(modloader_file_t, buffer) == 8, "x64 file buffer offset changed");
+static_assert(offsetof(modloader_file_t, pos_eos) == 16, "x64 path byte offsets changed");
+static_assert(offsetof(modloader_file_t, hash) == 20, "x64 hash offset changed");
+static_assert(offsetof(modloader_file_t, parent) == 32, "x64 parent pointer offset changed");
+static_assert(offsetof(modloader_file_t, size) == 40, "x64 size offset changed");
+static_assert(offsetof(modloader_file_t, behaviour) == 56, "x64 behaviour offset changed");
+static_assert(sizeof(modloader_file_t) == 64, "x64 modloader_file_t ABI size changed");
+#else
+static_assert(sizeof(void*) == 4, "x86 ABI test must use 32-bit pointers");
+static_assert(offsetof(modloader_file_t, buffer) == 4, "x86 file buffer offset changed");
+static_assert(offsetof(modloader_file_t, pos_eos) == 8, "x86 path byte offsets changed");
+static_assert(offsetof(modloader_file_t, hash) == 12, "x86 hash offset changed");
+static_assert(offsetof(modloader_file_t, parent) == 20, "x86 parent pointer offset changed");
+static_assert(offsetof(modloader_file_t, size) == 24, "x86 size offset changed");
+static_assert(offsetof(modloader_file_t, behaviour) == 40, "x86 behaviour offset changed");
+static_assert(sizeof(modloader_file_t) == 48, "x86 modloader_file_t ABI size changed");
+#endif
 #include <cassert>
 #include <cstdint>
 #include <string>

@@ -9,6 +9,7 @@
 #pragma warning(pop)
 #include <modloader/vcs_x64/target_profile.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
+#include <modloader/vcs_x64/stream_resource_classification.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -541,10 +542,16 @@ bool GetStreamArchiveForPath(
     filename = key.substr(slash + 1);
     if (filename.empty() || filename.size() >= kImgV1FilenameLength) return false;
 
-    // Upstream std.stream accepts resources placed inside a directory whose
-    // name has the .img extension. The parent directory, not the resource
-    // extension, identifies the archive. Keep ped.ifp on its special path.
-    if (_stricmp(filename.c_str(), "ped.ifp") == 0) return false;
+    // Match the resource behaviours implemented by the original std.stream:
+    // only DFF/TXD/COL/IFP resources are archive entries. Arbitrary files
+    // (settings, shader data, images, etc.) inside an *.img folder must remain
+    // ordinary loose-file overlays instead of being injected into the IMG.
+    // ped.ifp is handled by the original dedicated non-IMG overrider.
+    const StreamResourceType resource_type = ClassifyStreamResourcePath(key);
+    if (resource_type != StreamResourceType::Model &&
+        resource_type != StreamResourceType::TextureDictionary &&
+        resource_type != StreamResourceType::Collision &&
+        resource_type != StreamResourceType::Animation) return false;
 
     const std::size_t parent_end = slash;
     const std::size_t parent_start = key.find_last_of('\\', parent_end == 0 ? 0 : parent_end - 1);

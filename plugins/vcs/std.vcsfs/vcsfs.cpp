@@ -342,10 +342,12 @@ bool ParseGtaDatLine(
             break;
         }
     }
-    // Do not silently drop an unknown directive: this merger only supports
-    // the verified section table. Reject the cache and leave the stock file
-    // untouched until the additional directive's semantics are implemented.
-    if (!known_section) return false;
+    // Match the original data preloader: directives outside its known
+    // section table are ignored rather than copied into the merged cache.
+    if (!known_section) {
+        ignored_line = true;
+        return false;
+    }
 
     directive = DataDirective{};
     directive.section = section;

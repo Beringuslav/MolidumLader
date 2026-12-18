@@ -152,10 +152,14 @@ inline bool CurrentDirectoryRelativeA(const std::string& game_root,
     root = NormalizeSeparators(std::move(root));
     while (!root.empty() && root.back() == '\\') root.pop_back();
     if (_stricmp(current.c_str(), root.c_str()) == 0) return true;
+    // The process working directory is not guaranteed to be the game root
+    // (for example, launchers and test runners may start the game elsewhere).
+    // In that case resolve relative resources from the module translation
+    // directory instead of rejecting an otherwise valid module-local path.
     if (current.size() <= root.size() ||
         _strnicmp(current.c_str(), root.c_str(), root.size()) != 0 ||
         current[root.size()] != '\\')
-        return false;
+        return true;
     relative = current.substr(root.size() + 1);
     return true;
 }
@@ -180,10 +184,12 @@ inline bool CurrentDirectoryRelativeW(const std::string& game_root,
     std::replace(root.begin(), root.end(), L'/', L'\\');
     while (!root.empty() && root.back() == L'\\') root.pop_back();
     if (_wcsicmp(current.c_str(), root.c_str()) == 0) return true;
+    // Keep the wide resolver consistent with the ANSI resolver when the
+    // process working directory is outside the game's installation folder.
     if (current.size() <= root.size() ||
         _wcsnicmp(current.c_str(), root.c_str(), root.size()) != 0 ||
         current[root.size()] != L'\\')
-        return false;
+        return true;
     relative = current.substr(root.size() + 1);
     return true;
 }

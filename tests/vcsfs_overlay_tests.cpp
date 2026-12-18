@@ -309,6 +309,29 @@ void TestCustomArchiveAutoRegistration() {
     image.priority = 80;
     AddOverlayCandidate(g_overlay, "qaz\\custom.dir", directory);
     AddOverlayCandidate(g_overlay, "qaz\\custom.img", image);
+    std::string parsed_directory;
+    std::string parsed_image;
+    std::string parsed_archive_id;
+    Require(GetArchivePairInfo(
+        "qaz\\custom.dir", parsed_directory, parsed_image, parsed_archive_id),
+        "The custom archive directory path was not parsed.");
+    Require(parsed_directory == "qaz\\custom.dir" &&
+            parsed_image == "qaz\\custom.img" &&
+            parsed_archive_id == "qaz\\custom",
+        "The custom archive pair parser returned unexpected paths or ID.");
+    const auto directory_candidates = g_overlay.find(parsed_directory);
+    const auto image_candidates = g_overlay.find(parsed_image);
+    Require(directory_candidates != g_overlay.end() &&
+            image_candidates != g_overlay.end(),
+        "The custom archive pair candidates were not stored under their normalized paths.");
+    const OverlayEntry* selected_directory = nullptr;
+    const OverlayEntry* selected_image = nullptr;
+    Require(FindMatchingArchivePair(
+        &directory_candidates->second, &image_candidates->second,
+        selected_directory, selected_image),
+        "The custom archive pair candidates did not match by Mod Loader ID.");
+    Require(!IsStockArchiveId(parsed_archive_id),
+        "A custom archive was incorrectly classified as a stock archive.");
     Require(HasCustomArchiveRegistrations(),
         "The complete custom IMG pair was not discovered for automatic DAT registration.");
 

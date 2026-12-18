@@ -310,6 +310,41 @@ void TestUpstreamStreamResourceClassification() {
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
 
+void TestLooseStreamResourceFilenameLookup() {
+    std::string filename;
+    Require(GetLooseStreamResourceName("fronten1.txd", filename) &&
+        filename == "fronten1.txd",
+        "A root-level loose TXD did not retain its filename lookup key.");
+    Require(GetLooseStreamResourceName("xyz\\fronten1.txd", filename) &&
+        filename == "fronten1.txd",
+        "A loose TXD inside an arbitrary mod folder was incorrectly keyed by its folder.");
+    Require(GetLooseStreamResourceName("models\\custom\\fronten1.txd", filename) &&
+        filename == "fronten1.txd",
+        "A nested loose TXD did not use the upstream filename lookup key.");
+    Require(!GetLooseStreamResourceName("models\\gta3.img\\fronten1.txd", filename),
+        "An IMG directory entry was incorrectly indexed as a loose streamed resource.");
+
+    OverlayMap overlays;
+    OverlayEntry low;
+    low.mod_id = 1;
+    low.priority = 20;
+    low.full_path = g_game_path + "modloader\\xyz\\fronten1.txd";
+    OverlayEntry high;
+    high.mod_id = 2;
+    high.priority = 90;
+    high.full_path = g_game_path + "modloader\\other\\fronten1.txd";
+    AddOverlayCandidate(overlays, "fronten1.txd", low);
+    AddOverlayCandidate(overlays, "fronten1.txd", high);
+    const OverlayEntry* selected =
+        FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
+    Require(selected && selected->mod_id == 2,
+        "Loose streamed-resource lookup did not select the highest-priority filename match.");
+    RemoveOverlayCandidate(overlays, "fronten1.txd", 2);
+    selected = FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
+    Require(selected && selected->mod_id == 1,
+        "Loose streamed-resource lookup did not restore the next filename match.");
+}
+
 void TestResourceRouting() {
     std::string archive;
     std::string filename;
@@ -493,6 +528,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
+        TestLooseStreamResourceFilenameLookup();
         TestArchivePairGuard();
         TestCustomArchivePairGuard();
         std::cout << "VCS std.vcsfs overlay tests passed.\n";

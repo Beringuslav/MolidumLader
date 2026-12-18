@@ -294,19 +294,19 @@ void TestArchivePairPathMapping() {
     std::string archive_id;
 
     Require(GetArchivePairInfo(
-        "qaz\\\\gta3.dir", directory, image, archive_id),
+        "qaz\\gta3.dir", directory, image, archive_id),
         "A gta3.dir inside a mod folder was not recognized as an archive pair.");
-    Require(directory == "models\\\\gta3.dir" &&
-            image == "models\\\\gta3.img" &&
+    Require(directory == "models\\gta3.dir" &&
+            image == "models\\gta3.img" &&
             archive_id == "gta3",
         "A mod-folder gta3 pair was not routed to the stock VCS gta3 archive paths.");
 
     Require(GetArchivePairInfo(
-        "qaz\\\\custom.img", directory, image, archive_id),
+        "qaz\\custom.img", directory, image, archive_id),
         "A custom IMG pair was not recognized.");
-    Require(directory == "qaz\\\\custom.dir" &&
-            image == "qaz\\\\custom.img" &&
-            archive_id == "qaz\\\\custom",
+    Require(directory == "qaz\\custom.dir" &&
+            image == "qaz\\custom.img" &&
+            archive_id == "qaz\\custom",
         "An unknown archive name was incorrectly mapped to a stock archive.");
 }
 

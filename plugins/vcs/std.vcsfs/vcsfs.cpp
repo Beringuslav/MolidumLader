@@ -1083,7 +1083,7 @@ bool GetArchivePairInfo(
     // A mod folder may contain a complete replacement pair such as
     // "qaz\\gta3.dir" + "qaz\\gta3.img". The game still opens the stock
     // archive paths, so route known archive basenames to their real VCS paths.
-    const std::size_t stem_slash = stem.find_last_of('\\\\');
+    const std::size_t stem_slash = stem.find_last_of('\\');
     const std::string archive_name = stem_slash == std::string::npos
         ? stem : stem.substr(stem_slash + 1);
     for (const ArchiveSpec& spec : kArchiveSpecs) {

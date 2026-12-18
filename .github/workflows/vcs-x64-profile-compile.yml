@@ -62,11 +62,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsfs\vcsfs.cpp /I include /I include /link /OUT:build\std.vcsfs.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsfs\vcsfs.cpp /I include /link /OUT:build\std.vcsfs.dll
       - name: Build native x64 ASI and DLL module plugin
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsasi\vcsasi.cpp /I include /I include /link /OUT:build\std.vcsasi.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsasi\vcsasi.cpp /I include /link /OUT:build\std.vcsasi.dll
       - name: Configure 32-bit MSVC toolchain for x86 bridge worker
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -134,12 +134,12 @@ jobs:
       - name: Build and run native module validation tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /I include /link /OUT:build\vcsasi_module_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
           build\vcsasi_module_tests.exe
       - name: Build and run VCS overlay unit tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsfs_overlay_tests.cpp /I include /I include /link /OUT:build\vcsfs_overlay_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsfs_overlay_tests.cpp /I include /link /OUT:build\vcsfs_overlay_tests.exe
           build\vcsfs_overlay_tests.exe
       - name: Upload VCS x64 file and data overlay plugin
         uses: actions/upload-artifact@v4

@@ -457,11 +457,17 @@ void TestFileAttributeOverlayHooks() {
         "Could not create base file-attribute fallback folder.");
     const std::string base_file = g_game_path + "models\\missing.txd";
     WriteText(base_file, "base texture fixture");
+    Require(GetFileAttributesA(base_file.c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The base file-attribute fallback fixture was not created.");
     OverlayEntry missing_overlay;
     missing_overlay.full_path = g_game_path + "mods\\attribute_test\\models\\missing.txd";
     missing_overlay.mod_id = 62;
     missing_overlay.priority = 90;
     AddOverlayCandidate(g_overlay, "models\\missing.txd", missing_overlay);
+    std::string selected_missing_path;
+    Require(FindOverlayPathA(base_file.c_str(), selected_missing_path) &&
+            selected_missing_path == missing_overlay.full_path,
+        "The stale overlay fixture was not selected before base-file fallback.");
     std::wstring base_file_w;
     Require(AnsiToWide(base_file, base_file_w),
         "Could not convert the base fallback path to UTF-16.");

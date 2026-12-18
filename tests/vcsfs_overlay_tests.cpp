@@ -309,6 +309,8 @@ void TestCustomArchiveAutoRegistration() {
     image.priority = 80;
     AddOverlayCandidate(g_overlay, "qaz\\custom.dir", directory);
     AddOverlayCandidate(g_overlay, "qaz\\custom.img", image);
+    Require(HasCustomArchiveRegistrations(),
+        "The complete custom IMG pair was not discovered for automatic DAT registration.");
 
     std::string cache_path;
     Require(EnsureDataCacheBuilt(kDataSpecs[0], cache_path),

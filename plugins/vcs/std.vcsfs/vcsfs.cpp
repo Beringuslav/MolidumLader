@@ -838,7 +838,7 @@ bool GetArchivePairInfo(
     std::string& directory_relative,
     std::string& image_relative,
     std::string& archive_id) {
-    const std::size_t slash = relative_key.find_last_of('\\\\');
+    const std::size_t slash = relative_key.find_last_of('\\');
     const std::size_t dot = relative_key.find_last_of('.');
     if (dot == std::string::npos ||
         (slash != std::string::npos && dot < slash) ||

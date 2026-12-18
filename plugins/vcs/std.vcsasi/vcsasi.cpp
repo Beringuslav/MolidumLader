@@ -421,7 +421,13 @@ __declspec(noinline) BOOL WINAPI RedirectCopyFileA(
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::CopyFileA(actual_source, actual_destination, fail_if_exists);
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return ::CopyFileA(actual_source ? extended_source.c_str() : nullptr,
+                       actual_destination ? extended_destination.c_str() : nullptr,
+                       fail_if_exists);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectCopyFileW(
@@ -445,7 +451,13 @@ __declspec(noinline) BOOL WINAPI RedirectCopyFileW(
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::CopyFileW(actual_source, actual_destination, fail_if_exists);
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return ::CopyFileW(actual_source ? extended_source.c_str() : nullptr,
+                       actual_destination ? extended_destination.c_str() : nullptr,
+                       fail_if_exists);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectMoveFileA(LPCSTR existing, LPCSTR target) {
@@ -466,7 +478,12 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileA(LPCSTR existing, LPCSTR targe
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::MoveFileA(actual_source, actual_destination);
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return ::MoveFileA(actual_source ? extended_source.c_str() : nullptr,
+                       actual_destination ? extended_destination.c_str() : nullptr);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectMoveFileW(LPCWSTR existing, LPCWSTR target) {
@@ -489,7 +506,12 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileW(LPCWSTR existing, LPCWSTR tar
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::MoveFileW(actual_source, actual_destination);
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return ::MoveFileW(actual_source ? extended_source.c_str() : nullptr,
+                       actual_destination ? extended_destination.c_str() : nullptr);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectMoveFileExA(
@@ -511,7 +533,12 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileExA(
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::MoveFileExA(actual_source, actual_destination, flags);
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return ::MoveFileExA(actual_source ? extended_source.c_str() : nullptr,
+                         actual_destination ? extended_destination.c_str() : nullptr, flags);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectMoveFileExW(
@@ -535,7 +562,12 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileExW(
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, target, destination))
         actual_destination = destination.c_str();
-    return ::MoveFileExW(actual_source, actual_destination, flags);
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return ::MoveFileExW(actual_source ? extended_source.c_str() : nullptr,
+                         actual_destination ? extended_destination.c_str() : nullptr, flags);
 }
 
 __declspec(noinline) HANDLE WINAPI RedirectFindFirstFileA(
@@ -720,7 +752,12 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExA(
                 context->translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
-    return ::CreateDirectoryExA(actual_template, actual_new, security);
+    const std::string extended_template = actual_template
+        ? vcsml_module_path::ExtendedLengthPathA(actual_template) : std::string();
+    const std::string extended_new = actual_new
+        ? vcsml_module_path::ExtendedLengthPathA(actual_new) : std::string();
+    return ::CreateDirectoryExA(actual_template ? extended_template.c_str() : nullptr,
+                                actual_new ? extended_new.c_str() : nullptr, security);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExW(
@@ -740,7 +777,12 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExW(
                 context->translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
-    return ::CreateDirectoryExW(actual_template, actual_new, security);
+    const std::wstring extended_template = actual_template
+        ? vcsml_module_path::ExtendedLengthPathW(actual_template) : std::wstring();
+    const std::wstring extended_new = actual_new
+        ? vcsml_module_path::ExtendedLengthPathW(actual_new) : std::wstring();
+    return ::CreateDirectoryExW(actual_template ? extended_template.c_str() : nullptr,
+                                actual_new ? extended_new.c_str() : nullptr, security);
 }
 
 __declspec(noinline) UINT WINAPI RedirectGetPrivateProfileIntA(

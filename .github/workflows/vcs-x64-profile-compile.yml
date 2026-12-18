@@ -76,7 +76,7 @@ jobs:
       - name: Build and run original file-path ABI regression tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX /D_CRT_SECURE_NO_WARNINGS /wd4201 /wd4706 /wd4996 tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "File-path ABI test compilation failed." }
           build\vcs_file_path_abi_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "File-path ABI tests failed." }
@@ -96,7 +96,7 @@ jobs:
       - name: Build and run file-path ABI regression tests with x86 compiler
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests_x86.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX /D_CRT_SECURE_NO_WARNINGS /wd4201 /wd4706 /wd4996 /MT tests\vcs_file_path_abi_tests.cpp /I include /link /OUT:build\vcs_file_path_abi_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI test compilation failed." }
           build\vcs_file_path_abi_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI tests failed." }

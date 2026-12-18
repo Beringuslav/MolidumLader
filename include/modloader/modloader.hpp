@@ -56,16 +56,16 @@ namespace modloader
 
         // Gets the filebuffer that stores the underlying path
         const char* filebuffer(size_t idx = 0) const    { return &buffer[idx];      }
-        size_t filebuffer_len() const                   { return (size_t)(pos_eos); }
+        size_t filebuffer_len() const                   { return (size_t)modloader_file_path_length(this); }
 
         // Gets the filepath relative to the game dir
         const char* filepath() const  { return filebuffer(0);             }
         // Gets the filepath relative to the mod folder
-        const char* filedir() const   { return filebuffer(pos_filedir);  }
+        const char* filedir() const   { return filebuffer(modloader_file_mod_relative_offset(this)); }
         // Gets the filename
-        const char* filename() const  { return filebuffer(pos_filename);  }
+        const char* filename() const  { return filebuffer(modloader_file_filename_offset(this)); }
         // Gets the file extension
-        const char* filext() const    { return filebuffer(pos_filext);    }
+        const char* filext() const    { return filebuffer(modloader_file_extension_offset(this)); }
         
         // Checks if this file changed compared to 'c'
         // Checks only for file size and file time, returns false for directories

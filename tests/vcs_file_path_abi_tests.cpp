@@ -1,4 +1,4 @@
-#include <modloader/modloader.h>
+#include <modloader/modloader.hpp>
 #include <cassert>
 #include <cstdint>
 #include <string>
@@ -20,6 +20,12 @@ int main() {
     assert(modloader_file_mod_relative_offset(&extended) == mod_prefix.size());
     assert(full_path.substr(modloader_file_filename_offset(&extended)) == "fronten1.txd");
     assert(full_path.substr(modloader_file_extension_offset(&extended)) == "txd");
+    modloader::file extended_wrapper{};
+    static_cast<modloader_file_t&>(extended_wrapper) = extended;
+    assert(extended_wrapper.filebuffer_len() == full_path.size());
+    assert(std::string(extended_wrapper.filedir()) == relative);
+    assert(std::string(extended_wrapper.filename()) == "fronten1.txd");
+    assert(std::string(extended_wrapper.filext()) == "txd");
 
     const std::string legacy_path = "modloader\\short\\models\\car.dff";
     modloader_file_t legacy{};

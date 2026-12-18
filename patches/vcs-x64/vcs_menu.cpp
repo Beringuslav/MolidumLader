@@ -649,11 +649,50 @@ private:
     }
 
     bool OnUserInput(UserInputInfo& info) {
-        if (info.page == root_start_ || info.page == root_pause_) {
+        const bool root_page = info.page == root_start_ || info.page == root_pause_;
+        const bool mods_page = info.page == mods_start_ || info.page == mods_pause_;
+        const bool pause_branch = info.page == root_pause_ || info.page == mods_pause_;
+
+        // Populate the modification list from the input callback, before the
+        // native frontend changes pages. The action callback can run after
+        // the native current-page/current-entry fields have already changed;
+        // relying on it alone leaves empty row labels and an unbound detail
+        // page even though the game successfully navigates to that page.
+        if (root_page) {
             if (info.exit) EndSession();
+            if (info.enter && info.entry == &info.page->entries[7]) {
+                BeginSession();
+                search_text_.clear();
+                current_mods_page_ = 0;
+                RetrieveModsList();
+                BuildCurrentModsPage();
+                loader_.Log("VCS menu: modifications page populated before native navigation; discovered " +
+                    std::to_string(mods_.size()) + " mod entries");
+            }
         }
-        if (info.page == mods_start_ || info.page == mods_pause_)
-            ProcessKeyboardSearch();
+
+        // Capture the selected row while the modifications page is still the
+        // active native page. This preserves the selected ModInformation
+        // reference before the frontend switches to the detail page.
+        if (mods_page && info.enter && info.entry) {
+            for (std::size_t i = 0; i < kModsPerPage; ++i) {
+                if (info.entry == &info.page->entries[i]) {
+                    if (i < current_page_mods_.size()) {
+                        SelectMod(i, pause_branch);
+                        loader_.Log("VCS menu: selected modification row " +
+                            std::to_string(i) + " ('" +
+                            current_page_mods_[i].get().GetName() + "') before native navigation");
+                    } else {
+                        loader_.Log("VCS menu: empty modification row selected; visible rows=" +
+                            std::to_string(current_page_mods_.size()) +
+                            ", discovered mods=" + std::to_string(mods_.size()));
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (mods_page) ProcessKeyboardSearch();
         return true;
     }
 

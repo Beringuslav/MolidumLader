@@ -139,6 +139,19 @@ modloader_plugin_t* g_plugin = nullptr;
 TargetProfile g_target;
 bool g_started = false;
 
+// Runtime diagnostics distinguish Mod Loader discovery/registration from actual
+// game file-open redirection. The first 128 redirected paths are logged verbosely;
+// aggregate counters remain available for the whole session.
+volatile LONG g_diag_loose_installed = 0;
+volatile LONG g_diag_img_entries_installed = 0;
+volatile LONG g_diag_archive_pairs_installed = 0;
+volatile LONG g_diag_dat_entries_installed = 0;
+volatile LONG g_diag_uninstalled = 0;
+volatile LONG g_diag_redirect_attempts = 0;
+volatile LONG g_diag_redirect_successes = 0;
+volatile LONG g_diag_redirect_failures = 0;
+volatile LONG g_diag_redirect_log_budget = 0;
+
 void LogVcsfs(const char* message) {
     if (g_plugin && g_plugin->loader && g_plugin->loader->Log)
         g_plugin->loader->Log(message);
@@ -158,6 +171,28 @@ using CreateFileWFn = HANDLE(WINAPI*)(
 using FindFirstFileAFn = HANDLE(WINAPI*)(LPCSTR, LPWIN32_FIND_DATAA);
 using FindFirstFileExWFn = HANDLE(WINAPI*)(
     LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+
+void LogRedirect(const char* api, const char* requested,
+                  const std::string& replacement, bool opened, DWORD error) {
+    if (opened) InterlockedIncrement(&g_diag_redirect_successes);
+    else InterlockedIncrement(&g_diag_redirect_failures);
+
+    const LONG slot = InterlockedIncrement(&g_diag_redirect_log_budget);
+    if (slot > 128) return;
+
+    std::string message = "std.vcsfs: runtime ";
+    message += api;
+    message += opened ? " REDIRECT_OK requested='" : " REDIRECT_FAILED requested='";
+    message += requested ? requested : "(null)";
+    message += "' replacement='";
+    message += replacement;
+    message += "'";
+    if (!opened) {
+        message += " win32_error=";
+        message += std::to_string(error);
+    }
+    LogVcsfs(message.c_str());
+}
 
 bool IsAbsolutePathA(const char* path) {
     if (!path || !path[0]) return false;
@@ -1092,9 +1127,13 @@ HANDLE WINAPI HookCreateFileA(
     if (CanRedirectRead(desired_access, creation_disposition)) {
         std::string mod_path;
         if (FindOverlayPathA(file_name, mod_path)) {
+            InterlockedIncrement(&g_diag_redirect_attempts);
             HANDLE handle = original(mod_path.c_str(), desired_access, share_mode,
                                      security_attributes, creation_disposition,
                                      flags_and_attributes, template_file);
+            const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            LogRedirect("CreateFileA", file_name, mod_path,
+                        handle != INVALID_HANDLE_VALUE, error);
             if (handle != INVALID_HANDLE_VALUE) return handle;
         }
     }
@@ -1120,9 +1159,13 @@ HANDLE WINAPI HookCreateFileW(
         if (WideToAnsi(file_name, ansi_path) &&
             FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
             AnsiToWide(mod_path_a, mod_path_w)) {
+            InterlockedIncrement(&g_diag_redirect_attempts);
             HANDLE handle = original(mod_path_w.c_str(), desired_access, share_mode,
                                      security_attributes, creation_disposition,
                                      flags_and_attributes, template_file);
+            const DWORD error = handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            LogRedirect("CreateFileW", ansi_path.c_str(), mod_path_a,
+                        handle != INVALID_HANDLE_VALUE, error);
             if (handle != INVALID_HANDLE_VALUE) return handle;
         }
     }
@@ -1238,6 +1281,20 @@ int OnStartup(modloader_plugin_t* data) {
 }
 
 int OnShutdown(modloader_plugin_t* data) {
+    {
+        std::string summary = "std.vcsfs: runtime summary: loose_installed=" +
+            std::to_string(g_diag_loose_installed) +
+            " img_entries_installed=" + std::to_string(g_diag_img_entries_installed) +
+            " whole_archive_pairs_installed=" + std::to_string(g_diag_archive_pairs_installed) +
+            " dat_entries_installed=" + std::to_string(g_diag_dat_entries_installed) +
+            " uninstalled=" + std::to_string(g_diag_uninstalled) +
+            " redirect_attempts=" + std::to_string(g_diag_redirect_attempts) +
+            " redirect_open_successes=" + std::to_string(g_diag_redirect_successes) +
+            " redirect_open_failures=" + std::to_string(g_diag_redirect_failures) +
+            " detailed_redirect_logs=" + std::to_string(
+                g_diag_redirect_log_budget < 128 ? g_diag_redirect_log_budget : 128);
+        LogVcsfs(summary.c_str());
+    }
     bool okay = true;
     if (g_find_first_file_ex_w_hook.installed) okay = RemoveIatHook(g_find_first_file_ex_w_hook) && okay;
     if (g_find_first_file_a_hook.installed) okay = RemoveIatHook(g_find_first_file_a_hook) && okay;
@@ -1331,6 +1388,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             state.ready = false;
         }
         ReleaseSRWLockExclusive(&g_data_lock);
+        InterlockedIncrement(&g_diag_dat_entries_installed);
         return 0;
     }
 
@@ -1354,6 +1412,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             state.ready = false;
         }
         ReleaseSRWLockExclusive(&g_archive_lock);
+        InterlockedIncrement(&g_diag_img_entries_installed);
     } else if (IsArchiveRelativePath(key)) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
@@ -1376,11 +1435,13 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
                 state.ready = false;
             }
             ReleaseSRWLockExclusive(&g_archive_lock);
+            InterlockedIncrement(&g_diag_archive_pairs_installed);
         }
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
         ReleaseSRWLockExclusive(&g_overlay_lock);
+        InterlockedIncrement(&g_diag_loose_installed);
     }
     return 0;
 }
@@ -1393,6 +1454,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
     if (!GetRelativeKeyFromFile(file, key)) return 1;
 
+    InterlockedIncrement(&g_diag_uninstalled);
     const std::uint64_t mod_id = file->parent ? file->parent->id : 0;
     std::string data_target;
     if (GetDataTargetForPath(key, data_target)) {

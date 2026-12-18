@@ -374,14 +374,11 @@ bool ParseGtaDatLine(
 }
 
 std::string DataDirectiveKey(const DataDirective& directive) {
+    // Match the upstream gtadat_traits key: section + normalized path.
+    // COLFILE's level is stored as the value, so a higher-priority entry for
+    // the same path replaces the previous level instead of creating a duplicate.
     std::string key = directive.section;
     key.push_back('|');
-    // COLFILE's level is part of the semantic identity. The same collision
-    // file may intentionally be registered for more than one level.
-    if (directive.section == "COLFILE") {
-        key += std::to_string(directive.level);
-        key.push_back('|');
-    }
     key += directive.path;
     return key;
 }

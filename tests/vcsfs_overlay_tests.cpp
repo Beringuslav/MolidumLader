@@ -453,6 +453,43 @@ void TestFileAttributeOverlayHooks() {
     g_get_file_attributes_ex_a_hook.original = nullptr;
     g_get_file_attributes_ex_w_hook.original = nullptr;
 
+    Require(EnsureDirectoryA(g_game_path + "models"),
+        "Could not create base file-attribute fallback folder.");
+    const std::string base_file = g_game_path + "models\\missing.txd";
+    WriteText(base_file, "base texture fixture");
+    OverlayEntry missing_overlay;
+    missing_overlay.full_path = g_game_path + "mods\\attribute_test\\models\\missing.txd";
+    missing_overlay.mod_id = 62;
+    missing_overlay.priority = 90;
+    AddOverlayCandidate(g_overlay, "models\\missing.txd", missing_overlay);
+
+    g_get_file_attributes_a_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesA);
+    Require(HookGetFileAttributesA("models\\missing.txd") != INVALID_FILE_ATTRIBUTES,
+        "GetFileAttributesA did not fall back to the base file after a stale overlay path.");
+    g_get_file_attributes_w_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesW);
+    Require(HookGetFileAttributesW(L"models\\missing.txd") != INVALID_FILE_ATTRIBUTES,
+        "GetFileAttributesW did not fall back to the base file after a stale overlay path.");
+
+    g_get_file_attributes_ex_a_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesExA);
+    WIN32_FILE_ATTRIBUTE_DATA fallback_a{};
+    Require(HookGetFileAttributesExA(
+        "models\\missing.txd", GetFileExInfoStandard, &fallback_a) != FALSE,
+        "GetFileAttributesExA did not fall back to the base file after a stale overlay path.");
+    g_get_file_attributes_ex_w_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesExW);
+    WIN32_FILE_ATTRIBUTE_DATA fallback_w{};
+    Require(HookGetFileAttributesExW(
+        L"models\\missing.txd", GetFileExInfoStandard, &fallback_w) != FALSE,
+        "GetFileAttributesExW did not fall back to the base file after a stale overlay path.");
+
+    g_get_file_attributes_a_hook.original = nullptr;
+    g_get_file_attributes_w_hook.original = nullptr;
+    g_get_file_attributes_ex_a_hook.original = nullptr;
+    g_get_file_attributes_ex_w_hook.original = nullptr;
+
     g_find_first_file_ex_a_hook.original =
         reinterpret_cast<PVOID>(&FindFirstFileExA);
     WIN32_FIND_DATAA find_data{};

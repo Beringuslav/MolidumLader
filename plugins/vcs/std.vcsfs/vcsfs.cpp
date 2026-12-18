@@ -1485,8 +1485,10 @@ DWORD WINAPI HookGetFileAttributesA(LPCSTR file_name) {
     if (!original) return ::GetFileAttributesA(file_name);
 
     std::string mod_path;
-    if (FindOverlayPathA(file_name, mod_path))
-        return original(mod_path.c_str());
+    if (FindOverlayPathA(file_name, mod_path)) {
+        const DWORD attributes = original(mod_path.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES) return attributes;
+    }
     return original(file_name);
 }
 
@@ -1500,8 +1502,10 @@ DWORD WINAPI HookGetFileAttributesW(LPCWSTR file_name) {
     std::wstring mod_path_w;
     if (WideToAnsi(file_name, ansi_path) &&
         FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
-        AnsiToWide(mod_path_a, mod_path_w))
-        return original(mod_path_w.c_str());
+        AnsiToWide(mod_path_a, mod_path_w)) {
+        const DWORD attributes = original(mod_path_w.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES) return attributes;
+    }
     return original(file_name);
 }
 
@@ -1512,8 +1516,9 @@ BOOL WINAPI HookGetFileAttributesExA(
     if (!original) return ::GetFileAttributesExA(file_name, info_level, information);
 
     std::string mod_path;
-    if (FindOverlayPathA(file_name, mod_path))
-        return original(mod_path.c_str(), info_level, information);
+    if (FindOverlayPathA(file_name, mod_path) &&
+        original(mod_path.c_str(), info_level, information))
+        return TRUE;
     return original(file_name, info_level, information);
 }
 
@@ -1528,8 +1533,9 @@ BOOL WINAPI HookGetFileAttributesExW(
     std::wstring mod_path_w;
     if (WideToAnsi(file_name, ansi_path) &&
         FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
-        AnsiToWide(mod_path_a, mod_path_w))
-        return original(mod_path_w.c_str(), info_level, information);
+        AnsiToWide(mod_path_a, mod_path_w) &&
+        original(mod_path_w.c_str(), info_level, information))
+        return TRUE;
     return original(file_name, info_level, information);
 }
 

@@ -614,8 +614,15 @@ bool BuildDataCacheLocked(
     if (!EnsureDirectoryA(cache_directory)) return false;
     cache_path = cache_directory + "\\vcsml_" + spec.id + ".dat";
 
+    // Build beside the final cache and publish it only after the complete
+    // merged DAT has been written. A failed write must never leave a truncated
+    // cache that a later game file-open could mistake for a valid data file.
+    const std::string temporary_path = cache_path + ".tmp";
     SetFileAttributesA(cache_path.c_str(), FILE_ATTRIBUTE_NORMAL);
-    std::ofstream output(cache_path, std::ios::binary | std::ios::trunc);
+    SetFileAttributesA(temporary_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(temporary_path.c_str());
+
+    std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
     if (!output) return false;
 
     for (std::size_t section_index = 0; section_index < section_count; ++section_index) {
@@ -629,7 +636,22 @@ bool BuildDataCacheLocked(
             output << "\r\n";
         }
     }
-    return static_cast<bool>(output);
+
+    output.flush();
+    const bool write_succeeded = static_cast<bool>(output);
+    output.close();
+    if (!write_succeeded || !output) {
+        DeleteFileA(temporary_path.c_str());
+        return false;
+    }
+
+    if (!MoveFileExA(
+            temporary_path.c_str(), cache_path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(temporary_path.c_str());
+        return false;
+    }
+    return true;
 }
 
 bool EnsureDataCacheBuilt(const DataSpec& spec, std::string& cache_path) {

@@ -180,6 +180,8 @@ void TestGtaDatMerge() {
         "EXIT data\\custom_exit.ipl\r\n";
     Require(merged == expected,
         "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
+    Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "A successful DAT cache build left its temporary file behind.");
 
     std::string target;
     Require(GetDataTargetForPath("data\\gta.dat", target) && target == "gta_vcs",

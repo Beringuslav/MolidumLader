@@ -54,6 +54,11 @@ std::vector<char> ReadBytes(const std::string& path) {
     return bytes;
 }
 
+std::string ReadText(const std::string& path) {
+    const std::vector<char> bytes = ReadBytes(path);
+    return std::string(bytes.begin(), bytes.end());
+}
+
 void TestImgV1Overlay() {
     Require(EnsureDirectoryA(g_game_path + "models"), "Could not create models fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\high"), "Could not create mod fixture folder.");

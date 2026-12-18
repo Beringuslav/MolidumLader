@@ -94,6 +94,20 @@ bool Run() {
                "duplicate install is rejected")) return false;
     if (!Check(RestoreMenuEntries(duplicate), "second install restores")) return false;
 
+    // Simulate the frontend rebuilding its native menu rows after the manager
+    // has been registered. The next maintenance pass must restore both entries.
+    MenuPatchState maintained{};
+    if (!Check(MaintainMenuEntries(screens, maintained), "maintenance installs missing entries")) return false;
+    if (!Check(RestoreMenuEntries(maintained), "maintenance setup restores cleanly")) return false;
+    if (!Check(MaintainMenuEntries(screens, maintained), "maintenance reinstalls after native reset")) return false;
+    screens[kStartMenuPage].entries[2] = screens[kStartMenuPage].entries[3];
+    std::memset(&screens[kStartMenuPage].entries[3], 0, sizeof(MenuEntry));
+    if (!Check(MaintainMenuEntries(screens, maintained), "maintenance repairs a reset main-menu row")) return false;
+    if (!Check(EqualKey(screens[kStartMenuPage].entries[2].name, kModLoaderLabel),
+               "repaired main-menu row again precedes Exit Game")) return false;
+    if (!Check(EqualKey(screens[kPauseMenuPage].entries[6].name, kModLoaderLabel),
+               "pause-menu row remains installed during main-menu repair")) return false;
+
     std::vector<std::uint8_t> bad_image = image;
     auto* bad_screens = reinterpret_cast<MenuScreen*>(bad_image.data() + kScreenTableRva);
     SetKey(bad_screens[kPauseMenuPage].name, "NOT_PAUSE");

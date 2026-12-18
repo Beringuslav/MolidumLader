@@ -209,9 +209,13 @@ IatHook g_find_first_file_a_hook;
 IatHook g_find_first_file_ex_w_hook;
 IatHook g_get_file_attributes_a_hook;
 IatHook g_get_file_attributes_w_hook;
+IatHook g_get_file_attributes_ex_a_hook;
+IatHook g_get_file_attributes_ex_w_hook;
 
 using GetFileAttributesAFn = DWORD(WINAPI*)(LPCSTR);
 using GetFileAttributesWFn = DWORD(WINAPI*)(LPCWSTR);
+using GetFileAttributesExAFn = BOOL(WINAPI*)(LPCSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
+using GetFileAttributesExWFn = BOOL(WINAPI*)(LPCWSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
 using CreateFileAFn = HANDLE(WINAPI*)(
     LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileWFn = HANDLE(WINAPI*)(
@@ -1464,6 +1468,34 @@ DWORD WINAPI HookGetFileAttributesW(LPCWSTR file_name) {
     return original(file_name);
 }
 
+BOOL WINAPI HookGetFileAttributesExA(
+    LPCSTR file_name, GET_FILEEX_INFO_LEVELS info_level, LPVOID information) {
+    const auto original =
+        reinterpret_cast<GetFileAttributesExAFn>(g_get_file_attributes_ex_a_hook.original);
+    if (!original) return ::GetFileAttributesExA(file_name, info_level, information);
+
+    std::string mod_path;
+    if (FindOverlayPathA(file_name, mod_path))
+        return original(mod_path.c_str(), info_level, information);
+    return original(file_name, info_level, information);
+}
+
+BOOL WINAPI HookGetFileAttributesExW(
+    LPCWSTR file_name, GET_FILEEX_INFO_LEVELS info_level, LPVOID information) {
+    const auto original =
+        reinterpret_cast<GetFileAttributesExWFn>(g_get_file_attributes_ex_w_hook.original);
+    if (!original) return ::GetFileAttributesExW(file_name, info_level, information);
+
+    std::string ansi_path;
+    std::string mod_path_a;
+    std::wstring mod_path_w;
+    if (WideToAnsi(file_name, ansi_path) &&
+        FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
+        AnsiToWide(mod_path_a, mod_path_w))
+        return original(mod_path_w.c_str(), info_level, information);
+    return original(file_name, info_level, information);
+}
+
 HANDLE WINAPI HookCreateFileA(
     LPCSTR file_name, DWORD desired_access, DWORD share_mode,
     LPSECURITY_ATTRIBUTES security_attributes, DWORD creation_disposition,
@@ -1656,6 +1688,22 @@ int OnStartup(modloader_plugin_t* data) {
     } else if (g_target.get_file_attributes_w_iat) {
         LogVcsfs("std.vcsfs: optional GetFileAttributesW hook could not be installed.");
     }
+    if (g_target.get_file_attributes_ex_a_iat &&
+        InstallIatHook(g_target.get_file_attributes_ex_a_iat,
+                       reinterpret_cast<PVOID>(&HookGetFileAttributesExA),
+                       g_get_file_attributes_ex_a_hook)) {
+        ++optional_hooks;
+    } else if (g_target.get_file_attributes_ex_a_iat) {
+        LogVcsfs("std.vcsfs: optional GetFileAttributesExA hook could not be installed.");
+    }
+    if (g_target.get_file_attributes_ex_w_iat &&
+        InstallIatHook(g_target.get_file_attributes_ex_w_iat,
+                       reinterpret_cast<PVOID>(&HookGetFileAttributesExW),
+                       g_get_file_attributes_ex_w_hook)) {
+        ++optional_hooks;
+    } else if (g_target.get_file_attributes_ex_w_iat) {
+        LogVcsfs("std.vcsfs: optional GetFileAttributesExW hook could not be installed.");
+    }
 
     g_started = true;
     if (data->loader->Log) {
@@ -1687,6 +1735,10 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_get_file_attributes_ex_w_hook.installed)
+        okay = RemoveIatHook(g_get_file_attributes_ex_w_hook) && okay;
+    if (g_get_file_attributes_ex_a_hook.installed)
+        okay = RemoveIatHook(g_get_file_attributes_ex_a_hook) && okay;
     if (g_get_file_attributes_w_hook.installed)
         okay = RemoveIatHook(g_get_file_attributes_w_hook) && okay;
     if (g_get_file_attributes_a_hook.installed)

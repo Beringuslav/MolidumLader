@@ -435,6 +435,23 @@ void TestFileAttributeOverlayHooks() {
 
     g_get_file_attributes_a_hook.original = nullptr;
     g_get_file_attributes_w_hook.original = nullptr;
+
+    g_get_file_attributes_ex_a_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesExA);
+    WIN32_FILE_ATTRIBUTE_DATA information_a{};
+    Require(HookGetFileAttributesExA(
+        "models\\fronten1.txd", GetFileExInfoStandard, &information_a) != FALSE,
+        "GetFileAttributesExA did not resolve a loose mod overlay.");
+
+    g_get_file_attributes_ex_w_hook.original =
+        reinterpret_cast<PVOID>(&GetFileAttributesExW);
+    WIN32_FILE_ATTRIBUTE_DATA information_w{};
+    Require(HookGetFileAttributesExW(
+        L"models\\fronten1.txd", GetFileExInfoStandard, &information_w) != FALSE,
+        "GetFileAttributesExW did not resolve a loose mod overlay.");
+
+    g_get_file_attributes_ex_a_hook.original = nullptr;
+    g_get_file_attributes_ex_w_hook.original = nullptr;
     g_overlay.clear();
 }
 

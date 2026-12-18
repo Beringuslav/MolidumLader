@@ -44,7 +44,7 @@ struct StateTextInfo {
     MenuEntry* parsing_entry = nullptr;
     void* user = nullptr;
     const char* gxtentry = nullptr;
-    const char* text = nullptr;
+    const wchar_t* text = nullptr;
 };
 
 struct DrawInfo {

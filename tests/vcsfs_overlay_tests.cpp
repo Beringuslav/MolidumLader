@@ -116,6 +116,19 @@ void TestImgV1Overlay() {
     Require(GetFileAttributesA((cache_directory + "\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary directory behind.");
 
+    OverlayMap broken_overlays;
+    OverlayEntry broken_overlay;
+    broken_overlay.mod_id = 99;
+    broken_overlay.priority = 100;
+    broken_overlay.full_path = g_game_path + "mods\\missing\\missing.dff";
+    AddOverlayCandidate(broken_overlays, "missing.dff", broken_overlay);
+    Require(!BuildArchiveCacheLocked(
+        kArchiveSpecs[0], broken_overlays, cache_directory, cache_image),
+        "IMG cache construction unexpectedly succeeded for a missing overlay file.");
+    Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA((cache_directory + "\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "A failed IMG cache build left staged files behind.");
+
     const std::vector<char> image_bytes = ReadBytes(cache_image);
     Require(image_bytes.size() == 6144,
         "Generated IMG image does not have the expected sector-aligned size.");

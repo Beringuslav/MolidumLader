@@ -838,6 +838,18 @@ bool BuildArchiveCacheLocked(
     const std::string temporary_image_path = cache_image_path + ".tmp";
     const std::string temporary_dir_path = cache_dir_path + ".tmp";
 
+    struct TemporaryCacheFiles {
+        const std::string& image_path;
+        const std::string& directory_path;
+        bool keep = false;
+        ~TemporaryCacheFiles() {
+            if (!keep) {
+                DeleteFileA(image_path.c_str());
+                DeleteFileA(directory_path.c_str());
+            }
+        }
+    } temporary_files{temporary_image_path, temporary_dir_path};
+
     SetFileAttributesA(cache_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesA(cache_dir_path.c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesA(temporary_image_path.c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -956,6 +968,7 @@ bool BuildArchiveCacheLocked(
         return false;
     }
 
+    temporary_files.keep = true;
     return true;
 }
 

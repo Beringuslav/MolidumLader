@@ -599,10 +599,30 @@ private:
             break;
         }
         case MenuCommand::ModEnabled:
-        case MenuCommand::ModPriority:
-            // Stateful mod-page input is consumed in OnUserInput, before the
-            // VCS frontend advances or rewrites its current page/entry fields.
+            // Enable/disable is handled in OnUserInput before native page
+            // navigation so the selected ModInformation remains valid.
             break;
+        case MenuCommand::ModPriority: {
+            // Mirror the upstream SetupStatefulEntry callback: priority is
+            // changed by the native horizontal wheel/action input, then the
+            // profile is saved and the visible value refreshed.
+            if (info.wheel == 0 || !working_mod_) break;
+            const std::string& name = working_mod_->GetName();
+            auto& profile = working_mod_->Parent().Profile();
+            const int maximum = loader_.mods.GetPriorityLimit();
+            const int current = profile.GetPriority(name);
+            const int next = std::max(0, std::min(maximum,
+                current + static_cast<int>(info.wheel)));
+            if (next != current) {
+                profile.SetPriority(name, next);
+                changed_mods_[name] = Loader::Status::Updated;
+                loader_.SaveFolderConfig();
+                RefreshDetailLabels();
+                loader_.Log("VCS menu: modification '%s' priority changed %d -> %d",
+                    name.c_str(), current, next);
+            }
+            break;
+        }
         default:
             break;
         }
@@ -671,23 +691,6 @@ private:
                 return false;
             }
 
-            if (info.entry == &info.page->entries[1] && info.wheel != 0) {
-                const std::string& name = working_mod_->GetName();
-                auto& profile = working_mod_->Parent().Profile();
-                const int maximum = loader_.mods.GetPriorityLimit();
-                const int current = profile.GetPriority(name);
-                const int next = std::max(0, std::min(maximum,
-                    current + static_cast<int>(info.wheel)));
-                if (next != current) {
-                    profile.SetPriority(name, next);
-                    changed_mods_[name] = Loader::Status::Updated;
-                    loader_.SaveFolderConfig();
-                    RefreshDetailLabels();
-                    loader_.Log("VCS menu: modification '%s' priority changed %d -> %d",
-                        name.c_str(), current, next);
-                }
-                return false;
-            }
         }
 
         if (mods_page) {

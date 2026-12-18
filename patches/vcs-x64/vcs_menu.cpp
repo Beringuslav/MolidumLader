@@ -519,6 +519,11 @@ private:
         if (found == commands_.end()) return true;
 
         const MenuCommand command = found->second;
+        // These transitions are prepared in OnUserInput before VCS changes
+        // the current page/entry. Let the native frontend perform navigation.
+        if (command == MenuCommand::OpenMods ||
+            command == MenuCommand::ExitManager) return true;
+
         if (command == MenuCommand::Rescan) {
             if (info.enter) {
                 changed_mods_.clear();

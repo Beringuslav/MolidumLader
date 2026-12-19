@@ -1076,7 +1076,7 @@ bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
 bool ParseReadmeDatDirectives(
     const std::string& content, std::vector<DataDirective>& directives) {
     static const std::regex readme_dat_line(
-        R"(^(?:IDE|IPL|IMG|CDIMAGE|COLFILE\\s+\\d+|TEXDICTION|MODELFILE|MAPZONE|HIERFILE)\\s+\\w+[\\\\/].*\\.(?:IDE|IPL|ZON|IMG|COL|TXD|DFF)\\s*$)",
+        R"(^(?:IDE|IPL|IMG|CDIMAGE|COLFILE\s+\d+|TEXDICTION|MODELFILE|MAPZONE|HIERFILE)\s+\w+[\\/].*\.(?:IDE|IPL|ZON|IMG|COL|TXD|DFF)\s*$)",
         std::regex_constants::ECMAScript | std::regex_constants::icase |
         std::regex_constants::optimize);
 

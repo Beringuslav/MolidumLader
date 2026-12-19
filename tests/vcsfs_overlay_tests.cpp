@@ -1056,7 +1056,7 @@ void TestResourceRouting() {
     Require(!GetStreamArchiveForPath("models\\mainla.img\\ped.ifp", archive, filename),
         "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
     Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
-        "The statically observed TXD archive path must remain disabled until its on-disk pair and format are verified.");
+        "A TXD archive must not be inferred from TEXDICTION entries without an actual CDIMAGE pair.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\settings.ini", archive, filename),
         "An INI file inside an IMG folder must not be injected as a streamed resource.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\shader.dds", archive, filename),

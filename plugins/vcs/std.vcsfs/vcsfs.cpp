@@ -267,6 +267,11 @@ std::vector<ArchiveSpec> GetArchiveSpecs() {
     };
     add_engine_archive("gta3", "models\\gta3.dir", "models\\gta3.img", false);
     add_engine_archive("cuts", "anim\\cuts.dir", "anim\\cuts.img", false);
+    // Some VCS distributions expose the optional TXD IMG pair; do not
+    // register it as stock unless both files actually exist in this install.
+    if (IsRegularFileA(g_game_path + "models\\txd.dir") &&
+        IsRegularFileA(g_game_path + "models\\txd.img"))
+        add_engine_archive("txd", "models\\txd.dir", "models\\txd.img", false);
 
     AcquireSRWLockShared(&g_discovered_archive_lock);
     for (const ArchiveSpec& candidate : g_discovered_archive_specs) {

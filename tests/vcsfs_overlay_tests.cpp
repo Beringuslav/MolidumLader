@@ -7,6 +7,20 @@
 
 namespace {
 
+const ArchiveSpec kTestMainlaArchive(
+    "mainla", "models\\mainla.dir", "models\\mainla.img");
+
+void ClearDataDiscoveredArchiveSpecsForTests() {
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.erase(
+        std::remove_if(g_discovered_archive_specs.begin(), g_discovered_archive_specs.end(),
+            [](const ArchiveSpec& spec) {
+                return spec.source_data_file != "@filesystem";
+            }),
+        g_discovered_archive_specs.end());
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+}
+
 void Require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -91,7 +105,7 @@ void TestImgV1Overlay() {
     std::string cache_directory;
     std::string cache_image;
     Require(BuildArchiveCacheLocked(
-        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
+        kTestMainlaArchive, overlays, {}, cache_directory, cache_image),
         "IMG V1 cache construction failed.");
 
     const std::vector<char> directory_bytes =
@@ -124,7 +138,7 @@ void TestImgV1Overlay() {
     broken_overlay.full_path = g_game_path + "mods\\missing\\missing.dff";
     AddOverlayCandidate(broken_overlays, "missing.dff", broken_overlay);
     Require(!BuildArchiveCacheLocked(
-        kArchiveSpecs[0], broken_overlays, {}, cache_directory, cache_image),
+        kTestMainlaArchive, broken_overlays, {}, cache_directory, cache_image),
         "IMG cache construction unexpectedly succeeded for a missing overlay file.");
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA((cache_directory + "\\vcsml_mainla.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
@@ -146,14 +160,14 @@ void TestImgV1Overlay() {
     std::memcpy(oversized_directory.data(), &oversized_entry, sizeof(oversized_entry));
     WriteBytes(g_game_path + "models\\mainla.dir", oversized_directory);
     Require(!BuildArchiveCacheLocked(
-        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
+        kTestMainlaArchive, overlays, {}, cache_directory, cache_image),
         "The upper half of the 32-bit VCS IMG V1 sector count was misread as a compressed-size field.");
 
     std::vector<char> ver2_directory(32, 0);
     std::memcpy(ver2_directory.data(), "VER2", 4);
     WriteBytes(g_game_path + "models\\mainla.dir", ver2_directory);
     Require(!BuildArchiveCacheLocked(
-        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
+        kTestMainlaArchive, overlays, {}, cache_directory, cache_image),
         "IMG V2/VER2 directory was incorrectly accepted as IMG V1.");
 }
 
@@ -412,7 +426,7 @@ void TestGtaDatMerge() {
         "An unknown GTA DAT directive leaked into the merged cache.");
 
     AcquireSRWLockExclusive(&g_discovered_archive_lock);
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
@@ -586,7 +600,7 @@ void TestCustomArchiveAutoRegistration() {
     g_data_overlays.clear();
     g_data_states.clear();
     AcquireSRWLockExclusive(&g_discovered_archive_lock);
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
@@ -1118,18 +1132,23 @@ void TestResourceRouting() {
 }
 
 void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
     Require(EnsureDirectoryA(g_game_path + "models"),
         "Could not create the directory-less VCS IMG fixture folder.");
     WriteText(g_game_path + "models\\beach.img", "VCS directory-less world IMG");
     DeleteFileA((g_game_path + "models\\beach.dir").c_str());
+    DiscoverOnDiskArchivePairs();
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the directory-less VCS DAT fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "CDIMAGE MODELS\\BEACH.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
-    Require(g_discovered_archive_specs.empty(),
+    const std::vector<ArchiveSpec> specs = GetArchiveSpecs();
+    Require(std::none_of(specs.begin(), specs.end(),
+        [](const ArchiveSpec& spec) {
+            return _stricmp(spec.image_relative.c_str(), "models\\beach.img") == 0;
+        }),
         "A directory-less VCS world IMG was incorrectly registered as an external IMG V1 pair.");
     std::string archive;
     std::string filename;
@@ -1137,11 +1156,11 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
         "models\\beach.img\\custom.dff", archive, filename),
         "A directory-less VCS world IMG was incorrectly routed through the IMG V1 cache.");
 
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
 }
 
 void TestStockArchiveDiscoveryFromVcsDat() {
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the VCS DAT archive-discovery fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "models"),
@@ -1169,14 +1188,15 @@ void TestStockArchiveDiscoveryFromVcsDat() {
     Require(EnsureDirectoryA(g_game_path + "mods"),
         "Could not create the second IMAGEPATH search directory.");
     WriteText(g_game_path + "mods\\extra3.img", "VCS image path fixture");
+    DiscoverOnDiskArchivePairs();
     WriteText(g_game_path + "data\\default.dat",
         "IMAGEPATH MODELS;MODS\r\n"
         "CDIMAGE EXTRA3.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
-    Require(g_discovered_archive_specs.size() == 3,
-        "VCS DAT archive discovery did not register every IMG/CDIMAGE declaration.");
+    Require(GetArchiveSpecs().size() == 6,
+        "The on-disk scan and VCS DAT discovery did not register every complete IMG V1 pair.");
 
     std::string archive;
     std::string filename;
@@ -1220,11 +1240,11 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         IsStockArchiveId("extra3"),
         "The native semicolon-separated IMAGEPATH search list was not used for stock archive routing.");
 
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
 }
 
 void TestDiscoveredArchiveRefreshRemovesStaleSpecs() {
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
     Require(EnsureDirectoryA(g_game_path + "models"),
         "Could not create the archive refresh fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "data"),
@@ -1267,7 +1287,7 @@ void TestDiscoveredArchiveRefreshRemovesStaleSpecs() {
         "An IMG pair split across different mods was incorrectly registered.");
     g_overlay.clear();
 
-    g_discovered_archive_specs.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
 }
 
 void TestArchivePairGuard() {
@@ -1400,6 +1420,13 @@ void TestCustomArchivePairGuard() {
 int main() {
     try {
         g_game_path = MakeTempRoot();
+        Require(EnsureDirectoryA(g_game_path + "models"),
+            "Could not create initial stock IMG pair fixture folder.");
+        for (const char* stem : {"mainla", "mall", "beach"}) {
+            WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
+            WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
+        }
+        DiscoverOnDiskArchivePairs();
         TestImgV1Overlay();
         TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();

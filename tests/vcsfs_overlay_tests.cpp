@@ -1079,9 +1079,9 @@ void TestResourceRouting() {
         WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
     }
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "CDIMAGE MODELS\\MAINLA.IMG\\r\\n"
-        "CDIMAGE MODELS\\MALL.IMG\\r\\n"
-        "CDIMAGE MODELS\\BEACH.IMG\\r\\n");
+        "CDIMAGE MODELS\\MAINLA.IMG\r\n"
+        "CDIMAGE MODELS\\MALL.IMG\r\n"
+        "CDIMAGE MODELS\\BEACH.IMG\r\n");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     std::string archive;
     std::string filename;
@@ -1468,9 +1468,9 @@ int main() {
         Require(EnsureDirectoryA(g_game_path + "data"),
             "Could not create initial VCS DAT fixture folder.");
         WriteText(g_game_path + "data\\gta_vcs.dat",
-            "CDIMAGE MODELS\\MAINLA.IMG\\r\\n"
-            "CDIMAGE MODELS\\MALL.IMG\\r\\n"
-            "CDIMAGE MODELS\\BEACH.IMG\\r\\n");
+            "CDIMAGE MODELS\\MAINLA.IMG\r\n"
+            "CDIMAGE MODELS\\MALL.IMG\r\n"
+            "CDIMAGE MODELS\\BEACH.IMG\r\n");
         DiscoverOnDiskArchivePairs();
         DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
         TestImgV1Overlay();

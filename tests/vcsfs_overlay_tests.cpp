@@ -165,6 +165,7 @@ void TestGtaDatMerge() {
         "CDIMAGE models\\gta3.img\r\n"
         "IDE data\\default.ide\r\n"
         "COLFILE 0 models\\map.col\r\n"
+        "MAPZONE data\\mapzone.zon\r\n"
         "EXIT data\\exit.ipl\r\n");
 
     const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";
@@ -178,6 +179,7 @@ void TestGtaDatMerge() {
     WriteText(high_path,
         "IDE DATA/CUSTOM.IDE\r\n"
         "COLFILE 2 models/map.col\r\n");
+        "MAPZONE data\\mapzone.zon\r\n"
 
     std::unordered_map<std::string, OverlayEntry> overlays;
     OverlayEntry low;

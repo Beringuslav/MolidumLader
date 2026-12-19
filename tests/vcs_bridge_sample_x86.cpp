@@ -5,6 +5,9 @@
 
 static const VCSML_BridgeHostAPI* g_host = nullptr;
 static unsigned g_ticks = 0;
+static char g_game_root[MAX_PATH] = {};
+static bool g_translation_directory_checked = false;
+static bool g_translation_directory_active = false;
 
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
@@ -22,6 +25,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     g_host = host;
     char root[MAX_PATH] = {};
     if (!g_host->get_game_root(root, sizeof(root))) return 2;
+    std::strncpy(g_game_root, root, sizeof(g_game_root) - 1);
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(
@@ -117,33 +121,30 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeTick(void) {
     ++g_ticks;
+    if (!g_translation_directory_checked) {
+        char current_directory[MAX_PATH] = {};
+        const DWORD current_length = GetCurrentDirectoryA(
+            static_cast<DWORD>(sizeof(current_directory)), current_directory);
+        size_t root_length = std::strlen(g_game_root);
+        while (root_length > 3 &&
+            (g_game_root[root_length - 1] == '\\' || g_game_root[root_length - 1] == '/'))
+            g_game_root[--root_length] = '\0';
+        g_translation_directory_active = current_length != 0 &&
+            current_length < sizeof(current_directory) &&
+            _stricmp(current_directory, g_game_root) == 0;
+        g_translation_directory_checked = true;
+    }
 }
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
-    char game_root[MAX_PATH] = {};
-    char current_directory[MAX_PATH] = {};
-    const DWORD current_length = GetCurrentDirectoryA(
-        static_cast<DWORD>(sizeof(current_directory)), current_directory);
-    bool translated_directory_active = g_host &&
-        g_host->get_game_root(game_root, sizeof(game_root)) &&
-        current_length != 0 && current_length < sizeof(current_directory);
-    if (translated_directory_active) {
-        size_t root_length = std::strlen(game_root);
-        while (root_length > 3 &&
-            (game_root[root_length - 1] == '\\' || game_root[root_length - 1] == '/'))
-            game_root[--root_length] = '\0';
-        translated_directory_active =
-            _stricmp(current_directory, game_root) == 0;
-    }
-
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker != INVALID_HANDLE_VALUE) {
         const char message[] = "shutdown-ok";
         const char failure[] = "shutdown-cwd-failed";
-        const char* data = translated_directory_active ? message : failure;
-        const DWORD size = static_cast<DWORD>(translated_directory_active
+        const char* data = g_translation_directory_active ? message : failure;
+        const DWORD size = static_cast<DWORD>(g_translation_directory_active
             ? sizeof(message) - 1 : sizeof(failure) - 1);
         DWORD written = 0;
         WriteFile(marker, data, size, &written, nullptr);

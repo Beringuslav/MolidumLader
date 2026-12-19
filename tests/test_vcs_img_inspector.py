@@ -28,9 +28,9 @@ class VcsImgInspectorTests(unittest.TestCase):
         self.assertIsNone(report["record_size_requested"])
         self.assertIsNone(report["record_count"])
         self.assertEqual(report["header_hex_first_16"], path.read_bytes().hex(" "))
-        self.assertIn("only a clue", report["note"])
+        self.assertIn("actual .DIR payload", report["note"])
 
-    def test_32_byte_candidate_is_explicitly_unverified(self):
+    def test_32_byte_layout_matches_executable_verified_offsets(self):
         record = struct_pack = (
             (7).to_bytes(4, "little")
             + (3).to_bytes(4, "little")
@@ -38,12 +38,12 @@ class VcsImgInspectorTests(unittest.TestCase):
         )
         path = self.write_fixture(record)
         report = MODULE.inspect_directory(path, 32, True)
-        fields = report["records"][0]["candidate_fields_unverified"]
+        fields = report["records"][0]["candidate_fields"]
         self.assertEqual(fields["u32_le_at_0"], 7)
         self.assertEqual(fields["u32_le_at_4"], 3)
         self.assertEqual(fields["name_ascii_preview"], "vehicle.dff")
         self.assertEqual(report["record_count"], 1)
-        self.assertIn("hypotheses only", report["note"])
+        self.assertIn("filename offset 0x08 are verified", report["note"])
 
     def test_header_is_reported_without_claiming_format_support(self):
         path = self.write_fixture(b"VER2" + bytes(60))

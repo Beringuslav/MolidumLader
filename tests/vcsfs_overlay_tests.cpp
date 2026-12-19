@@ -1755,10 +1755,22 @@ void TestVcsFxtFileOverlayCache() {
     const std::string base_gxt_path = g_game_path + relative_gxt;
     const std::string fxt_path =
         g_game_path + "modloader\\fxt_test\\strings.fxt";
+    const std::string alpha_fxt_path =
+        g_game_path + "modloader\\fxt_alpha\\alpha.fxt";
+    const std::string beta_fxt_path =
+        g_game_path + "modloader\\fxt_beta\\beta.fxt";
+    const std::string same_low_path =
+        g_game_path + "modloader\\fxt_same_low\\same.fxt";
+    const std::string same_high_path =
+        g_game_path + "modloader\\fxt_same_high\\same.fxt";
     Require(EnsureDirectoryA(g_game_path + "text"),
         "Could not create the VCS text fixture directory.");
-    Require(EnsureDirectoryA(g_game_path + "modloader\\fxt_test"),
-        "Could not create the FXT fixture directory.");
+    Require(EnsureDirectoryA(g_game_path + "modloader\\fxt_test") &&
+            EnsureDirectoryA(g_game_path + "modloader\\fxt_alpha") &&
+            EnsureDirectoryA(g_game_path + "modloader\\fxt_beta") &&
+            EnsureDirectoryA(g_game_path + "modloader\\fxt_same_low") &&
+            EnsureDirectoryA(g_game_path + "modloader\\fxt_same_high"),
+        "Could not create all FXT fixture directories.");
 
     ViceGxtFile base;
     ViceGxtTable main;
@@ -1774,6 +1786,10 @@ void TestVcsFxtFileOverlayCache() {
     WriteText(fxt_path,
         "HELLO Replaced by FXT\n"
         "NEWKEY Added by VCS std.text\n");
+    WriteText(alpha_fxt_path, "DUPKEY Alpha table\n");
+    WriteText(beta_fxt_path, "DUPKEY Beta table\n");
+    WriteText(same_low_path, "SAMEKEY Lower priority\n");
+    WriteText(same_high_path, "SAMEKEY Higher priority\n");
 
     OverlayEntry fxt;
     fxt.full_path = fxt_path;
@@ -1781,6 +1797,34 @@ void TestVcsFxtFileOverlayCache() {
     fxt.mod_id = 9001;
     fxt.priority = 90;
     AddNamedFileCandidate(g_named_file_overlays, "strings.fxt", fxt);
+
+    OverlayEntry alpha;
+    alpha.full_path = alpha_fxt_path;
+    alpha.mod_name = "fxt_alpha";
+    alpha.mod_id = 9002;
+    alpha.priority = 10;
+    AddNamedFileCandidate(g_named_file_overlays, "alpha.fxt", alpha);
+
+    OverlayEntry beta;
+    beta.full_path = beta_fxt_path;
+    beta.mod_name = "fxt_beta";
+    beta.mod_id = 9003;
+    beta.priority = 100;
+    AddNamedFileCandidate(g_named_file_overlays, "beta.fxt", beta);
+
+    OverlayEntry same_low;
+    same_low.full_path = same_low_path;
+    same_low.mod_name = "fxt_same_low";
+    same_low.mod_id = 9004;
+    same_low.priority = 10;
+    AddNamedFileCandidate(g_named_file_overlays, "same.fxt", same_low);
+
+    OverlayEntry same_high;
+    same_high.full_path = same_high_path;
+    same_high.mod_name = "fxt_same_high";
+    same_high.mod_id = 9005;
+    same_high.priority = 90;
+    AddNamedFileCandidate(g_named_file_overlays, "same.fxt", same_high);
 
     AcquireSRWLockExclusive(&g_text_cache_lock);
     g_text_cache_paths.clear();
@@ -1811,7 +1855,25 @@ void TestVcsFxtFileOverlayCache() {
             find_text(merged.tables[0], "NEWKEY"),
         "The generated VCS GXT cache did not contain both replaced and injected FXT keys.");
 
+    const ViceGxtTextEntry* duplicate = find_text(merged.tables[0], "DUPKEY");
+    const bool alpha_hash_first =
+        HashFxtFilename("alpha.fxt") < HashFxtFilename("beta.fxt");
+    const std::vector<std::uint16_t> expected_duplicate = alpha_hash_first
+        ? std::vector<std::uint16_t>({'A', 'l', 'p', 'h', 'a', ' ', 't', 'a', 'b', 'l', 'e'})
+        : std::vector<std::uint16_t>({'B', 'e', 't', 'a', ' ', 't', 'a', 'b', 'l', 'e'});
+    Require(duplicate && duplicate->value == expected_duplicate,
+        "FXT duplicate keys did not follow the original filename-hash table ordering.");
+
+    const ViceGxtTextEntry* same_name = find_text(merged.tables[0], "SAMEKEY");
+    Require(same_name && same_name->value == std::vector<std::uint16_t>(
+                {'H', 'i', 'g', 'h', 'e', 'r', ' ', 'p', 'r', 'i', 'o', 'r', 'i', 't', 'y'}),
+        "Two same-named FXT files did not follow Mod Loader priority ordering.");
+
     RemoveNamedFileCandidate(g_named_file_overlays, "strings.fxt", fxt.mod_id);
+    RemoveNamedFileCandidate(g_named_file_overlays, "alpha.fxt", alpha.mod_id);
+    RemoveNamedFileCandidate(g_named_file_overlays, "beta.fxt", beta.mod_id);
+    RemoveNamedFileCandidate(g_named_file_overlays, "same.fxt", same_low.mod_id);
+    RemoveNamedFileCandidate(g_named_file_overlays, "same.fxt", same_high.mod_id);
     InvalidateGxtCachePaths();
 }
 

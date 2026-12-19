@@ -2605,7 +2605,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 }
 
 const char* GetVersion(modloader_plugin_t*) {
-    return "0.1";
+    return "0.2";
 }
 
 const char* GetAuthor(modloader_plugin_t*) {

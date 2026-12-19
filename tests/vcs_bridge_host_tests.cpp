@@ -271,15 +271,15 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
 
         case ReadModuleMemory: {
             if (payload.size() != sizeof(ModuleMemoryRequest)) return false;
-            ModuleMemoryRequest request{};
-            std::memcpy(&request, payload.data(), sizeof(request));
-            if (ValidateLoadedModuleRange(request.module_base, request.address, request.size) &&
-                ValidateCommittedRange(request.address, request.size, false)) {
-                response.resize(request.size);
+            ModuleMemoryRequest module_request{};
+            std::memcpy(&module_request, payload.data(), sizeof(module_request));
+            if (ValidateLoadedModuleRange(module_request.module_base, module_request.address, module_request.size) &&
+                ValidateCommittedRange(module_request.address, module_request.size, false)) {
+                response.resize(module_request.size);
                 SIZE_T read = 0;
                 if (!ReadProcessMemory(GetCurrentProcess(),
-                        reinterpret_cast<const void*>(static_cast<uintptr_t>(request.address)),
-                        response.data(), request.size, &read) || read != request.size)
+                        reinterpret_cast<const void*>(static_cast<uintptr_t>(module_request.address)),
+                        response.data(), module_request.size, &read) || read != module_request.size)
                     response.clear();
             }
             break;
@@ -287,20 +287,20 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
 
         case WriteModuleMemory: {
             if (payload.size() < sizeof(ModuleMemoryRequest)) return false;
-            ModuleMemoryRequest request{};
-            std::memcpy(&request, payload.data(), sizeof(request));
-            const size_t data_size = payload.size() - sizeof(request);
+            ModuleMemoryRequest module_request{};
+            std::memcpy(&module_request, payload.data(), sizeof(module_request));
+            const size_t data_size = payload.size() - sizeof(module_request);
             uint32_t status = 0;
-            if (request.size && request.size <= 4096 && request.size == data_size &&
-                ValidateLoadedModuleRange(request.module_base, request.address, request.size) &&
-                ValidateCommittedRange(request.address, request.size, true)) {
-                void* destination = reinterpret_cast<void*>(static_cast<uintptr_t>(request.address));
+            if (module_request.size && module_request.size <= 4096 && module_request.size == data_size &&
+                ValidateLoadedModuleRange(module_request.module_base, module_request.address, module_request.size) &&
+                ValidateCommittedRange(module_request.address, module_request.size, true)) {
+                void* destination = reinterpret_cast<void*>(static_cast<uintptr_t>(module_request.address));
                 DWORD old_protection = 0;
-                if (VirtualProtect(destination, request.size, PAGE_EXECUTE_READWRITE, &old_protection)) {
-                    std::memcpy(destination, payload.data() + sizeof(request), request.size);
-                    FlushInstructionCache(GetCurrentProcess(), destination, request.size);
+                if (VirtualProtect(destination, module_request.size, PAGE_EXECUTE_READWRITE, &old_protection)) {
+                    std::memcpy(destination, payload.data() + sizeof(module_request), module_request.size);
+                    FlushInstructionCache(GetCurrentProcess(), destination, module_request.size);
                     DWORD ignored = 0;
-                    if (VirtualProtect(destination, request.size, old_protection, &ignored))
+                    if (VirtualProtect(destination, module_request.size, old_protection, &ignored))
                         status = 1;
                 }
             }

@@ -709,9 +709,12 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "# Base VCS archive declarations\r\n"
         "CDIMAGE MODELS\\EXTRA.IMG\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
+    WriteText(g_game_path + "data\\default.dat",
+        "CDIMAGE MODELS\\EXTRA3.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
-    Require(g_discovered_archive_specs.size() == 2,
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
+    Require(g_discovered_archive_specs.size() == 3,
         "VCS DAT archive discovery did not register every IMG/CDIMAGE declaration.");
 
     std::string archive;
@@ -722,6 +725,10 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "A stock IMG archive declared by CDIMAGE was not enabled for streamed loose resources.");
     Require(GetStreamArchiveForPath(
         "anim\\extra2.img\\custom.txd", archive, filename) &&
+    Require(GetStreamArchiveForPath(
+        "models\\extra3.img\\custom.dff", archive, filename) &&
+        archive == "extra3" && filename == "custom.dff",
+        "An IMG archive declared by default.dat was not discovered.");
         archive == "extra2" && filename == "custom.txd",
         "A stock IMG archive declared by IMG was not enabled for streamed loose resources.");
 

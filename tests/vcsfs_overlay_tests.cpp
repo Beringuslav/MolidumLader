@@ -1092,6 +1092,9 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(GetLooseStreamResourceName("models\\custom\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A nested loose TXD did not use the upstream filename lookup key.");
+    Require(GetLooseStreamResourceName("models/custom/fronten1.txd", filename) &&
+        filename == "fronten1.txd",
+        "A loose streamed resource using forward-slash separators did not use its filename lookup key.");
     Require(GetLooseStreamResourceName("models\\mainla.img\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A streamed resource inside an IMG-named folder did not retain upstream filename lookup.");

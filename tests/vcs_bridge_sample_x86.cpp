@@ -23,7 +23,10 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     g_host = host;
     char root[MAX_PATH] = {};
     if (!g_host->get_game_root(root, sizeof(root))) return 2;
-    std::strncpy(g_game_root, root, sizeof(g_game_root) - 1);
+    size_t root_size = std::strlen(root);
+    if (root_size >= sizeof(g_game_root)) root_size = sizeof(g_game_root) - 1;
+    std::memcpy(g_game_root, root, root_size);
+    g_game_root[root_size] = '\0';
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(

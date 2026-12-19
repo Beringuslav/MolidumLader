@@ -725,12 +725,12 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "A stock IMG archive declared by CDIMAGE was not enabled for streamed loose resources.");
     Require(GetStreamArchiveForPath(
         "anim\\extra2.img\\custom.txd", archive, filename) &&
+        archive == "extra2" && filename == "custom.txd",
+        "A stock IMG archive declared by IMG was not enabled for streamed loose resources.");
     Require(GetStreamArchiveForPath(
         "models\\extra3.img\\custom.dff", archive, filename) &&
         archive == "extra3" && filename == "custom.dff",
         "An IMG archive declared by default.dat was not discovered.");
-        archive == "extra2" && filename == "custom.txd",
-        "A stock IMG archive declared by IMG was not enabled for streamed loose resources.");
 
     std::string directory;
     std::string image;

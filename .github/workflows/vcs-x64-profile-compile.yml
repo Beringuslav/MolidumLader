@@ -170,6 +170,13 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsfs_overlay_tests.cpp /I include /link /OUT:build\vcsfs_overlay_tests.exe
           build\vcsfs_overlay_tests.exe
+      - name: Build and run VCS IDE merge tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_ide_merge_tests.cpp /I include /I src\shared /I deps\boost /I deps\tinympl /I src\plugins\gta3\std.data /link /OUT:build\vcs_ide_merge_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS IDE merge test compilation failed." }
+          build\vcs_ide_merge_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS IDE merge tests failed." }
       - name: Upload VCS x64 file and data overlay plugin
         uses: actions/upload-artifact@v4
         with:

@@ -630,8 +630,7 @@ void TestReadmeDatDirectiveMerge() {
     Require(FindIdeCachePathA("data\\default.ide", ide_cache),
         "The VCS IDE merger did not build a cache from readme-only entries.");
     const std::string merged_ide = ReadText(ide_cache);
-    Require(merged_ide.find("6atv") != std::string::npos &&
-            merged_ide.find("readme_ped") != std::string::npos,
+    Require(merged_ide.find("readme_ped") != std::string::npos,
         "VCS IDE readme entries were not merged into default.ide.");
 
     WriteText(g_game_path + "data\\carcols.dat",

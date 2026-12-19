@@ -1145,7 +1145,7 @@ bool EnsureArchiveCacheBuilt(
 }
 
 bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_path) {
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
             continue;
 
@@ -1213,7 +1213,7 @@ bool GetArchivePairInfo(
     const std::size_t stem_slash = stem.find_last_of('\\');
     const std::string archive_name = stem_slash == std::string::npos
         ? stem : stem.substr(stem_slash + 1);
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         const std::string spec_name = spec.id;
         if (_stricmp(archive_name.c_str(), spec_name.c_str()) == 0) {
             directory_relative = spec.directory_relative;
@@ -1226,7 +1226,7 @@ bool GetArchivePairInfo(
 }
 
 bool IsStockArchiveId(const std::string& archive_id) {
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (archive_id == spec.id) return true;
     }
     return false;

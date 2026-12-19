@@ -787,6 +787,13 @@ std::string GetModNameFromFile(const modloader_file_t* file) {
     return name;
 }
 
+std::uint32_t GetEffectiveModPriority(
+    const std::string& mod_name, std::uint32_t configured_priority) {
+    // The executable root is a compatibility fallback, never a higher
+    // priority than a mod installed in the original Mod Loader folder.
+    return mod_name.empty() ? 0u : configured_priority;
+}
+
 bool BuildModFilePath(const modloader_file_t* file, std::string& full_path) {
     if (!file || !file->buffer || !g_game_path.size()) return false;
 
@@ -3112,7 +3119,8 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     entry.full_path = std::move(full_path);
     entry.mod_name = GetModNameFromFile(file);
     entry.mod_id = file->parent ? file->parent->id : 0;
-    entry.priority = file->parent ? file->parent->priority : 50;
+    entry.priority = GetEffectiveModPriority(
+        entry.mod_name, file->parent ? file->parent->priority : 50);
 
     std::string data_target;
     if (GetDataTargetForPath(key, data_target)) {

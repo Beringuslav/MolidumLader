@@ -1909,6 +1909,31 @@ void TestGxtAndScmFilenameOverlayLookup() {
             selected_path == scm.full_path,
         "VCS MAIN.SCM was not redirected from its original game-root filename.");
 
+    OverlayEntry cleo_cs;
+    cleo_cs.full_path = g_game_path + "modloader\\script_pack\\CLEO\\example.cs";
+    cleo_cs.mod_name = "script_pack";
+    cleo_cs.mod_id = 506;
+    cleo_cs.priority = 85;
+    AddNamedFileCandidate(g_named_file_overlays, "example.cs", cleo_cs);
+    Require(FindOverlayPathA("CLEO\\example.cs", selected_path) &&
+            selected_path == cleo_cs.full_path,
+        "A CLEO .cs script was not redirected from its Mod Loader path.");
+
+    OverlayEntry cleo_cm;
+    cleo_cm.full_path = g_game_path + "modloader\\mission_pack\\example.cm";
+    cleo_cm.mod_name = "mission_pack";
+    cleo_cm.mod_id = 507;
+    cleo_cm.priority = 85;
+    AddNamedFileCandidate(g_named_file_overlays, "example.cm", cleo_cm);
+    Require(FindOverlayPathA("example.cm", selected_path) &&
+            selected_path == cleo_cm.full_path,
+        "A CLEO .cm custom mission was not redirected from its Mod Loader path.");
+
+    Require(GetNamedFileOverlayKey("CLEO\\version3.cs3", selected_path) &&
+            GetNamedFileOverlayKey("CLEO\\version4.cs4", selected_path) &&
+            GetNamedFileOverlayKey("CLEO\\version5.cs5", selected_path),
+        "The original std.asi CLEO compatibility script extensions were not recognized.");
+
     OverlayEntry ipl;
     ipl.full_path = g_game_path + "modloader\\custom_map\\data\\maps\\custom.ipl";
     ipl.mod_name = "custom_map";
@@ -1929,6 +1954,8 @@ void TestGxtAndScmFilenameOverlayLookup() {
             selected_path == zon.full_path,
         "A VCS ZON data-file override was not redirected by its filename.");
 
+    RemoveNamedFileCandidate(g_named_file_overlays, "example.cs", cleo_cs.mod_id);
+    RemoveNamedFileCandidate(g_named_file_overlays, "example.cm", cleo_cm.mod_id);
     RemoveNamedFileCandidate(g_named_file_overlays, "custom\\english.gxt", high_gxt.mod_id);
     Require(FindOverlayPathA("TEXT\\ENGLISH.GXT", selected_path) &&
             selected_path == low_gxt.full_path,

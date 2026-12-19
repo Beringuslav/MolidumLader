@@ -1237,7 +1237,7 @@ bool BuildArchiveCacheLocked(
         if (mod_size_signed <= 0) return false;
         const std::uint64_t mod_size = static_cast<std::uint64_t>(mod_size_signed);
         const std::uint64_t size_blocks = (mod_size + 2047ull) / 2048ull;
-        if (size_blocks > 65535ull) return false;
+        if (size_blocks > std::numeric_limits<std::uint32_t>::max()) return false;
 
         if (!WriteArchivePadding(image_output, position)) return false;
         const std::uint64_t offset_blocks = position / 2048ull;
@@ -1258,8 +1258,7 @@ bool BuildArchiveCacheLocked(
 
         ImgV1DirectoryEntry replacement{};
         replacement.offset_blocks = static_cast<std::uint32_t>(offset_blocks);
-        if (blocks > std::numeric_limits<std::uint32_t>::max()) return false;
-        replacement.size_blocks = static_cast<std::uint32_t>(blocks);
+        replacement.size_blocks = static_cast<std::uint32_t>(size_blocks);
         std::memcpy(replacement.filename, filename.data(), filename.size());
 
         const auto existing = std::find_if(entries.begin(), entries.end(),

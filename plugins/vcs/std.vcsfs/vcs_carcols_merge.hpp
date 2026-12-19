@@ -16,8 +16,7 @@
 #include <vector>
 #include <boost/optional.hpp>
 
-#include <datalib.hpp>
-#include <utility.hpp>
+#include "vcs_data_common.hpp"
 
 namespace vcs_carcols_merge {
 

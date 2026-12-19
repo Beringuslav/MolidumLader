@@ -817,11 +817,21 @@ void DiscoverStockArchivesFromDataFile(
         const std::string id = stock_archive
             ? basename : "custom_" + std::to_string(HashPath(image_relative));
 
-        const bool already_known = std::any_of(
+        bool already_known = std::any_of(
             source_specs.begin(), source_specs.end(),
             [&image_relative](const ArchiveSpec& spec) {
                 return _stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0;
             });
+        if (!already_known) {
+            for (const ArchiveSpec& candidate : kArchiveSpecs) {
+                if (_stricmp(candidate.image_relative.c_str(), image_relative.c_str()) == 0 &&
+                    IsRegularFileA(g_game_path + candidate.directory_relative) &&
+                    IsRegularFileA(g_game_path + candidate.image_relative)) {
+                    already_known = true;
+                    break;
+                }
+            }
+        }
         if (already_known) continue;
 
         ArchiveSpec spec;

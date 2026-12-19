@@ -62,6 +62,7 @@ struct ArchiveSpec {
     std::string id;
     std::string directory_relative;
     std::string image_relative;
+    std::string source_data_file;
     // True only when the archive belongs to the base game's DAT files.
     // Custom archives added by a merged DAT remain mod-owned across rebuilds.
     bool stock;
@@ -256,17 +257,25 @@ bool IsRegularFileA(const std::string& path) {
 
 std::vector<ArchiveSpec> GetArchiveSpecs() {
     std::vector<ArchiveSpec> specs;
+    auto add_unique = [&specs](const ArchiveSpec& candidate) {
+        const auto existing = std::find_if(specs.begin(), specs.end(),
+            [&candidate](const ArchiveSpec& current) {
+                return _stricmp(
+                    current.image_relative.c_str(), candidate.image_relative.c_str()) == 0;
+            });
+        if (existing == specs.end()) specs.push_back(candidate);
+    };
+
     // A DAT CDIMAGE entry is not proof that the game uses a conventional
     // external .dir pair: VCS also has directory-less world IMG streams.
     // Enable V1 per-entry archive handling only when both real files exist.
     for (const ArchiveSpec& spec : kArchiveSpecs) {
         if (IsRegularFileA(g_game_path + spec.directory_relative) &&
             IsRegularFileA(g_game_path + spec.image_relative))
-            specs.push_back(spec);
+            add_unique(spec);
     }
     AcquireSRWLockShared(&g_discovered_archive_lock);
-    specs.insert(specs.end(), g_discovered_archive_specs.begin(),
-                 g_discovered_archive_specs.end());
+    for (const ArchiveSpec& spec : g_discovered_archive_specs) add_unique(spec);
     ReleaseSRWLockShared(&g_discovered_archive_lock);
     return specs;
 }
@@ -683,11 +692,26 @@ std::string DataDirectiveKey(const DataDirective& directive) {
 
 void DiscoverStockArchivesFromDataFile(
     const std::string& data_path, bool stock_archive = true) {
+    std::string source_key = data_path;
+    for (char& ch : source_key) {
+        if (ch == '/') ch = '\\\\';
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.erase(
+        std::remove_if(g_discovered_archive_specs.begin(), g_discovered_archive_specs.end(),
+            [&source_key](const ArchiveSpec& spec) {
+                return spec.source_data_file == source_key;
+            }),
+        g_discovered_archive_specs.end());
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+
     std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
     if (!input) {
-        LogVcsfs("std.vcsfs: could not read a base VCS DAT while discovering IMG archives.");
+        LogVcsfs("std.vcsfs: could not read a VCS DAT while discovering IMG archives.");
         return;
     }
+    std::vector<ArchiveSpec> source_specs;
 
     auto archive_path_exists = [&](const std::string& relative_path) -> bool {
         const std::string key = NormalizeDataPath(relative_path);
@@ -793,25 +817,26 @@ void DiscoverStockArchivesFromDataFile(
         const std::string id = stock_archive
             ? basename : "custom_" + std::to_string(HashPath(image_relative));
 
-        bool already_known = false;
-        for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-            if (_stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0 ||
-                _stricmp(spec.id.c_str(), id.c_str()) == 0) {
-                already_known = true;
-                break;
-            }
-        }
+        const bool already_known = std::any_of(
+            source_specs.begin(), source_specs.end(),
+            [&image_relative](const ArchiveSpec& spec) {
+                return _stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0;
+            });
         if (already_known) continue;
 
         ArchiveSpec spec;
         spec.id = id;
         spec.directory_relative = stem + ".dir";
         spec.image_relative = image_relative;
+        spec.source_data_file = source_key;
         spec.stock = stock_archive;
-        AcquireSRWLockExclusive(&g_discovered_archive_lock);
-        g_discovered_archive_specs.push_back(std::move(spec));
-        ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+        source_specs.push_back(std::move(spec));
     }
+
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.insert(
+        g_discovered_archive_specs.end(), source_specs.begin(), source_specs.end());
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 
     AcquireSRWLockShared(&g_discovered_archive_lock);
     const std::size_t discovered_count = g_discovered_archive_specs.size();

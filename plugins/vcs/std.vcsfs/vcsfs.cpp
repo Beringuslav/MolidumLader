@@ -583,13 +583,13 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
         if (directive.section != "IMG" && directive.section != "CDIMAGE") continue;
 
         const std::size_t dot = directive.path.find_last_of('.');
-        const std::size_t slash = directive.path.find_last_of('\\\\');
+        const std::size_t slash = directive.path.find_last_of('\\');
         if (dot == std::string::npos ||
             (slash != std::string::npos && dot < slash) ||
             _stricmp(directive.path.c_str() + dot + 1, "img") != 0) continue;
 
         const std::string stem = directive.path.substr(0, dot);
-        const std::size_t name_start = stem.find_last_of('\\\\');
+        const std::size_t name_start = stem.find_last_of('\\');
         const std::string id = name_start == std::string::npos
             ? stem : stem.substr(name_start + 1);
         if (id.empty()) continue;
@@ -1748,7 +1748,7 @@ int OnStartup(modloader_plugin_t* data) {
     if (g_game_path.empty()) return 1;
 
     g_discovered_archive_specs.clear();
-    DiscoverStockArchivesFromDataFile(g_game_path + "data\\\\gta_vcs.dat");
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
 
     if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
         if (data->loader->Log)

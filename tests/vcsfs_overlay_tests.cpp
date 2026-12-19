@@ -1094,8 +1094,9 @@ void TestResourceRouting() {
         "A loose TXD must not be assigned to an archive by extension.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\ped.ifp", archive, filename),
         "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
-    Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
-        "The native directory-less TXD image must not be parsed as an IMG V1 .dir/.img pair.");
+    Require(GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename) &&
+        archive == "txd" && filename == "custom.txd",
+        "The VCS engine's hardcoded MODELS\\TXD.IMG/.DIR archive was not registered for streamed resources.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\settings.ini", archive, filename),
         "An INI file inside an IMG folder must not be injected as a streamed resource.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\shader.dds", archive, filename),

@@ -40,14 +40,11 @@ struct OverlayEntry {
 #pragma pack(push, 1)
 struct ImgV1DirectoryEntry {
     std::uint32_t offset_blocks;
-    std::uint16_t size_blocks;
-    std::uint16_t compressed_size_blocks;
+    std::uint32_t size_blocks;
     char filename[24];
 };
 #pragma pack(pop)
 static_assert(sizeof(ImgV1DirectoryEntry) == 32, "VCS IMG V1 directory entry must be 32 bytes");
-static_assert(offsetof(ImgV1DirectoryEntry, compressed_size_blocks) == 6,
-    "VCS IMG V1 compressed-size field must be at byte offset 6");
 static_assert(offsetof(ImgV1DirectoryEntry, filename) == 8,
     "VCS IMG V1 filename must begin at byte offset 8");
 constexpr std::size_t kImgV1FilenameLength = 24;
@@ -1144,14 +1141,10 @@ bool BuildArchiveCacheLocked(
     for (const ImgV1DirectoryEntry& entry : entries) {
         if (!entry.filename[0]) continue;
         const std::uint64_t offset = static_cast<std::uint64_t>(entry.offset_blocks) * 2048ull;
-        // IMG V1 stores the uncompressed size and the on-disk compressed size
-        // separately. When compressed_size_blocks is nonzero, only that many
-        // sectors are present in the archive image; validating size_blocks here
-        // rejects otherwise valid compressed base-game entries.
-        const std::uint16_t stored_size_blocks = entry.compressed_size_blocks
-            ? entry.compressed_size_blocks : entry.size_blocks;
+        // VCS uses the GTA III/VC IMG V1 record: offset and sector count are
+        // separate 32-bit values followed by a 24-byte filename.
         const std::uint64_t stored_size =
-            static_cast<std::uint64_t>(stored_size_blocks) * 2048ull;
+            static_cast<std::uint64_t>(entry.size_blocks) * 2048ull;
         if (offset > base_image_size || stored_size > base_image_size - offset) return false;
     }
 
@@ -1240,8 +1233,7 @@ bool BuildArchiveCacheLocked(
 
         ImgV1DirectoryEntry replacement{};
         replacement.offset_blocks = static_cast<std::uint32_t>(offset_blocks);
-        replacement.size_blocks = static_cast<std::uint16_t>(size_blocks);
-        replacement.compressed_size_blocks = 0;
+        replacement.size_blocks = size_blocks;
         std::memcpy(replacement.filename, filename.data(), filename.size());
 
         const auto existing = std::find_if(entries.begin(), entries.end(),

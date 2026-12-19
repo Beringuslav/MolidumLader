@@ -1409,7 +1409,7 @@ void TestVcsStreamResourceClassification() {
     Require(ClassifyStreamResourcePath("xyz\\readme.txt") == StreamResourceType::None,
         "An unrelated TXT file was incorrectly classified as a stream resource.");
     Require(ClassifyStreamResourcePath("scripts\\main.scm") == StreamResourceType::None,
-        "SCM was enabled without a verified VCS script-streaming implementation.");
+        "SCM was incorrectly classified as an IMG stream resource instead of using std.scm filename routing.");
     Require(ClassifyStreamResourcePath("data\\map.ipl") == StreamResourceType::None,
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
@@ -1603,8 +1603,8 @@ void TestResourceRouting() {
         "An IMG V1 filename longer than 23 bytes was incorrectly accepted.");
     Require(!GetStreamArchiveForPath("models\\unknown.img\\car.dff", archive, filename),
         "An unknown archive name was accepted without a verified VCS archive pair.");
-    Require(IsUnsupportedBinaryOrScriptPath("scripts\\main.scm"),
-        "SCM script files must not be treated as loose resources.");
+    Require(!IsUnsupportedBinaryOrScriptPath("scripts\\main.scm"),
+        "SCM script files must reach the std.scm filename-override path.");
     Require(IsUnsupportedBinaryOrScriptPath("cleo\\main.cs"),
         "CLEO CS script files must not be treated as loose resources.");
 }

@@ -16,7 +16,7 @@ The export names are defined in `include/modloader/vcs_bridge/bridge_protocol.hp
 
 ## Host API
 
-The protocol currently uses ABI version 1 and a 64 KiB maximum IPC message. The host API begins with `size` and `abi_version`. The first three function pointers (`log`, `read_game_file`, and `get_game_root`) are the baseline fields. Later fields are optional tail services: modules must check `size` against the end of each field before reading or calling it, so older hosts and future additions remain compatible.
+The protocol currently uses ABI version 1 and a 64 KiB maximum IPC message. The host API begins with `size` and `abi_version`. Modules must check `size` before reading optional tail fields so that future additions remain compatible.
 
 Available services:
 

@@ -1,6 +1,5 @@
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
-#include <cstddef>
 #include <cstring>
 
 static const VCSML_BridgeHostAPI* g_host = nullptr;
@@ -8,8 +7,7 @@ static unsigned g_ticks = 0;
 
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
-    if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_module_file) +
-            sizeof(host->write_module_file) ||
+    if (!host || host->size < sizeof(VCSML_BridgeHostAPI) ||
         host->abi_version != VCSML_BRIDGE_ABI_VERSION ||
         !host->log || !host->get_game_root || !host->read_game_file ||
         !host->get_main_module_info || !host->read_main_memory ||

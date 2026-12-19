@@ -406,13 +406,8 @@ __declspec(noinline) BOOL WINAPI RedirectDeleteFileA(LPCSTR path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
     if (CanTranslatePathA(context, path)) {
-        const bool absolute = vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(path ? path : ""));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingA(
-                context->game_root, context->translation_directory, path, resolved)
-            : vcsml_module_path::BuildSearchPatternA(
-                context->game_root, context->translation_directory, path, resolved);
+        const bool mapped = vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, path, resolved);
         if (mapped) return ::DeleteFileA(vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     }
     return ::DeleteFileA(path);
@@ -422,15 +417,8 @@ __declspec(noinline) BOOL WINAPI RedirectDeleteFileW(LPCWSTR path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
     if (CanTranslatePathW(context, path)) {
-        const std::wstring value(path ? path : L"");
-        const bool absolute = (!value.empty() && (value[0] == L'\\' || value[0] == L'/')) ||
-            (value.size() >= 3 && value[1] == L':' &&
-             (value[2] == L'\\' || value[2] == L'/'));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingW(
-                context->game_root, context->translation_directory, path, resolved)
-            : vcsml_module_path::BuildSearchPatternW(
-                context->game_root, context->translation_directory, path, resolved);
+        const bool mapped = vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, path, resolved);
         if (mapped) return ::DeleteFileW(vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
     }
     return ::DeleteFileW(path);
@@ -443,13 +431,8 @@ __declspec(noinline) BOOL WINAPI RedirectCopyFileA(
     LPCSTR actual_source = existing;
     LPCSTR actual_destination = target;
     if (CanTranslatePathA(context, existing)) {
-        const bool absolute = vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(existing ? existing : ""));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingA(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternA(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
@@ -471,15 +454,8 @@ __declspec(noinline) BOOL WINAPI RedirectCopyFileW(
     LPCWSTR actual_source = existing;
     LPCWSTR actual_destination = target;
     if (CanTranslatePathW(context, existing)) {
-        const std::wstring value(existing ? existing : L"");
-        const bool absolute = (!value.empty() && (value[0] == L'\\' || value[0] == L'/')) ||
-            (value.size() >= 3 && value[1] == L':' &&
-             (value[2] == L'\\' || value[2] == L'/'));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingW(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternW(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
@@ -500,13 +476,8 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileA(LPCSTR existing, LPCSTR targe
     LPCSTR actual_source = existing;
     LPCSTR actual_destination = target;
     if (CanTranslatePathA(context, existing)) {
-        const bool absolute = vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(existing ? existing : ""));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingA(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternA(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
@@ -526,15 +497,8 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileW(LPCWSTR existing, LPCWSTR tar
     LPCWSTR actual_source = existing;
     LPCWSTR actual_destination = target;
     if (CanTranslatePathW(context, existing)) {
-        const std::wstring value(existing ? existing : L"");
-        const bool absolute = (!value.empty() && (value[0] == L'\\' || value[0] == L'/')) ||
-            (value.size() >= 3 && value[1] == L':' &&
-             (value[2] == L'\\' || value[2] == L'/'));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingW(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternW(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
@@ -555,13 +519,8 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileExA(
     LPCSTR actual_source = existing;
     LPCSTR actual_destination = target;
     if (CanTranslatePathA(context, existing)) {
-        const bool absolute = vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(existing ? existing : ""));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingA(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternA(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
@@ -582,15 +541,8 @@ __declspec(noinline) BOOL WINAPI RedirectMoveFileExW(
     LPCWSTR actual_source = existing;
     LPCWSTR actual_destination = target;
     if (CanTranslatePathW(context, existing)) {
-        const std::wstring value(existing ? existing : L"");
-        const bool absolute = (!value.empty() && (value[0] == L'\\' || value[0] == L'/')) ||
-            (value.size() >= 3 && value[1] == L':' &&
-             (value[2] == L'\\' || value[2] == L'/'));
-        const bool mapped = absolute
-            ? vcsml_module_path::ResolveExistingW(
-                context->game_root, context->translation_directory, existing, source)
-            : vcsml_module_path::BuildSearchPatternW(
-                context->game_root, context->translation_directory, existing, source);
+        const bool mapped = vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, existing, source);
         if (mapped) actual_source = source.c_str();
     }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
@@ -1353,13 +1305,15 @@ __declspec(noinline) int __cdecl RedirectRename(LPCSTR old_path, LPCSTR new_path
     std::string resolved_old;
     std::string resolved_new;
     if (CanTranslatePathA(context, old_path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, old_path, resolved_old))
+            context->game_root, context->translation_directory, old_path, resolved_old)) {
         resolved_old = vcsml_module_path::ExtendedLengthPathA(resolved_old);
         old_path = resolved_old.c_str();
+    }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateA(
-            context->game_root, context->translation_directory, new_path, resolved_new))
+            context->game_root, context->translation_directory, new_path, resolved_new)) {
         resolved_new = vcsml_module_path::ExtendedLengthPathA(resolved_new);
         new_path = resolved_new.c_str();
+    }
     return original(old_path, new_path);
 }
 
@@ -1440,13 +1394,15 @@ __declspec(noinline) int __cdecl RedirectWrename(LPCWSTR old_path, LPCWSTR new_p
     std::wstring resolved_old;
     std::wstring resolved_new;
     if (CanTranslatePathW(context, old_path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, old_path, resolved_old))
+            context->game_root, context->translation_directory, old_path, resolved_old)) {
         resolved_old = vcsml_module_path::ExtendedLengthPathW(resolved_old);
         old_path = resolved_old.c_str();
+    }
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
-            context->game_root, context->translation_directory, new_path, resolved_new))
+            context->game_root, context->translation_directory, new_path, resolved_new)) {
         resolved_new = vcsml_module_path::ExtendedLengthPathW(resolved_new);
         new_path = resolved_new.c_str();
+    }
     return original(old_path, new_path);
 }
 

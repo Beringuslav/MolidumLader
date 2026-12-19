@@ -2010,7 +2010,11 @@ bool GetMainImageInfo(MainModuleInfo& info) {
 
 bool GetLoadedModuleInfo(const char* module_name, MainModuleInfo& info) {
     if (!module_name || !module_name[0]) return false;
-    return GetImageInfo(GetModuleHandleA(module_name), info);
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExA(0, module_name, &module)) return false;
+    const bool valid = GetImageInfo(module, info);
+    FreeLibrary(module);
+    return valid;
 }
 
 bool IsMainImageRange(const MainModuleInfo& info, std::uint64_t address,
@@ -2022,21 +2026,29 @@ bool IsMainImageRange(const MainModuleInfo& info, std::uint64_t address,
     return true;
 }
 
-bool IsLoadedModuleRange(std::uint64_t module_base, std::uint64_t address,
-                         std::uint32_t size) {
+bool AcquireLoadedModuleRange(std::uint64_t module_base, std::uint64_t address,
+                              std::uint32_t size, HMODULE& pinned_module) {
+    pinned_module = nullptr;
     if (!module_base || module_base > static_cast<std::uint64_t>(
             (std::numeric_limits<std::uintptr_t>::max)()))
         return false;
     HMODULE module = reinterpret_cast<HMODULE>(
         static_cast<std::uintptr_t>(module_base));
-    HMODULE verified = nullptr;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCSTR>(module), &verified) || verified != module)
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            reinterpret_cast<LPCSTR>(module), &pinned_module) ||
+        pinned_module != module) {
+        if (pinned_module) FreeLibrary(pinned_module);
+        pinned_module = nullptr;
         return false;
+    }
     MainModuleInfo info{};
-    return GetImageInfo(module, info) && info.base_address == module_base &&
-        IsMainImageRange(info, address, size);
+    if (!GetImageInfo(pinned_module, info) || info.base_address != module_base ||
+        !IsMainImageRange(info, address, size)) {
+        FreeLibrary(pinned_module);
+        pinned_module = nullptr;
+        return false;
+    }
+    return true;
 }
 
 bool IsCommittedMemoryRange(std::uint64_t address, std::uint32_t size,
@@ -2199,19 +2211,22 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
             if (payload.size() == sizeof(ModuleMemoryRequest)) {
                 ModuleMemoryRequest memory_request{};
                 std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
+                HMODULE pinned_module = nullptr;
                 if (memory_request.size <= VCSML_BRIDGE_MAX_MESSAGE &&
-                    IsLoadedModuleRange(memory_request.module_base,
-                        memory_request.address, memory_request.size) &&
-                    IsCommittedMemoryRange(memory_request.address,
-                        memory_request.size, false)) {
-                    response_payload.resize(memory_request.size);
-                    SIZE_T bytes_read = 0;
-                    if (!ReadProcessMemory(GetCurrentProcess(),
-                            reinterpret_cast<const void*>(
-                                static_cast<std::uintptr_t>(memory_request.address)),
-                            response_payload.data(), memory_request.size, &bytes_read) ||
-                        bytes_read != memory_request.size)
-                        response_payload.clear();
+                    AcquireLoadedModuleRange(memory_request.module_base,
+                        memory_request.address, memory_request.size, pinned_module)) {
+                    if (IsCommittedMemoryRange(memory_request.address,
+                            memory_request.size, false)) {
+                        response_payload.resize(memory_request.size);
+                        SIZE_T bytes_read = 0;
+                        if (!ReadProcessMemory(GetCurrentProcess(),
+                                reinterpret_cast<const void*>(
+                                    static_cast<std::uintptr_t>(memory_request.address)),
+                                response_payload.data(), memory_request.size, &bytes_read) ||
+                            bytes_read != memory_request.size)
+                            response_payload.clear();
+                    }
+                    FreeLibrary(pinned_module);
                 }
             }
             break;
@@ -2223,25 +2238,28 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                 std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
                 const std::size_t data_size = payload.size() - sizeof(memory_request);
                 std::uint32_t status = 0;
+                HMODULE pinned_module = nullptr;
                 if (memory_request.size != 0 && memory_request.size <= 4096 &&
                     memory_request.size == data_size &&
-                    IsLoadedModuleRange(memory_request.module_base,
-                        memory_request.address, memory_request.size) &&
-                    IsCommittedMemoryRange(memory_request.address,
-                        memory_request.size, true)) {
-                    void* destination = reinterpret_cast<void*>(
-                        static_cast<std::uintptr_t>(memory_request.address));
-                    DWORD old_protection = 0;
-                    if (VirtualProtect(destination, memory_request.size,
-                            PAGE_EXECUTE_READWRITE, &old_protection)) {
-                        std::memcpy(destination,
-                            payload.data() + sizeof(memory_request), memory_request.size);
-                        FlushInstructionCache(GetCurrentProcess(), destination, memory_request.size);
-                        DWORD ignored_protection = 0;
+                    AcquireLoadedModuleRange(memory_request.module_base,
+                        memory_request.address, memory_request.size, pinned_module)) {
+                    if (IsCommittedMemoryRange(memory_request.address,
+                            memory_request.size, true)) {
+                        void* destination = reinterpret_cast<void*>(
+                            static_cast<std::uintptr_t>(memory_request.address));
+                        DWORD old_protection = 0;
                         if (VirtualProtect(destination, memory_request.size,
-                                old_protection, &ignored_protection))
-                            status = 1;
+                                PAGE_EXECUTE_READWRITE, &old_protection)) {
+                            std::memcpy(destination,
+                                payload.data() + sizeof(memory_request), memory_request.size);
+                            FlushInstructionCache(GetCurrentProcess(), destination, memory_request.size);
+                            DWORD ignored_protection = 0;
+                            if (VirtualProtect(destination, memory_request.size,
+                                    old_protection, &ignored_protection))
+                                status = 1;
+                        }
                     }
+                    FreeLibrary(pinned_module);
                 }
                 response_payload.resize(sizeof(status));
                 std::memcpy(response_payload.data(), &status, sizeof(status));

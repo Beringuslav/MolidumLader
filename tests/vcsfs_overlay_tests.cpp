@@ -1093,6 +1093,21 @@ void TestStockArchiveDiscoveryFromVcsDat() {
     g_discovered_archive_specs.clear();
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the VCS DAT archive-discovery fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "models"),
+        "Could not create the VCS stock IMG fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "anim"),
+        "Could not create the VCS animation IMG fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods"),
+        "Could not create the VCS alternate IMAGEPATH fixture folder.");
+    for (const char* stem : {"beach", "mainla", "mall", "extra"}) {
+        WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
+        WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
+    }
+    WriteText(g_game_path + "anim\\extra2.dir", "VCS DIR");
+    WriteText(g_game_path + "anim\\extra2.img", "VCS IMG");
+    WriteText(g_game_path + "mods\\extra3.dir", "VCS DIR");
+    WriteText(g_game_path + "mods\\extra3.img", "VCS IMG");
+
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "# Base VCS archive declarations\r\n"
         "CDIMAGE MODELS\\BEACH.IMG\r\n"

@@ -238,6 +238,7 @@ std::vector<ArchiveSpec> g_discovered_archive_specs;
 std::string g_game_path;
 std::string ExtendedLengthPathA(const std::string& path);
 bool IsArchiveRelativePath(const std::string& path);
+std::string NormalizeDataPath(std::string value);
 
 bool IsRegularFileA(const std::string& path) {
     const DWORD attributes = GetFileAttributesA(ExtendedLengthPathA(path).c_str());
@@ -255,9 +256,91 @@ std::vector<ArchiveSpec> GetArchiveSpecs() {
                     current.image_relative.c_str(), candidate.image_relative.c_str()) == 0;
             });
         if (existing == specs.end()) specs.push_back(candidate);
+        else if (existing->directoryless && !candidate.directoryless)
+            *existing = candidate;
     }
     ReleaseSRWLockShared(&g_discovered_archive_lock);
     return specs;
+}
+
+std::string GetPathBasename(const std::string& path) {
+    const std::size_t slash = path.find_last_of("\\\\/");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+bool IsImgFilePath(const std::string& path) {
+    const std::size_t dot = path.find_last_of('.');
+    return dot != std::string::npos && _stricmp(path.c_str() + dot, ".img") == 0;
+}
+
+std::string NormalizeAbsolutePathKey(std::string path) {
+    for (char& ch : path) {
+        if (ch == '/') ch = '\\';
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return path;
+}
+
+bool HasSiblingDirectoryFile(const std::string& image_full_path) {
+    const std::size_t dot = image_full_path.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    return IsRegularFileA(image_full_path.substr(0, dot) + ".dir");
+}
+
+std::vector<std::string> GetDirectorylessImageTargetsForModPath(
+    const std::string& relative_path) {
+    std::vector<std::string> targets;
+    if (!IsImgFilePath(relative_path)) return targets;
+    const std::string basename = GetPathBasename(relative_path);
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (!spec.directoryless) continue;
+        if (_stricmp(GetPathBasename(spec.image_relative).c_str(), basename.c_str()) == 0)
+            targets.push_back(spec.image_relative);
+    }
+    return targets;
+}
+
+bool FindDirectorylessImageOverlayPathA(
+    const std::string& relative_key, std::string& selected_path) {
+    const std::string key = NormalizeDataPath(relative_key);
+    const auto specs = GetArchiveSpecs();
+    const auto spec = std::find_if(specs.begin(), specs.end(),
+        [&key](const ArchiveSpec& candidate) {
+            return candidate.directoryless &&
+                _stricmp(candidate.image_relative.c_str(), key.c_str()) == 0;
+        });
+    if (spec == specs.end()) return false;
+
+    std::string candidate_path;
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto candidates = g_directoryless_img_overlays.find(spec->image_relative);
+    if (candidates != g_directoryless_img_overlays.end()) {
+        const OverlayEntry* best = FindBestOverlay(candidates->second);
+        if (best) candidate_path = best->full_path;
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+    if (candidate_path.empty()) return false;
+
+    AcquireSRWLockExclusive(&g_archive_lock);
+    const auto pinned = g_directoryless_img_pinned_paths.find(spec->image_relative);
+    if (pinned != g_directoryless_img_pinned_paths.end())
+        selected_path = pinned->second;
+    else {
+        g_directoryless_img_pinned_paths.emplace(spec->image_relative, candidate_path);
+        selected_path = candidate_path;
+    }
+    ReleaseSRWLockExclusive(&g_archive_lock);
+    return !selected_path.empty();
+}
+
+void MarkDirectorylessImageDirty(const std::string& image_relative) {
+    bool used = false;
+    AcquireSRWLockShared(&g_archive_lock);
+    used = g_directoryless_img_pinned_paths.find(image_relative) !=
+        g_directoryless_img_pinned_paths.end();
+    ReleaseSRWLockShared(&g_archive_lock);
+    if (used)
+        LogVcsfs("std.vcsfs: directory-less VCS IMG overlay changed after first use; restart required.");
 }
 
 void ScanArchivePairsInDirectory(

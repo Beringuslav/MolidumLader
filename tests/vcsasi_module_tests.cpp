@@ -224,26 +224,30 @@ void TestGetModuleFileNameCompatibility() {
     ModulePathContext shell{};
     shell.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x1234));
     shell.module_name = "shell.asi";
-    Require(ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr),
+    Require(ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr, shell.module),
         "The original shell.asi NULL-module compatibility rule was not preserved.");
 
     ModulePathContext render{};
     render.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x5678));
     render.module_name = "render.asi";
-    Require(ShouldUseCallerModuleForGetModuleFileName(&render, nullptr),
+    Require(ShouldUseCallerModuleForGetModuleFileName(&render, nullptr, render.module),
         "The original Render.asi NULL-module compatibility rule was not preserved.");
 
     ModulePathContext ordinary{};
     ordinary.module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x9ABC));
     ordinary.module_name = "ordinary.asi";
-    Require(!ShouldUseCallerModuleForGetModuleFileName(&ordinary, nullptr),
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&ordinary, nullptr, ordinary.module),
         "Ordinary modules must retain GetModuleFileName(NULL) executable semantics.");
-    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, ordinary.module),
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, ordinary.module, shell.module),
         "An explicit GetModuleFileName module handle must never be overridden.");
-    Require(!ShouldUseCallerModuleForGetModuleFileName(nullptr, nullptr),
+    Require(!ShouldUseCallerModuleForGetModuleFileName(nullptr, nullptr, nullptr),
         "A missing module context must not trigger the compatibility workaround.");
+    HMODULE dependency = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0xABCD));
+    RecordDependentModule(&shell, dependency);
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr, dependency),
+        "A dependency must not inherit the shell.asi GetModuleFileName(NULL) workaround.");
     shell.module = nullptr;
-    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr),
+    Require(!ShouldUseCallerModuleForGetModuleFileName(&shell, nullptr, nullptr),
         "The workaround must not substitute a module before its handle is known.");
 }
 

@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 
@@ -212,6 +213,34 @@ void TestGetModuleFileNameCompatibility() {
         "The workaround must not substitute a module before its handle is known.");
 }
 
+void TestPathRedirectAssignmentsRemainConditional() {
+    std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
+    Require(source.good(),
+        "Could not open std.vcsasi source for path-redirect guard regression checks.");
+
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(source, line)) lines.push_back(line);
+
+    std::size_t guarded_redirects = 0;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].find("resolved = vcsml_module_path::ExtendedLengthPath") ==
+            std::string::npos) continue;
+
+        Require(i > 0 && lines[i - 1].find("{") != std::string::npos,
+            "A resolved module path assignment is not guarded by its lookup condition.");
+        Require(i + 2 < lines.size() &&
+                (lines[i + 1].find("path = resolved.c_str();") != std::string::npos ||
+                 lines[i + 1].find("file = resolved.c_str();") != std::string::npos) &&
+                lines[i + 2].find("}") != std::string::npos,
+            "A translated path pointer escaped the successful lookup condition.");
+        ++guarded_redirects;
+    }
+
+    Require(guarded_redirects >= 30,
+        "The expected Win32, CRT, D3DX and BASS path redirect coverage was not found.");
+}
+
 void TestRelativePathValidation() {
     std::string normalized;
     Require(NormalizeRelative("mods\\Visuals\\Sky.asi", sizeof("mods\\Visuals\\Sky.asi") - 1, normalized),
@@ -235,6 +264,7 @@ int main() {
         TestCleoModuleBehaviour();
         TestOriginalModuleExtensionFiltering();
         TestGetModuleFileNameCompatibility();
+        TestPathRedirectAssignmentsRemainConditional();
         TestRelativePathValidation();
         std::cout << "VCS native module tests passed.\n";
         return 0;

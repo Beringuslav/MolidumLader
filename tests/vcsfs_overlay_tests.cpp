@@ -171,6 +171,95 @@ void TestImgV1Overlay() {
         "IMG V2/VER2 directory was incorrectly accepted as IMG V1.");
 }
 
+void TestImgV2ArchiveConversion() {
+    Require(EnsureDirectoryA(g_game_path + "mods\\v2"),
+        "Could not create IMG V2 fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\v2overlay"),
+        "Could not create IMG V2 overlay folder.");
+
+    const std::string v2_path = g_game_path + "mods\\v2\\mainla.img";
+    std::vector<char> v2_image(4096, 0);
+    std::memcpy(v2_image.data(), "VER2", 4);
+    const std::uint32_t entry_count = 1;
+    std::memcpy(v2_image.data() + 4, &entry_count, sizeof(entry_count));
+
+    ImgV2DirectoryEntry v2_entry{};
+    v2_entry.offset_blocks = 1;
+    v2_entry.stream_size_blocks = 1;
+    v2_entry.archive_size_blocks = 0;
+    std::memcpy(v2_entry.filename, "base.dff", 8);
+    std::memcpy(v2_image.data() + 8, &v2_entry, sizeof(v2_entry));
+    std::memcpy(v2_image.data() + 2048, "V2BASE", 6);
+    WriteBytes(v2_path, v2_image);
+
+    OverlayCandidates image_candidates;
+    OverlayEntry image_candidate;
+    image_candidate.full_path = v2_path;
+    image_candidate.mod_name = "v2";
+    image_candidate.mod_id = 901;
+    image_candidate.priority = 80;
+    image_candidates.emplace(image_candidate.mod_id, image_candidate);
+
+    const OverlayEntry* selected_directory = nullptr;
+    const OverlayEntry* selected_image = nullptr;
+    Require(FindMatchingArchivePair(
+                nullptr, &image_candidates, selected_directory, selected_image) &&
+            selected_directory == selected_image &&
+            selected_image->full_path == v2_path,
+        "A single-file IMG V2 archive was not recognized as a complete archive override.");
+
+    const std::string overlay_path = g_game_path + "mods\\v2overlay\\custom.dff";
+    std::vector<char> overlay_bytes(1024, 0x33);
+    WriteBytes(overlay_path, overlay_bytes);
+    OverlayMap overlays;
+    OverlayEntry overlay;
+    overlay.full_path = overlay_path;
+    overlay.mod_name = "v2overlay";
+    overlay.mod_id = 902;
+    overlay.priority = 100;
+    AddOverlayCandidate(overlays, "custom.dff", overlay);
+
+    ArchiveBaseOverride base_override;
+    base_override.active = true;
+    base_override.directory_path = v2_path;
+    base_override.image_path = v2_path;
+    base_override.mod_name = "v2";
+    base_override.priority = 80;
+
+    std::string cache_directory;
+    std::string cache_image;
+    Require(BuildArchiveCacheLocked(
+        kTestMainlaArchive, overlays, base_override, cache_directory, cache_image),
+        "IMG V2 archive was not converted into a VCS IMG V1 cache.");
+
+    const std::vector<char> directory_bytes =
+        ReadBytes(cache_directory + "\\vcsml_mainla.dir");
+    Require(directory_bytes.size() == sizeof(ImgV1DirectoryEntry) * 2,
+        "Converted IMG V2 directory did not preserve its base entry and add the loose overlay.");
+
+    ImgV1DirectoryEntry entries[2]{};
+    std::memcpy(entries, directory_bytes.data(), directory_bytes.size());
+    Require(EntryFilenameLower(entries[0]) == "base.dff" &&
+            entries[0].offset_blocks == 0 && entries[0].size_blocks == 1,
+        "IMG V2 base entry was not converted to VCS IMG V1 sector addressing.");
+    Require(EntryFilenameLower(entries[1]) == "custom.dff" &&
+            entries[1].offset_blocks == 1 && entries[1].size_blocks == 1,
+        "Loose overlay was not appended after the converted IMG V2 payload.");
+
+    const std::vector<char> cache_bytes = ReadBytes(cache_image);
+    Require(cache_bytes.size() == 4096 &&
+            std::memcmp(cache_bytes.data(), "V2BASE", 6) == 0,
+        "IMG V2 payload was not copied without its embedded directory header.");
+    Require(std::memcmp(cache_bytes.data() + 2048, overlay_bytes.data(), overlay_bytes.size()) == 0,
+        "Loose overlay bytes were not appended to the converted IMG V2 archive.");
+
+    const std::string converted_base =
+        cache_directory + "\\vcsml_mainla_v2base";
+    Require(GetFileAttributesA((converted_base + ".img").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA((converted_base + ".dir").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Temporary V2-to-V1 conversion files were not cleaned up.");
+}
+
 void TestImgV1WholeArchiveAndLooseOverlayMerge() {
     Require(EnsureDirectoryA(g_game_path + "mods\\entry_mid"),
         "Could not create whole-archive replacement fixture folder.");
@@ -2499,6 +2588,7 @@ int main() {
         DiscoverOnDiskArchivePairs();
         DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
         TestImgV1Overlay();
+        TestImgV2ArchiveConversion();
         TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();
         TestReadmeDatDirectiveMerge();

@@ -171,6 +171,7 @@ void TestGtaDatMerge() {
     const std::string high_path = g_game_path + "mods\\high\\data\\gta_vc.dat";
     WriteText(low_path,
         "IMG models\\gta3.img\r\n"
+        "CDIMAGE mods\\custom.img\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 1 models\\map.col\r\n"
         "EXIT data\\custom_exit.ipl\r\n");
@@ -200,6 +201,7 @@ void TestGtaDatMerge() {
     const std::string expected =
         "IMAGEPATH models\\generic\r\n"
         "CDIMAGE models\\gta3.img\r\n"
+        "CDIMAGE mods\\custom.img\r\n"
         "IDE data\\default.ide\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 2 models\\map.col\r\n"
@@ -207,6 +209,15 @@ void TestGtaDatMerge() {
         "EXIT data\\custom_exit.ipl\r\n";
     Require(merged == expected,
         "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
+    std::string discovered_directory;
+    std::string discovered_image;
+    std::string discovered_id;
+    Require(GetArchivePairInfo(
+        "other\\custom.dir", discovered_directory, discovered_image, discovered_id) &&
+        discovered_directory == "mods\\custom.dir" &&
+        discovered_image == "mods\\custom.img" && discovered_id == "custom" &&
+        IsStockArchiveId("custom"),
+        "An archive declared by a merged mod DAT was not added to VCS archive routing.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");
     const std::string original_cache = ReadText(cache_path);
@@ -244,6 +255,10 @@ void TestGtaDatMerge() {
     Require(merged_with_unknown.find("UNKNOWN_DIRECTIVE") == std::string::npos &&
             merged_with_unknown.find("bad.dat") == std::string::npos,
         "An unknown GTA DAT directive leaked into the merged cache.");
+
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.clear();
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
 

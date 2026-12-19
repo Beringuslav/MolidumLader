@@ -198,6 +198,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "VCS surface merge test compilation failed." }
           build\vcs_surface_merge_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS surface merge tests failed." }
+      - name: Build and run VCS ped relationship merge tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_ped_merge_tests.cpp /I include /external:I src\shared /external:I deps\boost /external:I deps\tinympl /external:I src\plugins\gta3\std.data /external:I include /external:W0 /link /OUT:build\vcs_ped_merge_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS ped relationship merge test compilation failed." }
+          build\vcs_ped_merge_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS ped relationship merge tests failed." }
       - name: Upload VCS x64 file and data overlay plugin
         uses: actions/upload-artifact@v4
         with:

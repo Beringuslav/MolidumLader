@@ -847,6 +847,8 @@ struct DataDirective {
 struct ReadmeOverlay {
     OverlayEntry entry;
     std::vector<DataDirective> dat_directives;
+    std::string ide_text;
+    std::string carcols_text;
 };
 
 struct CustomArchiveRegistration {
@@ -1094,6 +1096,21 @@ bool ParseReadmeDatDirectives(
     return !directives.empty();
 }
 
+bool TryParseReadmeIdeLine(
+    const std::string& line, const char* section) {
+    std::vector<std::string> sources;
+    sources.push_back(std::string(section) + "\n" + line + "\nend\n");
+    std::string parsed;
+    return vcs_ide_merge::MergeTexts(sources, parsed) && !parsed.empty();
+}
+
+bool TryParseReadmeCarcolsLine(const std::string& line) {
+    std::vector<std::string> sources;
+    sources.push_back("car\n" + line + "\nend\n");
+    std::string parsed;
+    return vcs_carcols_merge::MergeTexts(sources, parsed) && !parsed.empty();
+}
+
 bool ParseReadmeOverlay(
     const std::string& full_path, const OverlayEntry& entry, ReadmeOverlay& readme) {
     std::string content;
@@ -1102,15 +1119,66 @@ bool ParseReadmeOverlay(
     readme = ReadmeOverlay{};
     readme.entry = entry;
     ParseReadmeDatDirectives(content, readme.dat_directives);
-    return !readme.dat_directives.empty();
+
+    std::vector<std::string> ide_cars;
+    std::vector<std::string> ide_peds;
+    std::vector<std::string> carcols_cars;
+    std::istringstream lines(content);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+
+        if (TryParseReadmeIdeLine(line, "cars")) {
+            ide_cars.push_back(line);
+            continue;
+        }
+        if (TryParseReadmeIdeLine(line, "peds")) {
+            ide_peds.push_back(line);
+            continue;
+        }
+        if (TryParseReadmeCarcolsLine(line))
+            carcols_cars.push_back(line);
+    }
+
+    std::ostringstream ide_source;
+    if (!ide_cars.empty()) {
+        ide_source << "cars\n";
+        for (const std::string& item : ide_cars) ide_source << item << '\n';
+        ide_source << "end\n";
+    }
+    if (!ide_peds.empty()) {
+        ide_source << "peds\n";
+        for (const std::string& item : ide_peds) ide_source << item << '\n';
+        ide_source << "end\n";
+    }
+    readme.ide_text = ide_source.str();
+
+    if (!carcols_cars.empty()) {
+        std::ostringstream carcols_source;
+        carcols_source << "car\n";
+        for (const std::string& item : carcols_cars) carcols_source << item << '\n';
+        carcols_source << "end\n";
+        readme.carcols_text = carcols_source.str();
+    }
+
+    return !readme.dat_directives.empty() ||
+        !readme.ide_text.empty() || !readme.carcols_text.empty();
 }
 
-bool RemoveReadmeOverlay(const std::string& full_path) {
+bool RemoveReadmeOverlay(
+    const std::string& full_path, ReadmeOverlay* removed_readme = nullptr) {
     const std::string key = NormalizeAbsolutePathKey(full_path);
     AcquireSRWLockExclusive(&g_readme_lock);
-    const bool removed = g_readme_overlays.erase(key) != 0;
+    const auto found = g_readme_overlays.find(key);
+    if (found == g_readme_overlays.end()) {
+        ReleaseSRWLockExclusive(&g_readme_lock);
+        return false;
+    }
+    if (removed_readme) *removed_readme = found->second;
+    g_readme_overlays.erase(found);
     ReleaseSRWLockExclusive(&g_readme_lock);
-    return removed;
+    return true;
 }
 
 void MarkReadmeDataDirty() {

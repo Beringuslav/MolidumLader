@@ -736,7 +736,7 @@ void TestGtaDatMerge() {
         "VCS PC full-name font/surface data files were not recognized as standard data overlays.");
 
     WriteText(g_game_path + "data\\gta_vc.dat",
-        "IMG models\\legacy_vcs.img\\r\\n");
+        "IMG models\\legacy_vcs.img\r\n");
     std::string legacy_data_cache;
     Require(FindDataCachePathA("data\\gta_vc.dat", legacy_data_cache) &&
             IsRegularFileA(legacy_data_cache) &&

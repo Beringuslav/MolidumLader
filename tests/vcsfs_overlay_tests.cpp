@@ -617,9 +617,9 @@ void TestArchivePairPathMapping() {
             archive_id == "cuts" && IsStockArchiveId("cuts"),
         "The VCS engine's hardcoded CUTS archive pair was not registered.");
     Require(GetArchivePairInfo("qaz\\txd.dir", directory, image, archive_id) &&
-            directory == "models\\txd.dir" && image == "models\\txd.img" &&
-            archive_id == "txd" && IsStockArchiveId("txd"),
-        "The VCS engine's hardcoded TXD archive pair was not registered.");
+            directory == "qaz\\txd.dir" && image == "qaz\\txd.img" &&
+            archive_id == "qaz\\txd" && !IsStockArchiveId(archive_id),
+        "A TXD IMG pair absent from this VCS installation was incorrectly assumed to be stock.");
 
     Require(GetArchivePairInfo(
         "qaz\\custom.img", directory, image, archive_id),
@@ -1102,9 +1102,8 @@ void TestResourceRouting() {
         "A loose TXD must not be assigned to an archive by extension.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\ped.ifp", archive, filename),
         "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
-    Require(GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename) &&
-        archive == "txd" && filename == "custom.txd",
-        "The VCS engine's hardcoded MODELS\\TXD.IMG/.DIR archive was not registered for streamed resources.");
+    Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
+        "A TXD IMG archive absent from this VCS installation was incorrectly treated as stock.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\settings.ini", archive, filename),
         "An INI file inside an IMG folder must not be injected as a streamed resource.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\shader.dds", archive, filename),
@@ -1272,7 +1271,7 @@ void TestStockArchiveDiscoveryFromVcsDat() {
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
-    Require(GetArchiveSpecs().size() == 10,
+    Require(GetArchiveSpecs().size() == 9,
         "The on-disk scan, hardcoded VCS archives and DAT discovery did not register every archive.");
 
     std::string archive;

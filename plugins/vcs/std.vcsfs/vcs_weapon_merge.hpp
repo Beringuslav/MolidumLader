@@ -1,0 +1,119 @@
+#pragma once
+
+// VCS weapon.dat merger based on the original std.data 3VC weapon traits.
+// VCS uses the VC-style 26-column record layout (including fire offset,
+// flags and slot), but does not have the GTA III-only extra string column.
+// The VCS flags column is retained as text to preserve the game's exact value.
+
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "vcs_data_common.hpp"
+
+namespace vcs_weapon_merge {
+
+using Value = data_slice<
+    std::string, std::string, real_t,
+    int, int, int, int,
+    real_t, real_t, real_t, real_t, real_t, real_t, real_t,
+    std::string, pack<real_t, 3>,
+    real_t, real_t, real_t, real_t,
+    int, int, std::string, int>;
+
+struct Traits : gta3::data_traits {
+    static const bool has_sections = false;
+    static const bool per_line_section = false;
+    static const bool is_reversed_kv = false;
+
+    using key_type = std::size_t;
+    using value_type = Value;
+
+    key_type key_from_value(const value_type& value) {
+        return modloader::hash(get<0>(value));
+    }
+};
+
+using Store = gta3::data_store<Traits,
+    std::map<typename Traits::key_type, typename Traits::value_type>>;
+
+inline std::string WithoutEofMarker(const std::string& source) {
+    std::istringstream input(source);
+    std::ostringstream filtered;
+    std::string line;
+    while (std::getline(input, line)) {
+        const std::size_t first = line.find_first_not_of(" \t\r");
+        if (first != std::string::npos &&
+            line.compare(first, 14, "ENDWEAPONDATA") == 0) continue;
+        filtered << line << '\n';
+    }
+    return filtered.str();
+}
+
+inline bool MergeTexts(
+    const std::vector<std::string>& sources, std::string& output_text) {
+    Store merged;
+
+    for (const std::string& source : sources) {
+        Store current;
+        const std::string filtered = WithoutEofMarker(source);
+        std::istringstream input(filtered);
+        if (!gta3::parse_from_stream()(current, input)) return false;
+        merged.force_merge(current);
+    }
+
+    std::ostringstream output;
+    std::string line;
+    for (const auto& item : merged.container()) {
+        if (!Store::getline(item.first, item.second, line)) return false;
+        output << line << '\n';
+    }
+    output << "ENDWEAPONDATA\n";
+
+    if (!output.good()) return false;
+    output_text = output.str();
+    return true;
+}
+
+inline bool MergeFiles(
+    const std::vector<std::string>& source_paths,
+    const std::string& output_path) {
+    Store merged;
+    bool loaded_any = false;
+
+    for (const std::string& source_path : source_paths) {
+        std::ifstream input_file(source_path.c_str(), std::ios::binary);
+        if (!input_file) continue;
+        std::ostringstream source;
+        source << input_file.rdbuf();
+        if (!input_file.good() && !input_file.eof()) continue;
+
+        Store current;
+        const std::string filtered = WithoutEofMarker(source.str());
+        std::istringstream input(filtered);
+        if (!gta3::parse_from_stream()(current, input)) continue;
+        merged.force_merge(current);
+        loaded_any = true;
+    }
+
+    if (!loaded_any || merged.container().empty()) return false;
+
+    std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
+    if (!output) return false;
+
+    std::string line;
+    for (const auto& item : merged.container()) {
+        if (!Store::getline(item.first, item.second, line)) return false;
+        output << line << '\n';
+    }
+    output << "ENDWEAPONDATA\n";
+
+    output.flush();
+    if (!output) return false;
+    output.close();
+    return !output.fail();
+}
+
+} // namespace vcs_weapon_merge

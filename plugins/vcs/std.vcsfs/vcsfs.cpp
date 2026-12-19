@@ -355,10 +355,14 @@ void AddAudioFileCandidate(
     std::string lookup_key;
     if (!GetAudioFileOverlayKey(path, lookup_key)) return;
     AudioFileCandidates& candidates = overlays[lookup_key];
-    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
-        [&entry](const OverlayEntry& existing) {
-            return existing.mod_id == entry.mod_id && existing.full_path == entry.full_path;
-        }), candidates.end());
+    const auto existing = std::find_if(candidates.begin(), candidates.end(),
+        [&entry](const OverlayEntry& candidate) {
+            return candidate.mod_id == entry.mod_id && candidate.full_path == entry.full_path;
+        });
+    if (existing != candidates.end()) {
+        *existing = entry;
+        return;
+    }
     candidates.push_back(entry);
 }
 

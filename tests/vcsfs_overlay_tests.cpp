@@ -814,6 +814,40 @@ void TestOverlayPriorityAndFallback() {
         "Uninstalling the winner did not restore the next-highest-priority mod.");
 }
 
+void TestModLoaderPriorityTieOrder() {
+    const char mod_file_path[] = "modloader\\zeta_mod\\models\\shared.txd";
+    modloader_file_t file{};
+    file.buffer = mod_file_path;
+    file.pos_eos = static_cast<std::uint8_t>(sizeof(mod_file_path) - 1);
+    file.pos_filedir = static_cast<std::uint8_t>(std::strlen("modloader\\zeta_mod\\"));
+    Require(GetModNameFromFile(&file) == "zeta_mod",
+        "The VCS filesystem plugin did not extract the original Mod Loader mod-folder name.");
+
+    OverlayCandidates candidates;
+    OverlayEntry alpha;
+    alpha.full_path = g_game_path + "modloader\\alpha_mod\\shared.txd";
+    alpha.mod_name = "alpha_mod";
+    alpha.mod_id = 1;
+    alpha.priority = 50;
+    OverlayEntry zeta;
+    zeta.full_path = g_game_path + "modloader\\zeta_mod\\shared.txd";
+    zeta.mod_name = "zeta_mod";
+    zeta.mod_id = 2;
+    zeta.priority = 50;
+    candidates.emplace(alpha.mod_id, alpha);
+    candidates.emplace(zeta.mod_id, zeta);
+    const OverlayEntry* winner = FindBestOverlay(candidates);
+    Require(winner && winner->mod_id == 2,
+        "Equal-priority overlay selection did not follow the original core's mod-name ordering.");
+
+    StreamResourceCandidates stream_candidates;
+    stream_candidates.emplace(alpha.full_path, alpha);
+    stream_candidates.emplace(zeta.full_path, zeta);
+    winner = FindBestStreamResourceCandidate(stream_candidates);
+    Require(winner && winner->mod_id == 2,
+        "Equal-priority streamed-resource selection did not follow the original core's mod-name ordering.");
+}
+
 void TestUpstreamStreamResourceClassification() {
     using modloader::vcs_x64::ClassifyStreamResourcePath;
     using modloader::vcs_x64::StreamResourceType;
@@ -1151,6 +1185,7 @@ int main() {
         TestFileAttributeOverlayHooks();
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();
+        TestModLoaderPriorityTieOrder();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
         TestStockArchiveDiscoveryFromVcsDat();

@@ -914,6 +914,10 @@ SRWLOCK g_carcols_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_carcols_cache_paths;
 std::uint64_t g_carcols_cache_generation = 0;
 bool g_carcols_restart_log_sent = false;
+SRWLOCK g_handling_cache_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::string> g_handling_cache_paths;
+std::uint64_t g_handling_cache_generation = 0;
+bool g_handling_restart_log_sent = false;
 SRWLOCK g_pedstats_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_pedstats_cache_paths;
 std::uint64_t g_pedstats_cache_generation = 0;
@@ -2082,6 +2086,146 @@ void InvalidateCarcolsCachePaths() {
     ++g_carcols_cache_generation;
     g_carcols_cache_paths.clear();
     ReleaseSRWLockExclusive(&g_carcols_cache_lock);
+}
+
+bool IsHandlingRelativePath(const std::string& key) {
+    const std::size_t separator = key.find_last_of("\\\\/");
+    const std::string basename = separator == std::string::npos
+        ? key : key.substr(separator + 1);
+    return _stricmp(basename.c_str(), "handling.cfg") == 0;
+}
+
+bool FindHandlingCachePathA(
+    const std::string& relative_key, std::string& cache_path) {
+    if (!IsHandlingRelativePath(relative_key) || g_game_path.empty()) return false;
+
+    AcquireSRWLockExclusive(&g_handling_cache_lock);
+
+    const auto cached = g_handling_cache_paths.find(relative_key);
+    if (cached != g_handling_cache_paths.end() && IsRegularFileA(cached->second)) {
+        cache_path = cached->second;
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return true;
+    }
+    if (cached != g_handling_cache_paths.end())
+        g_handling_cache_paths.erase(cached);
+
+    std::vector<OverlayEntry> overlays;
+    AcquireSRWLockShared(&g_overlay_lock);
+    for (const auto& item : g_overlay) {
+        if (!IsHandlingRelativePath(item.first)) continue;
+        for (const auto& candidate : item.second)
+            overlays.push_back(candidate.second);
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    const std::string readme_text = GetReadmeHandlingText();
+    if (overlays.empty() && readme_text.empty()) {
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return false;
+    }
+
+    std::sort(overlays.begin(), overlays.end(),
+        [](const OverlayEntry& left, const OverlayEntry& right) {
+            return OverlayOutranks(right, left);
+        });
+
+    const std::string base_path = g_game_path + relative_key;
+    const bool has_base = IsRegularFileA(base_path);
+    if (!has_base && overlays.size() == 1 && readme_text.empty()) {
+        cache_path = overlays.front().full_path;
+        g_handling_cache_paths[relative_key] = cache_path;
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return true;
+    }
+
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-handling";
+    if (!EnsureDirectoryA(cache_directory)) {
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return false;
+    }
+
+    std::vector<std::string> source_paths;
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+        (readme_text.empty() ? 0u : 1u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+
+    std::string readme_source_path;
+    if (!readme_text.empty()) {
+        readme_source_path = cache_directory + "\\readme_" +
+            std::to_string(HashPath(relative_key)) + "_" +
+            std::to_string(g_handling_cache_generation) + ".cfg";
+        const std::string extended_readme_path = ExtendedLengthPathA(readme_source_path);
+        SetFileAttributesA(extended_readme_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(extended_readme_path.c_str());
+        std::ofstream readme_output(extended_readme_path, std::ios::binary | std::ios::trunc);
+        if (!readme_output) {
+            ReleaseSRWLockExclusive(&g_handling_cache_lock);
+            return false;
+        }
+        readme_output.write(readme_text.data(),
+            static_cast<std::streamsize>(readme_text.size()));
+        readme_output.flush();
+        const bool readme_written = static_cast<bool>(readme_output);
+        readme_output.close();
+        if (!readme_written || readme_output.fail()) {
+            DeleteFileA(extended_readme_path.c_str());
+            ReleaseSRWLockExclusive(&g_handling_cache_lock);
+            return false;
+        }
+        source_paths.push_back(extended_readme_path);
+    }
+
+    for (const OverlayEntry& candidate : overlays)
+        source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+
+    cache_path = cache_directory + "\\vcsml_" +
+        std::to_string(HashPath(relative_key)) + "_" +
+        std::to_string(g_handling_cache_generation) + ".cfg";
+    const std::string temporary_path = cache_path + ".tmp";
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+
+    const bool merged = vcs_handling_merge::MergeFiles(
+        source_paths, ExtendedLengthPathA(temporary_path));
+    if (!readme_source_path.empty())
+        DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
+    if (!merged) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return false;
+    }
+
+    if (!MoveFileExA(
+            ExtendedLengthPathA(temporary_path).c_str(),
+            ExtendedLengthPathA(cache_path).c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_handling_cache_lock);
+        return false;
+    }
+
+    g_handling_cache_paths[relative_key] = cache_path;
+    const std::string message =
+        "std.vcsfs: merged VCS handling file " + relative_key + ".";
+    LogVcsfs(message.c_str());
+    ReleaseSRWLockExclusive(&g_handling_cache_lock);
+    return true;
+}
+
+void InvalidateHandlingCachePaths() {
+    AcquireSRWLockExclusive(&g_handling_cache_lock);
+    if (!g_handling_cache_paths.empty() && !g_handling_restart_log_sent) {
+        LogVcsfs("std.vcsfs: handling overlay changed after the file was opened; restart the game to apply it.");
+        g_handling_restart_log_sent = true;
+    }
+    ++g_handling_cache_generation;
+    g_handling_cache_paths.clear();
+    ReleaseSRWLockExclusive(&g_handling_cache_lock);
 }
 
 bool IsPedstatsRelativePath(const std::string& key) {
@@ -3809,6 +3953,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (FindDataCachePathA(key, mod_path)) return true;
     if (FindIdeCachePathA(key, mod_path)) return true;
     if (FindCarcolsCachePathA(key, mod_path)) return true;
+    if (FindHandlingCachePathA(key, mod_path)) return true;
     if (FindPedstatsCachePathA(key, mod_path)) return true;
     if (FindSurfaceCachePathA(key, mod_path)) return true;
     if (FindPedCachePathA(key, mod_path)) return true;
@@ -3868,6 +4013,7 @@ HANDLE WINAPI HookFindFirstFileExA(
         ResolveGamePathA(file_name, relative_key) &&
         (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
          IsIdeRelativePath(relative_key) || IsCarcolsRelativePath(relative_key) ||
+         IsHandlingRelativePath(relative_key) ||
          IsPedstatsRelativePath(relative_key) || IsSurfaceRelativePath(relative_key) ||
          IsPedRelativePath(relative_key) || IsPedgrpRelativePath(relative_key) ||
          IsWeaponRelativePath(relative_key) || IsObjectRelativePath(relative_key) ||
@@ -4354,17 +4500,20 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         bool dat_changed = false;
         bool ide_changed = false;
         bool carcols_changed = false;
+        bool handling_changed = false;
         AcquireSRWLockExclusive(&g_readme_lock);
         const auto existing = g_readme_overlays.find(readme_key);
         if (existing != g_readme_overlays.end()) {
             dat_changed = !existing->second.dat_directives.empty();
             ide_changed = !existing->second.ide_text.empty();
             carcols_changed = !existing->second.carcols_text.empty();
+            handling_changed = !existing->second.handling_text.empty();
         }
         if (parsed) {
             dat_changed = dat_changed || !readme.dat_directives.empty();
             ide_changed = ide_changed || !readme.ide_text.empty();
             carcols_changed = carcols_changed || !readme.carcols_text.empty();
+            handling_changed = handling_changed || !readme.handling_text.empty();
             g_readme_overlays[readme_key] = std::move(readme);
         } else if (existing != g_readme_overlays.end()) {
             g_readme_overlays.erase(existing);
@@ -4373,6 +4522,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         if (dat_changed) MarkReadmeDataDirty();
         if (ide_changed) InvalidateIdeCachePaths();
         if (carcols_changed) InvalidateCarcolsCachePaths();
+        if (handling_changed) InvalidateHandlingCachePaths();
         return 0;
     }
 
@@ -4497,6 +4647,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
+    if (IsHandlingRelativePath(key)) InvalidateHandlingCachePaths();
     if (IsWeaponRelativePath(key)) InvalidateWeaponCachePaths();
     if (IsObjectRelativePath(key)) InvalidateObjectCachePaths();
     if (IsParticleRelativePath(key)) InvalidateParticleCachePaths();
@@ -4522,6 +4673,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             if (!removed_readme.dat_directives.empty()) MarkReadmeDataDirty();
             if (!removed_readme.ide_text.empty()) InvalidateIdeCachePaths();
             if (!removed_readme.carcols_text.empty()) InvalidateCarcolsCachePaths();
+            if (!removed_readme.handling_text.empty()) InvalidateHandlingCachePaths();
         }
         InterlockedIncrement(&g_diag_uninstalled);
         return 0;
@@ -4657,6 +4809,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
+    if (IsHandlingRelativePath(key)) InvalidateHandlingCachePaths();
     if (IsWeaponRelativePath(key)) InvalidateWeaponCachePaths();
     if (IsObjectRelativePath(key)) InvalidateObjectCachePaths();
     if (IsParticleRelativePath(key)) InvalidateParticleCachePaths();

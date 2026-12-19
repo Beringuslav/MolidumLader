@@ -175,12 +175,15 @@ const ArchiveSpec kArchiveSpecs[] = {
     {"cuts", "anim\\cuts.dir", "anim\\cuts.img"},
 };
 
+SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;
 std::vector<ArchiveSpec> g_discovered_archive_specs;
 
 std::vector<ArchiveSpec> GetArchiveSpecs() {
     std::vector<ArchiveSpec> specs(std::begin(kArchiveSpecs), std::end(kArchiveSpecs));
+    AcquireSRWLockShared(&g_discovered_archive_lock);
     specs.insert(specs.end(), g_discovered_archive_specs.begin(),
                  g_discovered_archive_specs.end());
+    ReleaseSRWLockShared(&g_discovered_archive_lock);
     return specs;
 }
 
@@ -626,7 +629,9 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
         spec.id = id;
         spec.directory_relative = stem + ".dir";
         spec.image_relative = image_relative;
+        AcquireSRWLockExclusive(&g_discovered_archive_lock);
         g_discovered_archive_specs.push_back(std::move(spec));
+        ReleaseSRWLockExclusive(&g_discovered_archive_lock);
     }
 
     const std::string message = "std.vcsfs: discovered " +
@@ -781,6 +786,11 @@ bool BuildDataCacheLocked(
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         return false;
     }
+
+    // The merged DAT may add CDIMAGE entries through IMAGEPATH or custom
+    // archive registrations. Discover those effective paths before the game
+    // starts opening the corresponding .dir/.img pairs.
+    DiscoverStockArchivesFromDataFile(cache_path);
     return true;
 }
 
@@ -1766,7 +1776,9 @@ int OnStartup(modloader_plugin_t* data) {
     g_game_path = NormalizeGameRoot(data->loader->gamepath);
     if (g_game_path.empty()) return 1;
 
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
     g_discovered_archive_specs.clear();
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
 

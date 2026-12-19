@@ -309,6 +309,16 @@ void TestGtaDatMerge() {
     low_loose_resource.priority = 25;
     AddStreamResourceCandidate(
         g_loose_stream_resource_overlays, "low_resource.txd", low_loose_resource);
+    const std::string low_duplicate_path =
+        g_game_path + "mods\\low_stream\\loose_car.dff";
+    WriteText(low_duplicate_path, "LOW-CAR-DFF");
+    OverlayEntry low_duplicate;
+    low_duplicate.full_path = low_duplicate_path;
+    low_duplicate.mod_name = "low_stream";
+    low_duplicate.mod_id = 11;
+    low_duplicate.priority = 25;
+    AddStreamResourceCandidate(
+        g_loose_stream_resource_overlays, "loose_car.dff", low_duplicate);
 
     const std::string loose_resource_path = g_game_path + "mods\\loose\\loose_car.dff";
     WriteText(loose_resource_path, "LOOSE-CAR-DFF");
@@ -449,6 +459,14 @@ void TestGtaDatMerge() {
             std::string(low_loose_image_bytes.begin(), low_loose_image_bytes.begin() + 16) ==
                 "LOW-PRIORITY-TXD",
         "The lower-priority loose-resource IMG payload was not copied correctly.");
+    const std::vector<char> low_directory_bytes = ReadBytes(
+        g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_loose_11.dir");
+    Require(low_directory_bytes.size() == sizeof(ImgV1DirectoryEntry),
+        "A lower-priority duplicate resource leaked into its mod's synthetic IMG archive.");
+    ImgV1DirectoryEntry low_entry{};
+    std::memcpy(&low_entry, low_directory_bytes.data(), sizeof(low_entry));
+    Require(EntryFilenameLower(low_entry) == "low_resource.txd",
+        "The lower-priority duplicate shadowed the higher-priority loose resource.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");
     const std::string original_cache = ReadText(cache_path);

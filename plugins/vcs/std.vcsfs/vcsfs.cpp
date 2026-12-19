@@ -1717,6 +1717,7 @@ std::wstring ExtendedLengthPathW(const std::wstring& path) {
 }
 
 bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
+    mod_path.clear();
     std::string key;
     if (!ResolveGamePathA(input, key)) return false;
 

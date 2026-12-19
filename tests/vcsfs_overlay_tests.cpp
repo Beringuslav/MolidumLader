@@ -1769,6 +1769,24 @@ void TestAudioSamplePathSuffixLookup() {
             selected_path == radio.full_path,
         "std.dmaudio path-suffix lookup did not select the closest duplicate WAV filename.");
 
+    OverlayEntry radio_high;
+    radio_high.full_path =
+        g_game_path + "modloader\\radio_high\\audio\\sfx\\radio\\beep.wav";
+    radio_high.mod_name = "radio_high";
+    radio_high.mod_id = 604;
+    radio_high.priority = 95;
+    AddAudioFileCandidate(
+        g_audio_file_overlays, "audio\\sfx\\radio\\beep.wav", radio_high);
+    Require(FindOverlayPathA("AUDIO\\SFX\\RADIO\\BEEP.WAV", selected_path) &&
+            selected_path == radio_high.full_path,
+        "Equally specific audio samples did not follow Mod Loader priority ordering.");
+
+    RemoveAudioFileCandidate(g_audio_file_overlays,
+        "audio\\sfx\\radio\\beep.wav", radio_high.mod_id, radio_high.full_path);
+    Require(FindOverlayPathA("AUDIO\\SFX\\RADIO\\BEEP.WAV", selected_path) &&
+            selected_path == radio.full_path,
+        "Removing the highest-priority audio sample did not restore the next matching mod.");
+
     OverlayEntry music;
     music.full_path = g_game_path + "modloader\\music_pack\\audio\\streams\\track.vb";
     music.mod_name = "music_pack";

@@ -1174,27 +1174,49 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
     image_override.mod_name = "beach_mod";
     image_override.mod_id = 601;
     image_override.priority = 80;
+    OverlayEntry lvz_override;
+    lvz_override.full_path = g_game_path + "mods\\beach_mod\\beach.lvz";
+    lvz_override.mod_name = "beach_mod";
+    lvz_override.mod_id = 602;
+    lvz_override.priority = 80;
     AcquireSRWLockExclusive(&g_overlay_lock);
     AddOverlayCandidate(g_overlay, "mods\\beach_mod\\beach.img", image_override);
+    AddOverlayCandidate(g_overlay, "mods\\beach_mod\\beach.lvz", lvz_override);
     ReleaseSRWLockExclusive(&g_overlay_lock);
     RefreshDirectorylessImageOverlayIndex();
 
+    const std::vector<std::string> lvz_targets =
+        GetDirectorylessArchiveTargetsForModPath("mods\\beach_mod\\beach.lvz");
+    Require(std::find(lvz_targets.begin(), lvz_targets.end(), "models\\beach.lvz") !=
+            lvz_targets.end(),
+        "A VCS V1A companion LVZ was not associated with its IMG archive.");
     std::string selected_path;
     Require(FindOverlayPathA("models\\beach.img", selected_path) &&
             selected_path == image_override.full_path,
-        "A loose VCS V1A/ directory-less IMG replacement was not redirected by basename.");
+        "A loose VCS V1A IMG replacement was not redirected by archive basename.");
+    selected_path.clear();
+    Require(FindOverlayPathA("models\\beach.lvz", selected_path) &&
+            selected_path == lvz_override.full_path,
+        "A loose VCS V1A LVZ companion was not redirected by archive basename.");
+
     AcquireSRWLockExclusive(&g_overlay_lock);
     RemoveOverlayCandidate(g_directoryless_img_overlays, "models\\beach.img", image_override.mod_id);
+    RemoveOverlayCandidate(g_directoryless_img_overlays, "models\\beach.lvz", lvz_override.mod_id);
     ReleaseSRWLockExclusive(&g_overlay_lock);
     selected_path.clear();
     Require(FindOverlayPathA("models\\beach.img", selected_path) &&
             selected_path == image_override.full_path,
         "A directory-less VCS IMG path was not pinned after first use.");
+    selected_path.clear();
+    Require(FindOverlayPathA("models\\beach.lvz", selected_path) &&
+            selected_path == lvz_override.full_path,
+        "A directory-less VCS LVZ path was not pinned after first use.");
 
     AcquireSRWLockExclusive(&g_overlay_lock);
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     g_overlay.erase("mods\\beach_mod\\beach.img");
+    g_overlay.erase("mods\\beach_mod\\beach.lvz");
     ReleaseSRWLockExclusive(&g_overlay_lock);
     AcquireSRWLockExclusive(&g_archive_lock);
     g_directoryless_img_pinned_paths.clear();

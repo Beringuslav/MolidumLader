@@ -265,6 +265,7 @@ bool IsStandardDataOverrideName(const std::string& filename) {
         "decisions.dat", "fistfite.dat", "fonts.dat", "melee.dat",
         "plants.dat", "procobj.dat", "shopping.dat", "spath.dat",
         "statdisp.dat", "surfaud.dat", "surfinfo.dat",
+        "surfaceaudio.dat", "surfaceinfo.dat", "fontspl.dat",
         "tracks.dat", "tracks2.dat", "tracks3.dat", "tracks4.dat", "train.dat",
         "water.dat", "waterpro.dat", "xxxgrp.dat"
     };
@@ -1283,6 +1284,8 @@ std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
     {"gta_vcs", "data\\gta_vcs.dat"},
+    // Older VCS PC data sets retain the GTA_VC.DAT filename.
+    {"gta_vcs", "data\\gta_vc.dat"},
     {"default", "data\\default.dat"},
 };
 
@@ -2546,7 +2549,8 @@ bool IsHandlingRelativePath(const std::string& key) {
     const std::size_t separator = key.find_last_of("\\\\/");
     const std::string basename = separator == std::string::npos
         ? key : key.substr(separator + 1);
-    return _stricmp(basename.c_str(), "handling.cfg") == 0;
+    return _stricmp(basename.c_str(), "handling.cfg") == 0 ||
+        _stricmp(basename.c_str(), "handling.dat") == 0;
 }
 
 bool FindHandlingCachePathA(
@@ -5201,6 +5205,7 @@ int OnStartup(modloader_plugin_t* data) {
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
     DiscoverOnDiskArchivePairs();
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vc.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
     RefreshDirectorylessImageOverlayIndex();
 

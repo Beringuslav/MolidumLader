@@ -1114,6 +1114,17 @@ void TestLooseStreamResourceFilenameLookup() {
     AddStreamResourceCandidate(overlays, "fronten1.txd", low);
     AddStreamResourceCandidate(overlays, "fronten1.txd", high);
     AddStreamResourceCandidate(overlays, "fronten1.txd", high_same_mod_duplicate);
+    // Windows paths and the game's model-name lookup are case-insensitive.
+    OverlayEntry uppercase;
+    uppercase.mod_id = 3;
+    uppercase.priority = 95;
+    uppercase.full_path = g_game_path + "modloader\\uppercase\\FRONTEN1.TXD";
+    AddStreamResourceCandidate(overlays, "FRONTEN1.TXD", uppercase);
+    const OverlayEntry* case_selected =
+        FindStreamResourceOverlay(overlays, "models\\mainla.img\\fronten1.txd");
+    Require(case_selected && case_selected->mod_id == 3,
+        "Streamed-resource filename matching was case-sensitive.");
+    RemoveStreamResourceCandidate(overlays, "fronten1.txd", uppercase.full_path);
     const OverlayEntry* selected =
         FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
     Require(selected && selected->mod_id == 2 &&

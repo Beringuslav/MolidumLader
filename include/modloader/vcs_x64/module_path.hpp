@@ -75,6 +75,44 @@ inline bool MatchesLoaderNotificationPath(const wchar_t* actual,
 }
 
 
+
+inline bool IsLoaderNotificationPathWithinDirectory(
+    const wchar_t* actual, std::size_t actual_length,
+    const std::wstring& expected_directory) {
+    if (!actual || expected_directory.empty()) return false;
+
+    // Ldr notifications can report DOS, NT (\\??\\), or extended (\\\\?\\) paths.
+    if (actual_length >= 4 &&
+        ((actual[0] == L'\\\\' && actual[1] == L'\\\\' &&
+          actual[2] == L'?' && actual[3] == L'\\\\') ||
+         (actual[0] == L'\\\\' && actual[1] == L'?' &&
+          actual[2] == L'?' && actual[3] == L'\\\\'))) {
+        actual += 4;
+        actual_length -= 4;
+    }
+
+    std::wstring expected = expected_directory;
+    if (actual_length >= 4 && _wcsnicmp(actual, L"UNC\\\\", 4) == 0) {
+        if (expected.size() < 2 || expected[0] != L'\\\\' ||
+            expected[1] != L'\\\\') return false;
+        actual += 4;
+        actual_length -= 4;
+        expected.erase(0, 2);
+    } else if (expected.size() >= 2 &&
+               expected[0] == L'\\\\' && expected[1] == L'\\\\') {
+        return false;
+    }
+
+    while (expected.size() > 3 &&
+        (expected.back() == L'\\\\' || expected.back() == L'/'))
+        expected.pop_back();
+    if (actual_length <= expected.size() ||
+        _wcsnicmp(actual, expected.c_str(), expected.size()) != 0)
+        return false;
+    return actual[expected.size()] == L'\\\\' ||
+        actual[expected.size()] == L'/';
+}
+
 inline std::string ParentDirectory(const std::string& path) {
     const std::string normalized = NormalizeSeparators(path);
     const std::size_t slash = normalized.find_last_of('\\');

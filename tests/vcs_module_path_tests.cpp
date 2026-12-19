@@ -60,6 +60,37 @@ void TestLoaderNotificationPathMatching() {
         "A different module path matched the notification target.");
 }
 
+
+void TestLoaderNotificationDirectoryMatching() {
+    const std::wstring root = L"C:\\Games\\VCS";
+    const std::wstring dos = L"C:\\Games\\VCS\\modloader\\sample\\dependency.dll";
+    const std::wstring extended = L"\\\\?\\C:\\Games\\VCS\\modloader\\sample\\dependency.dll";
+    const std::wstring nt = L"\\??\\C:\\Games\\VCS\\modloader\\sample\\dependency.dll";
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        dos.c_str(), dos.size(), root),
+        "A dependency below the game root was not recognized.");
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        extended.c_str(), extended.size(), root),
+        "An extended dependency path below the game root was not recognized.");
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        nt.c_str(), nt.size(), root),
+        "An NT dependency path below the game root was not recognized.");
+    const std::wstring sibling = L"C:\\Games\\VCS2\\modloader\\dependency.dll";
+    Require(!vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        sibling.c_str(), sibling.size(), root),
+        "A sibling directory sharing the game-root prefix was incorrectly accepted.");
+    const std::wstring system = L"C:\\Windows\\System32\\dependency.dll";
+    Require(!vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        system.c_str(), system.size(), root),
+        "A system dependency outside the game root was incorrectly accepted.");
+
+    const std::wstring unc_root = L"\\\\server\\share\\VCS";
+    const std::wstring unc = L"\\\\?\\UNC\\server\\share\\VCS\\plugins\\dependency.dll";
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        unc.c_str(), unc.size(), unc_root),
+        "An extended UNC dependency path was not recognized.");
+}
+
 void TestExtendedLengthPaths() {
     const std::string short_path = "C:\\mods\\plugin.asi";
     Require(vcsml_module_path::ExtendedLengthPathA(short_path) == short_path,
@@ -436,6 +467,7 @@ int main() {
 
         TestExtendedLengthPaths();
         TestLoaderNotificationPathMatching();
+        TestLoaderNotificationDirectoryMatching();
         TestLongPathResolution(root);
         TestSpecialDirectories(root);
         TestRelativeResolution(root);

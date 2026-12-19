@@ -33,6 +33,33 @@ void WriteFileContents(const std::string& path, const char* contents) {
     Require(okay != FALSE && written == size, "Could not write path resolver fixture.");
 }
 
+void TestLoaderNotificationPathMatching() {
+    const std::wstring dos = L"C:\\mods\\sample.asi";
+    Require(vcsml_module_path::MatchesLoaderNotificationPath(
+        dos.c_str(), dos.size(), dos),
+        "A DOS loader-notification path did not match.");
+
+    const std::wstring extended = L"\\\\?\\C:\\mods\\sample.asi";
+    Require(vcsml_module_path::MatchesLoaderNotificationPath(
+        extended.c_str(), extended.size(), dos),
+        "An extended drive path did not match its DOS path.");
+
+    const std::wstring nt = L"\\??\\C:\\mods\\sample.asi";
+    Require(vcsml_module_path::MatchesLoaderNotificationPath(
+        nt.c_str(), nt.size(), dos),
+        "An NT drive path did not match its DOS path.");
+
+    const std::wstring unc = L"\\\\server\\share\\mods\\sample.asi";
+    const std::wstring extended_unc = L"\\\\?\\UNC\\server\\share\\mods\\sample.asi";
+    Require(vcsml_module_path::MatchesLoaderNotificationPath(
+        extended_unc.c_str(), extended_unc.size(), unc),
+        "An extended UNC path did not match its DOS UNC path.");
+
+    Require(!vcsml_module_path::MatchesLoaderNotificationPath(
+        L"C:\\mods\\other.asi", std::wcslen(L"C:\\mods\\other.asi"), dos),
+        "A different module path matched the notification target.");
+}
+
 void TestExtendedLengthPaths() {
     const std::string short_path = "C:\\mods\\plugin.asi";
     Require(vcsml_module_path::ExtendedLengthPathA(short_path) == short_path,
@@ -408,6 +435,7 @@ int main() {
             "Could not set game-root working directory.");
 
         TestExtendedLengthPaths();
+        TestLoaderNotificationPathMatching();
         TestLongPathResolution(root);
         TestSpecialDirectories(root);
         TestRelativeResolution(root);

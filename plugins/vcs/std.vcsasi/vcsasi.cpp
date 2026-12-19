@@ -1692,50 +1692,14 @@ using VcsLdrRegisterDllNotificationFn =
     NTSTATUS (NTAPI *)(ULONG, VcsLdrDllNotificationCallback, PVOID, PVOID*);
 using VcsLdrUnregisterDllNotificationFn = NTSTATUS (NTAPI *)(PVOID);
 
-bool IsExpectedModulePath(const UNICODE_STRING* actual_path,
-                           const std::wstring& expected_path) {
-    if (!actual_path || !actual_path->Buffer ||
-        (actual_path->Length % sizeof(wchar_t)) != 0)
-        return false;
-
-    const wchar_t* actual = actual_path->Buffer;
-    std::size_t actual_length = actual_path->Length / sizeof(wchar_t);
-    const wchar_t* expected = expected_path.c_str();
-    std::size_t expected_length = expected_path.size();
-
-    // Ldr notifications may report either a DOS path or an NT/extended path.
-    // Normalize only the well-defined prefixes without allocating under the
-    // loader lock.
-    if (actual_length >= 4 &&
-        ((actual[0] == L'\\' && actual[1] == L'\\' &&
-          actual[2] == L'?' && actual[3] == L'\\') ||
-         (actual[0] == L'\\' && actual[1] == L'?' &&
-          actual[2] == L'?' && actual[3] == L'\\'))) {
-        actual += 4;
-        actual_length -= 4;
-    }
-
-    // Extended UNC paths are reported as "\\\\?\\UNC\\server\\share".
-    // Compare the remaining "server\\share" portion with the DOS UNC path.
-    if (actual_length >= 4 && _wcsnicmp(actual, L"UNC\\", 4) == 0) {
-        if (expected_length < 2 || expected[0] != L'\\' || expected[1] != L'\\')
-            return false;
-        actual += 4;
-        actual_length -= 4;
-        expected += 2;
-        expected_length -= 2;
-    }
-
-    if (actual_length != expected_length) return false;
-    return _wcsnicmp(actual, expected, actual_length) == 0;
-}
-
 VOID CALLBACK OnModuleDllNotification(
     ULONG reason, const VcsLdrDllNotificationData* notification, PVOID parameter) {
     if (reason != 1 || !notification || !parameter) return;
     auto* context = static_cast<ModulePathContext*>(parameter);
     const PUNICODE_STRING full_name = notification->Loaded.FullDllName;
-    if (!IsExpectedModulePath(full_name, context->full_path_wide)) return;
+    if (!vcsml_module_path::MatchesLoaderNotificationPath(
+            full_name->Buffer, full_name->Length / sizeof(wchar_t),
+            context->full_path_wide)) return;
 
     SetModulePathContextModule(context, static_cast<HMODULE>(notification->Loaded.DllBase));
     // Patch the complete WinAPI/CRT import set before the module's DllMain runs.

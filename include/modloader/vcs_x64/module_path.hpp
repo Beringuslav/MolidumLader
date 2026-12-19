@@ -43,6 +43,37 @@ inline std::wstring ExtendedLengthPathW(const std::wstring& path) {
     return path;
 }
 
+inline bool MatchesLoaderNotificationPath(const wchar_t* actual,
+                                           std::size_t actual_length,
+                                           const std::wstring& expected_path) {
+    if (!actual) return false;
+    const wchar_t* expected = expected_path.c_str();
+    std::size_t expected_length = expected_path.size();
+
+    // Ldr notifications can report DOS, NT (\??\), or extended (\\?\) paths.
+    if (actual_length >= 4 &&
+        ((actual[0] == L'\\' && actual[1] == L'\\' &&
+          actual[2] == L'?' && actual[3] == L'\\') ||
+         (actual[0] == L'\\' && actual[1] == L'?' &&
+          actual[2] == L'?' && actual[3] == L'\\'))) {
+        actual += 4;
+        actual_length -= 4;
+    }
+
+    // Extended UNC paths have "UNC\\server\\share" after the prefix.
+    if (actual_length >= 4 && _wcsnicmp(actual, L"UNC\\", 4) == 0) {
+        if (expected_length < 2 || expected[0] != L'\\' || expected[1] != L'\\')
+            return false;
+        actual += 4;
+        actual_length -= 4;
+        expected += 2;
+        expected_length -= 2;
+    }
+
+    return actual_length == expected_length &&
+        _wcsnicmp(actual, expected, actual_length) == 0;
+}
+
 
 inline std::string ParentDirectory(const std::string& path) {
     const std::string normalized = NormalizeSeparators(path);

@@ -13,6 +13,7 @@ int main() {
 
     const std::string mod =
         "Rubber 1.0\n"
+        "Hard 0.7 0.8\n"
         "Road 0.5 0.5 0.5\n"
         "Sand 0.4\n";
 

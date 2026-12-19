@@ -851,7 +851,7 @@ bool GetStreamArchiveForPath(
 
     const std::string candidate_id = parent.substr(0, dot);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (_stricmp(candidate_id.c_str(), spec.id) == 0) {
+        if (_stricmp(candidate_id.c_str(), spec.id.c_str()) == 0) {
             archive_id = spec.id;
             return true;
         }

@@ -794,9 +794,12 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "CDIMAGE MODELS\\MALL.IMG\r\n"
         "CDIMAGE MODELS\\EXTRA.IMG\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
+    Require(EnsureDirectoryA(g_game_path + "mods"),
+        "Could not create the second IMAGEPATH search directory.");
+    WriteText(g_game_path + "mods\\extra3.img", "VCS image path fixture");
     WriteText(g_game_path + "data\\default.dat",
-        "IMAGEPATH MODELS\r\n"
-        "CDIMAGE EXTRA3.IMG\r\n");
+        "IMAGEPATH MODELS;MODS\\r\\n"
+        "CDIMAGE EXTRA3.IMG\\r\\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
@@ -840,10 +843,10 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "A DAT-discovered archive pair was not mapped to its actual VCS game paths.");
     Require(GetArchivePairInfo(
         "mods\\extra3.dir", directory, image, archive_id) &&
-        directory == "models\\extra3.dir" &&
-        image == "models\\extra3.img" && archive_id == "extra3" &&
+        directory == "mods\\extra3.dir" &&
+        image == "mods\\extra3.img" && archive_id == "extra3" &&
         IsStockArchiveId("extra3"),
-        "IMAGEPATH-resolved archive paths were not used by stock archive routing.");
+        "The native semicolon-separated IMAGEPATH search list was not used for stock archive routing.");
 
     g_discovered_archive_specs.clear();
 }

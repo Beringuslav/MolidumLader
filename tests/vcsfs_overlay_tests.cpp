@@ -701,6 +701,42 @@ void TestResourceRouting() {
         "CLEO CS script files must not be treated as loose resources.");
 }
 
+void TestStockArchiveDiscoveryFromVcsDat() {
+    g_discovered_archive_specs.clear();
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the VCS DAT archive-discovery fixture folder.");
+    WriteText(g_game_path + "data\\gta_vcs.dat",
+        "# Base VCS archive declarations\\r\\n"
+        "CDIMAGE MODELS\\EXTRA.IMG\\r\\n"
+        "IMG ANIM\\EXTRA2.IMG\\r\\n");
+
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
+    Require(g_discovered_archive_specs.size() == 2,
+        "VCS DAT archive discovery did not register every IMG/CDIMAGE declaration.");
+
+    std::string archive;
+    std::string filename;
+    Require(GetStreamArchiveForPath(
+        "models\\extra.img\\custom.dff", archive, filename) &&
+        archive == "extra" && filename == "custom.dff",
+        "A stock IMG archive declared by CDIMAGE was not enabled for streamed loose resources.");
+    Require(GetStreamArchiveForPath(
+        "anim\\extra2.img\\custom.txd", archive, filename) &&
+        archive == "extra2" && filename == "custom.txd",
+        "A stock IMG archive declared by IMG was not enabled for streamed loose resources.");
+
+    std::string directory;
+    std::string image;
+    std::string archive_id;
+    Require(GetArchivePairInfo(
+        "mods\\extra.dir", directory, image, archive_id) &&
+        directory == "models\\extra.dir" &&
+        image == "models\\extra.img" && archive_id == "extra",
+        "A DAT-discovered archive pair was not mapped to its actual VCS game paths.");
+
+    g_discovered_archive_specs.clear();
+}
+
 void TestArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
@@ -841,6 +877,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
+        TestStockArchiveDiscoveryFromVcsDat();
         TestLooseStreamResourceFilenameLookup();
         TestArchivePairGuard();
         TestCustomArchivePairGuard();

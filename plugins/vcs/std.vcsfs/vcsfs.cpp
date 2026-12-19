@@ -451,12 +451,7 @@ bool GetStreamPakFileOverlayKey(const std::string& path, std::string& lookup_key
 }
 
 bool GetStreamPakLookupKey(const std::string& path, std::string& lookup_key) {
-    const std::size_t slash = path.find_last_of("\\/");
-    const std::string filename = slash == std::string::npos
-        ? path : path.substr(slash + 1);
-    if (filename.empty() || filename.find('.') != std::string::npos) return false;
-    lookup_key = NormalizeStreamResourceName("stream\\" + filename);
-    return true;
+    return GetStreamPakFileOverlayKey(path, lookup_key);
 }
 
 void AddStreamPakCandidate(
@@ -508,12 +503,7 @@ bool GetSfxPakFileOverlayKey(const std::string& path, std::string& lookup_key) {
 }
 
 bool GetSfxPakLookupKey(const std::string& path, std::string& lookup_key) {
-    const std::size_t slash = path.find_last_of("\\/");
-    const std::string filename = slash == std::string::npos
-        ? path : path.substr(slash + 1);
-    if (filename.empty() || filename.find('.') != std::string::npos) return false;
-    lookup_key = NormalizeStreamResourceName("sfxpak\\" + filename);
-    return true;
+    return GetSfxPakFileOverlayKey(path, lookup_key);
 }
 
 void AddSfxPakCandidate(

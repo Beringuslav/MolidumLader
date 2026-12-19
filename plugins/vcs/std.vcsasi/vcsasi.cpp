@@ -1738,7 +1738,8 @@ VOID CALLBACK OnModuleDllNotification(
     if (!IsExpectedModulePath(full_name, context->full_path_wide)) return;
 
     SetModulePathContextModule(context, static_cast<HMODULE>(notification->Loaded.DllBase));
-    context->imports_patched = PatchModulePathImports(context, false);
+    // Patch the complete WinAPI/CRT import set before the module's DllMain runs.
+    context->imports_patched = PatchModulePathImports(context, true);
 }
 
 class ScopedDllNotification {

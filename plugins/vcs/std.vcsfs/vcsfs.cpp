@@ -736,8 +736,23 @@ void DiscoverStockArchivesFromDataFile(
     auto archive_pair_exists = [&](const std::string& image_path) -> bool {
         const std::size_t dot = image_path.find_last_of('.');
         if (dot == std::string::npos) return false;
-        return archive_path_exists(image_path.substr(0, dot) + ".dir") &&
-            archive_path_exists(image_path);
+        const std::string directory_path = image_path.substr(0, dot) + ".dir";
+        if (IsRegularFileA(g_game_path + directory_path) &&
+            IsRegularFileA(g_game_path + image_path)) return true;
+
+        const std::string directory_key = NormalizeDataPath(directory_path);
+        const std::string image_key = NormalizeDataPath(image_path);
+        AcquireSRWLockShared(&g_overlay_lock);
+        const auto directory_it = g_overlay.find(directory_key);
+        const auto image_it = g_overlay.find(image_key);
+        const OverlayEntry* selected_directory = nullptr;
+        const OverlayEntry* selected_image = nullptr;
+        const bool complete_pair = FindMatchingArchivePair(
+            directory_it == g_overlay.end() ? nullptr : &directory_it->second,
+            image_it == g_overlay.end() ? nullptr : &image_it->second,
+            selected_directory, selected_image);
+        ReleaseSRWLockShared(&g_overlay_lock);
+        return complete_pair;
     };
 
     std::string line;

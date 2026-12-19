@@ -1586,6 +1586,42 @@ void TestAudioSamplePathSuffixLookup() {
     g_audio_file_overlays.clear();
 }
 
+void TestTrackStreamPakFilenameLookup() {
+    g_stream_pak_overlays.clear();
+
+    OverlayEntry stream;
+    stream.full_path = g_game_path + "modloader\\track_pack\\STREAMS\\AA";
+    stream.mod_name = "track_pack";
+    stream.mod_id = 701;
+    stream.priority = 65;
+    AddStreamPakCandidate(g_stream_pak_overlays, "STREAMS\\AA", stream);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("AUDIO\\STREAMS\\AA", selected_path) &&
+            selected_path == stream.full_path,
+        "An extensionless STREAMS audio pack was not redirected by its filename.");
+
+    Require(GetStreamPakOverlayKey("AA", selected_path),
+        "The original std.tracks stock stream-pack name AA was not recognized.");
+    Require(GetStreamPakOverlayKey("STREAMS\\custom_track", selected_path),
+        "An extensionless file in a STREAMS folder was not recognized.");
+    Require(!GetStreamPakOverlayKey("models\\custom_track", selected_path),
+        "An unrelated extensionless file outside STREAMS was accepted.");
+    Require(!GetStreamPakOverlayKey("STREAMS\\custom_track.ogg", selected_path),
+        "An OGG file was incorrectly treated as an extensionless stream pack.");
+
+    Require(GetNamedFileOverlayKey("data\\traklkup.dat", selected_path),
+        "The original std.tracks traklkup.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\strmpaks.dat", selected_path),
+        "The original std.tracks strmpaks.dat override was not recognized.");
+
+    RemoveStreamPakCandidate(g_stream_pak_overlays,
+        "STREAMS\\AA", stream.mod_id);
+    Require(!FindOverlayPathA("AUDIO\\STREAMS\\AA", selected_path),
+        "Removing an extensionless stream pack left a stale filename override.");
+    g_stream_pak_overlays.clear();
+}
+
 void TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive() {
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\proper shaders\\ProperShaders.ASI"),
         "An uppercase ASI was incorrectly classified as an ordinary loose file.");
@@ -2417,6 +2453,7 @@ int main() {
         TestStreamFilenamePriorityAcrossPaths();
         TestGxtAndScmFilenameOverlayLookup();
         TestAudioSamplePathSuffixLookup();
+        TestTrackStreamPakFilenameLookup();
         TestVcsStreamResourceClassification();
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();

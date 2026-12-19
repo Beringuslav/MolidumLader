@@ -325,14 +325,14 @@ void TestDefaultDatVcsDirectives() {
     const std::vector<char> bytes = ReadBytes(cache_path);
     const std::string merged(bytes.begin(), bytes.end());
     const std::string expected =
-        "IDE data\\default.ide\r\n"
-        "IDE data\\extra.ide\r\n"
         "TEXDICTION models\\generic\\wheels.txd\r\n"
         "TEXDICTION models\\generic.txd\r\n"
         "TEXDICTION models\\extra.txd\r\n"
         "MODELFILE models\\generic\\air_vlo.dff\r\n"
         "MODELFILE models\\generic\\wheels.dff\r\n"
         "MODELFILE models\\extra.dff\r\n"
+        "IDE data\\default.ide\r\n"
+        "IDE data\\extra.ide\r\n"
         "COLFILE 0 models\\coll\\vehicles.col\r\n"
         "COLFILE 0 models\\coll\\weapons.col\r\n"
         "COLFILE 1 models\\extra.col\r\n";

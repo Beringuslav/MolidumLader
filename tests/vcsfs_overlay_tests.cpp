@@ -1608,21 +1608,27 @@ void TestVcsStreamResourceClassification() {
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
 
-void TestCleoScriptsAreNotGenericFileOverlays() {
+void TestCleoScriptsRemainDistinctFromGenericInstallation() {
     std::string key;
-    Require(!GetNamedFileOverlayKey("CLEO\\mission.cm", key),
-        "A CLEO custom mission was incorrectly classified as a generic named-file overlay.");
-    Require(!GetNamedFileOverlayKey("CLEO\\script.cs", key) &&
-        !GetNamedFileOverlayKey("CLEO\\script.cs3", key) &&
-        !GetNamedFileOverlayKey("CLEO\\script.cs4", key) &&
-        !GetNamedFileOverlayKey("CLEO\\script.cs5", key),
-        "A CLEO script was incorrectly classified as a generic named-file overlay.");
+    Require(GetNamedFileOverlayKey("CLEO\\mission.cm", key) &&
+        key == "cm\\mission.cm",
+        "A CLEO custom mission lost its filename-based path lookup key.");
+    Require(GetNamedFileOverlayKey("CLEO\\script.cs", key) &&
+        key == "cs\\script.cs",
+        "A CLEO script lost its filename-based path lookup key.");
+    Require(GetNamedFileOverlayKey("CLEO\\script.cs3", key) &&
+        key == "cs3\\script.cs3" &&
+        GetNamedFileOverlayKey("CLEO\\script.cs4", key) &&
+        key == "cs4\\script.cs4" &&
+        GetNamedFileOverlayKey("CLEO\\script.cs5", key) &&
+        key == "cs5\\script.cs5",
+        "A versioned CLEO script lost its original std.asi path lookup key.");
     Require(IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs") &&
         IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs3") &&
         IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs4") &&
         IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs5") &&
         IsUnsupportedBinaryOrScriptPath("CLEO\\mission.cm"),
-        "A CLEO script extension was not excluded from generic VCSFS file handling.");
+        "A CLEO script was incorrectly claimed for generic file installation instead of a CLEO-aware runtime.");
     Require(GetNamedFileOverlayKey("scripts\\main.scm", key) &&
         key == "scm\\main.scm",
         "The standard std.scm main mission override was incorrectly disabled.");
@@ -3157,7 +3163,7 @@ int main() {
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestDirectorylessIndexRebuiltAfterDatRefresh();
         TestStockArchiveDiscoveryFromVcsDat();
-        TestCleoScriptsAreNotGenericFileOverlays();
+        TestCleoScriptsRemainDistinctFromGenericInstallation();
     TestStandardMoviesFxAndSpritesRouting();
         TestLooseStreamResourceFilenameLookup();
         TestDiscoveredArchiveRefreshRemovesStaleSpecs();

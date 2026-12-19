@@ -726,21 +726,6 @@ void TestCustomArchiveAutoRegistration() {
             ReadText(active_cache_path) == merged,
         "The active VCS DAT cache changed before restart after custom archive removal.");
 
-    DiscoverModArchivePairsFromOverlay();
-    ReclassifyInstalledStreamResources();
-    const auto remaining_archive = g_archive_overlays.find(custom_stream_archive);
-    Require(remaining_archive == g_archive_overlays.end() ||
-            remaining_archive->second.find("vehicle.dff") == remaining_archive->second.end(),
-        "A loose resource remained trapped in an IMG overlay after its archive pair was removed.");
-    const auto loose_resources =
-        g_loose_stream_resource_overlays.find("vehicle.dff");
-    Require(loose_resources != g_loose_stream_resource_overlays.end() &&
-            loose_resources->second.find(resource.full_path) != loose_resources->second.end(),
-        "A resource was not returned to the loose stream index after its custom IMG pair was removed.");
-    Require(FindStreamResourceOverlay(
-        g_stream_resource_overlays, "models\\vehicle.dff") != nullptr,
-        "A resource returned to loose mode was not available through filename lookup.");
-
     g_overlay.clear();
     g_archive_overlays.clear();
     g_archive_states.clear();
@@ -748,6 +733,74 @@ void TestCustomArchiveAutoRegistration() {
     g_loose_stream_resource_overlays.clear();
     g_data_overlays.clear();
     g_data_states.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
+}
+
+void TestReclassifyResourceBackToLooseBeforeDatOpen() {
+    g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
+
+    OverlayEntry directory;
+    directory.full_path = g_game_path + "mods\\switch\\switch.dir";
+    directory.mod_name = "switch_mod";
+    directory.mod_id = 80;
+    directory.priority = 80;
+    OverlayEntry image = directory;
+    image.full_path = g_game_path + "mods\\switch\\switch.img";
+    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.dir", directory);
+    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.img", image);
+
+    OverlayEntry resource;
+    resource.full_path = g_game_path + "mods\\resource\\switch.img\\vehicle.dff";
+    resource.mod_name = "resource_mod";
+    resource.mod_id = 81;
+    resource.priority = 90;
+    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.img\\vehicle.dff", resource);
+    AddStreamResourceCandidate(g_stream_resource_overlays, "vehicle.dff", resource);
+    AddStreamResourceCandidate(g_loose_stream_resource_overlays, "vehicle.dff", resource);
+
+    DiscoverModArchivePairsFromOverlay();
+    ReclassifyInstalledStreamResources();
+    std::string archive_id;
+    std::string archive_filename;
+    Require(GetStreamArchiveForPath(
+        "mods\\switch\\switch.img\\vehicle.dff", archive_id, archive_filename),
+        "The resource was not classified inside the newly installed custom IMG pair.");
+    Require(g_archive_overlays.find(archive_id) != g_archive_overlays.end() &&
+            FindStreamResourceOverlay(
+                g_stream_resource_overlays, "mods\\switch\\switch.img\\vehicle.dff") == nullptr,
+        "The resource was not migrated out of the loose index into its custom archive.");
+
+    RemoveOverlayCandidate(g_overlay, "mods\\switch\\switch.dir", directory.mod_id);
+    RemoveOverlayCandidate(g_overlay, "mods\\switch\\switch.img", image.mod_id);
+    DiscoverModArchivePairsFromOverlay();
+    ReclassifyInstalledStreamResources();
+
+    const auto archive = g_archive_overlays.find(archive_id);
+    Require(archive == g_archive_overlays.end() ||
+            archive->second.find("vehicle.dff") == archive->second.end(),
+        "The removed custom IMG pair retained a stale streamed-resource entry.");
+    const auto loose = g_loose_stream_resource_overlays.find("vehicle.dff");
+    Require(loose != g_loose_stream_resource_overlays.end() &&
+            loose->second.find(resource.full_path) != loose->second.end(),
+        "The resource was not returned to the loose IMG registration after its pair disappeared.");
+    Require(FindStreamResourceOverlay(
+        g_stream_resource_overlays, "models\\vehicle.dff") != nullptr,
+        "The reclassified loose resource was not restored to filename lookup.");
+
+    g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
     ClearDataDiscoveredArchiveSpecsForTests();
 }
 
@@ -2000,6 +2053,7 @@ int main() {
         TestVcsIdeOverlayMerge();
         TestVcsCarcolsOverlayMerge();
         TestCustomArchiveAutoRegistration();
+        TestReclassifyResourceBackToLooseBeforeDatOpen();
         TestExtendedLengthPathHelpers();
         TestCreateFileOverlayHooks();
         TestFileAttributeOverlayHooks();

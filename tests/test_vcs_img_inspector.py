@@ -39,8 +39,9 @@ class VcsImgInspectorTests(unittest.TestCase):
         path = self.write_fixture(record)
         report = MODULE.inspect_directory(path, 32, True)
         fields = report["records"][0]["candidate_fields"]
-        self.assertEqual(fields["u32_le_at_0"], 7)
-        self.assertEqual(fields["u32_le_at_4"], 3)
+        self.assertEqual(fields["offset_blocks_u32_at_0"], 7)
+        self.assertEqual(fields["size_blocks_u16_at_4"], 3)
+        self.assertEqual(fields["compressed_size_blocks_u16_at_6"], 0)
         self.assertEqual(fields["name_ascii_preview"], "vehicle.dff")
         self.assertEqual(report["record_count"], 1)
         self.assertIn("filename offset 0x08 are verified", report["note"])

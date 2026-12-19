@@ -65,7 +65,10 @@ void TestImgV1Overlay() {
 
     ImgV1DirectoryEntry base_entry{};
     base_entry.offset_blocks = 0;
-    base_entry.size_blocks = 1;
+    // The base archive stores a compressed resource: the logical size is
+    // eight sectors, but only one sector is physically present in the IMG.
+    base_entry.size_blocks = 8;
+    base_entry.compressed_size_blocks = 1;
     std::memcpy(base_entry.filename, "base.dff", 8);
     std::vector<char> base_directory(sizeof(base_entry));
     std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
@@ -102,6 +105,9 @@ void TestImgV1Overlay() {
     std::memcpy(entries, directory_bytes.data(), directory_bytes.size());
     Require(EntryFilenameLower(entries[0]) == "base.dff",
         "Base IMG V1 entry was not preserved.");
+    Require(entries[0].size_blocks == 8 &&
+            entries[0].compressed_size_blocks == 1,
+        "Compressed base IMG V1 size metadata was not preserved.");
     Require(EntryFilenameLower(entries[1]) == "custom.dff",
         "Added IMG V1 entry has the wrong filename.");
     Require(entries[1].offset_blocks == 1,

@@ -747,21 +747,21 @@ void TestReclassifyResourceBackToLooseBeforeDatOpen() {
     ClearDataDiscoveredArchiveSpecsForTests();
 
     OverlayEntry directory;
-    directory.full_path = g_game_path + "mods\\switch\\switch.dir";
+    directory.full_path = g_game_path + "switch.dir";
     directory.mod_name = "switch_mod";
     directory.mod_id = 80;
     directory.priority = 80;
     OverlayEntry image = directory;
-    image.full_path = g_game_path + "mods\\switch\\switch.img";
-    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.dir", directory);
-    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.img", image);
+    image.full_path = g_game_path + "switch.img";
+    AddOverlayCandidate(g_overlay, "switch.dir", directory);
+    AddOverlayCandidate(g_overlay, "switch.img", image);
 
     OverlayEntry resource;
     resource.full_path = g_game_path + "mods\\resource\\switch.img\\vehicle.dff";
     resource.mod_name = "resource_mod";
     resource.mod_id = 81;
     resource.priority = 90;
-    AddOverlayCandidate(g_overlay, "mods\\switch\\switch.img\\vehicle.dff", resource);
+    AddOverlayCandidate(g_overlay, "switch.img\\vehicle.dff", resource);
     AddStreamResourceCandidate(g_stream_resource_overlays, "vehicle.dff", resource);
     AddStreamResourceCandidate(g_loose_stream_resource_overlays, "vehicle.dff", resource);
 
@@ -770,15 +770,15 @@ void TestReclassifyResourceBackToLooseBeforeDatOpen() {
     std::string archive_id;
     std::string archive_filename;
     Require(GetStreamArchiveForPath(
-        "mods\\switch\\switch.img\\vehicle.dff", archive_id, archive_filename),
+        "switch.img\\vehicle.dff", archive_id, archive_filename),
         "The resource was not classified inside the newly installed custom IMG pair.");
     Require(g_archive_overlays.find(archive_id) != g_archive_overlays.end() &&
             FindStreamResourceOverlay(
-                g_stream_resource_overlays, "mods\\switch\\switch.img\\vehicle.dff") == nullptr,
+                g_stream_resource_overlays, "switch.img\\vehicle.dff") == nullptr,
         "The resource was not migrated out of the loose index into its custom archive.");
 
-    RemoveOverlayCandidate(g_overlay, "mods\\switch\\switch.dir", directory.mod_id);
-    RemoveOverlayCandidate(g_overlay, "mods\\switch\\switch.img", image.mod_id);
+    RemoveOverlayCandidate(g_overlay, "switch.dir", directory.mod_id);
+    RemoveOverlayCandidate(g_overlay, "switch.img", image.mod_id);
     DiscoverModArchivePairsFromOverlay();
     ReclassifyInstalledStreamResources();
 

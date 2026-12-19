@@ -72,11 +72,11 @@ void TestImgV1Overlay() {
     std::memcpy(base_entry.filename, "base.dff", 8);
     std::vector<char> base_directory(sizeof(base_entry));
     std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
-    WriteBytes(g_game_path + "models\\gta3.dir", base_directory);
+    WriteBytes(g_game_path + "models\\mainla.dir", base_directory);
 
     std::vector<char> base_image(2048, 0);
     std::memcpy(base_image.data(), "BASEIMG", 7);
-    WriteBytes(g_game_path + "models\\gta3.img", base_image);
+    WriteBytes(g_game_path + "models\\mainla.img", base_image);
 
     std::vector<char> mod_bytes(3000, 0x5A);
     std::memcpy(mod_bytes.data(), "MODRESOURCE", 11);
@@ -97,7 +97,7 @@ void TestImgV1Overlay() {
         "IMG V1 cache construction failed.");
 
     const std::vector<char> directory_bytes =
-        ReadBytes(cache_directory + "\\vcsml_gta3.dir");
+        ReadBytes(cache_directory + "\\vcsml_mainla.dir");
     Require(directory_bytes.size() == sizeof(ImgV1DirectoryEntry) * 2,
         "IMG V1 directory did not contain the base and added entries.");
 
@@ -119,7 +119,7 @@ void TestImgV1Overlay() {
 
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary image behind.");
-    Require(GetFileAttributesA((cache_directory + "\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+    Require(GetFileAttributesA((cache_directory + "\\vcsml_mainla.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary directory behind.");
 
     OverlayMap broken_overlays;
@@ -132,7 +132,7 @@ void TestImgV1Overlay() {
         kArchiveSpecs[0], broken_overlays, cache_directory, cache_image),
         "IMG cache construction unexpectedly succeeded for a missing overlay file.");
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA((cache_directory + "\\vcsml_gta3.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
+            GetFileAttributesA((cache_directory + "\\vcsml_mainla.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A failed IMG cache build left staged files behind.");
 
     const std::vector<char> image_bytes = ReadBytes(cache_image);
@@ -147,7 +147,7 @@ void TestImgV1Overlay() {
 
     std::vector<char> ver2_directory(32, 0);
     std::memcpy(ver2_directory.data(), "VER2", 4);
-    WriteBytes(g_game_path + "models\\gta3.dir", ver2_directory);
+    WriteBytes(g_game_path + "models\\mainla.dir", ver2_directory);
     Require(!BuildArchiveCacheLocked(
         kArchiveSpecs[0], overlays, cache_directory, cache_image),
         "IMG V2/VER2 directory was incorrectly accepted as IMG V1.");
@@ -161,7 +161,7 @@ void TestGtaDatMerge() {
         "Could not create high-priority data mod folder.");
 
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "CDIMAGE models\\gta3.img\r\n"
+        "CDIMAGE models\\mainla.img\r\n"
         "IDE data\\default.ide\r\n"
         "COLFILE 0 models\\map.col\r\n"
         "MAPZONE data\\mapzone.zon\r\n"
@@ -181,7 +181,7 @@ void TestGtaDatMerge() {
     const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";
     const std::string high_path = g_game_path + "mods\\high\\data\\gta_vc.dat";
     WriteText(low_path,
-        "IMG models\\gta3.img\r\n"
+        "IMG models\\mainla.img\r\n"
         "CDIMAGE mods\\dat_overlay_extra.img\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 1 models\\map.col\r\n"
@@ -210,7 +210,7 @@ void TestGtaDatMerge() {
     const std::vector<char> merged_bytes = ReadBytes(cache_path);
     const std::string merged(merged_bytes.begin(), merged_bytes.end());
     const std::string expected =
-        "CDIMAGE models\\gta3.img\r\n"
+        "CDIMAGE models\\mainla.img\r\n"
         "CDIMAGE mods\\dat_overlay_extra.img\r\n"
         "IDE data\\default.ide\r\n"
         "IDE data\\custom.ide\r\n"
@@ -348,7 +348,7 @@ void TestCustomArchiveAutoRegistration() {
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the VCS data fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "IMG models\\gta3.img\r\n"
+        "IMG models\\mainla.img\r\n"
         "IDE data\\default.ide\r\n");
 
     OverlayEntry directory;
@@ -392,7 +392,7 @@ void TestCustomArchiveAutoRegistration() {
         "A custom IMG pair did not cause a VCS DAT cache to be generated.");
     const std::string merged = ReadText(cache_path);
     Require(merged ==
-        "CDIMAGE models\\gta3.img\r\n"
+        "CDIMAGE models\\mainla.img\r\n"
         "CDIMAGE qaz\\custom.img\r\n"
         "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
@@ -446,11 +446,11 @@ void TestArchivePairPathMapping() {
 
     Require(GetArchivePairInfo(
         "qaz\\gta3.dir", directory, image, archive_id),
-        "A gta3.dir inside a mod folder was not recognized as an archive pair.");
-    Require(directory == "models\\gta3.dir" &&
-            image == "models\\gta3.img" &&
-            archive_id == "gta3",
-        "A mod-folder gta3 pair was not routed to the stock VCS gta3 archive paths.");
+        "A gta3.dir inside a mod folder was not recognized as a custom archive pair.");
+    Require(directory == "qaz\\gta3.dir" &&
+            image == "qaz\\gta3.img" &&
+            archive_id == "qaz\\gta3",
+        "A GTA III-named archive absent from the VCS DAT was incorrectly treated as stock.");
 
     Require(GetArchivePairInfo(
         "qaz\\custom.img", directory, image, archive_id),
@@ -470,16 +470,16 @@ void TestArchivePairPathMapping() {
     mod_image.full_path = g_game_path + "mods\\qaz\\gta3.img";
     mod_image.mod_id = 41;
     mod_image.priority = 80;
-    AddOverlayCandidate(g_overlay, "models\\gta3.dir", mod_directory);
-    AddOverlayCandidate(g_overlay, "models\\gta3.img", mod_image);
+    AddOverlayCandidate(g_overlay, "qaz\\gta3.dir", mod_directory);
+    AddOverlayCandidate(g_overlay, "qaz\\gta3.img", mod_image);
 
     std::string selected_path;
-    Require(FindOverlayPathA("models\\gta3.dir", selected_path) &&
+    Require(FindOverlayPathA("qaz\\gta3.dir", selected_path) &&
             selected_path == mod_directory.full_path,
-        "A mod-folder gta3.dir was not redirected from the stock archive path.");
-    Require(FindOverlayPathA("models\\gta3.img", selected_path) &&
+        "A custom gta3.dir was not redirected from its registered custom path.");
+    Require(FindOverlayPathA("qaz\\gta3.img", selected_path) &&
             selected_path == mod_image.full_path,
-        "The matching mod-folder gta3.img was not pinned with its .dir partner.");
+        "The custom gta3.img was not kept paired with its .dir partner.");
 
     g_overlay.clear();
     g_archive_states.clear();
@@ -701,10 +701,10 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(GetLooseStreamResourceName("models\\custom\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A nested loose TXD did not use the upstream filename lookup key.");
-    Require(GetLooseStreamResourceName("models\\gta3.img\\fronten1.txd", filename) &&
+    Require(GetLooseStreamResourceName("models\\mainla.img\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A streamed resource inside an IMG-named folder did not retain upstream filename lookup.");
-    Require(GetLooseStreamResourceName("models\\gta3.img\\ped.ifp", filename) &&
+    Require(GetLooseStreamResourceName("models\\mainla.img\\ped.ifp", filename) &&
         filename == "ped.ifp",
         "The dedicated ped.ifp override was not retained inside an IMG-named folder.");
 
@@ -728,7 +728,7 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(selected && selected->mod_id == 2 &&
             selected->full_path == high_same_mod_duplicate.full_path,
         "Loose streamed-resource lookup did not preserve and deterministically select same-mod filename duplicates.");
-    selected = FindStreamResourceOverlay(overlays, "models\\gta3.img\\fronten1.txd");
+    selected = FindStreamResourceOverlay(overlays, "models\\mainla.img\\fronten1.txd");
     Require(selected && selected->mod_id == 2,
         "A loose streamed resource inside an IMG-named folder did not use upstream filename lookup.");
     RemoveStreamResourceCandidate(
@@ -752,20 +752,22 @@ void TestResourceRouting() {
         "A loose COL must not be assigned to an archive by extension.");
     Require(!GetStreamArchiveForPath("models\\custom.txd", archive, filename),
         "A loose TXD must not be assigned to an archive by extension.");
-    Require(!GetStreamArchiveForPath("models\\gta3.img\\ped.ifp", archive, filename),
+    Require(!GetStreamArchiveForPath("models\\mainla.img\\ped.ifp", archive, filename),
         "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
     Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
         "The statically observed TXD archive path must remain disabled until its on-disk pair and format are verified.");
-    Require(!GetStreamArchiveForPath("models\\gta3.img\\settings.ini", archive, filename),
+    Require(!GetStreamArchiveForPath("models\\mainla.img\\settings.ini", archive, filename),
         "An INI file inside an IMG folder must not be injected as a streamed resource.");
-    Require(!GetStreamArchiveForPath("models\\gta3.img\\shader.dds", archive, filename),
+    Require(!GetStreamArchiveForPath("models\\mainla.img\\shader.dds", archive, filename),
         "A DDS file inside an IMG folder must remain a loose overlay, not an IMG stream entry.");
-    Require(!GetStreamArchiveForPath("models\\gta3.img\\notes.txt", archive, filename),
+    Require(!GetStreamArchiveForPath("models\\mainla.img\\notes.txt", archive, filename),
         "An unrelated TXT file inside an IMG folder must not be injected as a streamed resource.");
 
-    Require(GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename) &&
-        archive == "gta3" && filename == "car.dff",
-        "A resource in gta3.img directory was not routed by its parent directory.");
+    Require(!GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename),
+        "An undeclared GTA III gta3.img archive was incorrectly treated as a VCS stock archive.");
+    Require(GetStreamArchiveForPath("models\\mainla.img\\car.dff", archive, filename) &&
+        archive == "mainla" && filename == "car.dff",
+        "A resource in the VCS MAINLA archive directory was not routed by its parent directory.");
     Require(GetStreamArchiveForPath("models\\mainla.img\\custom.txd", archive, filename) &&
         archive == "mainla" && filename == "custom.txd",
         "A TXD in mainla.img directory was not routed by its parent directory.");
@@ -775,13 +777,12 @@ void TestResourceRouting() {
     Require(GetStreamArchiveForPath("models\\beach.img\\custom.dff", archive, filename) &&
         archive == "beach" && filename == "custom.dff",
         "A DFF in beach.img directory was not routed by its parent directory.");
-    Require(GetStreamArchiveForPath("anim\\cuts.img\\cutscene.ifp", archive, filename) &&
-        archive == "cuts" && filename == "cutscene.ifp",
-        "An IFP in cuts.img directory was not routed by its parent directory.");
+    Require(!GetStreamArchiveForPath("anim\\cuts.img\\cutscene.ifp", archive, filename),
+        "An undeclared GTA III/VC cuts.img archive was incorrectly treated as a VCS stock archive.");
     Require(!GetStreamArchiveForPath("anim\\cuts.img\\ped.ifp", archive, filename),
         "ped.ifp must remain on its special non-IMG path.");
     Require(!GetStreamArchiveForPath(
-        "models\\gta3.img\\a_resource_filename_longer_than_23_bytes.dff", archive, filename),
+        "models\\mainla.img\\a_resource_filename_longer_than_23_bytes.dff", archive, filename),
         "An IMG V1 filename longer than 23 bytes was incorrectly accepted.");
     Require(!GetStreamArchiveForPath("models\\unknown.img\\car.dff", archive, filename),
         "An unknown archive name was accepted without a verified VCS archive pair.");
@@ -863,39 +864,39 @@ void TestArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
 
-    Require(!IsIncompleteArchiveOverride("models\\gta3.dir"),
+    Require(!IsIncompleteArchiveOverride("models\\mainla.dir"),
         "An archive without overrides was incorrectly considered incomplete.");
 
     OverlayEntry directory;
     directory.full_path = g_game_path + "mods\\dir\\gta3.dir";
     directory.mod_id = 7;
-    AddOverlayCandidate(g_overlay, "models\\gta3.dir", directory);
-    Require(IsIncompleteArchiveOverride("models\\gta3.dir"),
+    AddOverlayCandidate(g_overlay, "models\\mainla.dir", directory);
+    Require(IsIncompleteArchiveOverride("models\\mainla.dir"),
         "A single .dir override was not rejected.");
 
     OverlayEntry image;
     image.full_path = g_game_path + "mods\\dir\\gta3.img";
     image.mod_id = 8;
-    AddOverlayCandidate(g_overlay, "models\\gta3.img", image);
-    Require(IsIncompleteArchiveOverride("models\\gta3.img"),
+    AddOverlayCandidate(g_overlay, "models\\mainla.img", image);
+    Require(IsIncompleteArchiveOverride("models\\mainla.img"),
         "A cross-mod .dir/.img pair was incorrectly accepted.");
 
     image.mod_id = 7;
-    AddOverlayCandidate(g_overlay, "models\\gta3.img", image);
-    Require(!IsIncompleteArchiveOverride("models\\gta3.img"),
+    AddOverlayCandidate(g_overlay, "models\\mainla.img", image);
+    Require(!IsIncompleteArchiveOverride("models\\mainla.img"),
         "A matching same-mod .dir/.img pair was incorrectly rejected.");
 
-    MarkExplicitArchivePairUsed("models\\gta3.dir");
+    MarkExplicitArchivePairUsed("models\\mainla.dir");
     const std::string original_directory_path = directory.full_path;
     OverlayEntry updated_directory = directory;
     OverlayEntry updated_image = image;
     updated_directory.full_path = g_game_path + "mods\\new\\gta3.dir";
     updated_image.full_path = g_game_path + "mods\\new\\gta3.img";
-    AddOverlayCandidate(g_overlay, "models\\gta3.dir", updated_directory);
-    AddOverlayCandidate(g_overlay, "models\\gta3.img", updated_image);
+    AddOverlayCandidate(g_overlay, "models\\mainla.dir", updated_directory);
+    AddOverlayCandidate(g_overlay, "models\\mainla.img", updated_image);
 
     std::string pinned_path;
-    Require(FindExplicitArchivePathA("models\\gta3.dir", pinned_path),
+    Require(FindExplicitArchivePathA("models\\mainla.dir", pinned_path),
         "The explicit archive directory path was not pinned.");
     Require(pinned_path == original_directory_path,
         "An active explicit archive path changed after a watcher update.");

@@ -1521,7 +1521,17 @@ void TestGxtAndScmFilenameOverlayLookup() {
         "Removing a high-priority GXT did not restore the lower-priority language override.");
 
     Require(!GetNamedFileOverlayKey("models\\vehicle.dff", selected_path),
-        "A streamed DFF was incorrectly classified as a named text/script file.");
+        "A streamed DFF was incorrectly classified as a named file override.");
+    Require(GetNamedFileOverlayKey("movies\\logo.mpg", selected_path),
+        "The original std.movies logo.mpg override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\GTAtitlesGER.mpg", selected_path),
+        "The original std.movies localized title movie was not recognized case-insensitively.");
+    Require(!GetNamedFileOverlayKey("movies\\unrelated.mpg", selected_path),
+        "An unrelated MPG was accepted outside the original std.movies filename set.");
+    Require(GetNamedFileOverlayKey("models\\effects.fxp", selected_path),
+        "The original std.fx effects.fxp override was not recognized.");
+    Require(GetNamedFileOverlayKey("player.bmp", selected_path),
+        "The original std.fx player.bmp override was not recognized.");
     g_named_file_overlays.clear();
 }
 

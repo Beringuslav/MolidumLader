@@ -179,9 +179,15 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 std::memchr(payload.data(), 0, payload.size()));
             if (!terminator) return false;
             const size_t path_size = static_cast<size_t>(terminator - payload.data());
-            if (path_size == 0 ||
-                std::string(reinterpret_cast<const char*>(payload.data()), path_size) !=
-                    "bridge_write_probe.txt") return false;
+            if (path_size == 0) return false;
+            const std::string requested_path(
+                reinterpret_cast<const char*>(payload.data()), path_size);
+            if (requested_path != "bridge_write_probe.txt") {
+                const uint32_t rejected = 0;
+                response.resize(sizeof(rejected));
+                std::memcpy(response.data(), &rejected, sizeof(rejected));
+                break;
+            }
             const size_t slash = module_path.find_last_of("\\\\/");
             if (slash == std::string::npos) return false;
             const std::string output_path = module_path.substr(0, slash + 1) +

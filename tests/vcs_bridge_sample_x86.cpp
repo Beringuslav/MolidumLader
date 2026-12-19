@@ -64,6 +64,9 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (g_host->write_module_file("bridge_write_probe.txt", write_probe,
             static_cast<uint32_t>(sizeof(write_probe) - 1)) != sizeof(write_probe) - 1)
         return 13;
+    if (g_host->write_module_file("../bridge_probe.txt", write_probe,
+            static_cast<uint32_t>(sizeof(write_probe) - 1)) != 0)
+        return 14;
 
     uint64_t image_base = 0;
     uint64_t image_size = 0;

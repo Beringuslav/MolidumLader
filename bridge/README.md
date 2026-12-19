@@ -1,0 +1,43 @@
+# VCS x86 bridge ABI
+
+The x86 bridge is an explicit host-service interface for 32-bit modules running beside the 64-bit VCS process. It is **not** a transparent loader for arbitrary legacy x86 ASI/DLL plugins.
+
+## Module contract
+
+A bridge-aware x86 DLL must export all three functions using the `__cdecl` calling convention:
+
+- `VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host)`
+- `VCSML_BridgeTick(void)`
+- `VCSML_BridgeShutdown(void)`
+
+Initialization returns zero on success. The worker calls `VCSML_BridgeTick` periodically while the module is active and calls `VCSML_BridgeShutdown` before unloading the module.
+
+The export names are defined in `include/modloader/vcs_bridge/bridge_protocol.hpp`. The worker also recognizes the leading underscore decoration used by MSVC x86 for C `__cdecl` exports.
+
+## Host API
+
+The protocol currently uses ABI version 1 and a 64 KiB maximum IPC message. The host API begins with `size` and `abi_version`. Modules must check `size` before reading optional tail fields so that future additions remain compatible.
+
+Available services:
+
+| Service | Purpose |
+| --- | --- |
+| `log` | Send a diagnostic message to the Mod Loader log. |
+| `read_game_file` | Read a file relative to the VCS game root. |
+| `get_game_root` | Retrieve the game installation directory. |
+| `get_main_module_info` | Retrieve the x64 executable image base and size. |
+| `read_main_memory` | Read bytes only from within the main executable image. |
+| `write_main_memory` | Write up to 4096 bytes only within the main executable image. |
+| `get_module_path` | Retrieve the bridge module's full path. |
+| `read_module_file` | Read a file relative to the bridge module directory. |
+| `write_module_file` | Write a file relative to the bridge module directory. |
+
+The module-file write service is an optional ABI v1 tail field. It does not change the ABI version. The host validates relative paths, rejects traversal outside the module directory, and does not create missing parent directories. The service replaces an existing target file.
+
+Byte-count-returning file services return zero on failure; consequently, a zero-length read or write is indistinguishable from failure. Callers should use non-empty payloads when they need an unambiguous success result.
+
+## Compatibility boundary
+
+A normal 32-bit ASI that expects to run inside the game's address space is not made compatible merely by placing it in the Mod Loader folder. A module must be built or adapted to this bridge contract. It must use host services for supported operations instead of assuming that its pointers, callbacks, imports, hooks, or memory addresses refer to the x64 VCS process.
+
+The bridge does not emulate x86 game code inside the x64 process, translate arbitrary machine code, or automatically convert arbitrary WinAPI/CRT calls. Those capabilities require explicit module support and corresponding host services.

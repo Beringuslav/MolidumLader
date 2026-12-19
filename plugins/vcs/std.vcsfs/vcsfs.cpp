@@ -617,9 +617,14 @@ void DiscoverStockArchivesFromDataFile(
 
         const std::string stem = image_relative.substr(0, dot);
         const std::size_t name_start = stem.find_last_of('\\');
-        const std::string id = name_start == std::string::npos
+        const std::string basename = name_start == std::string::npos
             ? stem : stem.substr(name_start + 1);
-        if (id.empty()) continue;
+        if (basename.empty()) continue;
+        // Base-game archives are addressed by their DAT basename. Mod-owned
+        // archives need a path-derived ID so two folders may safely contain
+        // identically named custom IMG pairs.
+        const std::string id = stock_archive
+            ? basename : "custom_" + std::to_string(HashPath(image_relative));
 
         bool already_known = false;
         for (const ArchiveSpec& spec : GetArchiveSpecs()) {

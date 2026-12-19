@@ -612,6 +612,14 @@ void TestArchivePairPathMapping() {
             image == "models\\gta3.img" &&
             archive_id == "gta3" && IsStockArchiveId("gta3"),
         "A mod-provided gta3 pair was not routed to the VCS engine's hardcoded stock archive.");
+    Require(GetArchivePairInfo("qaz\\cuts.dir", directory, image, archive_id) &&
+            directory == "anim\\cuts.dir" && image == "anim\\cuts.img" &&
+            archive_id == "cuts" && IsStockArchiveId("cuts"),
+        "The VCS engine's hardcoded CUTS archive pair was not registered.");
+    Require(GetArchivePairInfo("qaz\\txd.dir", directory, image, archive_id) &&
+            directory == "models\\txd.dir" && image == "models\\txd.img" &&
+            archive_id == "txd" && IsStockArchiveId("txd"),
+        "The VCS engine's hardcoded TXD archive pair was not registered.");
 
     Require(GetArchivePairInfo(
         "qaz\\custom.img", directory, image, archive_id),

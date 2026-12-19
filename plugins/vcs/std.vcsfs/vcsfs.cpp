@@ -3090,7 +3090,7 @@ bool GetStreamArchiveForPath(
     if (filename.empty() || filename.size() >= kImgV1FilenameLength) return false;
 
     // Match the resource behaviours implemented by the original std.stream:
-    // only DFF/TXD/COL/IFP resources are archive entries. Arbitrary files
+    // only DFF/TXD/COL/IFP/ANIM resources are archive entries. Arbitrary files
     // (settings, shader data, images, etc.) inside an *.img folder must remain
     // ordinary loose-file overlays instead of being injected into the IMG.
     // ped.ifp is handled by the original dedicated non-IMG overrider.

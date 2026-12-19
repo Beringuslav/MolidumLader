@@ -93,7 +93,7 @@ void TestImgV1Overlay() {
     std::string cache_directory;
     std::string cache_image;
     Require(BuildArchiveCacheLocked(
-        kArchiveSpecs[0], overlays, cache_directory, cache_image),
+        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
         "IMG V1 cache construction failed.");
 
     const std::vector<char> directory_bytes =
@@ -129,7 +129,7 @@ void TestImgV1Overlay() {
     broken_overlay.full_path = g_game_path + "mods\\missing\\missing.dff";
     AddOverlayCandidate(broken_overlays, "missing.dff", broken_overlay);
     Require(!BuildArchiveCacheLocked(
-        kArchiveSpecs[0], broken_overlays, cache_directory, cache_image),
+        kArchiveSpecs[0], broken_overlays, {}, cache_directory, cache_image),
         "IMG cache construction unexpectedly succeeded for a missing overlay file.");
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA((cache_directory + "\\vcsml_mainla.dir.tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
@@ -149,8 +149,101 @@ void TestImgV1Overlay() {
     std::memcpy(ver2_directory.data(), "VER2", 4);
     WriteBytes(g_game_path + "models\\mainla.dir", ver2_directory);
     Require(!BuildArchiveCacheLocked(
-        kArchiveSpecs[0], overlays, cache_directory, cache_image),
+        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
         "IMG V2/VER2 directory was incorrectly accepted as IMG V1.");
+}
+
+void TestImgV1WholeArchiveAndLooseOverlayMerge() {
+    Require(EnsureDirectoryA(g_game_path + "mods\\archive_override"),
+        "Could not create whole-archive replacement fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\entry_high"),
+        "Could not create high-priority IMG entry fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\entry_low"),
+        "Could not create low-priority IMG entry fixture folder.");
+
+    ImgV1DirectoryEntry base_entry{};
+    base_entry.offset_blocks = 0;
+    base_entry.size_blocks = 1;
+    std::memcpy(base_entry.filename, "whole.dff", 9);
+    std::vector<char> base_directory(sizeof(base_entry));
+    std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
+
+    const std::string replacement_directory =
+        g_game_path + "mods\\archive_override\\mainla.dir";
+    const std::string replacement_image =
+        g_game_path + "mods\\archive_override\\mainla.img";
+    WriteBytes(replacement_directory, base_directory);
+    std::vector<char> replacement_image_bytes(2048, 0);
+    std::memcpy(replacement_image_bytes.data(), "OVERRIDEIMG", 11);
+    WriteBytes(replacement_image, replacement_image_bytes);
+
+    const std::string high_path =
+        g_game_path + "mods\\entry_high\\added.dff";
+    const std::string low_path =
+        g_game_path + "mods\\entry_low\\ignored.dff";
+    WriteText(high_path, "HIGH ENTRY");
+    WriteText(low_path, "LOW ENTRY");
+
+    g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+
+    OverlayEntry pair_directory;
+    pair_directory.full_path = replacement_directory;
+    pair_directory.mod_id = 81;
+    pair_directory.priority = 80;
+    OverlayEntry pair_image = pair_directory;
+    pair_image.full_path = replacement_image;
+    AddOverlayCandidate(g_overlay, "models\\mainla.dir", pair_directory);
+    AddOverlayCandidate(g_overlay, "models\\mainla.img", pair_image);
+
+    OverlayEntry high;
+    high.full_path = high_path;
+    high.mod_id = 82;
+    high.priority = 90;
+    AddOverlayCandidate(g_archive_overlays["mainla"], "added.dff", high);
+
+    OverlayEntry low;
+    low.full_path = low_path;
+    low.mod_id = 83;
+    low.priority = 50;
+    AddOverlayCandidate(g_archive_overlays["mainla"], "ignored.dff", low);
+
+    std::string selected_cache_path;
+    Require(FindArchiveCachePathA("models\\mainla.dir", selected_cache_path),
+        "A whole IMG replacement with higher-priority loose entries did not build a merged cache.");
+    Require(selected_cache_path.find("vcsml_mainla.dir") != std::string::npos,
+        "The merged whole-archive cache returned an unexpected directory path.");
+
+    const std::vector<char> merged_directory = ReadBytes(selected_cache_path);
+    Require(merged_directory.size() == sizeof(ImgV1DirectoryEntry) * 2,
+        "The whole-archive cache did not preserve its base entry and add the winning loose entry.");
+    ImgV1DirectoryEntry entries[2]{};
+    std::memcpy(entries, merged_directory.data(), merged_directory.size());
+    Require(EntryFilenameLower(entries[0]) == "whole.dff",
+        "The replacement archive's original directory entry was not preserved.");
+    Require(EntryFilenameLower(entries[1]) == "added.dff",
+        "The higher-priority loose resource was not merged over the replacement archive.");
+
+    const std::string merged_image_path =
+        g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_mainla.img";
+    const std::vector<char> merged_image = ReadBytes(merged_image_path);
+    Require(std::memcmp(merged_image.data(), "OVERRIDEIMG", 11) == 0,
+        "The merged cache was built from the stock archive instead of the selected whole-archive replacement.");
+    Require(std::memcmp(merged_image.data() + 2048, "HIGH ENTRY", 10) == 0,
+        "The winning loose resource bytes were not appended to the replacement archive.");
+    Require(std::find(
+        entries, entries + 2, ImgV1DirectoryEntry{}) == entries + 2,
+        "Unexpected empty IMG directory entry found.");
+
+    const auto state = g_archive_states.find("mainla");
+    Require(state != g_archive_states.end() && state->second.ready &&
+            state->second.used && !state->second.explicit_pair_used,
+        "The merged replacement archive was not marked as the active cache.");
+
+    g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
 }
 
 void TestGtaDatMerge() {
@@ -1047,6 +1140,7 @@ int main() {
     try {
         g_game_path = MakeTempRoot();
         TestImgV1Overlay();
+        TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
         TestCustomArchiveAutoRegistration();

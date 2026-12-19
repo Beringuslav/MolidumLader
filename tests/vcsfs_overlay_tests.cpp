@@ -233,8 +233,8 @@ void TestGtaDatMerge() {
     Require(GetArchivePairInfo(
         "mods\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
         discovered_directory == "mods\\dat_overlay_extra.dir" &&
-        discovered_image == "mods\\dat_overlay_extra.img" && discovered_id == "dat_overlay_extra" &&
-        !IsStockArchiveId("dat_overlay_extra"),
+        discovered_image == "mods\\dat_overlay_extra.img" &&
+        discovered_id != "dat_overlay_extra" && !IsStockArchiveId(discovered_id),
         "A merged-DAT archive was not retained as a mod-owned VCS archive registration.");
     Require(GetArchivePairInfo(
         "other\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
@@ -395,14 +395,23 @@ void TestCustomArchiveAutoRegistration() {
         "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
 
+    std::string custom_directory;
+    std::string custom_image;
+    std::string custom_archive_id;
+    Require(GetArchivePairInfo(
+        "qaz\\custom.dir", custom_directory, custom_image, custom_archive_id) &&
+        custom_directory == "qaz\\custom.dir" &&
+        custom_image == "qaz\\custom.img" &&
+        custom_archive_id != parsed_archive_id &&
+        !IsStockArchiveId(custom_archive_id),
+        "The merged-DAT custom archive did not receive a stable path-specific identity.");
     std::string custom_stream_archive;
     std::string custom_stream_filename;
     Require(GetStreamArchiveForPath(
         "qaz\\custom.img\\vehicle.dff", custom_stream_archive, custom_stream_filename) &&
-        custom_stream_archive == "custom" && custom_stream_filename == "vehicle.dff",
+        custom_stream_archive == custom_archive_id &&
+        custom_stream_filename == "vehicle.dff",
         "A custom IMG archive discovered from the merged DAT did not route its loose resources.");
-    Require(!IsStockArchiveId("custom"),
-        "A mod-owned archive discovered in the merged DAT was incorrectly reclassified as a base-game archive.");
     std::string rebuilt_cache_path;
     Require(BuildDataCacheLocked(kDataSpecs[0], {}, rebuilt_cache_path),
         "The VCS DAT could not be rebuilt after registering a custom archive.");

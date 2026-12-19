@@ -125,7 +125,7 @@ StreamResourceOverlayMap g_stream_resource_overlays;
 // directory entry. Keep them separate from per-archive overlays so they can be
 // packed into priority-ordered synthetic archives just like upstream std.stream.
 StreamResourceOverlayMap g_loose_stream_resource_overlays;
-// VCS text, script, movie and FX files use the original filename lookup
+// VCS text, script, movie, FX and standard data files use filename lookup
 // semantics. Keep these separate from streamed DFF/TXD/IFP resources.
 OverlayMap g_named_file_overlays;
 // std.dmaudio matches duplicate sample names by their longest common path
@@ -238,9 +238,19 @@ const OverlayEntry* FindStreamResourceOverlay(
         ? nullptr : FindBestStreamResourceCandidate(found->second);
 }
 
-// The original std.text and std.scm plugins resolve GXT/SCM overrides by
-// filename, independently of the mod's directory. VCS uses the same lookup
-// contract for its GXT language file and MAIN.SCM mission script.
+// Standard plugins with filename-based file overrides (std.text/std.scm,
+// std.movies/std.fx, and the non-merging std.data files).
+bool IsStandardDataOverrideName(const std::string& filename) {
+    static const char* names[] = {
+        "traklkup.dat", "strmpaks.dat", "timecyc.dat", "popcycle.dat",
+        "cullzone.dat", "furnitur.dat", "clothes.dat", "roadblox.dat",
+        "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat"
+    };
+    for (const char* name : names)
+        if (_stricmp(filename.c_str(), name) == 0) return true;
+    return false;
+}
+
 bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const std::size_t slash = path.find_last_of("\\/");
     const std::size_t dot = path.find_last_of('.');
@@ -272,12 +282,11 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool sfx_sdt =
         _stricmp(extension.c_str(), "sdt") == 0 &&
         _stricmp(filename.c_str(), "sfx.sdt") == 0;
-    const bool track_data =
+    const bool standard_data =
         _stricmp(extension.c_str(), "dat") == 0 &&
-        (_stricmp(filename.c_str(), "traklkup.dat") == 0 ||
-         _stricmp(filename.c_str(), "strmpaks.dat") == 0);
+        IsStandardDataOverrideName(filename);
     if (!text_or_script && !movie && !effect && !player_bitmap &&
-        !sfx_raw && !sfx_sdt && !track_data) return false;
+        !sfx_raw && !sfx_sdt && !standard_data) return false;
 
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
     return true;

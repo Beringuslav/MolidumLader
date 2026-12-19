@@ -33,6 +33,7 @@
 #include <fstream>
 #include <limits>
 #include <regex>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -3572,6 +3573,209 @@ bool EnsureDirectoryA(const std::string& path) {
         if (!CreateDirectoryA(ExtendedLengthPathA(directory).c_str(), nullptr) &&
             GetLastError() != ERROR_ALREADY_EXISTS) return false;
     }
+    return true;
+}
+
+std::uint32_t HashFxtFilename(const std::string& filename) {
+    std::uint32_t hash = 2166136261u;
+    for (unsigned char ch : filename) {
+        hash ^= ch;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+bool ReadFxtFile(const std::string& full_path, std::string& content) {
+    std::ifstream input(ExtendedLengthPathA(full_path), std::ios::binary);
+    if (!input) return false;
+
+    std::ostringstream stream;
+    stream << input.rdbuf();
+    if (input.bad()) return false;
+    content = stream.str();
+    if (content.size() > 8u * 1024u * 1024u) return false;
+
+    if (content.size() >= 3 &&
+        static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB &&
+        static_cast<unsigned char>(content[2]) == 0xBF)
+        content.erase(0, 3);
+
+    // The original std.text parser consumes ANSI/UTF-8 byte text, not UTF-16.
+    if (content.size() >= 2 &&
+        ((static_cast<unsigned char>(content[0]) == 0xFF &&
+          static_cast<unsigned char>(content[1]) == 0xFE) ||
+         (static_cast<unsigned char>(content[0]) == 0xFE &&
+          static_cast<unsigned char>(content[1]) == 0xFF)))
+        return false;
+    return true;
+}
+
+bool FindGxtCachePathA(const std::string& relative_key, std::string& cache_path) {
+    if (!IsGxtRelativePath(relative_key) || g_game_path.empty()) return false;
+
+    AcquireSRWLockExclusive(&g_text_cache_lock);
+    const auto cached = g_text_cache_paths.find(relative_key);
+    if (cached != g_text_cache_paths.end() && IsRegularFileA(cached->second)) {
+        cache_path = cached->second;
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return true;
+    }
+    if (cached != g_text_cache_paths.end())
+        g_text_cache_paths.erase(cached);
+
+    std::string base_path;
+    std::unordered_map<std::uint32_t, OverlayEntry> fxt_by_filename_hash;
+    AcquireSRWLockShared(&g_overlay_lock);
+    const OverlayEntry* base_override =
+        FindNamedFileOverlay(g_named_file_overlays, relative_key);
+    base_path = base_override ? base_override->full_path : g_game_path + relative_key;
+
+    for (const auto& item : g_named_file_overlays) {
+        if (item.first.compare(0, 4, "fxt\\") != 0) continue;
+        const std::string filename = item.first.substr(4);
+        const std::uint32_t filename_hash = HashFxtFilename(filename);
+        for (const auto& candidate : item.second) {
+            const auto existing = fxt_by_filename_hash.find(filename_hash);
+            if (existing == fxt_by_filename_hash.end() ||
+                OverlayOutranks(candidate.second, existing->second))
+                fxt_by_filename_hash[filename_hash] = candidate.second;
+        }
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (fxt_by_filename_hash.empty() || !IsRegularFileA(base_path)) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    std::vector<std::pair<std::uint32_t, OverlayEntry>> fxt_files;
+    fxt_files.reserve(fxt_by_filename_hash.size());
+    for (const auto& item : fxt_by_filename_hash)
+        fxt_files.push_back(item);
+    std::sort(fxt_files.begin(), fxt_files.end(),
+        [](const std::pair<std::uint32_t, OverlayEntry>& left,
+           const std::pair<std::uint32_t, OverlayEntry>& right) {
+            return left.first < right.first;
+        });
+
+    std::ifstream gxt_input(ExtendedLengthPathA(base_path), std::ios::binary);
+    if (!gxt_input) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+    gxt_input.seekg(0, std::ios::end);
+    const std::streamoff gxt_length = gxt_input.tellg();
+    if (gxt_length <= 0 || gxt_length > 128ll * 1024ll * 1024ll) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+    gxt_input.seekg(0, std::ios::beg);
+    std::vector<std::uint8_t> gxt_bytes(static_cast<std::size_t>(gxt_length));
+    gxt_input.read(reinterpret_cast<char*>(gxt_bytes.data()), gxt_length);
+    if (!gxt_input) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    ViceGxtFile gxt;
+    std::string error;
+    if (!ParseViceGxt(gxt_bytes, gxt, &error)) {
+        const std::string message =
+            "std.vcsfs: could not parse VCS GXT " + relative_key + ": " + error;
+        LogVcsfs(message.c_str());
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    std::unordered_map<std::string, ViceGxtTextEntry> fxt_entries_by_key;
+    for (const auto& fxt_file : fxt_files) {
+        std::string fxt_text;
+        if (!ReadFxtFile(fxt_file.second.full_path, fxt_text)) {
+            const std::string message =
+                "std.vcsfs: could not read FXT file " + fxt_file.second.full_path + ".";
+            LogVcsfs(message.c_str());
+            continue;
+        }
+
+        std::vector<ViceGxtTextEntry> parsed_entries;
+        if (!ParseFxtText(fxt_text, parsed_entries, &error)) {
+            const std::string message =
+                "std.vcsfs: could not parse FXT file " + fxt_file.second.full_path + ".";
+            LogVcsfs(message.c_str());
+            continue;
+        }
+
+        // Within one FXT file, the last duplicate key wins. Across files, the
+        // original std.text manager's filename-hash table order wins first.
+        std::unordered_map<std::string, ViceGxtTextEntry> entries_in_file;
+        for (const ViceGxtTextEntry& entry : parsed_entries)
+            entries_in_file[entry.key] = entry;
+        for (const auto& entry : entries_in_file) {
+            if (fxt_entries_by_key.find(entry.first) == fxt_entries_by_key.end())
+                fxt_entries_by_key.emplace(entry.first, entry.second);
+        }
+    }
+
+    if (fxt_entries_by_key.empty()) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    std::vector<ViceGxtTextEntry> merged_entries;
+    merged_entries.reserve(fxt_entries_by_key.size());
+    for (const auto& entry : fxt_entries_by_key)
+        merged_entries.push_back(entry.second);
+    MergeFxtIntoViceGxt(gxt, merged_entries);
+
+    std::vector<std::uint8_t> merged_bytes;
+    if (!WriteViceGxt(gxt, merged_bytes, &error)) {
+        const std::string message =
+            "std.vcsfs: could not build merged VCS GXT " + relative_key + ": " + error;
+        LogVcsfs(message.c_str());
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-text";
+    if (!EnsureDirectoryA(cache_directory)) {
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    cache_path = cache_directory + "\\vcsml_" +
+        std::to_string(HashPath(relative_key)) + "_" +
+        std::to_string(g_text_cache_generation) + ".gxt";
+    const std::string temporary_path = cache_path + ".tmp";
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+
+    std::ofstream output(ExtendedLengthPathA(temporary_path), std::ios::binary | std::ios::trunc);
+    if (!output) {
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+    output.write(reinterpret_cast<const char*>(merged_bytes.data()),
+        static_cast<std::streamsize>(merged_bytes.size()));
+    output.flush();
+    const bool written = static_cast<bool>(output);
+    output.close();
+    if (!written || output.fail() ||
+        !MoveFileExA(ExtendedLengthPathA(temporary_path).c_str(),
+            ExtendedLengthPathA(cache_path).c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_text_cache_lock);
+        return false;
+    }
+
+    g_text_cache_paths[relative_key] = cache_path;
+    LogVcsfs(("std.vcsfs: merged FXT text into VCS GXT " + relative_key + ".").c_str());
+    ReleaseSRWLockExclusive(&g_text_cache_lock);
     return true;
 }
 

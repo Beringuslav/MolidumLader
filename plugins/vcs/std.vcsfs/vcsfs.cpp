@@ -312,46 +312,58 @@ std::string NormalizeAbsolutePathKey(std::string path) {
 }
 
 bool HasSiblingDirectoryFile(const std::string& image_full_path) {
+    if (!IsImgFilePath(image_full_path)) return false;
     const std::size_t dot = image_full_path.find_last_of('.');
     if (dot == std::string::npos) return false;
     return IsRegularFileA(image_full_path.substr(0, dot) + ".dir");
 }
 
-std::vector<std::string> GetDirectorylessImageTargetsForModPath(
+std::string GetDirectorylessArchiveTargetForSpec(
+    const ArchiveSpec& spec, const std::string& extension) {
+    const std::size_t dot = spec.image_relative.find_last_of('.');
+    if (dot == std::string::npos) return {};
+    return spec.image_relative.substr(0, dot) + extension;
+}
+
+std::vector<std::string> GetDirectorylessArchiveTargetsForModPath(
     const std::string& relative_path) {
     std::vector<std::string> targets;
-    if (!IsImgFilePath(relative_path)) return targets;
-    const std::string basename = GetPathBasename(relative_path);
+    const std::size_t dot = relative_path.find_last_of('.');
+    if (dot == std::string::npos) return targets;
+    const std::string extension = relative_path.substr(dot);
+    if (_stricmp(extension.c_str(), ".img") != 0 &&
+        _stricmp(extension.c_str(), ".lvz") != 0) return targets;
+
+    std::string basename = GetPathBasename(relative_path);
+    basename.resize(basename.find_last_of('.'));
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (!spec.directoryless) continue;
-        if (_stricmp(GetPathBasename(spec.image_relative).c_str(), basename.c_str()) == 0)
-            targets.push_back(spec.image_relative);
+        std::string spec_basename = GetPathBasename(spec.image_relative);
+        spec_basename.resize(spec_basename.find_last_of('.'));
+        if (_stricmp(spec_basename.c_str(), basename.c_str()) == 0)
+            targets.push_back(GetDirectorylessArchiveTargetForSpec(spec, extension));
     }
     return targets;
 }
 
-bool IsDirectorylessImagePath(const std::string& relative_key) {
+bool IsDirectorylessArchivePath(const std::string& relative_key) {
     const std::string key = NormalizeDataPath(relative_key);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (spec.directoryless &&
-            _stricmp(spec.image_relative.c_str(), key.c_str()) == 0) return true;
+        if (!spec.directoryless) continue;
+        if (_stricmp(spec.image_relative.c_str(), key.c_str()) == 0 ||
+            _stricmp(GetDirectorylessArchiveTargetForSpec(spec, ".lvz").c_str(),
+                     key.c_str()) == 0) return true;
     }
     return false;
 }
 
-bool FindDirectorylessImageOverlayPathA(
+bool FindDirectorylessArchiveOverlayPathA(
     const std::string& relative_key, std::string& selected_path) {
     const std::string key = NormalizeDataPath(relative_key);
-    const auto specs = GetArchiveSpecs();
-    const auto spec = std::find_if(specs.begin(), specs.end(),
-        [&key](const ArchiveSpec& candidate) {
-            return candidate.directoryless &&
-                _stricmp(candidate.image_relative.c_str(), key.c_str()) == 0;
-        });
-    if (spec == specs.end()) return false;
+    if (!IsDirectorylessArchivePath(key)) return false;
 
     AcquireSRWLockShared(&g_archive_lock);
-    const auto already_pinned = g_directoryless_img_pinned_paths.find(spec->image_relative);
+    const auto already_pinned = g_directoryless_img_pinned_paths.find(key);
     if (already_pinned != g_directoryless_img_pinned_paths.end()) {
         selected_path = already_pinned->second;
         ReleaseSRWLockShared(&g_archive_lock);
@@ -361,7 +373,7 @@ bool FindDirectorylessImageOverlayPathA(
 
     std::string candidate_path;
     AcquireSRWLockShared(&g_overlay_lock);
-    const auto candidates = g_directoryless_img_overlays.find(spec->image_relative);
+    const auto candidates = g_directoryless_img_overlays.find(key);
     if (candidates != g_directoryless_img_overlays.end()) {
         const OverlayEntry* best = FindBestOverlay(candidates->second);
         if (best) candidate_path = best->full_path;
@@ -369,28 +381,31 @@ bool FindDirectorylessImageOverlayPathA(
     ReleaseSRWLockShared(&g_overlay_lock);
 
     AcquireSRWLockExclusive(&g_archive_lock);
-    const auto inserted = g_directoryless_img_pinned_paths.emplace(
-        spec->image_relative, candidate_path);
+    const auto inserted = g_directoryless_img_pinned_paths.emplace(key, candidate_path);
     selected_path = inserted.first->second;
     ReleaseSRWLockExclusive(&g_archive_lock);
     return !selected_path.empty();
 }
 
-void MarkDirectorylessImageDirty(const std::string& image_relative) {
+void MarkDirectorylessArchiveTargetDirty(const std::string& target_relative) {
     bool used = false;
     AcquireSRWLockShared(&g_archive_lock);
-    used = g_directoryless_img_pinned_paths.find(image_relative) !=
+    used = g_directoryless_img_pinned_paths.find(target_relative) !=
         g_directoryless_img_pinned_paths.end();
     ReleaseSRWLockShared(&g_archive_lock);
     if (used)
-        LogVcsfs("std.vcsfs: directory-less VCS IMG overlay changed after first use; restart required.");
+        LogVcsfs("std.vcsfs: VCS V1A IMG/LVZ archive companion changed after first use; restart required.");
 }
 
 void RefreshDirectorylessImageOverlayIndex() {
     std::unordered_map<std::string, std::vector<std::string>> targets_by_basename;
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (spec.directoryless)
-            targets_by_basename[GetPathBasename(spec.image_relative)].push_back(spec.image_relative);
+        if (!spec.directoryless) continue;
+        std::string basename = GetPathBasename(spec.image_relative);
+        basename.resize(basename.find_last_of('.'));
+        targets_by_basename[basename].push_back(spec.image_relative);
+        targets_by_basename[basename].push_back(
+            GetDirectorylessArchiveTargetForSpec(spec, ".lvz"));
     }
 
     std::vector<std::string> changed_targets;
@@ -398,19 +413,31 @@ void RefreshDirectorylessImageOverlayIndex() {
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     for (const auto& overlay : g_overlay) {
-        if (!IsImgFilePath(overlay.first)) continue;
-        const auto targets = targets_by_basename.find(GetPathBasename(overlay.first));
+        const std::size_t dot = overlay.first.find_last_of('.');
+        if (dot == std::string::npos) continue;
+        const std::string extension = overlay.first.substr(dot);
+        if (_stricmp(extension.c_str(), ".img") != 0 &&
+            _stricmp(extension.c_str(), ".lvz") != 0) continue;
+        std::string basename = GetPathBasename(overlay.first);
+        basename.resize(basename.find_last_of('.'));
+        const auto targets = targets_by_basename.find(basename);
         if (targets == targets_by_basename.end()) continue;
 
         for (const auto& candidate : overlay.second) {
             const OverlayEntry& entry = candidate.second;
             if (HasSiblingDirectoryFile(entry.full_path)) continue;
+            std::vector<std::string> file_targets;
             for (const std::string& target : targets->second) {
+                const std::size_t target_dot = target.find_last_of('.');
+                if (target_dot == std::string::npos ||
+                    _stricmp(target.c_str() + target_dot, extension.c_str()) != 0) continue;
                 AddOverlayCandidate(g_directoryless_img_overlays, target, entry);
                 changed_targets.push_back(target);
+                file_targets.push_back(target);
             }
-            g_directoryless_img_file_targets[NormalizeAbsolutePathKey(entry.full_path)] =
-                targets->second;
+            if (!file_targets.empty())
+                g_directoryless_img_file_targets[NormalizeAbsolutePathKey(entry.full_path)] =
+                    std::move(file_targets);
         }
     }
     ReleaseSRWLockExclusive(&g_overlay_lock);
@@ -426,7 +453,7 @@ void RefreshDirectorylessImageOverlayIndex() {
             }),
         changed_targets.end());
     for (const std::string& target : changed_targets)
-        MarkDirectorylessImageDirty(target);
+        MarkDirectorylessArchiveTargetDirty(target);
 }
 
 bool IsArchiveScanExcludedDirectory(const char* name) {
@@ -2051,8 +2078,8 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (FindDataCachePathA(key, mod_path)) return true;
     if (FindArchiveCachePathA(key, mod_path)) return true;
     if (FindExplicitArchivePathA(key, mod_path)) return true;
-    if (FindDirectorylessImageOverlayPathA(key, mod_path)) return true;
-    if (IsDirectorylessImagePath(key)) return false;
+    if (FindDirectorylessArchiveOverlayPathA(key, mod_path)) return true;
+    if (IsDirectorylessArchivePath(key)) return false;
     if (IsIncompleteArchiveOverride(key)) return false;
 
     AcquireSRWLockShared(&g_overlay_lock);
@@ -2569,7 +2596,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
 
     const std::vector<std::string> directoryless_targets =
-        GetDirectorylessImageTargetsForModPath(key);
+        GetDirectorylessArchiveTargetsForModPath(key);
     if (!directoryless_targets.empty() && !HasSiblingDirectoryFile(entry.full_path)) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
@@ -2579,7 +2606,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             directoryless_targets;
         ReleaseSRWLockExclusive(&g_overlay_lock);
         for (const std::string& target : directoryless_targets)
-            MarkDirectorylessImageDirty(target);
+            MarkDirectorylessArchiveTargetDirty(target);
         InterlockedIncrement(&g_diag_loose_installed);
         return 0;
     }
@@ -2705,7 +2732,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     ReleaseSRWLockExclusive(&g_overlay_lock);
     if (!directoryless_targets.empty()) {
         for (const std::string& target : directoryless_targets)
-            MarkDirectorylessImageDirty(target);
+            MarkDirectorylessArchiveTargetDirty(target);
         return 0;
     }
 

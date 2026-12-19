@@ -356,6 +356,49 @@ void MarkDirectorylessImageDirty(const std::string& image_relative) {
         LogVcsfs("std.vcsfs: directory-less VCS IMG overlay changed after first use; restart required.");
 }
 
+void RefreshDirectorylessImageOverlayIndex() {
+    std::unordered_map<std::string, std::vector<std::string>> targets_by_basename;
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless)
+            targets_by_basename[GetPathBasename(spec.image_relative)].push_back(spec.image_relative);
+    }
+
+    std::vector<std::string> changed_targets;
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
+    for (const auto& overlay : g_overlay) {
+        if (!IsImgFilePath(overlay.first)) continue;
+        const auto targets = targets_by_basename.find(GetPathBasename(overlay.first));
+        if (targets == targets_by_basename.end()) continue;
+
+        for (const auto& candidate : overlay.second) {
+            const OverlayEntry& entry = candidate.second;
+            if (HasSiblingDirectoryFile(entry.full_path)) continue;
+            for (const std::string& target : targets->second) {
+                AddOverlayCandidate(g_directoryless_img_overlays, target, entry);
+                changed_targets.push_back(target);
+            }
+            g_directoryless_img_file_targets[NormalizeAbsolutePathKey(entry.full_path)] =
+                targets->second;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
+    std::sort(changed_targets.begin(), changed_targets.end(),
+        [](const std::string& left, const std::string& right) {
+            return _stricmp(left.c_str(), right.c_str()) < 0;
+        });
+    changed_targets.erase(
+        std::unique(changed_targets.begin(), changed_targets.end(),
+            [](const std::string& left, const std::string& right) {
+                return _stricmp(left.c_str(), right.c_str()) == 0;
+            }),
+        changed_targets.end());
+    for (const std::string& target : changed_targets)
+        MarkDirectorylessImageDirty(target);
+}
+
 bool IsArchiveScanExcludedDirectory(const char* name) {
     return _stricmp(name, "modloader") == 0 ||
         _stricmp(name, "mods") == 0 ||

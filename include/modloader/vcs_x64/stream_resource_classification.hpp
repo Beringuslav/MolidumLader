@@ -51,6 +51,10 @@ inline StreamResourceType ClassifyStreamResourcePath(const std::string& path) {
         return StreamResourceType::TextureDictionary;
     if (StreamAsciiEqualNoCase(extension, "col"))
         return StreamResourceType::Collision;
+    // VCS GAME.DTZ extraction confirms standalone .anim resources in addition
+    // to the upstream .ifp animation extension.
+    if (StreamAsciiEqualNoCase(extension, "anim"))
+        return StreamResourceType::Animation;
     if (StreamAsciiEqualNoCase(extension, "ifp")) {
         return StreamAsciiEqualNoCase(filename, "ped.ifp")
             ? StreamResourceType::PedAnimation

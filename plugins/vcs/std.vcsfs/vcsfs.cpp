@@ -3418,72 +3418,138 @@ void DiscoverModArchivePairsFromOverlay() {
 void ReclassifyInstalledStreamResources() {
     struct PendingResource {
         std::string key;
-        std::string archive_id;
         std::string filename;
+        std::string archive_id;
+        bool in_archive = false;
         OverlayEntry entry;
     };
     std::vector<PendingResource> pending;
 
     AcquireSRWLockShared(&g_overlay_lock);
     for (const auto& item : g_overlay) {
-        std::string archive_id;
         std::string filename;
-        if (!GetStreamArchiveForPath(item.first, archive_id, filename)) continue;
+        if (!GetLooseStreamResourceName(item.first, filename) ||
+            ClassifyStreamResourcePath(item.first) == StreamResourceType::PedAnimation)
+            continue;
+
         for (const auto& candidate : item.second) {
+            const OverlayEntry& entry = candidate.second;
+            if (g_directoryless_img_file_targets.find(
+                    NormalizeAbsolutePathKey(entry.full_path)) !=
+                g_directoryless_img_file_targets.end()) continue;
+
             PendingResource resource;
             resource.key = item.first;
-            resource.archive_id = archive_id;
             resource.filename = filename;
-            resource.entry = candidate.second;
+            resource.entry = entry;
+            std::string archive_filename;
+            resource.in_archive = GetStreamArchiveForPath(
+                item.first, resource.archive_id, archive_filename);
+            if (resource.in_archive) resource.filename = archive_filename;
             pending.push_back(std::move(resource));
         }
     }
     ReleaseSRWLockShared(&g_overlay_lock);
     if (pending.empty()) return;
 
-    std::vector<PendingResource> migrated;
     std::vector<std::string> restart_messages;
-    AcquireSRWLockExclusive(&g_archive_lock);
-    for (const PendingResource& resource : pending) {
-        OverlayCandidates& archive_candidates =
-            g_archive_overlays[resource.archive_id][resource.filename];
-        const auto existing = archive_candidates.find(resource.entry.mod_id);
-        if (existing != archive_candidates.end() &&
-            existing->second.full_path == resource.entry.full_path) continue;
-
-        AddOverlayCandidate(
-            g_archive_overlays[resource.archive_id], resource.filename, resource.entry);
-        migrated.push_back(resource);
-        ArchiveState& state = g_archive_states[resource.archive_id];
+    bool loose_index_changed = false;
+    auto mark_archive_dirty = [&](const std::string& archive_id) {
+        ArchiveState& state = g_archive_states[archive_id];
         state.dirty = true;
         if (state.used) {
             if (!state.restart_log_sent) {
-                restart_messages.push_back(resource.archive_id);
+                restart_messages.push_back(archive_id);
                 state.restart_log_sent = true;
             }
         } else {
             state.ready = false;
         }
+    };
+
+    AcquireSRWLockExclusive(&g_archive_lock);
+    for (const PendingResource& resource : pending) {
+        // Remove stale registrations from any previous archive classification.
+        // This is required when a custom IMG pair is uninstalled or replaced.
+        for (auto archive_it = g_archive_overlays.begin();
+             archive_it != g_archive_overlays.end();) {
+            if (resource.in_archive && archive_it->first == resource.archive_id) {
+                ++archive_it;
+                continue;
+            }
+
+            auto resource_it = archive_it->second.find(resource.filename);
+            if (resource_it != archive_it->second.end()) {
+                const auto candidate = resource_it->second.find(resource.entry.mod_id);
+                if (candidate != resource_it->second.end() &&
+                    candidate->second.full_path == resource.entry.full_path) {
+                    resource_it->second.erase(candidate);
+                    if (resource_it->second.empty())
+                        archive_it->second.erase(resource_it);
+                    mark_archive_dirty(archive_it->first);
+                }
+            }
+
+            if (archive_it->second.empty())
+                archive_it = g_archive_overlays.erase(archive_it);
+            else
+                ++archive_it;
+        }
+
+        if (resource.in_archive) {
+            OverlayCandidates& candidates =
+                g_archive_overlays[resource.archive_id][resource.filename];
+            const auto existing = candidates.find(resource.entry.mod_id);
+            const bool unchanged = existing != candidates.end() &&
+                existing->second.full_path == resource.entry.full_path &&
+                existing->second.priority == resource.entry.priority &&
+                existing->second.mod_name == resource.entry.mod_name;
+            if (!unchanged) {
+                AddOverlayCandidate(
+                    g_archive_overlays[resource.archive_id],
+                    resource.filename, resource.entry);
+                mark_archive_dirty(resource.archive_id);
+            }
+        }
     }
     ReleaseSRWLockExclusive(&g_archive_lock);
 
     AcquireSRWLockExclusive(&g_overlay_lock);
-    for (const PendingResource& resource : migrated) {
-        std::string streamed_filename;
-        if (GetLooseStreamResourceName(resource.key, streamed_filename)) {
+    for (const PendingResource& resource : pending) {
+        const std::string normalized_name =
+            NormalizeStreamResourceName(resource.filename);
+        auto has_candidate = [&](const StreamResourceOverlayMap& map) {
+            const auto found = map.find(normalized_name);
+            return found != map.end() &&
+                found->second.find(resource.entry.full_path) != found->second.end();
+        };
+
+        if (resource.in_archive) {
+            if (has_candidate(g_stream_resource_overlays) ||
+                has_candidate(g_loose_stream_resource_overlays))
+                loose_index_changed = true;
             RemoveStreamResourceCandidate(
-                g_stream_resource_overlays, streamed_filename, resource.entry.full_path);
+                g_stream_resource_overlays, resource.filename, resource.entry.full_path);
             RemoveStreamResourceCandidate(
-                g_loose_stream_resource_overlays, streamed_filename, resource.entry.full_path);
+                g_loose_stream_resource_overlays, resource.filename, resource.entry.full_path);
+        } else {
+            if (!has_candidate(g_stream_resource_overlays) ||
+                !has_candidate(g_loose_stream_resource_overlays))
+                loose_index_changed = true;
+            AddStreamResourceCandidate(
+                g_stream_resource_overlays, resource.filename, resource.entry);
+            AddStreamResourceCandidate(
+                g_loose_stream_resource_overlays, resource.filename, resource.entry);
         }
     }
     ReleaseSRWLockExclusive(&g_overlay_lock);
-    if (!migrated.empty()) MarkLooseStreamDataDirty();
+
+    if (loose_index_changed) MarkLooseStreamDataDirty();
 
     for (const std::string& archive_id : restart_messages) {
         const std::string message =
             "std.vcsfs: resources for IMG archive " + archive_id +
-            " were reclassified after the archive was already opened; restart required.";
+            " were reclassified after the archive was opened; restart required.";
         LogVcsfs(message.c_str());
     }
 }

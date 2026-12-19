@@ -858,6 +858,7 @@ struct ReadmeOverlay {
     std::string ide_text;
     std::string carcols_text;
     std::string handling_text;
+    std::string weapon_text;
 };
 
 struct CustomArchiveRegistration {
@@ -1171,6 +1172,10 @@ bool TryParseReadmeHandlingLine(const std::string& line) {
     return vcs_handling_merge::IsValidLine(line);
 }
 
+bool TryParseReadmeWeaponLine(const std::string& line) {
+    return vcs_weapon_merge::IsValidReadmeLine(line);
+}
+
 bool ParseReadmeOverlay(
     const std::string& full_path, const OverlayEntry& entry, ReadmeOverlay& readme) {
     std::string content;
@@ -1184,6 +1189,7 @@ bool ParseReadmeOverlay(
     std::vector<std::string> ide_peds;
     std::vector<std::string> carcols_cars;
     std::vector<std::string> handling_lines;
+    std::vector<std::string> weapon_lines;
     std::istringstream lines(content);
     std::string line;
     while (std::getline(lines, line)) {
@@ -1202,8 +1208,12 @@ bool ParseReadmeOverlay(
             carcols_cars.push_back(line);
             continue;
         }
-        if (TryParseReadmeHandlingLine(line))
+        if (TryParseReadmeHandlingLine(line)) {
             handling_lines.push_back(line);
+            continue;
+        }
+        if (TryParseReadmeWeaponLine(line))
+            weapon_lines.push_back(line);
     }
 
     std::ostringstream ide_source;
@@ -1233,9 +1243,15 @@ bool ParseReadmeOverlay(
         readme.handling_text = handling_source.str();
     }
 
+    if (!weapon_lines.empty()) {
+        std::ostringstream weapon_source;
+        for (const std::string& item : weapon_lines) weapon_source << item << '\n';
+        readme.weapon_text = weapon_source.str();
+    }
+
     return !readme.dat_directives.empty() ||
         !readme.ide_text.empty() || !readme.carcols_text.empty() ||
-        !readme.handling_text.empty();
+        !readme.handling_text.empty() || !readme.weapon_text.empty();
 }
 
 bool RemoveReadmeOverlay(
@@ -1296,6 +1312,13 @@ std::string GetReadmeHandlingText() {
     std::string text;
     for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
         text += readme.handling_text;
+    return text;
+}
+
+std::string GetReadmeWeaponText() {
+    std::string text;
+    for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
+        text += readme.weapon_text;
     return text;
 }
 

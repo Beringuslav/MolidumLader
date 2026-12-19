@@ -179,8 +179,6 @@ void TestGtaDatMerge() {
     WriteText(high_path,
         "IDE DATA/CUSTOM.IDE\r\n"
         "COLFILE 2 models/map.col\r\n");
-        "MAPZONE data\\mapzone.zon\r\n"
-        "MAPZONE data\\mapzone.zon\r\n"
 
     std::unordered_map<std::string, OverlayEntry> overlays;
     OverlayEntry low;
@@ -212,6 +210,8 @@ void TestGtaDatMerge() {
         "EXIT data\\custom_exit.ipl\r\n";
     Require(merged == expected,
         "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
+    Require(merged.find("MAPZONE") == std::string::npos,
+        "A GTA SA-only MAPZONE directive was passed to the VCS native DAT parser.");
     std::string discovered_directory;
     std::string discovered_image;
     std::string discovered_id;

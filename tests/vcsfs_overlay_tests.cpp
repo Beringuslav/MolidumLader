@@ -1199,6 +1199,34 @@ void TestStockArchiveDiscoveryFromVcsDat() {
     g_discovered_archive_specs.clear();
 }
 
+void TestDiscoveredArchiveRefreshRemovesStaleSpecs() {
+    g_discovered_archive_specs.clear();
+    Require(EnsureDirectoryA(g_game_path + "models"),
+        "Could not create the archive refresh fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the archive refresh DAT fixture folder.");
+    WriteText(g_game_path + "models\\refresh.dir", "VCS DIR");
+    WriteText(g_game_path + "models\\refresh.img", "VCS IMG");
+    const std::string data_path = g_game_path + "data\\refresh.dat";
+    WriteText(data_path, "CDIMAGE MODELS\\REFRESH.IMG\r\n");
+
+    DiscoverStockArchivesFromDataFile(data_path);
+    std::string archive;
+    std::string filename;
+    Require(GetStreamArchiveForPath(
+        "models\\refresh.img\\custom.dff", archive, filename) &&
+        archive == "refresh",
+        "A DAT-discovered IMG pair was not registered.");
+
+    WriteText(data_path, "# the custom CDIMAGE declaration was removed\r\n");
+    DiscoverStockArchivesFromDataFile(data_path);
+    Require(!GetStreamArchiveForPath(
+        "models\\refresh.img\\custom.dff", archive, filename),
+        "A removed DAT CDIMAGE declaration left a stale archive registration.");
+
+    g_discovered_archive_specs.clear();
+}
+
 void TestArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
@@ -1346,6 +1374,7 @@ int main() {
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestStockArchiveDiscoveryFromVcsDat();
         TestLooseStreamResourceFilenameLookup();
+        TestDiscoveredArchiveRefreshRemovesStaleSpecs();
         TestArchivePairGuard();
         TestCustomArchivePairGuard();
         std::cout << "VCS std.vcsfs overlay tests passed.\n";

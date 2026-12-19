@@ -726,6 +726,22 @@ void TestGtaDatMerge() {
         "default.dat was not mapped to DEFAULT.DAT.");
     Require(!GetDataTargetForPath("data\\fonts.dat", target),
         "VCS fonts.dat was incorrectly treated as a GTA_VCS.DAT merge instead of a direct file override.");
+    Require(IsDataRelativePath("data\\gta_vc.dat"),
+        "The legacy VCS GTA_VC.DAT path was not registered as a mergeable data file.");
+    Require(IsHandlingRelativePath("data\\handling.dat"),
+        "The VCS PC HANDLING.DAT filename was not routed through the handling merger.");
+    Require(IsStandardDataOverrideName("fontspl.dat") &&
+            IsStandardDataOverrideName("surfaceaudio.dat") &&
+            IsStandardDataOverrideName("surfaceinfo.dat"),
+        "VCS PC full-name font/surface data files were not recognized as standard data overlays.");
+
+    WriteText(g_game_path + "data\\gta_vc.dat",
+        "IMG models\\legacy_vcs.img\\r\\n");
+    std::string legacy_data_cache;
+    Require(FindDataCachePathA("data\\gta_vc.dat", legacy_data_cache) &&
+            IsRegularFileA(legacy_data_cache) &&
+            ReadText(legacy_data_cache).find("legacy_vcs.img") != std::string::npos,
+        "The legacy VCS GTA_VC.DAT file did not receive a merged cache.");
 
     const std::string bad_path = g_game_path + "mods\\high\\data\\gta3.dat";
     WriteText(bad_path, "UNKNOWN_DIRECTIVE data\\bad.dat\r\n");

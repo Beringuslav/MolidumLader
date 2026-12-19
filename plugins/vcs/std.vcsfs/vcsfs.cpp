@@ -3182,8 +3182,11 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_archive_lock);
         AcquireSRWLockExclusive(&g_overlay_lock);
         std::string streamed_filename;
-        if (GetLooseStreamResourceName(key, streamed_filename))
+        if (GetLooseStreamResourceName(key, streamed_filename)) {
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
+            RemoveStreamResourceCandidate(
+                g_loose_stream_resource_overlays, streamed_filename, entry.full_path);
+        }
         ReleaseSRWLockExclusive(&g_overlay_lock);
         if (GetLooseStreamResourceName(key, streamed_filename) &&
             ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
@@ -3324,8 +3327,11 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         std::string streamed_filename;
-        if (GetLooseStreamResourceName(key, streamed_filename))
+        if (GetLooseStreamResourceName(key, streamed_filename)) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
+            RemoveStreamResourceCandidate(
+                g_loose_stream_resource_overlays, streamed_filename, full_path);
+        }
         ReleaseSRWLockExclusive(&g_overlay_lock);
         if (GetLooseStreamResourceName(key, streamed_filename) &&
             ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)

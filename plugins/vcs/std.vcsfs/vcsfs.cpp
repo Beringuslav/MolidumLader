@@ -229,21 +229,6 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
     return found;
 }
 
-// These are base-game archive pairs eligible for synthesized per-entry IMG V1
-// caches. Whole-archive .dir/.img replacements are paired generically by relative
-// path and mod ID; this list only gates merging loose entries into an existing
-// base archive. VCS default.dat loads TXDs through TEXDICTION; no TXD IMG pair is
-// assumed or required here.
-const ArchiveSpec kArchiveSpecs[] = {
-    // Candidate paths declared by the supplied VCS gta_vcs.dat. GetArchiveSpecs
-    // activates each only when a real external .dir/.img pair exists on disk.
-    // GTA III/VC names such as gta3.img and cuts.img are not VCS stock archives;
-    // a mod providing those pairs must register them as custom CDIMAGE entries.
-    {"mainla", "models\\mainla.dir", "models\\mainla.img"},
-    {"mall", "models\\mall.dir", "models\\mall.img"},
-    {"beach", "models\\beach.dir", "models\\beach.img"},
-};
-
 SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;
 std::vector<ArchiveSpec> g_discovered_archive_specs;
 std::string g_game_path;
@@ -258,27 +243,102 @@ bool IsRegularFileA(const std::string& path) {
 
 std::vector<ArchiveSpec> GetArchiveSpecs() {
     std::vector<ArchiveSpec> specs;
-    auto add_unique = [&specs](const ArchiveSpec& candidate) {
+    AcquireSRWLockShared(&g_discovered_archive_lock);
+    for (const ArchiveSpec& candidate : g_discovered_archive_specs) {
         const auto existing = std::find_if(specs.begin(), specs.end(),
             [&candidate](const ArchiveSpec& current) {
                 return _stricmp(
                     current.image_relative.c_str(), candidate.image_relative.c_str()) == 0;
             });
         if (existing == specs.end()) specs.push_back(candidate);
-    };
-
-    // A DAT CDIMAGE entry is not proof that the game uses a conventional
-    // external .dir pair: VCS also has directory-less world IMG streams.
-    // Enable V1 per-entry archive handling only when both real files exist.
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
-        if (IsRegularFileA(g_game_path + spec.directory_relative) &&
-            IsRegularFileA(g_game_path + spec.image_relative))
-            add_unique(spec);
     }
-    AcquireSRWLockShared(&g_discovered_archive_lock);
-    for (const ArchiveSpec& spec : g_discovered_archive_specs) add_unique(spec);
     ReleaseSRWLockShared(&g_discovered_archive_lock);
     return specs;
+}
+
+bool IsArchiveScanExcludedDirectory(const char* name) {
+    return _stricmp(name, "modloader") == 0 ||
+        _stricmp(name, ".data") == 0 ||
+        _stricmp(name, ".git") == 0 ||
+        _stricmp(name, "plugins") == 0 ||
+        _stricmp(name, "scripts") == 0 ||
+        _stricmp(name, "logs") == 0 ||
+        _stricmp(name, "reshade-shaders") == 0;
+}
+
+void ScanArchivePairsInDirectory(
+    const std::string& full_directory,
+    const std::string& relative_directory,
+    std::vector<ArchiveSpec>& discovered) {
+    std::string pattern = full_directory;
+    if (!pattern.empty() && pattern.back() != '\\\\') pattern.push_back('\\\\');
+    pattern.push_back('*');
+
+    WIN32_FIND_DATAA find_data{};
+    HANDLE find = FindFirstFileA(ExtendedLengthPathA(pattern).c_str(), &find_data);
+    if (find == INVALID_HANDLE_VALUE) return;
+
+    do {
+        const char* name = find_data.cFileName;
+        if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
+        if (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+
+        const std::string full_path = full_directory + "\\\\" + name;
+        const std::string relative_path = relative_directory.empty()
+            ? name : relative_directory + "\\\\" + name;
+        if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (!IsArchiveScanExcludedDirectory(name))
+                ScanArchivePairsInDirectory(full_path, relative_path, discovered);
+            continue;
+        }
+
+        const std::size_t dot = relative_path.find_last_of('.');
+        if (dot == std::string::npos ||
+            _stricmp(relative_path.c_str() + dot, ".dir") != 0) continue;
+
+        const std::string image_relative = relative_path.substr(0, dot) + ".img";
+        if (!IsRegularFileA(g_game_path + image_relative)) continue;
+
+        const std::string stem = relative_path.substr(0, dot);
+        const std::size_t slash = stem.find_last_of('\\\\');
+        const std::string id = slash == std::string::npos
+            ? stem : stem.substr(slash + 1);
+        const bool duplicate = std::any_of(
+            discovered.begin(), discovered.end(),
+            [&image_relative](const ArchiveSpec& spec) {
+                return _stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0;
+            });
+        if (duplicate) continue;
+
+        ArchiveSpec spec;
+        spec.id = id;
+        spec.directory_relative = relative_path;
+        spec.image_relative = image_relative;
+        spec.source_data_file = "@filesystem";
+        spec.stock = true;
+        discovered.push_back(std::move(spec));
+    } while (FindNextFileA(find, &find_data));
+
+    FindClose(find);
+}
+
+void DiscoverOnDiskArchivePairs() {
+    std::vector<ArchiveSpec> scanned;
+    std::string root = g_game_path;
+    while (!root.empty() && (root.back() == '\\\\' || root.back() == '/'))
+        root.pop_back();
+    ScanArchivePairsInDirectory(root, "", scanned);
+
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.erase(
+        std::remove_if(g_discovered_archive_specs.begin(), g_discovered_archive_specs.end(),
+            [](const ArchiveSpec& spec) {
+                return spec.source_data_file == "@filesystem";
+            }),
+        g_discovered_archive_specs.end());
+    g_discovered_archive_specs.insert(
+        g_discovered_archive_specs.end(), scanned.begin(), scanned.end());
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
 modloader_plugin_t* g_plugin = nullptr;
@@ -839,14 +899,15 @@ void DiscoverStockArchivesFromDataFile(
                 return _stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0;
             });
         if (!already_known) {
-            for (const ArchiveSpec& candidate : kArchiveSpecs) {
-                if (_stricmp(candidate.image_relative.c_str(), image_relative.c_str()) == 0 &&
-                    IsRegularFileA(g_game_path + candidate.directory_relative) &&
-                    IsRegularFileA(g_game_path + candidate.image_relative)) {
+            AcquireSRWLockShared(&g_discovered_archive_lock);
+            for (const ArchiveSpec& candidate : g_discovered_archive_specs) {
+                if (candidate.source_data_file == "@filesystem" &&
+                    _stricmp(candidate.image_relative.c_str(), image_relative.c_str()) == 0) {
                     already_known = true;
                     break;
                 }
             }
+            ReleaseSRWLockShared(&g_discovered_archive_lock);
         }
         if (already_known) continue;
 
@@ -2062,6 +2123,7 @@ int OnStartup(modloader_plugin_t* data) {
     AcquireSRWLockExclusive(&g_discovered_archive_lock);
     g_discovered_archive_specs.clear();
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+    DiscoverOnDiskArchivePairs();
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
 

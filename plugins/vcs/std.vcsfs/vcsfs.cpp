@@ -292,14 +292,19 @@ void ScanArchivePairsInDirectory(
             continue;
         }
 
-        const std::size_t dot = relative_path.find_last_of('.');
+        std::string normalized_relative = relative_path;
+        for (char& ch : normalized_relative) {
+            if (ch == '/') ch = '\\';
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        const std::size_t dot = normalized_relative.find_last_of('.');
         if (dot == std::string::npos ||
-            _stricmp(relative_path.c_str() + dot, ".dir") != 0) continue;
+            normalized_relative.compare(dot, std::string::npos, ".dir") != 0) continue;
 
-        const std::string image_relative = relative_path.substr(0, dot) + ".img";
+        const std::string image_relative = normalized_relative.substr(0, dot) + ".img";
         if (!IsRegularFileA(g_game_path + image_relative)) continue;
 
-        const std::string stem = relative_path.substr(0, dot);
+        const std::string stem = normalized_relative.substr(0, dot);
         const std::size_t slash = stem.find_last_of('\\');
         const std::string id = slash == std::string::npos
             ? stem : stem.substr(slash + 1);

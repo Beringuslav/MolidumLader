@@ -425,9 +425,7 @@ void TestGtaDatMerge() {
             merged_with_unknown.find("bad.dat") == std::string::npos,
         "An unknown GTA DAT directive leaked into the merged cache.");
 
-    AcquireSRWLockExclusive(&g_discovered_archive_lock);
     ClearDataDiscoveredArchiveSpecsForTests();
-    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
 
@@ -599,9 +597,7 @@ void TestCustomArchiveAutoRegistration() {
     g_overlay.clear();
     g_data_overlays.clear();
     g_data_states.clear();
-    AcquireSRWLockExclusive(&g_discovered_archive_lock);
     ClearDataDiscoveredArchiveSpecsForTests();
-    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
 void TestArchivePairPathMapping() {

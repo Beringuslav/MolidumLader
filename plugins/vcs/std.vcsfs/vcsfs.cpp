@@ -258,7 +258,12 @@ bool IsStandardDataOverrideName(const std::string& filename) {
         "traklkup.dat", "strmpaks.dat", "banklkup.dat", "bankslot.dat",
         "eventvol.dat", "pakfiles.dat", "timecyc.dat", "popcycle.dat",
         "cullzone.dat", "furnitur.dat", "clothes.dat", "roadblox.dat",
-        "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat"
+        "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat",
+        "animgrp.dat", "ar_stats.dat", "carmods.dat", "chase.dat",
+        "decisions.dat", "fistfite.dat", "fonts.dat", "melee.dat",
+        "plants.dat", "procobj.dat", "shopping.dat", "spath.dat",
+        "statdisp.dat", "surfaud.dat", "surfinfo.dat", "train.dat",
+        "water.dat", "waterpro.dat", "xxxgrp.dat"
     };
     for (const char* name : names)
         if (_stricmp(filename.c_str(), name) == 0) return true;
@@ -303,8 +308,11 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool standard_data =
         _stricmp(extension.c_str(), "dat") == 0 &&
         IsStandardDataOverrideName(filename);
+    const bool stream_ini =
+        _stricmp(extension.c_str(), "ini") == 0 &&
+        _stricmp(filename.c_str(), "stream.ini") == 0;
     if (!text_or_script && !movie && !bink_movie && !effect && !player_bitmap &&
-        !sfx_raw && !sfx_sdt && !standard_data) return false;
+        !sfx_raw && !sfx_sdt && !standard_data && !stream_ini) return false;
 
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
     return true;

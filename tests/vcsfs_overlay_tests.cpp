@@ -583,13 +583,13 @@ void TestReadmeDatDirectiveMerge() {
     readme_entry.mod_name = "readme_mod";
     readme_entry.mod_id = 90;
     readme_entry.priority = 50;
-    ReadmeOverlay readme;
-    Require(ParseReadmeOverlay(readme_path, readme_entry, readme) &&
-            readme.dat_directives.size() == 3,
+    ReadmeOverlay readme_overlay;
+    Require(ParseReadmeOverlay(readme_path, readme_entry, readme_overlay) &&
+            readme_overlay.dat_directives.size() == 3,
         "The original Mod Loader DAT readme reader did not recognize only valid path directives.");
 
     AcquireSRWLockExclusive(&g_readme_lock);
-    g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme;
+    g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme_overlay;
     ReleaseSRWLockExclusive(&g_readme_lock);
 
     const std::string base_path = g_game_path + "data\\gta_vcs.dat";
@@ -609,14 +609,14 @@ void TestReadmeDatDirectiveMerge() {
         "The VCS DAT merger failed while adding readme directives.");
     const std::string merged = ReadText(merged_path);
     const std::size_t stock = merged.find("CDIMAGE models\\mainla.img");
-    const std::size_t readme = merged.find("CDIMAGE models\\readme_custom.img");
+    const std::size_t readme_pos = merged.find("CDIMAGE models\\readme_custom.img");
     const std::size_t ide = merged.find("IDE data\\readme.ide");
     const std::size_t col = merged.find("COLFILE 3 data\\readme.col");
     const std::size_t mod = merged.find("CDIMAGE models\\modded.img");
-    Require(stock != std::string::npos && readme != std::string::npos &&
+    Require(stock != std::string::npos && readme_pos != std::string::npos &&
             ide != std::string::npos && col != std::string::npos &&
-            mod != std::string::npos && stock < readme && readme < mod &&
-            readme < ide && ide < col,
+            mod != std::string::npos && stock < readme_pos && readme_pos < mod &&
+            readme_pos < ide && ide < col,
         "VCS DAT readme directives were not merged after stock data and before mod DAT overlays.");
 
     Require(RemoveReadmeOverlay(readme_path),

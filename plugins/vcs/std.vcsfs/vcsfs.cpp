@@ -1846,19 +1846,23 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
     if (cached != g_ide_cache_paths.end())
         g_ide_cache_paths.erase(cached);
 
+    const std::size_t slash = relative_key.find_last_of("\\/");
+    const std::string basename = slash == std::string::npos
+        ? relative_key : relative_key.substr(slash + 1);
+
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
-    const auto overlay = g_overlay.find(relative_key);
-    if (overlay != g_overlay.end()) {
-        overlays.reserve(overlay->second.size());
-        for (const auto& candidate : overlay->second)
+    for (const auto& item : g_overlay) {
+        if (!IsIdeRelativePath(item.first)) continue;
+        const std::size_t item_slash = item.first.find_last_of("\\/");
+        const std::string item_basename = item_slash == std::string::npos
+            ? item.first : item.first.substr(item_slash + 1);
+        if (_stricmp(item_basename.c_str(), basename.c_str()) != 0) continue;
+        for (const auto& candidate : item.second)
             overlays.push_back(candidate.second);
     }
     ReleaseSRWLockShared(&g_overlay_lock);
 
-    const std::size_t slash = relative_key.find_last_of("\\/");
-    const std::string basename = slash == std::string::npos
-        ? relative_key : relative_key.substr(slash + 1);
     const std::string readme_text =
         _stricmp(basename.c_str(), "default.ide") == 0
             ? GetReadmeIdeText() : std::string();
@@ -1994,10 +1998,9 @@ bool FindCarcolsCachePathA(
 
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
-    const auto overlay = g_overlay.find(relative_key);
-    if (overlay != g_overlay.end()) {
-        overlays.reserve(overlay->second.size());
-        for (const auto& candidate : overlay->second)
+    for (const auto& item : g_overlay) {
+        if (!IsCarcolsRelativePath(item.first)) continue;
+        for (const auto& candidate : item.second)
             overlays.push_back(candidate.second);
     }
     ReleaseSRWLockShared(&g_overlay_lock);

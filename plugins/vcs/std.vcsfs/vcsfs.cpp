@@ -1241,68 +1241,94 @@ bool BuildDataCacheLocked(
     const std::string base_path = g_game_path + spec.target_relative;
     if (!merge_file(base_path)) return false;
 
-    std::vector<std::pair<std::string, OverlayEntry>> ordered_overlays;
-    ordered_overlays.reserve(overlays.size());
-    for (const auto& item : overlays) ordered_overlays.push_back(item);
-    std::sort(ordered_overlays.begin(), ordered_overlays.end(),
-        [](const auto& left, const auto& right) {
-            if (left.second.priority != right.second.priority)
-                return left.second.priority < right.second.priority;
-            if (!left.second.mod_name.empty() && !right.second.mod_name.empty() &&
-                _stricmp(left.second.mod_name.c_str(), right.second.mod_name.c_str()) != 0)
-                return _stricmp(left.second.mod_name.c_str(), right.second.mod_name.c_str()) < 0;
-            return _stricmp(
-                left.second.full_path.c_str(), right.second.full_path.c_str()) < 0;
-        });
+    struct DataMergeEvent {
+        bool is_archive = false;
+        std::uint32_t priority = 0;
+        std::string mod_name;
+        std::string sort_path;
+        std::uint64_t mod_id = 0;
+        std::string file_path;
+        CustomArchiveRegistration archive;
+    };
+    std::vector<DataMergeEvent> events;
+    events.reserve(overlays.size());
 
-    for (const auto& item : ordered_overlays) {
-        if (!merge_file(item.second.full_path)) return false;
+    for (const auto& item : overlays) {
+        DataMergeEvent event;
+        event.priority = item.second.priority;
+        event.mod_name = item.second.mod_name;
+        event.sort_path = item.second.full_path;
+        event.mod_id = item.second.mod_id;
+        event.file_path = item.second.full_path;
+        events.push_back(std::move(event));
     }
 
-    // The VCS executable consumes CDIMAGE directives from gta_vcs.dat. Register
-    // complete custom .dir/.img pairs here so archives in arbitrary mod folders
-    // become visible to the game's native streaming loader without hard-coded
-    // executable addresses.
+    std::size_t cdimage_section = section_count;
     if (spec.id == std::string("gta_vcs")) {
-        std::size_t cdimage_section = 0;
-        while (cdimage_section < section_count &&
-               std::strcmp(section_order[cdimage_section], "CDIMAGE") != 0) ++cdimage_section;
-        if (cdimage_section < section_count) {
-            std::vector<CustomArchiveRegistration> registrations =
-                CollectCustomArchiveRegistrations();
-            std::vector<CustomArchiveRegistration> loose_registrations;
-            if (!BuildLooseStreamArchiveRegistrations(loose_registrations)) {
-                LogVcsfs("std.vcsfs: failed to build a loose streamed-resource IMG archive.");
-                return false;
-            }
-            registrations.insert(
-                registrations.end(), loose_registrations.begin(), loose_registrations.end());
-            std::sort(registrations.begin(), registrations.end(),
-                [](const CustomArchiveRegistration& left,
-                   const CustomArchiveRegistration& right) {
-                    if (left.priority != right.priority)
-                        return left.priority < right.priority;
-                    if (!left.mod_name.empty() && !right.mod_name.empty() &&
-                        _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
-                        return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
-                    if (_stricmp(left.image_path.c_str(), right.image_path.c_str()) != 0)
-                        return _stricmp(left.image_path.c_str(), right.image_path.c_str()) < 0;
-                    return left.mod_id < right.mod_id;
-                });
-            for (const CustomArchiveRegistration& archive : registrations) {
-                DataDirective directive;
-                directive.section = "CDIMAGE";
-                directive.path = NormalizeDataPath(archive.image_path);
-                directive.has_path = !directive.path.empty();
-                if (!directive.has_path) continue;
-
-                const std::string key = DataDirectiveKey(directive);
-                if (indices.find(key) != indices.end()) continue;
-                const std::size_t item_index = sections[cdimage_section].size();
-                sections[cdimage_section].push_back(std::move(directive));
-                indices.emplace(key, std::make_pair(cdimage_section, item_index));
-            }
+        while (cdimage_section > 0) {
+            --cdimage_section;
+            if (std::strcmp(section_order[cdimage_section], "CDIMAGE") == 0) break;
         }
+        if (cdimage_section >= section_count ||
+            std::strcmp(section_order[cdimage_section], "CDIMAGE") != 0) return false;
+
+        // Both explicit custom IMG pairs and loose streamed files are represented
+        // as CDIMAGE events. Interleave them with DAT overlays by the original
+        // Mod Loader priority/name ordering instead of appending every loose
+        // archive last (which could let a lower-priority loose file win).
+        std::vector<CustomArchiveRegistration> registrations =
+            CollectCustomArchiveRegistrations();
+        std::vector<CustomArchiveRegistration> loose_registrations;
+        if (!BuildLooseStreamArchiveRegistrations(loose_registrations)) {
+            LogVcsfs("std.vcsfs: failed to build a loose streamed-resource IMG archive.");
+            return false;
+        }
+        registrations.insert(
+            registrations.end(), loose_registrations.begin(), loose_registrations.end());
+
+        for (const CustomArchiveRegistration& archive : registrations) {
+            DataMergeEvent event;
+            event.is_archive = true;
+            event.priority = archive.priority;
+            event.mod_name = archive.mod_name;
+            event.sort_path = archive.image_path;
+            event.mod_id = archive.mod_id;
+            event.archive = archive;
+            events.push_back(std::move(event));
+        }
+    }
+
+    std::sort(events.begin(), events.end(),
+        [](const DataMergeEvent& left, const DataMergeEvent& right) {
+            if (left.priority != right.priority)
+                return left.priority < right.priority;
+            if (!left.mod_name.empty() && !right.mod_name.empty() &&
+                _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
+                return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
+            if (left.mod_id != right.mod_id)
+                return left.mod_id < right.mod_id;
+            if (left.is_archive != right.is_archive)
+                return !left.is_archive; // keep a mod's DAT directives before its synthetic archive
+            return _stricmp(left.sort_path.c_str(), right.sort_path.c_str()) < 0;
+        });
+
+    for (const DataMergeEvent& event : events) {
+        if (!event.is_archive) {
+            if (!merge_file(event.file_path)) return false;
+            continue;
+        }
+
+        DataDirective directive;
+        directive.section = "CDIMAGE";
+        directive.path = NormalizeDataPath(event.archive.image_path);
+        directive.has_path = !directive.path.empty();
+        if (!directive.has_path) continue;
+
+        const std::string key = DataDirectiveKey(directive);
+        if (indices.find(key) != indices.end()) continue;
+        const std::size_t item_index = sections[cdimage_section].size();
+        sections[cdimage_section].push_back(std::move(directive));
+        indices.emplace(key, std::make_pair(cdimage_section, item_index));
     }
 
     const std::string cache_directory = g_game_path + "modloader\\.data\\cache\\vcs-data";

@@ -239,12 +239,26 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
         return false;
 
     const std::string extension = path.substr(dot + 1);
-    if (_stricmp(extension.c_str(), "gxt") != 0 &&
-        _stricmp(extension.c_str(), "scm") != 0) return false;
-
     const std::string filename = slash == std::string::npos
         ? path : path.substr(slash + 1);
     if (filename.empty()) return false;
+
+    const bool text_or_script =
+        _stricmp(extension.c_str(), "gxt") == 0 ||
+        _stricmp(extension.c_str(), "scm") == 0;
+    const bool movie =
+        _stricmp(extension.c_str(), "mpg") == 0 &&
+        (_stricmp(filename.c_str(), "logo.mpg") == 0 ||
+         _stricmp(filename.c_str(), "gtatitles.mpg") == 0 ||
+         _stricmp(filename.c_str(), "gtatitlesger.mpg") == 0);
+    const bool effect =
+        _stricmp(extension.c_str(), "fxp") == 0 &&
+        _stricmp(filename.c_str(), "effects.fxp") == 0;
+    const bool player_bitmap =
+        _stricmp(extension.c_str(), "bmp") == 0 &&
+        _stricmp(filename.c_str(), "player.bmp") == 0;
+    if (!text_or_script && !movie && !effect && !player_bitmap) return false;
+
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
     return true;
 }

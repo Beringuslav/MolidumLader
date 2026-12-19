@@ -2819,7 +2819,138 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     return 0;
 }
 
-void Update(modloader_plugin_t*) {}
+void DiscoverModArchivePairsFromOverlay() {
+    std::vector<std::string> directory_paths;
+    AcquireSRWLockShared(&g_overlay_lock);
+    directory_paths.reserve(g_overlay.size());
+    for (const auto& item : g_overlay) {
+        const std::size_t dot = item.first.find_last_of('.');
+        if (dot != std::string::npos &&
+            _stricmp(item.first.c_str() + dot + 1, "dir") == 0)
+            directory_paths.push_back(item.first);
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    std::vector<ArchiveSpec> discovered;
+    for (const std::string& directory_key : directory_paths) {
+        std::string directory_relative;
+        std::string image_relative;
+        std::string archive_id;
+        if (!GetArchivePairInfo(
+                directory_key, directory_relative, image_relative, archive_id) ||
+            _stricmp(directory_relative.c_str(), directory_key.c_str()) != 0 ||
+            IsStockArchiveId(archive_id)) continue;
+
+        bool complete_pair = false;
+        AcquireSRWLockShared(&g_overlay_lock);
+        const auto directory = g_overlay.find(directory_relative);
+        const auto image = g_overlay.find(image_relative);
+        const OverlayEntry* selected_directory = nullptr;
+        const OverlayEntry* selected_image = nullptr;
+        complete_pair = FindMatchingArchivePair(
+            directory == g_overlay.end() ? nullptr : &directory->second,
+            image == g_overlay.end() ? nullptr : &image->second,
+            selected_directory, selected_image);
+        ReleaseSRWLockShared(&g_overlay_lock);
+        if (!complete_pair) continue;
+
+        ArchiveSpec spec;
+        spec.id = "custom_" + std::to_string(HashPath(image_relative));
+        spec.directory_relative = directory_relative;
+        spec.image_relative = image_relative;
+        spec.source_data_file = "@modoverlay";
+        spec.stock = false;
+        spec.directoryless = false;
+
+        const bool duplicate = std::any_of(
+            discovered.begin(), discovered.end(),
+            [&spec](const ArchiveSpec& current) {
+                return _stricmp(
+                    current.image_relative.c_str(), spec.image_relative.c_str()) == 0;
+            });
+        if (!duplicate) discovered.push_back(std::move(spec));
+    }
+
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.erase(
+        std::remove_if(g_discovered_archive_specs.begin(), g_discovered_archive_specs.end(),
+            [](const ArchiveSpec& spec) {
+                return spec.source_data_file == "@modoverlay";
+            }),
+        g_discovered_archive_specs.end());
+    g_discovered_archive_specs.insert(
+        g_discovered_archive_specs.end(), discovered.begin(), discovered.end());
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+}
+
+void ReclassifyInstalledStreamResources() {
+    struct PendingResource {
+        std::string key;
+        std::string archive_id;
+        std::string filename;
+        OverlayEntry entry;
+    };
+    std::vector<PendingResource> pending;
+
+    AcquireSRWLockShared(&g_overlay_lock);
+    for (const auto& item : g_overlay) {
+        std::string archive_id;
+        std::string filename;
+        if (!GetStreamArchiveForPath(item.first, archive_id, filename)) continue;
+        for (const auto& candidate : item.second) {
+            PendingResource resource;
+            resource.key = item.first;
+            resource.archive_id = archive_id;
+            resource.filename = filename;
+            resource.entry = candidate.second;
+            pending.push_back(std::move(resource));
+        }
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+    if (pending.empty()) return;
+
+    std::vector<std::string> restart_messages;
+    AcquireSRWLockExclusive(&g_archive_lock);
+    for (const PendingResource& resource : pending) {
+        AddOverlayCandidate(
+            g_archive_overlays[resource.archive_id], resource.filename, resource.entry);
+        ArchiveState& state = g_archive_states[resource.archive_id];
+        state.dirty = true;
+        if (state.used) {
+            if (!state.restart_log_sent) {
+                restart_messages.push_back(resource.archive_id);
+                state.restart_log_sent = true;
+            }
+        } else {
+            state.ready = false;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_archive_lock);
+
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    for (const PendingResource& resource : pending) {
+        std::string streamed_filename;
+        if (GetLooseStreamResourceName(resource.key, streamed_filename))
+            RemoveStreamResourceCandidate(
+                g_stream_resource_overlays, streamed_filename, resource.entry.full_path);
+    }
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
+    for (const std::string& archive_id : restart_messages) {
+        const std::string message =
+            "std.vcsfs: resources for IMG archive " + archive_id +
+            " were reclassified after the archive was already opened; restart required.";
+        LogVcsfs(message.c_str());
+    }
+}
+
+void Update(modloader_plugin_t*) {
+    // The core installs a mod's files before calling Update. Discover custom
+    // .DIR/.IMG pairs now, then move resources that arrived before their pair
+    // from the loose filename index into the matching IMG V1 archive overlay.
+    DiscoverModArchivePairsFromOverlay();
+    ReclassifyInstalledStreamResources();
+}
 
 const char* GetVersion(modloader_plugin_t*) {
     return "0.5";

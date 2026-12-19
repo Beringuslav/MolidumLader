@@ -216,7 +216,7 @@ void TestGtaDatMerge() {
     std::string discovered_image;
     std::string discovered_id;
     Require(GetArchivePairInfo(
-        "other\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
+        "mods\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
         discovered_directory == "mods\\dat_overlay_extra.dir" &&
         discovered_image == "mods\\dat_overlay_extra.img" && discovered_id == "dat_overlay_extra" &&
         !IsStockArchiveId("dat_overlay_extra"),

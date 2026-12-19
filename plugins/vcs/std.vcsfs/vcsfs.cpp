@@ -1008,6 +1008,126 @@ bool ParseGtaDatLine(
     return directive.has_path;
 }
 
+bool IsReadmeTextPath(const std::string& key) {
+    const std::size_t dot = key.find_last_of('.');
+    return dot != std::string::npos &&
+        _stricmp(key.c_str() + dot + 1, "txt") == 0;
+}
+
+bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
+    std::ifstream input(ExtendedLengthPathA(full_path), std::ios::binary);
+    if (!input) return false;
+
+    input.seekg(0, std::ios::end);
+    const std::streamoff length = input.tellg();
+    if (length <= 0 || length > 60000) return false;
+    input.seekg(0, std::ios::beg);
+
+    std::string bytes(static_cast<std::size_t>(length), '\0');
+    input.read(&bytes[0], length);
+    if (!input) return false;
+
+    if (bytes.size() >= 3 &&
+        static_cast<unsigned char>(bytes[0]) == 0xEF &&
+        static_cast<unsigned char>(bytes[1]) == 0xBB &&
+        static_cast<unsigned char>(bytes[2]) == 0xBF) {
+        content.assign(bytes.begin() + 3, bytes.end());
+        return true;
+    }
+
+    const bool utf16_le = bytes.size() >= 2 &&
+        static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xFE;
+    const bool utf16_be = bytes.size() >= 2 &&
+        static_cast<unsigned char>(bytes[0]) == 0xFE &&
+        static_cast<unsigned char>(bytes[1]) == 0xFF;
+    if (utf16_le || utf16_be) {
+        const std::size_t payload_length = (bytes.size() - 2) / 2;
+        std::wstring wide;
+        wide.reserve(payload_length);
+        for (std::size_t i = 0; i < payload_length; ++i) {
+            const unsigned char first =
+                static_cast<unsigned char>(bytes[2 + i * 2]);
+            const unsigned char second =
+                static_cast<unsigned char>(bytes[3 + i * 2]);
+            const wchar_t value = utf16_le
+                ? static_cast<wchar_t>(first | (static_cast<unsigned int>(second) << 8))
+                : static_cast<wchar_t>(second | (static_cast<unsigned int>(first) << 8));
+            wide.push_back(value);
+        }
+        if (wide.empty()) {
+            content.clear();
+            return true;
+        }
+        const int required = WideCharToMultiByte(
+            CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+            nullptr, 0, nullptr, nullptr);
+        if (required <= 0) return false;
+        content.resize(static_cast<std::size_t>(required));
+        return WideCharToMultiByte(
+            CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()),
+            &content[0], required, nullptr, nullptr) == required;
+    }
+
+    content = std::move(bytes);
+    return true;
+}
+
+bool ParseReadmeDatDirectives(
+    const std::string& content, std::vector<DataDirective>& directives) {
+    static const std::regex readme_dat_line(
+        R"(^(?:IDE|IPL|IMG|CDIMAGE|COLFILE\\s+\\d+|TEXDICTION|MODELFILE|MAPZONE|HIERFILE)\\s+\\w+[\\\\/].*\\.(?:IDE|IPL|ZON|IMG|COL|TXD|DFF)\\s*$)",
+        std::regex_constants::ECMAScript | std::regex_constants::icase |
+        std::regex_constants::optimize);
+
+    std::istringstream lines(content);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!std::regex_match(line, readme_dat_line)) continue;
+
+        DataDirective directive;
+        bool ignored_line = false;
+        if (ParseGtaDatLine(line, directive, ignored_line))
+            directives.push_back(std::move(directive));
+    }
+    return !directives.empty();
+}
+
+bool ParseReadmeOverlay(
+    const std::string& full_path, const OverlayEntry& entry, ReadmeOverlay& readme) {
+    std::string content;
+    if (!ReadReadmeTextFile(full_path, content)) return false;
+
+    readme = ReadmeOverlay{};
+    readme.entry = entry;
+    ParseReadmeDatDirectives(content, readme.dat_directives);
+    return !readme.dat_directives.empty();
+}
+
+bool RemoveReadmeOverlay(const std::string& full_path) {
+    const std::string key = NormalizeAbsolutePathKey(full_path);
+    AcquireSRWLockExclusive(&g_readme_lock);
+    const bool removed = g_readme_overlays.erase(key) != 0;
+    ReleaseSRWLockExclusive(&g_readme_lock);
+    return removed;
+}
+
+void MarkReadmeDataDirty() {
+    AcquireSRWLockExclusive(&g_data_lock);
+    DataState& state = g_data_states["gta_vcs"];
+    state.dirty = true;
+    if (state.used && state.ready) {
+        if (!state.restart_log_sent) {
+            LogVcsfs("std.vcsfs: readme DAT directives changed after gta_vcs.dat was opened; restart the game to apply them.");
+            state.restart_log_sent = true;
+        }
+    } else {
+        state.ready = false;
+    }
+    ReleaseSRWLockExclusive(&g_data_lock);
+}
+
 std::string DataDirectiveKey(const DataDirective& directive) {
     // Match the upstream gtadat_traits key: section + normalized path.
     // COLFILE's level is stored as the value, so a higher-priority entry for

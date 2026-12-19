@@ -239,6 +239,7 @@ std::string g_game_path;
 std::string ExtendedLengthPathA(const std::string& path);
 bool IsArchiveRelativePath(const std::string& path);
 std::string NormalizeDataPath(std::string value);
+void LogVcsfs(const char* message);
 
 bool IsRegularFileA(const std::string& path) {
     const DWORD attributes = GetFileAttributesA(ExtendedLengthPathA(path).c_str());
@@ -2680,7 +2681,6 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (!directoryless_targets.empty()) {
         for (const std::string& target : directoryless_targets)
             MarkDirectorylessImageDirty(target);
-        InterlockedIncrement(&g_diag_loose_removed);
         return 0;
     }
 

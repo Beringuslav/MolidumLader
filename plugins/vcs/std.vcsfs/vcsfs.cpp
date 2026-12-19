@@ -330,9 +330,10 @@ std::vector<std::string> GetDirectorylessArchiveTargetsForModPath(
     std::vector<std::string> targets;
     const std::size_t dot = relative_path.find_last_of('.');
     if (dot == std::string::npos) return targets;
-    const std::string extension = relative_path.substr(dot);
-    if (_stricmp(extension.c_str(), ".img") != 0 &&
-        _stricmp(extension.c_str(), ".lvz") != 0) return targets;
+    std::string extension = relative_path.substr(dot);
+    for (char& ch : extension)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (extension != ".img" && extension != ".lvz") return targets;
 
     std::string basename = GetPathBasename(relative_path);
     basename.resize(basename.find_last_of('.'));

@@ -294,6 +294,19 @@ void TestGtaDatMerge() {
         "Could not create low-priority data mod folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
         "Could not create high-priority data mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\loose"),
+        "Could not create loose stream resource mod folder.");
+
+    const std::string loose_resource_path = g_game_path + "mods\\loose\\loose_car.dff";
+    WriteText(loose_resource_path, "LOOSE-CAR-DFF");
+
+    OverlayEntry loose_resource;
+    loose_resource.full_path = loose_resource_path;
+    loose_resource.mod_name = "loose";
+    loose_resource.mod_id = 30;
+    loose_resource.priority = 75;
+    AddStreamResourceCandidate(
+        g_loose_stream_resource_overlays, "loose_car.dff", loose_resource);
 
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "CDIMAGE models\\mainla.img\r\n"
@@ -352,6 +365,7 @@ void TestGtaDatMerge() {
     const std::string expected =
         "CDIMAGE models\\mainla.img\r\n"
         "CDIMAGE mods\\dat_overlay_extra.img\r\n"
+        "CDIMAGE modloader\\.data\\cache\\vcs-stream\\vcsml_loose_30.img\r\n"
         "IDE data\\default.ide\r\n"
         "IDE data\\maps\\nbeachw\\.ide\r\n"
         "IDE data\\custom.ide\r\n"
@@ -390,6 +404,26 @@ void TestGtaDatMerge() {
         discovered_image == "other\\dat_overlay_extra.img" &&
         discovered_id == "other\\dat_overlay_extra",
         "A custom archive basename leaked into a different mod folder.");
+    Require(GetArchivePairInfo(
+        "modloader\\.data\\cache\\vcs-stream\\vcsml_loose_30.dir",
+        discovered_directory, discovered_image, discovered_id) &&
+        discovered_image == "modloader\\.data\\cache\\vcs-stream\\vcsml_loose_30.img",
+        "A loose streamed resource was not registered through a generated IMG V1 pair.");
+    const std::vector<char> loose_directory_bytes = ReadBytes(
+        g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_loose_30.dir");
+    Require(loose_directory_bytes.size() == sizeof(ImgV1DirectoryEntry),
+        "The generated loose-resource IMG directory has an invalid record count.");
+    ImgV1DirectoryEntry loose_entry{};
+    std::memcpy(&loose_entry, loose_directory_bytes.data(), sizeof(loose_entry));
+    Require(EntryFilenameLower(loose_entry) == "loose_car.dff" &&
+            loose_entry.offset_blocks == 0 && loose_entry.size_blocks == 1,
+        "The generated loose-resource IMG directory did not preserve the resource entry.");
+    const std::vector<char> loose_image_bytes = ReadBytes(
+        g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_loose_30.img");
+    Require(loose_image_bytes.size() == 2048 &&
+            std::string(loose_image_bytes.begin(), loose_image_bytes.begin() + 13) ==
+                "LOOSE-CAR-DFF",
+        "The generated loose-resource IMG payload was not copied correctly.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");
     const std::string original_cache = ReadText(cache_path);
@@ -431,6 +465,7 @@ void TestGtaDatMerge() {
         "An unknown GTA DAT directive leaked into the merged cache.");
 
     ClearDataDiscoveredArchiveSpecsForTests();
+    g_loose_stream_resource_overlays.clear();
 }
 
 

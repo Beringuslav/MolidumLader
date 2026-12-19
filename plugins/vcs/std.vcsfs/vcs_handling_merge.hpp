@@ -75,7 +75,7 @@ inline bool IsNumericToken(const std::string& token) {
 
 inline bool IsUnsignedToken(const std::string& token) {
     char* end = nullptr;
-    std::strtoull(token.c_str(), &end, 0);
+    std::strtoull(token.c_str(), &end, 16);
     return end != token.c_str() && end && *end == '\0';
 }
 

@@ -1552,11 +1552,19 @@ void TestVcsIdeOverlayMerge() {
     const std::string key = "data\\default.ide";
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create stock IDE fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods"),
+        "Could not create IDE mods fixture root.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\low"),
+        "Could not create low-priority IDE mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high"),
+        "Could not create high-priority IDE mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\newest"),
+        "Could not create newest IDE mod folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\low\\data"),
         "Could not create low-priority IDE fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
         "Could not create high-priority IDE fixture folder.");
-    Require(EnsureDirectoryA(g_game_path + "mods\newest\\data"),
+    Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
         "Could not create newest IDE fixture folder.");
 
     WriteText(g_game_path + key,
@@ -1567,7 +1575,7 @@ void TestVcsIdeOverlayMerge() {
 
     const std::string low_path = g_game_path + "mods\\low\\" + key;
     const std::string high_path = g_game_path + "mods\\high\\" + key;
-    const std::string newest_path = g_game_path + "mods\newest\\" + key;
+    const std::string newest_path = g_game_path + "mods\\newest\\" + key;
     WriteText(low_path,
         "objs\n"
         "310, low_model, generic, 1, 90, 0\n"

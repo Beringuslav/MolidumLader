@@ -173,7 +173,7 @@ jobs:
       - name: Build and run VCS IDE merge tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_ide_merge_tests.cpp /I include /I src\shared /I deps\boost /I deps\tinympl /I src\plugins\gta3\std.data /link /OUT:build\vcs_ide_merge_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_ide_merge_tests.cpp /I include /external:I src\shared /external:I deps\boost /external:I deps\tinympl /external:I src\plugins\gta3\std.data /external:I include /external:W0 /link /OUT:build\vcs_ide_merge_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS IDE merge test compilation failed." }
           build\vcs_ide_merge_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS IDE merge tests failed." }

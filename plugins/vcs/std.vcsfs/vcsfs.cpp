@@ -239,6 +239,7 @@ std::string g_game_path;
 std::string ExtendedLengthPathA(const std::string& path);
 bool IsArchiveRelativePath(const std::string& path);
 std::string NormalizeDataPath(std::string value);
+std::uint64_t HashPath(const std::string& key);
 void LogVcsfs(const char* message);
 
 bool IsRegularFileA(const std::string& path) {

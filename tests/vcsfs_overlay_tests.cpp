@@ -1694,6 +1694,14 @@ void TestVcsExtendedStandardDataMergers() {
         "ASPHALT asphalt 1.0 2.0 a b 12345678901234567890123456789 c\n",
         "ASPHALT concrete 3.0 4.0 x y 98765432109876543210987654321 z\n"
     };
+    vcs_surfaceinfo_merge::Traits::value_type surface_info_probe;
+    const bool surface_info_probe_ok = surface_info_probe.set(surface_info_sources.front());
+    std::cerr << "VCS surface-info parse probe: ok=" << surface_info_probe_ok
+              << " count=" << surface_info_probe.count();
+    if (surface_info_probe_ok)
+        std::cerr << " key=" << get<0>(surface_info_probe)
+                  << " value=" << get<1>(surface_info_probe);
+    std::cerr << "\\n";
     Require(vcs_surfaceinfo_merge::MergeTexts(surface_info_sources, merged),
         "The VCS surface-info data merger rejected a valid record.");
     std::cerr << "VCS surface-info merged output: [" << merged << "]\\n";

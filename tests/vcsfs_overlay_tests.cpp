@@ -744,6 +744,12 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         directory == "models\\extra.dir" &&
         image == "models\\extra.img" && archive_id == "extra",
         "A DAT-discovered archive pair was not mapped to its actual VCS game paths.");
+    Require(GetArchivePairInfo(
+        "mods\\extra3.dir", directory, image, archive_id) &&
+        directory == "models\\extra3.dir" &&
+        image == "models\\extra3.img" && archive_id == "extra3" &&
+        IsStockArchiveId("extra3"),
+        "IMAGEPATH-resolved archive paths were not used by stock archive routing.");
 
     g_discovered_archive_specs.clear();
 }

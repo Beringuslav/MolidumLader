@@ -148,7 +148,11 @@ inline bool MergeFiles(
 
     std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
     if (!output) return false;
-    return WriteStore(merged, output);
+    if (!WriteStore(merged, output)) return false;
+    output.flush();
+    if (!output) return false;
+    output.close();
+    return !output.fail();
 }
 
 } // namespace vcs_ide_merge

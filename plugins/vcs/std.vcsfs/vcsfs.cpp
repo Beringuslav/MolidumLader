@@ -1242,6 +1242,7 @@ bool BuildDataCacheLocked(
     // archive registrations. Discover those effective paths before the game
     // starts opening the corresponding .dir/.img pairs.
     DiscoverStockArchivesFromDataFile(cache_path, false);
+    RefreshDirectorylessImageOverlayIndex();
     return true;
 }
 
@@ -2295,6 +2296,7 @@ int OnStartup(modloader_plugin_t* data) {
     DiscoverOnDiskArchivePairs();
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
+    RefreshDirectorylessImageOverlayIndex();
 
     if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
         if (data->loader->Log)

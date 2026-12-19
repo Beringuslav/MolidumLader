@@ -480,14 +480,36 @@ void TestCustomArchiveAutoRegistration() {
 
     OverlayEntry directory;
     directory.full_path = g_game_path + "mods\\qaz\\custom.dir";
+    directory.mod_name = "middle_mod";
     directory.mod_id = 51;
     directory.priority = 80;
     OverlayEntry image;
     image.full_path = g_game_path + "mods\\qaz\\custom.img";
+    image.mod_name = "middle_mod";
     image.mod_id = 51;
     image.priority = 80;
     AddOverlayCandidate(g_overlay, "qaz\\custom.dir", directory);
     AddOverlayCandidate(g_overlay, "qaz\\custom.img", image);
+
+    OverlayEntry alpha_directory;
+    alpha_directory.full_path = g_game_path + "mods\\alpha_custom\\alpha_custom.dir";
+    alpha_directory.mod_name = "alpha_mod";
+    alpha_directory.mod_id = 52;
+    alpha_directory.priority = 80;
+    OverlayEntry alpha_image = alpha_directory;
+    alpha_image.full_path = g_game_path + "mods\\alpha_custom\\alpha_custom.img";
+    AddOverlayCandidate(g_overlay, "alpha_custom.dir", alpha_directory);
+    AddOverlayCandidate(g_overlay, "alpha_custom.img", alpha_image);
+
+    OverlayEntry zeta_directory;
+    zeta_directory.full_path = g_game_path + "mods\\zeta_custom\\zeta_custom.dir";
+    zeta_directory.mod_name = "zeta_mod";
+    zeta_directory.mod_id = 53;
+    zeta_directory.priority = 80;
+    OverlayEntry zeta_image = zeta_directory;
+    zeta_image.full_path = g_game_path + "mods\\zeta_custom\\zeta_custom.img";
+    AddOverlayCandidate(g_overlay, "zeta_custom.dir", zeta_directory);
+    AddOverlayCandidate(g_overlay, "zeta_custom.img", zeta_image);
     std::string parsed_directory;
     std::string parsed_image;
     std::string parsed_archive_id;
@@ -520,9 +542,11 @@ void TestCustomArchiveAutoRegistration() {
     const std::string merged = ReadText(cache_path);
     Require(merged ==
         "CDIMAGE models\\mainla.img\r\n"
+        "CDIMAGE alpha_custom.img\r\n"
         "CDIMAGE qaz\\custom.img\r\n"
+        "CDIMAGE zeta_custom.img\r\n"
         "IDE data\\default.ide\r\n",
-        "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
+        "Custom IMG registrations did not follow the original Mod Loader priority/name order.");
 
     std::string custom_directory;
     std::string custom_image;

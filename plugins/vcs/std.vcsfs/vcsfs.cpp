@@ -289,12 +289,7 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool text_or_script =
         _stricmp(extension.c_str(), "gxt") == 0 ||
         _stricmp(extension.c_str(), "fxt") == 0 ||
-        _stricmp(extension.c_str(), "scm") == 0 ||
-        _stricmp(extension.c_str(), "cm") == 0 ||
-        _stricmp(extension.c_str(), "cs") == 0 ||
-        _stricmp(extension.c_str(), "cs3") == 0 ||
-        _stricmp(extension.c_str(), "cs4") == 0 ||
-        _stricmp(extension.c_str(), "cs5") == 0;
+        _stricmp(extension.c_str(), "scm") == 0;
     // std.data's original IPL/ZON handlers override level files referenced by
     // gta.dat/default.dat. VCS uses the same filename-based lookup boundary;
     // these are data-file overrides, not unverified streamed IPL resources.
@@ -5615,6 +5610,9 @@ bool IsUnsupportedBinaryOrScriptPath(const std::string& key) {
            _stricmp(extension.c_str(), "cleo") == 0 ||
            _stricmp(extension.c_str(), "exe") == 0 ||
            _stricmp(extension.c_str(), "cs") == 0 ||
+           _stricmp(extension.c_str(), "cs3") == 0 ||
+           _stricmp(extension.c_str(), "cs4") == 0 ||
+           _stricmp(extension.c_str(), "cs5") == 0 ||
            _stricmp(extension.c_str(), "cm") == 0;
 }
 

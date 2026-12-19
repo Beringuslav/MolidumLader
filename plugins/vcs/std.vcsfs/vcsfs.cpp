@@ -2285,8 +2285,8 @@ bool FindPedCachePathA(
     if (cached != g_ped_cache_paths.end())
         g_ped_cache_paths.erase(cached);
 
-    // Upstream std.data identifies ped by filename and merges records by
-    // their zero-based line index. Collect same-named overlays from any mod
+    // Upstream std.data identifies ped.dat by filename and keys entries by
+    // ped type plus relationship. Collect same-named overlays from any mod
     // subdirectory rather than requiring the mod to mirror the stock path.
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);

@@ -355,6 +355,7 @@ void TestGtaDatMerge() {
         "IDE data\\custom.ide\r\n"
         "COLFILE 2 models\\map.col\r\n"
         "COLFILE 0 data\\maps\\nbeachw\\.col\r\n"
+        "MAPZONE data\\mapzone.zon\r\n"
         "IPL data\\map.zon\r\n"
         "IPL data\\navig.zon\r\n"
         "IPL data\\info.zon\r\n"
@@ -368,8 +369,8 @@ void TestGtaDatMerge() {
         "EXIT data\\custom_exit.ipl\r\n";
     Require(merged == expected,
         "GTA DAT merge did not preserve section/path order and higher-priority replacement.");
-    Require(merged.find("MAPZONE") == std::string::npos,
-        "A GTA SA-only MAPZONE directive was passed to the VCS native DAT parser.");
+    Require(merged.find("MAPZONE data\\mapzone.zon\\r\\n") != std::string::npos,
+        "The upstream MAPZONE DAT section was dropped from the merged VCS data file.");
     std::string discovered_directory;
     std::string discovered_image;
     std::string discovered_id;

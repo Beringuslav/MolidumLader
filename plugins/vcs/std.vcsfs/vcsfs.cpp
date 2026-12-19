@@ -109,6 +109,10 @@ std::unordered_map<std::string, std::vector<std::string>> g_directoryless_img_fi
 // Upstream std.stream resolves loose streamed resources by filename hash,
 // independently of the mod folder name. Keep the equivalent filename index.
 StreamResourceOverlayMap g_stream_resource_overlays;
+// Loose streamed files outside a registered IMG folder need a real VCS IMG V1
+// directory entry. Keep them separate from per-archive overlays so they can be
+// packed into priority-ordered synthetic archives just like upstream std.stream.
+StreamResourceOverlayMap g_loose_stream_resource_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
@@ -842,7 +846,9 @@ bool GetArchivePairInfo(
     std::string& archive_id);
 bool IsStockArchiveId(const std::string& archive_id);
 std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
+std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations();
 bool HasCustomArchiveRegistrations();
+bool HasLooseStreamResources();
 std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
@@ -1260,8 +1266,25 @@ bool BuildDataCacheLocked(
         while (cdimage_section < section_count &&
                std::strcmp(section_order[cdimage_section], "CDIMAGE") != 0) ++cdimage_section;
         if (cdimage_section < section_count) {
-            for (const CustomArchiveRegistration& archive :
-                 CollectCustomArchiveRegistrations()) {
+            std::vector<CustomArchiveRegistration> registrations =
+                CollectCustomArchiveRegistrations();
+            std::vector<CustomArchiveRegistration> loose_registrations =
+                BuildLooseStreamArchiveRegistrations();
+            registrations.insert(
+                registrations.end(), loose_registrations.begin(), loose_registrations.end());
+            std::sort(registrations.begin(), registrations.end(),
+                [](const CustomArchiveRegistration& left,
+                   const CustomArchiveRegistration& right) {
+                    if (left.priority != right.priority)
+                        return left.priority < right.priority;
+                    if (!left.mod_name.empty() && !right.mod_name.empty() &&
+                        _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
+                        return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
+                    if (_stricmp(left.image_path.c_str(), right.image_path.c_str()) != 0)
+                        return _stricmp(left.image_path.c_str(), right.image_path.c_str()) < 0;
+                    return left.mod_id < right.mod_id;
+                });
+            for (const CustomArchiveRegistration& archive : registrations) {
                 DataDirective directive;
                 directive.section = "CDIMAGE";
                 directive.path = NormalizeDataPath(archive.image_path);
@@ -1343,7 +1366,9 @@ bool EnsureDataCacheBuilt(const DataSpec& spec, std::string& cache_path) {
         data != g_data_overlays.end() && !data->second.empty();
     const bool has_custom_archives =
         spec.id == std::string("gta_vcs") && HasCustomArchiveRegistrations();
-    if (!has_data_overlays && !has_custom_archives) {
+    const bool has_loose_stream_resources =
+        spec.id == std::string("gta_vcs") && HasLooseStreamResources();
+    if (!has_data_overlays && !has_custom_archives && !has_loose_stream_resources) {
         state.ready = false;
         state.dirty = false;
         ReleaseSRWLockExclusive(&g_data_lock);
@@ -2742,6 +2767,7 @@ int OnShutdown(modloader_plugin_t* data) {
     AcquireSRWLockExclusive(&g_overlay_lock);
     g_overlay.clear();
     g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     ReleaseSRWLockExclusive(&g_overlay_lock);
@@ -2937,9 +2963,16 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
         std::string streamed_filename;
-        if (GetLooseStreamResourceName(key, streamed_filename))
+        if (GetLooseStreamResourceName(key, streamed_filename)) {
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
+            if (ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+                AddStreamResourceCandidate(
+                    g_loose_stream_resource_overlays, streamed_filename, entry);
+        }
         ReleaseSRWLockExclusive(&g_overlay_lock);
+        if (GetLooseStreamResourceName(key, streamed_filename) &&
+            ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+            MarkLooseStreamDataDirty();
         InterlockedIncrement(&g_diag_loose_installed);
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
@@ -3067,9 +3100,16 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         std::string streamed_filename;
-        if (GetLooseStreamResourceName(key, streamed_filename))
+        if (GetLooseStreamResourceName(key, streamed_filename)) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
+            if (ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+                RemoveStreamResourceCandidate(
+                    g_loose_stream_resource_overlays, streamed_filename, full_path);
+        }
         ReleaseSRWLockExclusive(&g_overlay_lock);
+        if (GetLooseStreamResourceName(key, streamed_filename) &&
+            ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+            MarkLooseStreamDataDirty();
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
@@ -3195,11 +3235,15 @@ void ReclassifyInstalledStreamResources() {
     AcquireSRWLockExclusive(&g_overlay_lock);
     for (const PendingResource& resource : migrated) {
         std::string streamed_filename;
-        if (GetLooseStreamResourceName(resource.key, streamed_filename))
+        if (GetLooseStreamResourceName(resource.key, streamed_filename)) {
             RemoveStreamResourceCandidate(
                 g_stream_resource_overlays, streamed_filename, resource.entry.full_path);
+            RemoveStreamResourceCandidate(
+                g_loose_stream_resource_overlays, streamed_filename, resource.entry.full_path);
+        }
     }
     ReleaseSRWLockExclusive(&g_overlay_lock);
+    if (!migrated.empty()) MarkLooseStreamDataDirty();
 
     for (const std::string& archive_id : restart_messages) {
         const std::string message =

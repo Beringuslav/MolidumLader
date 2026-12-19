@@ -67,7 +67,8 @@ struct Traits : gta3::data_traits {
     };
 
     key_type key_from_value(const value_type& value) {
-        return get<0>(value).apply_visitor(KeyVisitor(*this));
+        KeyVisitor visitor(*this);
+        return get<0>(value).apply_visitor(visitor);
     }
 
     std::size_t pedtype = 0;

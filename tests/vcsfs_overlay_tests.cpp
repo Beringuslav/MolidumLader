@@ -1387,6 +1387,8 @@ void TestUpstreamStreamResourceClassification() {
         "A root-level COL was not recognized as a collision resource.");
     Require(ClassifyStreamResourcePath("anim\\custom.ifp") == StreamResourceType::Animation,
         "A loose IFP was not recognized as an animation resource.");
+    Require(ClassifyStreamResourcePath("animations\\custom.anim") == StreamResourceType::Animation,
+        "A VCS standalone .anim file was not recognized as an animation resource.");
     Require(ClassifyStreamResourcePath("models\\custom.img") == StreamResourceType::ImgArchive,
         "A custom IMG archive was not recognized by extension.");
     Require(ClassifyStreamResourcePath("ped.ifp") == StreamResourceType::PedAnimation,
@@ -1419,6 +1421,9 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(GetLooseStreamResourceName("models\\mainla.img\\ped.ifp", filename) &&
         filename == "ped.ifp",
         "The dedicated ped.ifp override was not retained inside an IMG-named folder.");
+    Require(GetLooseStreamResourceName("animations\\custom.anim", filename) &&
+        filename == "custom.anim",
+        "A standalone VCS .anim resource did not use its filename lookup key.");
 
     StreamResourceOverlayMap overlays;
     OverlayEntry low;

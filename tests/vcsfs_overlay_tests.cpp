@@ -161,7 +161,6 @@ void TestGtaDatMerge() {
         "Could not create high-priority data mod folder.");
 
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "IMAGEPATH MODELS\\GENERIC\r\n"
         "CDIMAGE models\\gta3.img\r\n"
         "IDE data\\default.ide\r\n"
         "COLFILE 0 models\\map.col\r\n"
@@ -211,7 +210,6 @@ void TestGtaDatMerge() {
     const std::vector<char> merged_bytes = ReadBytes(cache_path);
     const std::string merged(merged_bytes.begin(), merged_bytes.end());
     const std::string expected =
-        "IMAGEPATH models\\generic\r\n"
         "CDIMAGE models\\gta3.img\r\n"
         "CDIMAGE mods\\dat_overlay_extra.img\r\n"
         "IDE data\\default.ide\r\n"

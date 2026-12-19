@@ -1160,10 +1160,8 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
     image_override.priority = 80;
     AcquireSRWLockExclusive(&g_overlay_lock);
     AddOverlayCandidate(g_overlay, "mods\\beach_mod\\beach.img", image_override);
-    AddOverlayCandidate(g_directoryless_img_overlays, "models\\beach.img", image_override);
-    g_directoryless_img_file_targets[NormalizeAbsolutePathKey(image_override.full_path)] =
-        {"models\\beach.img"};
     ReleaseSRWLockExclusive(&g_overlay_lock);
+    RefreshDirectorylessImageOverlayIndex();
 
     std::string selected_path;
     Require(FindOverlayPathA("models\\beach.img", selected_path) &&

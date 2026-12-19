@@ -258,6 +258,7 @@ std::vector<ArchiveSpec> GetArchiveSpecs() {
 
 bool IsArchiveScanExcludedDirectory(const char* name) {
     return _stricmp(name, "modloader") == 0 ||
+        _stricmp(name, "mods") == 0 ||
         _stricmp(name, ".data") == 0 ||
         _stricmp(name, ".git") == 0 ||
         _stricmp(name, "plugins") == 0 ||

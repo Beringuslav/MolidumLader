@@ -892,8 +892,7 @@ bool GetStreamArchiveForPath(
         const bool stock_basename = spec.stock &&
             _stricmp(candidate_id.c_str(), spec.id.c_str()) == 0;
         const bool exact_custom_parent = !spec.stock &&
-            _stricmp(parent.c_str(), spec.image_relative.substr(
-                0, spec.image_relative.find_last_of('.')).c_str()) == 0;
+            _stricmp(parent.c_str(), spec.image_relative.c_str()) == 0;
         if (stock_basename || exact_custom_parent) {
             archive_id = spec.id;
             return true;

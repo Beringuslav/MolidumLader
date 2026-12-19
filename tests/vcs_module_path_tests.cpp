@@ -89,6 +89,16 @@ void TestLoaderNotificationDirectoryMatching() {
     Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
         unc.c_str(), unc.size(), unc_root),
         "An extended UNC dependency path was not recognized.");
+
+    const std::wstring dos_unc = L"\\\\server\\share\\VCS\\plugins\\dependency.dll";
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        dos_unc.c_str(), dos_unc.size(), unc_root),
+        "A DOS UNC dependency path was not recognized.");
+    const std::wstring drive_root = L"C:\\";
+    const std::wstring drive_root_dependency = L"C:\\plugins\\dependency.dll";
+    Require(vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+        drive_root_dependency.c_str(), drive_root_dependency.size(), drive_root),
+        "A dependency below a drive-root game directory was not recognized.");
 }
 
 void TestExtendedLengthPaths() {

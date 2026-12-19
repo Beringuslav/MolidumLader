@@ -40,6 +40,13 @@ struct ModulePathContext {
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
 };
+HMODULE LoadLibraryAWithModuleContext(ModulePathContext* context, LPCSTR path);
+HMODULE LoadLibraryWWithModuleContext(ModulePathContext* context, LPCWSTR path);
+HMODULE LoadLibraryExAWithModuleContext(
+    ModulePathContext* context, LPCSTR path, HANDLE file, DWORD flags);
+HMODULE LoadLibraryExWWithModuleContext(
+    ModulePathContext* context, LPCWSTR path, HANDLE file, DWORD flags);
+
 
 struct LoadedModule {
     std::string identity;
@@ -700,8 +707,9 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, path, resolved))
-        return ::LoadLibraryA(vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
-    return ::LoadLibraryA(path);
+        return LoadLibraryAWithModuleContext(
+            context, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
+    return LoadLibraryAWithModuleContext(context, path);
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
@@ -709,8 +717,9 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
             context->game_root, context->translation_directory, path, resolved))
-        return ::LoadLibraryW(vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
-    return ::LoadLibraryW(path);
+        return LoadLibraryWWithModuleContext(
+            context, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+    return LoadLibraryWWithModuleContext(context, path);
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
@@ -719,8 +728,9 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, path, resolved))
-        return ::LoadLibraryExA(vcsml_module_path::ExtendedLengthPathA(resolved).c_str(), file, flags);
-    return ::LoadLibraryExA(path, file, flags);
+        return LoadLibraryExAWithModuleContext(
+            context, vcsml_module_path::ExtendedLengthPathA(resolved).c_str(), file, flags);
+    return LoadLibraryExAWithModuleContext(context, path, file, flags);
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
@@ -729,8 +739,9 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
             context->game_root, context->translation_directory, path, resolved))
-        return ::LoadLibraryExW(vcsml_module_path::ExtendedLengthPathW(resolved).c_str(), file, flags);
-    return ::LoadLibraryExW(path, file, flags);
+        return LoadLibraryExWWithModuleContext(
+            context, vcsml_module_path::ExtendedLengthPathW(resolved).c_str(), file, flags);
+    return LoadLibraryExWWithModuleContext(context, path, file, flags);
 }
 
 
@@ -1787,8 +1798,12 @@ VOID CALLBACK OnModuleDllNotification(
 
     // Dependencies are recorded here and patched after LoadLibraryEx returns.
     if (vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
-            full_name->Buffer, path_length, context->game_root_wide))
-        RecordDependentModule(context, loaded_module);
+            full_name->Buffer, path_length, context->game_root_wide) &&
+        RecordDependentModule(context, loaded_module)) {
+        // Extend the original early-import interception to in-root dependencies
+        // so their DllMain sees the same path translation context.
+        PatchModulePathImports(context, loaded_module, true);
+    }
 }
 
 class ScopedDllNotification {
@@ -1827,6 +1842,20 @@ bool IsModuleStillLoaded(HMODULE module) {
         reinterpret_cast<LPCSTR>(module), &current) != FALSE && current == module;
 }
 
+
+bool RecordLoadedModuleIfWithinGameRoot(
+    ModulePathContext* context, HMODULE module) {
+    if (!context || !module) return false;
+    std::vector<wchar_t> path(32768);
+    const DWORD length = GetModuleFileNameW(
+        module, path.data(), static_cast<DWORD>(path.size()));
+    if (!length || length >= path.size() ||
+        !vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+            path.data(), length, context->game_root_wide))
+        return false;
+    return RecordDependentModule(context, module);
+}
+
 void PatchCapturedDependencyImports(ModulePathContext* context) {
     if (!context) return;
     for (HMODULE& slot : context->dependent_modules) {
@@ -1840,6 +1869,69 @@ void PatchCapturedDependencyImports(ModulePathContext* context) {
             Log("could not patch path imports in dependency module %p",
                 static_cast<void*>(dependency));
     }
+}
+
+
+HMODULE LoadLibraryAWithModuleContext(ModulePathContext* context, LPCSTR path) {
+    if (!context) return ::LoadLibraryA(path);
+    if (IsModuleLoading(context)) return ::LoadLibraryA(path);
+    HMODULE loaded = nullptr;
+    {
+        ScopedDllNotification notification(context);
+        loaded = ::LoadLibraryA(path);
+    }
+    if (loaded) {
+        RecordLoadedModuleIfWithinGameRoot(context, loaded);
+        PatchCapturedDependencyImports(context);
+    }
+    return loaded;
+}
+
+HMODULE LoadLibraryWWithModuleContext(ModulePathContext* context, LPCWSTR path) {
+    if (!context) return ::LoadLibraryW(path);
+    if (IsModuleLoading(context)) return ::LoadLibraryW(path);
+    HMODULE loaded = nullptr;
+    {
+        ScopedDllNotification notification(context);
+        loaded = ::LoadLibraryW(path);
+    }
+    if (loaded) {
+        RecordLoadedModuleIfWithinGameRoot(context, loaded);
+        PatchCapturedDependencyImports(context);
+    }
+    return loaded;
+}
+
+HMODULE LoadLibraryExAWithModuleContext(
+    ModulePathContext* context, LPCSTR path, HANDLE file, DWORD flags) {
+    if (!context) return ::LoadLibraryExA(path, file, flags);
+    if (IsModuleLoading(context)) return ::LoadLibraryExA(path, file, flags);
+    HMODULE loaded = nullptr;
+    {
+        ScopedDllNotification notification(context);
+        loaded = ::LoadLibraryExA(path, file, flags);
+    }
+    if (loaded) {
+        RecordLoadedModuleIfWithinGameRoot(context, loaded);
+        PatchCapturedDependencyImports(context);
+    }
+    return loaded;
+}
+
+HMODULE LoadLibraryExWWithModuleContext(
+    ModulePathContext* context, LPCWSTR path, HANDLE file, DWORD flags) {
+    if (!context) return ::LoadLibraryExW(path, file, flags);
+    if (IsModuleLoading(context)) return ::LoadLibraryExW(path, file, flags);
+    HMODULE loaded = nullptr;
+    {
+        ScopedDllNotification notification(context);
+        loaded = ::LoadLibraryExW(path, file, flags);
+    }
+    if (loaded) {
+        RecordLoadedModuleIfWithinGameRoot(context, loaded);
+        PatchCapturedDependencyImports(context);
+    }
+    return loaded;
 }
 
 void RestoreModulePathImports(ModulePathContext* context) {
@@ -2814,7 +2906,6 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         }
     }
     InterlockedExchange(&path_context->loading, 0);
-    PatchCapturedDependencyImports(path_context);
 
     if (!working_directory_ready) {
         UnregisterModulePathContext(path_context);
@@ -2833,6 +2924,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
 
     if (!path_context->module) SetModulePathContextModule(path_context, module);
+    PatchCapturedDependencyImports(path_context);
     // Reapply after LoadLibrary in case this Windows build performs import
     // resolution after the LdrRegisterDllNotification callback.
     path_context->imports_patched = PatchModulePathImports(path_context, module, true);

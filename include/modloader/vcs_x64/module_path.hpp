@@ -100,12 +100,20 @@ inline bool IsLoaderNotificationPathWithinDirectory(
         actual_length -= 4;
         expected += 2;
         expected_length -= 2;
+    } else if (actual_length >= 2 &&
+               actual[0] == L'\\' && actual[1] == L'\\') {
+        if (expected_length < 2 || expected[0] != L'\\' ||
+            expected[1] != L'\\') return false;
+        actual += 2;
+        actual_length -= 2;
+        expected += 2;
+        expected_length -= 2;
     } else if (expected_length >= 2 &&
                expected[0] == L'\\' && expected[1] == L'\\') {
         return false;
     }
 
-    while (expected_length > 3 &&
+    while (expected_length > 2 &&
         (expected[expected_length - 1] == L'\\' ||
          expected[expected_length - 1] == L'/'))
         --expected_length;

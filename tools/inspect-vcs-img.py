@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only forensic inspector for VCS .DIR archive files.
 
-The tool deliberately does not declare a VCS directory format. Record layouts
-are shown as raw bytes unless the operator explicitly requests a candidate
-layout for comparison. It never writes to the input file or game directory.
+The tool is read-only. The supplied VCS x64 executable confirms 0x20-byte
+directory records and a filename field beginning at byte offset 0x08. The
+remaining field semantics and the matching .DIR/.IMG payload still require
+inspection of the actual archive pair. The tool never writes to game files.
 """
 from __future__ import annotations
 
@@ -52,9 +53,10 @@ def inspect_directory(path: Path, record_size: int | None = None,
         result["record_count"] = None
         result["trailing_bytes"] = None
         result["note"] = (
-            "No record layout was selected. Divisibility is only a clue, not "
-            "proof of a directory format. Re-run with --record-size after "
-            "examining the target archive."
+            "No record layout was selected. The VCS x64 executable verifies 0x20-byte "
+            "records, but the actual .DIR payload still needs inspection. "
+            "Re-run with --record-size 32 --candidate-v1 to display the "
+            "executable-verified field layout."
         )
         return result
 
@@ -88,9 +90,10 @@ def inspect_directory(path: Path, record_size: int | None = None,
         result["records"].append(item)
 
     result["note"] = (
-        "Candidate field interpretations are forensic hypotheses only. "
-        "Confirm them against the exact VCS executable and matching .IMG file "
-        "before using them in runtime code."
+        "The 0x20-byte record size and filename offset 0x08 are verified against "
+        "the supplied VCS x64 executable. The two 16-bit size fields and "
+        "their exact semantics still need confirmation against the matching "
+        ".DIR/.IMG pair."
     )
     return result
 
@@ -101,7 +104,7 @@ def main() -> int:
     parser.add_argument("--record-size", type=int,
                         help="explicit record size to display (does not validate format)")
     parser.add_argument("--candidate-v1", action="store_true",
-                        help="show the unverified 32-byte IMG V1 field hypothesis")
+                        help="show the executable-verified 32-byte record layout and candidate size fields")
     parser.add_argument("--limit", type=int, default=32,
                         help="maximum records to print (default: 32; 0 prints none)")
     args = parser.parse_args()

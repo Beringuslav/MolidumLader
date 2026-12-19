@@ -607,7 +607,7 @@ void TestArchivePairPathMapping() {
 
     Require(GetArchivePairInfo(
         "qaz\\gta3.dir", directory, image, archive_id),
-        "A gta3.dir inside a mod folder was not recognized as a custom archive pair.");
+        "A mod-provided gta3.dir was not recognized as an archive pair.");
     Require(directory == "models\\gta3.dir" &&
             image == "models\\gta3.img" &&
             archive_id == "gta3" && IsStockArchiveId("gta3"),
@@ -637,10 +637,10 @@ void TestArchivePairPathMapping() {
     std::string selected_path;
     Require(FindOverlayPathA("qaz\\gta3.dir", selected_path) &&
             selected_path == mod_directory.full_path,
-        "A custom gta3.dir was not redirected from its registered custom path.");
+        "A mod-provided gta3.dir was not redirected from its registered path.");
     Require(FindOverlayPathA("qaz\\gta3.img", selected_path) &&
             selected_path == mod_image.full_path,
-        "The custom gta3.img was not kept paired with its .dir partner.");
+        "The mod-provided gta3.img was not kept paired with its .dir partner.");
 
     g_overlay.clear();
     g_archive_states.clear();

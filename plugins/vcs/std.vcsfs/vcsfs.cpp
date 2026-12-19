@@ -2811,6 +2811,8 @@ bool FindWeaponCachePathA(
 
     const bool merged = vcs_weapon_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path));
+    if (!readme_source_path.empty())
+        DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();

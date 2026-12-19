@@ -20,6 +20,7 @@ using Value = data_slice<std::string, real_t, real_t,
 struct Traits : gta3::data_traits {
     static const bool has_sections = false;
     static const bool per_line_section = false;
+    static const bool is_reversed_kv = false;
 
     using key_type = int;
     using value_type = Value;

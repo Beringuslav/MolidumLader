@@ -1197,7 +1197,7 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "Could not create the VCS animation IMG fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods"),
         "Could not create the VCS alternate IMAGEPATH fixture folder.");
-    for (const char* stem : {"beach", "mainla", "mall", "extra"}) {
+    for (const char* stem : {"beach", "mainla", "mall", "extra", "undeclared"}) {
         WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
         WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
     }
@@ -1223,7 +1223,7 @@ void TestStockArchiveDiscoveryFromVcsDat() {
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
-    Require(GetArchiveSpecs().size() == 6,
+    Require(GetArchiveSpecs().size() == 7,
         "The on-disk scan and VCS DAT discovery did not register every complete IMG V1 pair.");
 
     std::string archive;
@@ -1267,6 +1267,12 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         image == "mods\\extra3.img" && archive_id == "extra3" &&
         IsStockArchiveId("extra3"),
         "The native semicolon-separated IMAGEPATH search list was not used for stock archive routing.");
+    Require(GetArchivePairInfo(
+        "models\\undeclared.dir", directory, image, archive_id) &&
+        directory == "models\\undeclared.dir" &&
+        image == "models\\undeclared.img" &&
+        !IsStockArchiveId(archive_id),
+        "An IMG pair found on disk but absent from the DAT was incorrectly granted stock routing semantics.");
 
     ClearDataDiscoveredArchiveSpecsForTests();
 }

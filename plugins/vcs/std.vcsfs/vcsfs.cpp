@@ -443,7 +443,8 @@ const OverlayEntry* FindAudioFileOverlay(
     for (const OverlayEntry& candidate : found->second) {
         const std::size_t score = CountCommonAudioPathSuffixComponents(
             path, candidate.full_path);
-        if (!best || score > best_score) {
+        if (!best || score > best_score ||
+            (score == best_score && OverlayOutranks(candidate, *best))) {
             best = &candidate;
             best_score = score;
         }

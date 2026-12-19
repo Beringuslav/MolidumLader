@@ -121,13 +121,25 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
+    char game_root[MAX_PATH] = {};
+    char current_directory[MAX_PATH] = {};
+    const DWORD current_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    const bool translated_directory_active = g_host &&
+        g_host->get_game_root(game_root, sizeof(game_root)) &&
+        current_length != 0 && current_length < sizeof(current_directory) &&
+        _stricmp(current_directory, game_root) == 0;
+
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker != INVALID_HANDLE_VALUE) {
         const char message[] = "shutdown-ok";
+        const char failure[] = "shutdown-cwd-failed";
+        const char* data = translated_directory_active ? message : failure;
+        const DWORD size = static_cast<DWORD>(translated_directory_active
+            ? sizeof(message) - 1 : sizeof(failure) - 1);
         DWORD written = 0;
-        WriteFile(marker, message, static_cast<DWORD>(sizeof(message) - 1),
-                  &written, nullptr);
+        WriteFile(marker, data, size, &written, nullptr);
         CloseHandle(marker);
     }
     g_host = nullptr;

@@ -175,12 +175,6 @@ void TestGtaDatMerge() {
         "IPL DATA\\CULL.IPL\r\n"
         "IPL DATA\\OCCLU.IPL\r\n"
         "#SPLASH loadsc4\r\n"
-        "IPL data\\map.zon\r\n"
-        "IPL data\\navig.zon\r\n"
-        "IPL data\\info.zon\r\n"
-        "IPL data\\paths.ipl\r\n"
-        "IPL data\\cull.ipl\r\n"
-        "IPL data\\occlu.ipl\r\n"
         "EXIT data\\exit.ipl\r\n");
 
     const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";
@@ -221,6 +215,12 @@ void TestGtaDatMerge() {
         "IDE data\\default.ide\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 2 models\\map.col\r\n"
+        "IPL data\\map.zon\r\n"
+        "IPL data\\navig.zon\r\n"
+        "IPL data\\info.zon\r\n"
+        "IPL data\\paths.ipl\r\n"
+        "IPL data\\cull.ipl\r\n"
+        "IPL data\\occlu.ipl\r\n"
         "EXIT data\\exit.ipl\r\n"
         "EXIT data\\custom_exit.ipl\r\n";
     Require(merged == expected,

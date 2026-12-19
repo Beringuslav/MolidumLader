@@ -1532,6 +1532,10 @@ void TestGxtAndScmFilenameOverlayLookup() {
         "The original std.fx effects.fxp override was not recognized.");
     Require(GetNamedFileOverlayKey("player.bmp", selected_path),
         "The original std.fx player.bmp override was not recognized.");
+    Require(GetNamedFileOverlayKey("audio\\sfx.raw", selected_path),
+        "The original std.dmaudio sfx.raw override was not recognized.");
+    Require(GetNamedFileOverlayKey("audio\\sfx.sdt", selected_path),
+        "The original std.dmaudio sfx.sdt override was not recognized.");
     g_named_file_overlays.clear();
 }
 

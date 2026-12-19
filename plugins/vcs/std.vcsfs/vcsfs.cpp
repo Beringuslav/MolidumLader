@@ -418,7 +418,7 @@ bool IsStandardStreamPakName(const std::string& filename) {
     return false;
 }
 
-bool GetStreamPakOverlayKey(const std::string& path, std::string& lookup_key) {
+bool GetStreamPakFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const std::size_t slash = path.find_last_of("\\/");
     const std::string filename = slash == std::string::npos
         ? path : path.substr(slash + 1);
@@ -434,24 +434,33 @@ bool GetStreamPakOverlayKey(const std::string& path, std::string& lookup_key) {
     return true;
 }
 
+bool GetStreamPakLookupKey(const std::string& path, std::string& lookup_key) {
+    const std::size_t slash = path.find_last_of("\\/");
+    const std::string filename = slash == std::string::npos
+        ? path : path.substr(slash + 1);
+    if (filename.empty() || filename.find('.') != std::string::npos) return false;
+    lookup_key = NormalizeStreamResourceName("stream\\" + filename);
+    return true;
+}
+
 void AddStreamPakCandidate(
     StreamPakOverlayMap& overlays, const std::string& path, const OverlayEntry& entry) {
     std::string lookup_key;
-    if (GetStreamPakOverlayKey(path, lookup_key))
+    if (GetStreamPakFileOverlayKey(path, lookup_key))
         AddOverlayCandidate(overlays, lookup_key, entry);
 }
 
 void RemoveStreamPakCandidate(
     StreamPakOverlayMap& overlays, const std::string& path, std::uint64_t mod_id) {
     std::string lookup_key;
-    if (GetStreamPakOverlayKey(path, lookup_key))
+    if (GetStreamPakFileOverlayKey(path, lookup_key))
         RemoveOverlayCandidate(overlays, lookup_key, mod_id);
 }
 
 const OverlayEntry* FindStreamPakOverlay(
     const StreamPakOverlayMap& overlays, const std::string& path) {
     std::string lookup_key;
-    if (!GetStreamPakOverlayKey(path, lookup_key)) return nullptr;
+    if (!GetStreamPakLookupKey(path, lookup_key)) return nullptr;
     const auto found = overlays.find(lookup_key);
     return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
 }

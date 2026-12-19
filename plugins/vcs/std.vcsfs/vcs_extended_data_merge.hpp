@@ -59,6 +59,7 @@ inline bool MergeTexts(
 namespace vcs_surfaceaudio_merge {
 
 struct Traits : gta3::data_traits {
+    static const bool is_reversed_kv = false;
     static const bool has_sections = false;
     static const bool per_line_section = false;
 
@@ -99,6 +100,7 @@ inline bool MergeTexts(
 namespace vcs_surfaceinfo_merge {
 
 struct Traits : gta3::data_traits {
+    static const bool is_reversed_kv = false;
     static const bool has_sections = false;
     static const bool per_line_section = false;
 

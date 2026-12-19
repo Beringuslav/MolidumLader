@@ -4132,9 +4132,15 @@ bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_p
                 archive_it != g_archive_overlays.end() && !archive_it->second.empty();
             ReleaseSRWLockShared(&g_archive_lock);
 
-            // A complete replacement pair is used directly unless there are
-            // per-entry resources to merge on top of it.
-            if (base_override.active && !has_entry_overlays) return false;
+            // A complete V1 replacement pair is used directly unless there are
+            // per-entry resources to merge on top of it. A single-file V2 archive
+            // must still be converted to the VCS IMG V1 pair, even without overlays.
+            const bool needs_v2_conversion = base_override.active &&
+                _stricmp(base_override.directory_path.c_str(),
+                    base_override.image_path.c_str()) == 0 &&
+                IsImgV2ArchiveA(base_override.image_path);
+            if (base_override.active && !has_entry_overlays && !needs_v2_conversion)
+                return false;
         }
 
         std::string cache_directory_path;

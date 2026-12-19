@@ -457,7 +457,7 @@ constexpr DataSpec kDataSpecs[] = {
 // IMG is accepted as the original GTA III/VC spelling and normalized to VCS CDIMAGE.
 const char* const kGtaDatSections[] = {
     "IMG", "IMAGEPATH", "CDIMAGE", "TEXDICTION", "MODELFILE",
-    "IDE", "COLFILE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+    "IDE", "COLFILE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
 
 const char* const kDefaultDatSections[] = {

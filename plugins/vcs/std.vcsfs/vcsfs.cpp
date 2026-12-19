@@ -2526,9 +2526,13 @@ bool IsUnsupportedBinaryOrScriptPath(const std::string& key) {
         return false;
 
     const std::string extension = key.substr(dot + 1);
-    return extension == "asi" || extension == "dll" ||
-           extension == "cleo" || extension == "exe" ||
-           extension == "cs" || extension == "cm" || extension == "scm";
+    return _stricmp(extension.c_str(), "asi") == 0 ||
+           _stricmp(extension.c_str(), "dll") == 0 ||
+           _stricmp(extension.c_str(), "cleo") == 0 ||
+           _stricmp(extension.c_str(), "exe") == 0 ||
+           _stricmp(extension.c_str(), "cs") == 0 ||
+           _stricmp(extension.c_str(), "cm") == 0 ||
+           _stricmp(extension.c_str(), "scm") == 0;
 }
 
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {

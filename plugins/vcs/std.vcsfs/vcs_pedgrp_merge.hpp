@@ -14,7 +14,7 @@
 
 namespace vcs_pedgrp_merge {
 
-using Value = data_slice<either<std::vector<modelname>, udata<modelname>>>;
+using Value = data_slice<std::vector<modelname>>;
 
 struct Traits : gta3::data_traits {
     static const bool has_sections = false;

@@ -1859,6 +1859,8 @@ void TestSfxBankFilenameLookup() {
         "An original std.data animation group file was not recognized.");
     Require(GetNamedFileOverlayKey("data\\surfaud.dat", selected_path),
         "An original std.data surface audio file was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\tracks.dat", selected_path),
+        "An original std.data tracks file was not recognized.");
     Require(GetNamedFileOverlayKey("data\\stream.ini", selected_path),
         "The original std.stream configuration file was not recognized.");
 

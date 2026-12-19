@@ -1528,6 +1528,10 @@ void TestGxtAndScmFilenameOverlayLookup() {
         "The original std.movies localized title movie was not recognized case-insensitively.");
     Require(!GetNamedFileOverlayKey("movies\\unrelated.mpg", selected_path),
         "An unrelated MPG was accepted outside the original std.movies filename set.");
+    Require(GetNamedFileOverlayKey("movies\\intro.bik", selected_path),
+        "A VCS Bink movie file was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\cutscene.bk2", selected_path),
+        "A VCS Bink2 movie file was not recognized.");
     Require(GetNamedFileOverlayKey("models\\effects.fxp", selected_path),
         "The original std.fx effects.fxp override was not recognized.");
     Require(GetNamedFileOverlayKey("player.bmp", selected_path),

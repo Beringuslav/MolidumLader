@@ -702,6 +702,9 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(GetLooseStreamResourceName("models\\gta3.img\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A streamed resource inside an IMG-named folder did not retain upstream filename lookup.");
+    Require(GetLooseStreamResourceName("models\\gta3.img\\ped.ifp", filename) &&
+        filename == "ped.ifp",
+        "The dedicated ped.ifp override was not retained inside an IMG-named folder.");
 
     OverlayMap overlays;
     OverlayEntry low;
@@ -737,6 +740,8 @@ void TestResourceRouting() {
         "A loose COL must not be assigned to an archive by extension.");
     Require(!GetStreamArchiveForPath("models\\custom.txd", archive, filename),
         "A loose TXD must not be assigned to an archive by extension.");
+    Require(!GetStreamArchiveForPath("models\\gta3.img\\ped.ifp", archive, filename),
+        "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
     Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
         "The statically observed TXD archive path must remain disabled until its on-disk pair and format are verified.");
     Require(!GetStreamArchiveForPath("models\\gta3.img\\settings.ini", archive, filename),

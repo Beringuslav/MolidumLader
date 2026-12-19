@@ -318,6 +318,8 @@ bool HasSiblingDirectoryFile(const std::string& image_full_path) {
     return IsRegularFileA(image_full_path.substr(0, dot) + ".dir");
 }
 
+// VCS Version 1A world archives use a same-stem LVZ master alongside
+// the IMG payload instead of an external 32-byte .DIR table.
 std::string GetDirectorylessArchiveTargetForSpec(
     const ArchiveSpec& spec, const std::string& extension) {
     const std::size_t dot = spec.image_relative.find_last_of('.');

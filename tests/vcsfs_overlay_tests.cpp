@@ -1556,28 +1556,28 @@ void TestVcsIdeOverlayMerge() {
         "Could not create low-priority IDE fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
         "Could not create high-priority IDE fixture folder.");
-    Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
+    Require(EnsureDirectoryA(g_game_path + "mods\newest\\data"),
         "Could not create newest IDE fixture folder.");
 
     WriteText(g_game_path + key,
-        "objs\\n"
-        "310, stock_model, generic, 1, 80, 0\\n"
-        "320, stock_unique, generic, 1, 80, 0\\n"
-        "end\\n");
+        "objs\n"
+        "310, stock_model, generic, 1, 80, 0\n"
+        "320, stock_unique, generic, 1, 80, 0\n"
+        "end\n");
 
     const std::string low_path = g_game_path + "mods\\low\\" + key;
     const std::string high_path = g_game_path + "mods\\high\\" + key;
-    const std::string newest_path = g_game_path + "mods\\newest\\" + key;
+    const std::string newest_path = g_game_path + "mods\newest\\" + key;
     WriteText(low_path,
-        "objs\\n"
-        "310, low_model, generic, 1, 90, 0\\n"
-        "311, low_unique, generic, 1, 90, 0\\n"
-        "end\\n");
+        "objs\n"
+        "310, low_model, generic, 1, 90, 0\n"
+        "311, low_unique, generic, 1, 90, 0\n"
+        "end\n");
     WriteText(high_path,
-        "objs\\n"
-        "310, high_model, generic, 1, 100, 0\\n"
-        "312, high_unique, generic, 1, 100, 0\\n"
-        "end\\n");
+        "objs\n"
+        "310, high_model, generic, 1, 100, 0\n"
+        "312, high_unique, generic, 1, 100, 0\n"
+        "end\n");
 
     OverlayEntry low;
     low.full_path = low_path;
@@ -1612,10 +1612,10 @@ void TestVcsIdeOverlayMerge() {
         "The merged IDE cache path was not reused after its first build.");
 
     WriteText(newest_path,
-        "objs\\n"
-        "310, newest_model, generic, 1, 110, 0\\n"
-        "313, newest_unique, generic, 1, 110, 0\\n"
-        "end\\n");
+        "objs\n"
+        "310, newest_model, generic, 1, 110, 0\n"
+        "313, newest_unique, generic, 1, 110, 0\n"
+        "end\n");
     OverlayEntry newest;
     newest.full_path = newest_path;
     newest.mod_name = "Newest";

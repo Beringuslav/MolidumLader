@@ -4267,6 +4267,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
     if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
     if (IsPedRelativePath(key)) InvalidatePedCachePaths();
+    if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
     return 0;
 }
 

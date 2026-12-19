@@ -262,7 +262,7 @@ bool IsStandardDataOverrideName(const std::string& filename) {
         "animgrp.dat", "ar_stats.dat", "carmods.dat", "chase.dat",
         "decisions.dat", "fistfite.dat", "fonts.dat", "melee.dat",
         "plants.dat", "procobj.dat", "shopping.dat", "spath.dat",
-        "statdisp.dat", "surfaud.dat", "surfinfo.dat", "train.dat",
+        "statdisp.dat", "surfaud.dat", "surfinfo.dat", "tracks.dat", "train.dat",
         "water.dat", "waterpro.dat", "xxxgrp.dat"
     };
     for (const char* name : names)

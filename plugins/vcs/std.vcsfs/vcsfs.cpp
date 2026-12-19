@@ -1354,6 +1354,10 @@ SRWLOCK g_text_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_text_cache_paths;
 std::uint64_t g_text_cache_generation = 0;
 bool g_text_restart_log_sent = false;
+SRWLOCK g_extended_data_cache_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::string> g_extended_data_cache_paths;
+std::uint64_t g_extended_data_cache_generation = 0;
+bool g_extended_data_restart_log_sent = false;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
 std::unordered_map<std::string, DataState> g_data_states;
 
@@ -2253,6 +2257,17 @@ bool IsGxtOrFxtRelativePath(const std::string& key) {
     return IsGxtRelativePath(key) || IsFxtRelativePath(key);
 }
 
+bool IsExtendedDataMergeRelativePath(const std::string& key) {
+    const std::size_t separator = key.find_last_of("\\/");
+    const std::string filename = separator == std::string::npos
+        ? key : key.substr(separator + 1);
+    return _stricmp(filename.c_str(), "procobj.dat") == 0 ||
+        _stricmp(filename.c_str(), "surfaud.dat") == 0 ||
+        _stricmp(filename.c_str(), "surfaceaudio.dat") == 0 ||
+        _stricmp(filename.c_str(), "surfinfo.dat") == 0 ||
+        _stricmp(filename.c_str(), "surfaceinfo.dat") == 0;
+}
+
 bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path) {
     if (!IsIdeRelativePath(relative_key) || g_game_path.empty()) return false;
 
@@ -2404,6 +2419,17 @@ void InvalidateGxtCachePaths() {
     ++g_text_cache_generation;
     g_text_cache_paths.clear();
     ReleaseSRWLockExclusive(&g_text_cache_lock);
+}
+
+void InvalidateExtendedDataCachePaths() {
+    AcquireSRWLockExclusive(&g_extended_data_cache_lock);
+    if (!g_extended_data_cache_paths.empty() && !g_extended_data_restart_log_sent) {
+        LogVcsfs("std.vcsfs: keyed standard data overlay changed after a data file was opened; restart the game to apply it.");
+        g_extended_data_restart_log_sent = true;
+    }
+    ++g_extended_data_cache_generation;
+    g_extended_data_cache_paths.clear();
+    ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
 }
 
 bool IsCarcolsRelativePath(const std::string& key) {
@@ -3786,6 +3812,126 @@ bool FindGxtCachePathA(const std::string& relative_key, std::string& cache_path)
     g_text_cache_paths[relative_key] = cache_path;
     LogVcsfs(("std.vcsfs: merged FXT text into VCS GXT " + relative_key + ".").c_str());
     ReleaseSRWLockExclusive(&g_text_cache_lock);
+    return true;
+}
+
+bool FindExtendedDataMergeCachePathA(
+    const std::string& relative_key, std::string& cache_path) {
+    if (!IsExtendedDataMergeRelativePath(relative_key) || g_game_path.empty())
+        return false;
+
+    std::string lookup_key;
+    if (!GetNamedFileOverlayKey(relative_key, lookup_key)) return false;
+
+    AcquireSRWLockExclusive(&g_extended_data_cache_lock);
+    const auto cached = g_extended_data_cache_paths.find(relative_key);
+    if (cached != g_extended_data_cache_paths.end() &&
+        IsRegularFileA(cached->second)) {
+        cache_path = cached->second;
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return true;
+    }
+    if (cached != g_extended_data_cache_paths.end())
+        g_extended_data_cache_paths.erase(cached);
+
+    const std::string base_path = g_game_path + relative_key;
+    std::vector<OverlayEntry> overlays;
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto named = g_named_file_overlays.find(lookup_key);
+    if (named != g_named_file_overlays.end()) {
+        for (const auto& candidate : named->second) {
+            if (_stricmp(candidate.second.full_path.c_str(), base_path.c_str()) == 0)
+                continue;
+            overlays.push_back(candidate.second);
+        }
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (overlays.empty()) {
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+    std::sort(overlays.begin(), overlays.end(),
+        [](const OverlayEntry& left, const OverlayEntry& right) {
+            return OverlayOutranks(right, left);
+        });
+
+    std::vector<std::string> sources;
+    std::string source_text;
+    if (IsRegularFileA(base_path) && ReadReadmeTextFile(base_path, source_text))
+        sources.push_back(source_text);
+    for (const OverlayEntry& overlay : overlays) {
+        source_text.clear();
+        if (ReadReadmeTextFile(overlay.full_path, source_text))
+            sources.push_back(source_text);
+    }
+    if (sources.empty()) {
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+
+    const std::size_t separator = relative_key.find_last_of("\\\\/");
+    const std::string filename = separator == std::string::npos
+        ? relative_key : relative_key.substr(separator + 1);
+    std::string merged_text;
+    bool merged = false;
+    if (_stricmp(filename.c_str(), "procobj.dat") == 0) {
+        merged = vcs_procobj_merge::MergeTexts(sources, merged_text);
+    } else if (_stricmp(filename.c_str(), "surfaud.dat") == 0 ||
+               _stricmp(filename.c_str(), "surfaceaudio.dat") == 0) {
+        merged = vcs_surfaceaudio_merge::MergeTexts(sources, merged_text);
+    } else if (_stricmp(filename.c_str(), "surfinfo.dat") == 0 ||
+               _stricmp(filename.c_str(), "surfaceinfo.dat") == 0) {
+        merged = vcs_surfaceinfo_merge::MergeTexts(sources, merged_text);
+    }
+    if (!merged || merged_text.empty()) {
+        const std::string message =
+            "std.vcsfs: keyed data merge failed for " + relative_key +
+            "; using the original game data file.";
+        LogVcsfs(message.c_str());
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-data";
+    if (!EnsureDirectoryA(cache_directory)) {
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+
+    cache_path = cache_directory + "\\vcsml_" +
+        std::to_string(HashPath(relative_key)) + "_" +
+        std::to_string(g_extended_data_cache_generation) + ".dat";
+    const std::string temporary_path = cache_path + ".tmp";
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+
+    std::ofstream output(ExtendedLengthPathA(temporary_path),
+        std::ios::binary | std::ios::trunc);
+    if (!output) {
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+    output.write(merged_text.data(), static_cast<std::streamsize>(merged_text.size()));
+    output.flush();
+    const bool written = static_cast<bool>(output);
+    output.close();
+    if (!written || output.fail() ||
+        !MoveFileExA(ExtendedLengthPathA(temporary_path).c_str(),
+            ExtendedLengthPathA(cache_path).c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return false;
+    }
+
+    g_extended_data_cache_paths[relative_key] = cache_path;
+    LogVcsfs(("std.vcsfs: merged keyed standard data file " + relative_key + ".").c_str());
+    ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
     return true;
 }
 

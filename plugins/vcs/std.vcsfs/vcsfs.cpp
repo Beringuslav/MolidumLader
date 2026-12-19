@@ -256,9 +256,18 @@ std::vector<ArchiveSpec> GetArchiveSpecs() {
                 return _stricmp(
                     current.image_relative.c_str(), candidate.image_relative.c_str()) == 0;
             });
-        if (existing == specs.end()) specs.push_back(candidate);
-        else if (existing->directoryless && !candidate.directoryless)
-            *existing = candidate;
+        if (existing == specs.end()) {
+            specs.push_back(candidate);
+        } else {
+            const bool current_is_filesystem_fallback =
+                existing->source_data_file == "@filesystem";
+            const bool candidate_is_filesystem_fallback =
+                candidate.source_data_file == "@filesystem";
+            if ((current_is_filesystem_fallback && !candidate_is_filesystem_fallback) ||
+                (current_is_filesystem_fallback == candidate_is_filesystem_fallback &&
+                 existing->directoryless && !candidate.directoryless))
+                *existing = candidate;
+        }
     }
     ReleaseSRWLockShared(&g_discovered_archive_lock);
     return specs;
@@ -454,8 +463,7 @@ void ScanArchivePairsInDirectory(
 
         const std::string stem = normalized_relative.substr(0, dot);
         const std::size_t slash = stem.find_last_of('\\');
-        const std::string id = slash == std::string::npos
-            ? stem : stem.substr(slash + 1);
+        const std::string id = "custom_" + std::to_string(HashPath(image_relative));
         const bool duplicate = std::any_of(
             discovered.begin(), discovered.end(),
             [&image_relative](const ArchiveSpec& spec) {
@@ -468,7 +476,9 @@ void ScanArchivePairsInDirectory(
         spec.directory_relative = normalized_relative;
         spec.image_relative = image_relative;
         spec.source_data_file = "@filesystem";
-        spec.stock = true;
+        // A filesystem scan only proves that a pair exists. Only a DAT
+        // declaration grants stock/basename routing semantics.
+        spec.stock = false;
         discovered.push_back(std::move(spec));
     } while (FindNextFileA(find, &find_data));
 
@@ -1054,17 +1064,6 @@ void DiscoverStockArchivesFromDataFile(
             [&image_relative](const ArchiveSpec& spec) {
                 return _stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0;
             });
-        if (!already_known) {
-            AcquireSRWLockShared(&g_discovered_archive_lock);
-            for (const ArchiveSpec& candidate : g_discovered_archive_specs) {
-                if (candidate.source_data_file == "@filesystem" &&
-                    _stricmp(candidate.image_relative.c_str(), image_relative.c_str()) == 0) {
-                    already_known = true;
-                    break;
-                }
-            }
-            ReleaseSRWLockShared(&g_discovered_archive_lock);
-        }
         if (already_known) continue;
 
         ArchiveSpec spec;

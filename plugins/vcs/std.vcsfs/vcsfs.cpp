@@ -5013,7 +5013,8 @@ int OnShutdown(modloader_plugin_t* data) {
     bool okay = true;
     if (g_bink_open_hook.installed)
         okay = RemoveIatHook(g_bink_open_hook) && okay;
-    g_bink_open_original = nullptr;
+    if (!g_bink_open_hook.installed)
+        g_bink_open_original = nullptr;
     if (g_find_first_file_ex_a_hook.installed)
         okay = RemoveIatHook(g_find_first_file_ex_a_hook) && okay;
     if (g_get_file_attributes_ex_w_hook.installed)

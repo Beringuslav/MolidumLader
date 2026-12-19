@@ -168,7 +168,7 @@ jobs:
       - name: Build and run VCS overlay unit tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsfs_overlay_tests.cpp /I include /link /OUT:build\vcsfs_overlay_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsfs_overlay_tests.cpp /I include /external:I include /external:I src\shared /external:I deps\boost /external:I deps\tinympl /external:I src\plugins\gta3\std.data /external:W0 /link /OUT:build\vcsfs_overlay_tests.exe
           build\vcsfs_overlay_tests.exe
       - name: Build and run VCS IDE merge tests
         shell: pwsh

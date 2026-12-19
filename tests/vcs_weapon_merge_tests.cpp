@@ -16,16 +16,20 @@ int main() {
         "LaserScope PROJECTILE 75.0 100 300 5 80 150.0 0.4 2.0 0.0 0.0 0.0 0.0 rifle 0.4 0.5 0.6 0.7 0.8 0.9 1.0 106 107 4321 6\n"
         "ENDWEAPONDATA\n";
 
+    const std::string readme =
+        "ReadmeWeapon INSTANT_HIT 30.0 150 350 10 15 80.0 0.1 0.8 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 108 109 2468 3\n";
+
     assert(vcs_weapon_merge::IsValidReadmeLine("Colt45 INSTANT_HIT 35.0 200 500 17 20 100.0 0.1 1.0 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 100 101 1234 4"));
     assert(!vcs_weapon_merge::IsValidReadmeLine("this is not a weapon record"));
 
     std::string merged;
-    assert(vcs_weapon_merge::MergeTexts({stock, mod}, merged));
+    assert(vcs_weapon_merge::MergeTexts({stock, readme, mod}, merged));
 
     assert(merged.find("Colt45 INSTANT_HIT 45") != std::string::npos);
     assert(merged.find("Colt45 INSTANT_HIT 35") == std::string::npos);
     assert(merged.find("Python INSTANT_HIT 40") != std::string::npos);
     assert(merged.find("LaserScope PROJECTILE 75") != std::string::npos);
+    assert(merged.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
     const std::size_t eof = merged.find("ENDWEAPONDATA");
     assert(eof != std::string::npos);

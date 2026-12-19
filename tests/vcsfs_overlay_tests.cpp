@@ -1158,10 +1158,13 @@ void TestModLoaderPriorityTieOrder() {
     zeta.mod_name = "zeta_mod";
     zeta.mod_id = 2;
     zeta.priority = 50;
+    Require(GetEffectiveModPriority("", 100) == 0 &&
+            GetEffectiveModPriority("zeta_mod", 10) == 10,
+        "Game-root files were not assigned lower priority than files managed by Mod Loader.");
     OverlayEntry root_file;
     root_file.full_path = g_game_path + "z_root_shared.txd";
     root_file.mod_id = 0;
-    root_file.priority = 50;
+    root_file.priority = GetEffectiveModPriority("", 100);
     candidates.emplace(alpha.mod_id, alpha);
     candidates.emplace(zeta.mod_id, zeta);
     candidates.emplace(root_file.mod_id, root_file);

@@ -1089,6 +1089,29 @@ void TestResourceRouting() {
         "CLEO CS script files must not be treated as loose resources.");
 }
 
+void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
+    g_discovered_archive_specs.clear();
+    Require(EnsureDirectoryA(g_game_path + "models"),
+        "Could not create the directory-less VCS IMG fixture folder.");
+    WriteText(g_game_path + "models\\beach.img", "VCS directory-less world IMG");
+    DeleteFileA((g_game_path + "models\\beach.dir").c_str());
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the directory-less VCS DAT fixture folder.");
+    WriteText(g_game_path + "data\\gta_vcs.dat",
+        "CDIMAGE MODELS\\BEACH.IMG\r\n");
+
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
+    Require(g_discovered_archive_specs.empty(),
+        "A directory-less VCS world IMG was incorrectly registered as an external IMG V1 pair.");
+    std::string archive;
+    std::string filename;
+    Require(!GetStreamArchiveForPath(
+        "models\\beach.img\\custom.dff", archive, filename),
+        "A directory-less VCS world IMG was incorrectly routed through the IMG V1 cache.");
+
+    g_discovered_archive_specs.clear();
+}
+
 void TestStockArchiveDiscoveryFromVcsDat() {
     g_discovered_archive_specs.clear();
     Require(EnsureDirectoryA(g_game_path + "data"),
@@ -1316,6 +1339,7 @@ int main() {
         TestStreamFilenamePriorityAcrossPaths();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
+        TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestStockArchiveDiscoveryFromVcsDat();
         TestLooseStreamResourceFilenameLookup();
         TestArchivePairGuard();

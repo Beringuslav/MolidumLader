@@ -231,8 +231,8 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
 // These are base-game archive pairs eligible for synthesized per-entry IMG V1
 // caches. Whole-archive .dir/.img replacements are paired generically by relative
 // path and mod ID; this list only gates merging loose entries into an existing
-// base archive. The statically observed TXD pair remains disabled until its on-disk
-// files and directory format are checked.
+// base archive. VCS default.dat loads TXDs through TEXDICTION; no TXD IMG pair is
+// assumed or required here.
 const ArchiveSpec kArchiveSpecs[] = {
     // These are the stock archives declared by the supplied VCS gta_vcs.dat.
     // GTA III/VC names such as gta3.img and cuts.img are not VCS stock archives;

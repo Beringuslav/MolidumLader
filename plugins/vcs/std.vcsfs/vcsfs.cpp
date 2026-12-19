@@ -121,6 +121,16 @@ bool OverlayOutranks(const OverlayEntry& candidate, const OverlayEntry& current)
     return _stricmp(candidate.full_path.c_str(), current.full_path.c_str()) > 0;
 }
 
+bool OverlayOutranksArchiveBase(
+    const OverlayEntry& candidate, const ArchiveBaseOverride& base) {
+    if (candidate.priority != base.priority)
+        return candidate.priority > base.priority;
+    if (!candidate.mod_name.empty() && !base.mod_name.empty() &&
+        _stricmp(candidate.mod_name.c_str(), base.mod_name.c_str()) != 0)
+        return _stricmp(candidate.mod_name.c_str(), base.mod_name.c_str()) > 0;
+    return _stricmp(candidate.full_path.c_str(), base.directory_path.c_str()) > 0;
+}
+
 // Keep every installed mod candidate so priority selection and uninstall fallback
 // do not depend on the order in which the core dispatches behaviour callbacks.
 const OverlayEntry* FindBestOverlay(const OverlayCandidates& candidates) {
@@ -1188,13 +1198,7 @@ bool BuildArchiveCacheLocked(
     for (const auto& item : overlays) {
         const OverlayEntry* selected = FindBestOverlay(item.second);
         const bool outranks_base = !base_override.active ||
-            (selected && (selected->priority > base_override.priority ||
-                (selected->priority == base_override.priority &&
-                 ((!selected->mod_name.empty() && !base_override.mod_name.empty() &&
-                   _stricmp(selected->mod_name.c_str(), base_override.mod_name.c_str()) > 0) ||
-                  ((selected->mod_name.empty() || base_override.mod_name.empty()) &&
-                   _stricmp(selected->full_path.c_str(),
-                            base_override.directory_path.c_str()) > 0))));
+            (selected && OverlayOutranksArchiveBase(*selected, base_override));
         if (selected && outranks_base)
             ordered_overlays.emplace_back(item.first, *selected);
     }

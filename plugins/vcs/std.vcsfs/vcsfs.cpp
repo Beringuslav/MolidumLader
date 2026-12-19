@@ -61,7 +61,15 @@ struct ArchiveSpec {
     std::string image_relative;
     // True only when the archive belongs to the base game's DAT files.
     // Custom archives added by a merged DAT remain mod-owned across rebuilds.
-    bool stock = true;
+    bool stock;
+
+    ArchiveSpec() : stock(true) {}
+    ArchiveSpec(std::string archive_id, std::string directory_path,
+                std::string image_path, bool is_stock = true)
+        : id(std::move(archive_id)),
+          directory_relative(std::move(directory_path)),
+          image_relative(std::move(image_path)),
+          stock(is_stock) {}
 };
 
 struct ArchiveState {

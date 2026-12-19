@@ -20,6 +20,7 @@
 #include "vcs_weapon_merge.hpp"
 #include "vcs_object_merge.hpp"
 #include "vcs_particle_merge.hpp"
+#include "vcs_handling_merge.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -856,6 +857,7 @@ struct ReadmeOverlay {
     std::vector<DataDirective> dat_directives;
     std::string ide_text;
     std::string carcols_text;
+    std::string handling_text;
 };
 
 struct CustomArchiveRegistration {
@@ -1161,6 +1163,10 @@ bool TryParseReadmeCarcolsLine(const std::string& line) {
         parsed.find(first_token) != std::string::npos;
 }
 
+bool TryParseReadmeHandlingLine(const std::string& line) {
+    return vcs_handling_merge::IsValidLine(line);
+}
+
 bool ParseReadmeOverlay(
     const std::string& full_path, const OverlayEntry& entry, ReadmeOverlay& readme) {
     std::string content;
@@ -1173,6 +1179,7 @@ bool ParseReadmeOverlay(
     std::vector<std::string> ide_cars;
     std::vector<std::string> ide_peds;
     std::vector<std::string> carcols_cars;
+    std::vector<std::string> handling_lines;
     std::istringstream lines(content);
     std::string line;
     while (std::getline(lines, line)) {
@@ -1187,8 +1194,12 @@ bool ParseReadmeOverlay(
             ide_peds.push_back(line);
             continue;
         }
-        if (TryParseReadmeCarcolsLine(line))
+        if (TryParseReadmeCarcolsLine(line)) {
             carcols_cars.push_back(line);
+            continue;
+        }
+        if (TryParseReadmeHandlingLine(line))
+            handling_lines.push_back(line);
     }
 
     std::ostringstream ide_source;
@@ -1212,8 +1223,15 @@ bool ParseReadmeOverlay(
         readme.carcols_text = carcols_source.str();
     }
 
+    if (!handling_lines.empty()) {
+        std::ostringstream handling_source;
+        for (const std::string& item : handling_lines) handling_source << item << '\n';
+        readme.handling_text = handling_source.str();
+    }
+
     return !readme.dat_directives.empty() ||
-        !readme.ide_text.empty() || !readme.carcols_text.empty();
+        !readme.ide_text.empty() || !readme.carcols_text.empty() ||
+        !readme.handling_text.empty();
 }
 
 bool RemoveReadmeOverlay(
@@ -1267,6 +1285,13 @@ std::string GetReadmeCarcolsText() {
     std::string text;
     for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
         text += readme.carcols_text;
+    return text;
+}
+
+std::string GetReadmeHandlingText() {
+    std::string text;
+    for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
+        text += readme.handling_text;
     return text;
 }
 

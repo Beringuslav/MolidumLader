@@ -9,6 +9,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -82,7 +83,8 @@ struct Traits : gta3::data_traits {
     };
 
     key_type key_from_value(const value_type& value) {
-        return value.apply_visitor(key_from_value_visitor());
+        key_from_value_visitor visitor;
+        return value.apply_visitor(visitor);
     }
 };
 

@@ -1149,6 +1149,7 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
         "Could not create the directory-less VCS IMG fixture folder.");
     WriteText(g_game_path + "models\\beach.img", "VCS directory-less world IMG");
     DeleteFileA((g_game_path + "models\\beach.dir").c_str());
+    DeleteFileA((g_game_path + "models\\beach.lvz").c_str());
     DiscoverOnDiskArchivePairs();
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the directory-less VCS DAT fixture folder.");
@@ -1156,13 +1157,23 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
         "CDIMAGE MODELS\\BEACH.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
-    const std::vector<ArchiveSpec> specs = GetArchiveSpecs();
-    const auto beach = std::find_if(specs.begin(), specs.end(),
+    std::vector<ArchiveSpec> specs = GetArchiveSpecs();
+    auto beach = std::find_if(specs.begin(), specs.end(),
+        [](const ArchiveSpec& spec) {
+            return _stricmp(spec.image_relative.c_str(), "models\\beach.img") == 0;
+        });
+    Require(beach == specs.end(),
+        "A bare VCS IMG without a DIR or LVZ companion was incorrectly registered as V1A.");
+
+    WriteText(g_game_path + "models\\beach.lvz", "VCS directory-less world LVZ");
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
+    specs = GetArchiveSpecs();
+    beach = std::find_if(specs.begin(), specs.end(),
         [](const ArchiveSpec& spec) {
             return _stricmp(spec.image_relative.c_str(), "models\\beach.img") == 0;
         });
     Require(beach != specs.end() && beach->directoryless,
-        "A VCS CDIMAGE without an external .dir file was not registered as directory-less.");
+        "A valid VCS IMG/LVZ V1A pair was not registered as directory-less.");
     std::string archive;
     std::string filename;
     Require(!GetStreamArchiveForPath(

@@ -849,6 +849,7 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
 std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations();
 bool HasCustomArchiveRegistrations();
 bool HasLooseStreamResources();
+void MarkLooseStreamDataDirty();
 std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
@@ -1709,6 +1710,181 @@ bool WriteArchivePadding(std::fstream& output, std::uint64_t& position) {
     return true;
 }
 
+std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
+    struct LooseArchiveGroup {
+        OverlayEntry owner;
+        std::vector<std::pair<std::string, OverlayEntry>> resources;
+    };
+    std::vector<LooseArchiveGroup> groups;
+
+    AcquireSRWLockShared(&g_overlay_lock);
+    for (const auto& item : g_loose_stream_resource_overlays) {
+        const OverlayEntry* selected = FindBestStreamResourceCandidate(item.second);
+        if (!selected || item.first.empty() ||
+            item.first.size() >= kImgV1FilenameLength) continue;
+
+        auto group = std::find_if(groups.begin(), groups.end(),
+            [selected](const LooseArchiveGroup& candidate) {
+                return candidate.owner.mod_id == selected->mod_id;
+            });
+        if (group == groups.end()) {
+            groups.push_back(LooseArchiveGroup{});
+            group = groups.end() - 1;
+            group->owner = *selected;
+        }
+        group->resources.emplace_back(item.first, *selected);
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    std::vector<CustomArchiveRegistration> registrations;
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-stream";
+    if (!groups.empty() && !EnsureDirectoryA(cache_directory)) return registrations;
+
+    for (LooseArchiveGroup& group : groups) {
+        std::sort(group.resources.begin(), group.resources.end(),
+            [](const auto& left, const auto& right) {
+                return left.first < right.first;
+            });
+
+        const std::string stem =
+            "vcsml_loose_" + std::to_string(group.owner.mod_id);
+        const std::string image_relative =
+            "modloader\\.data\\cache\\vcs-stream\\" + stem + ".img";
+        const std::string image_path = g_game_path + image_relative;
+        const std::string directory_path =
+            image_path.substr(0, image_path.find_last_of('.')) + ".dir";
+        const std::string temporary_image_path = image_path + ".tmp";
+        const std::string temporary_directory_path = directory_path + ".tmp";
+
+        SetFileAttributesA(ExtendedLengthPathA(image_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+        SetFileAttributesA(ExtendedLengthPathA(directory_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
+
+        std::fstream image_output(
+            ExtendedLengthPathA(temporary_image_path),
+            std::ios::binary | std::ios::out | std::ios::trunc);
+        if (!image_output) continue;
+
+        std::vector<ImgV1DirectoryEntry> entries;
+        std::uint64_t position = 0;
+        bool okay = true;
+        for (const auto& resource : group.resources) {
+            const std::string& filename = resource.first;
+            const OverlayEntry& overlay = resource.second;
+            if (filename.empty() || filename.size() >= kImgV1FilenameLength) continue;
+
+            std::ifstream input(ExtendedLengthPathA(overlay.full_path), std::ios::binary);
+            if (!input) continue;
+            input.seekg(0, std::ios::end);
+            const std::streamoff size_signed = input.tellg();
+            if (size_signed <= 0) continue;
+            const std::uint64_t size = static_cast<std::uint64_t>(size_signed);
+            if (size > std::numeric_limits<std::uint64_t>::max() - 2047ull) {
+                okay = false;
+                break;
+            }
+            const std::uint64_t size_blocks = (size + 2047ull) / 2048ull;
+            const std::uint64_t offset_blocks = position / 2048ull;
+            if (size_blocks > std::numeric_limits<std::uint32_t>::max() ||
+                offset_blocks > std::numeric_limits<std::uint32_t>::max()) {
+                okay = false;
+                break;
+            }
+
+            if (!WriteArchivePadding(image_output, position)) {
+                okay = false;
+                break;
+            }
+            const std::uint64_t aligned_offset_blocks = position / 2048ull;
+            input.clear();
+            input.seekg(0, std::ios::beg);
+            image_output.seekp(static_cast<std::streamoff>(position), std::ios::beg);
+            char buffer[64 * 1024];
+            while (input) {
+                input.read(buffer, sizeof(buffer));
+                const std::streamsize count = input.gcount();
+                if (count > 0) image_output.write(buffer, count);
+                if (!image_output) {
+                    okay = false;
+                    break;
+                }
+            }
+            if (!okay || !input.eof()) {
+                okay = false;
+                break;
+            }
+
+            position += size;
+            if (!WriteArchivePadding(image_output, position)) {
+                okay = false;
+                break;
+            }
+
+            ImgV1DirectoryEntry entry{};
+            entry.offset_blocks = static_cast<std::uint32_t>(aligned_offset_blocks);
+            entry.size_blocks = static_cast<std::uint32_t>(size_blocks);
+            std::memcpy(entry.filename, filename.data(), filename.size());
+            entries.push_back(entry);
+        }
+
+        image_output.flush();
+        okay = okay && static_cast<bool>(image_output);
+        image_output.close();
+        okay = okay && !image_output.fail();
+        if (!okay || entries.empty()) {
+            DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+            continue;
+        }
+
+        std::ofstream directory_output(
+            ExtendedLengthPathA(temporary_directory_path),
+            std::ios::binary | std::ios::out | std::ios::trunc);
+        if (!directory_output) {
+            DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+            continue;
+        }
+        directory_output.write(
+            reinterpret_cast<const char*>(entries.data()),
+            static_cast<std::streamsize>(entries.size() * sizeof(ImgV1DirectoryEntry)));
+        directory_output.flush();
+        okay = static_cast<bool>(directory_output);
+        directory_output.close();
+        okay = okay && !directory_output.fail();
+        if (!okay) {
+            DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+            DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
+            continue;
+        }
+
+        if (!MoveFileExA(
+                ExtendedLengthPathA(temporary_image_path).c_str(),
+                ExtendedLengthPathA(image_path).c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
+            DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
+            continue;
+        }
+        if (!MoveFileExA(
+                ExtendedLengthPathA(temporary_directory_path).c_str(),
+                ExtendedLengthPathA(directory_path).c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            DeleteFileA(ExtendedLengthPathA(image_path).c_str());
+            DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
+            continue;
+        }
+
+        CustomArchiveRegistration registration;
+        registration.image_path = image_relative;
+        registration.mod_name = group.owner.mod_name;
+        registration.priority = group.owner.priority;
+        registration.mod_id = group.owner.mod_id;
+        registrations.push_back(std::move(registration));
+    }
+    return registrations;
+}
+
 bool BuildArchiveCacheLocked(
     const ArchiveSpec& spec,
     const OverlayMap& overlays,
@@ -2156,6 +2332,13 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
 
 bool HasCustomArchiveRegistrations() {
     return !CollectCustomArchiveRegistrations().empty();
+}
+
+bool HasLooseStreamResources() {
+    AcquireSRWLockShared(&g_overlay_lock);
+    const bool has_resources = !g_loose_stream_resource_overlays.empty();
+    ReleaseSRWLockShared(&g_overlay_lock);
+    return has_resources;
 }
 
 bool IsArchiveRelativePath(const std::string& relative_key) {
@@ -2842,6 +3025,21 @@ void MarkCustomArchiveDataDirty(const std::string& archive_id) {
     if (state.used && state.ready) {
         if (!state.restart_log_sent) {
             LogVcsfs("std.vcsfs: custom IMG archive pair changed after gta_vcs.dat was opened; restart the game to apply it.");
+            state.restart_log_sent = true;
+        }
+    } else {
+        state.ready = false;
+    }
+    ReleaseSRWLockExclusive(&g_data_lock);
+}
+
+void MarkLooseStreamDataDirty() {
+    AcquireSRWLockExclusive(&g_data_lock);
+    DataState& state = g_data_states["gta_vcs"];
+    state.dirty = true;
+    if (state.used && state.ready) {
+        if (!state.restart_log_sent) {
+            LogVcsfs("std.vcsfs: loose streamed resources changed after gta_vcs.dat was opened; restart the game to apply them.");
             state.restart_log_sent = true;
         }
     } else {

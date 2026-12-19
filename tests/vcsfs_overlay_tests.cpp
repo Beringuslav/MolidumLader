@@ -208,6 +208,26 @@ void TestImgV2ArchiveConversion() {
             selected_image->full_path == v2_path,
         "A single-file IMG V2 archive was not recognized as a complete archive override.");
 
+    OverlayEntry custom_v2 = image_candidate;
+    custom_v2.mod_name = "custom_v2_pack";
+    custom_v2.mod_id = 903;
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    AddOverlayCandidate(g_overlay, "models\\custom_v2.img", custom_v2);
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+    const std::vector<CustomArchiveRegistration> custom_registrations =
+        CollectCustomArchiveRegistrations();
+    const auto custom_registration = std::find_if(
+        custom_registrations.begin(), custom_registrations.end(),
+        [](const CustomArchiveRegistration& registration) {
+            return _stricmp(registration.image_path.c_str(),
+                "models\\custom_v2.img") == 0;
+        });
+    Require(custom_registration != custom_registrations.end(),
+        "A custom IMG V2 archive without a sibling DIR was not added to gta_vcs.dat.");
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    RemoveOverlayCandidate(g_overlay, "models\\custom_v2.img", custom_v2.mod_id);
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
     const std::string overlay_path = g_game_path + "mods\\v2overlay\\custom.dff";
     std::vector<char> overlay_bytes(1024, 0x33);
     WriteBytes(overlay_path, overlay_bytes);

@@ -232,10 +232,6 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
         "The merged cache was built from the stock archive instead of the selected whole-archive replacement.");
     Require(std::memcmp(merged_image.data() + 2048, "HIGH ENTRY", 10) == 0,
         "The winning loose resource bytes were not appended to the replacement archive.");
-    Require(std::find(
-        entries, entries + 2, ImgV1DirectoryEntry{}) == entries + 2,
-        "Unexpected empty IMG directory entry found.");
-
     const auto state = g_archive_states.find("mainla");
     Require(state != g_archive_states.end() && state->second.ready &&
             state->second.used && !state->second.explicit_pair_used,

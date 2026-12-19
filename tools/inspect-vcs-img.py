@@ -81,9 +81,10 @@ def inspect_directory(path: Path, record_size: int | None = None,
                 raise ValueError("--candidate-v1 requires --record-size 32")
             name_field = record[8:32]
             name = name_field.split(b"\0", 1)[0]
-            item["candidate_fields_unverified"] = {
-                "u32_le_at_0": struct.unpack_from("<I", record, 0)[0],
-                "u32_le_at_4": struct.unpack_from("<I", record, 4)[0],
+            item["candidate_fields"] = {
+                "offset_blocks_u32_at_0": struct.unpack_from("<I", record, 0)[0],
+                "size_blocks_u16_at_4": struct.unpack_from("<H", record, 4)[0],
+                "compressed_size_blocks_u16_at_6": struct.unpack_from("<H", record, 6)[0],
                 "name_bytes_8_to_31_hex": name_field.hex(" "),
                 "name_ascii_preview": printable_ascii(name),
             }

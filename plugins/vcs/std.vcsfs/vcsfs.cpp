@@ -284,6 +284,12 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool text_or_script =
         _stricmp(extension.c_str(), "gxt") == 0 ||
         _stricmp(extension.c_str(), "scm") == 0;
+    // std.data's original IPL/ZON handlers override level files referenced by
+    // gta.dat/default.dat. VCS uses the same filename-based lookup boundary;
+    // these are data-file overrides, not unverified streamed IPL resources.
+    const bool level_file =
+        _stricmp(extension.c_str(), "ipl") == 0 ||
+        _stricmp(extension.c_str(), "zon") == 0;
     const bool movie =
         _stricmp(extension.c_str(), "mpg") == 0 &&
         (_stricmp(filename.c_str(), "logo.mpg") == 0 ||
@@ -311,8 +317,9 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool stream_ini =
         _stricmp(extension.c_str(), "ini") == 0 &&
         _stricmp(filename.c_str(), "stream.ini") == 0;
-    if (!text_or_script && !movie && !bink_movie && !effect && !player_bitmap &&
-        !sfx_raw && !sfx_sdt && !standard_data && !stream_ini) return false;
+    if (!text_or_script && !level_file && !movie && !bink_movie && !effect &&
+        !player_bitmap && !sfx_raw && !sfx_sdt && !standard_data && !stream_ini)
+        return false;
 
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
     return true;

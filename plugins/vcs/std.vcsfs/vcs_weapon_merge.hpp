@@ -5,6 +5,7 @@
 // flags and slot), but does not have the GTA III-only extra string column.
 // The VCS flags column is retained as text to preserve the game's exact value.
 
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -39,6 +40,24 @@ struct Traits : gta3::data_traits {
 using Store = gta3::data_store<Traits,
     std::map<typename Traits::key_type, typename Traits::value_type>>;
 
+inline bool IsReadmeNumber(const std::string& token) {
+    char* end = nullptr;
+    std::strtod(token.c_str(), &end);
+    return end != token.c_str() && end && *end == '\0';
+}
+
+inline bool IsReadmeInteger(const std::string& token) {
+    char* end = nullptr;
+    std::strtol(token.c_str(), &end, 10);
+    return end != token.c_str() && end && *end == '\0';
+}
+
+inline bool IsReadmeHex(const std::string& token) {
+    char* end = nullptr;
+    std::strtoul(token.c_str(), &end, 16);
+    return end != token.c_str() && end && *end == '\0';
+}
+
 inline bool IsValidReadmeLine(const std::string& line) {
     std::istringstream input(line);
     std::vector<std::string> fields;
@@ -47,9 +66,19 @@ inline bool IsValidReadmeLine(const std::string& line) {
     if (fields.size() != 26) return false;
 
     const std::string& fire_type = fields[1];
-    return fire_type == "MELEE" || fire_type == "INSTANT_HIT" ||
-        fire_type == "PROJECTILE" || fire_type == "AREA_EFFECT" ||
-        fire_type == "CAMERA";
+    if (!(fire_type == "MELEE" || fire_type == "INSTANT_HIT" ||
+          fire_type == "PROJECTILE" || fire_type == "AREA_EFFECT" ||
+          fire_type == "CAMERA")) return false;
+
+    if (!IsReadmeNumber(fields[2])) return false;
+    for (std::size_t i = 3; i <= 6; ++i)
+        if (!IsReadmeInteger(fields[i])) return false;
+    for (std::size_t i = 7; i <= 13; ++i)
+        if (!IsReadmeNumber(fields[i])) return false;
+    for (std::size_t i = 15; i <= 21; ++i)
+        if (!IsReadmeNumber(fields[i])) return false;
+    return IsReadmeInteger(fields[22]) && IsReadmeInteger(fields[23]) &&
+        IsReadmeHex(fields[24]) && IsReadmeInteger(fields[25]);
 }
 
 inline std::string WithoutEofMarker(const std::string& source) {

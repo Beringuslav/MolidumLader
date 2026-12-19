@@ -226,11 +226,28 @@ void TestImgV2ArchiveConversion() {
     base_override.mod_name = "v2";
     base_override.priority = 80;
 
+    AcquireSRWLockExclusive(&g_archive_lock);
+    g_archive_states.erase(kTestMainlaArchive.id);
+    g_archive_overlays.erase(kTestMainlaArchive.id);
+    ReleaseSRWLockExclusive(&g_archive_lock);
+
     std::string cache_directory;
     std::string cache_image;
+    Require(EnsureArchiveCacheBuilt(
+        kTestMainlaArchive, base_override, cache_directory, cache_image),
+        "An IMG V2 base archive without loose overlays was not converted into a VCS IMG V1 cache.");
+    const std::vector<char> base_only_directory =
+        ReadBytes(cache_directory + "\\vcsml_mainla.dir");
+    Require(base_only_directory.size() == sizeof(ImgV1DirectoryEntry),
+        "The V2-only conversion did not create its V1 directory entry.");
+    const std::vector<char> base_only_image = ReadBytes(cache_image);
+    Require(base_only_image.size() == 2048 &&
+            std::memcmp(base_only_image.data(), "V2BASE", 6) == 0,
+        "The V2-only conversion did not strip the embedded directory and preserve payload bytes.");
+
     Require(BuildArchiveCacheLocked(
         kTestMainlaArchive, overlays, base_override, cache_directory, cache_image),
-        "IMG V2 archive was not converted into a VCS IMG V1 cache.");
+        "IMG V2 archive was not converted into a VCS IMG V1 cache with loose overlays.");
 
     const std::vector<char> directory_bytes =
         ReadBytes(cache_directory + "\\vcsml_mainla.dir");
@@ -258,6 +275,11 @@ void TestImgV2ArchiveConversion() {
     Require(GetFileAttributesA((converted_base + ".img").c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA((converted_base + ".dir").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Temporary V2-to-V1 conversion files were not cleaned up.");
+
+    AcquireSRWLockExclusive(&g_archive_lock);
+    g_archive_states.erase(kTestMainlaArchive.id);
+    g_archive_overlays.erase(kTestMainlaArchive.id);
+    ReleaseSRWLockExclusive(&g_archive_lock);
 }
 
 void TestImgV1WholeArchiveAndLooseOverlayMerge() {

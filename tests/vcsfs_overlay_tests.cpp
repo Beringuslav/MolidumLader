@@ -1691,20 +1691,11 @@ void TestVcsExtendedStandardDataMergers() {
         "The VCS surface-audio merger did not apply the higher-priority keyed record.");
 
     const std::vector<std::string> surface_info_sources = {
-        "ASPHALT asphalt 1.0 2.0 a b 12345678901234567890123456789 c\n",
-        "ASPHALT concrete 3.0 4.0 x y 98765432109876543210987654321 z\n"
+        "ASPHALT asphalt 1.0 2.0 a b 1 2 3 4 5 6 7 8 9 0 a b c d e f g h i j k l m n o p q r s c\n",
+        "ASPHALT concrete 3.0 4.0 x y s r q p o n m l k j i h g f e d c b a 0 9 8 7 6 5 4 z\n"
     };
-    vcs_surfaceinfo_merge::Traits::value_type surface_info_probe;
-    const bool surface_info_probe_ok = surface_info_probe.set(surface_info_sources.front());
-    std::cerr << "VCS surface-info parse probe: ok=" << surface_info_probe_ok
-              << " count=" << surface_info_probe.count();
-    if (surface_info_probe_ok)
-        std::cerr << " key=" << get<0>(surface_info_probe)
-                  << " value=" << get<1>(surface_info_probe);
-    std::cerr << "\\n";
     Require(vcs_surfaceinfo_merge::MergeTexts(surface_info_sources, merged),
         "The VCS surface-info data merger rejected a valid record.");
-    std::cerr << "VCS surface-info merged output: [" << merged << "]\\n";
     Require(merged.find("concrete") != std::string::npos &&
             merged.find("asphalt") == std::string::npos,
         "The VCS surface-info merger did not replace the record by its surface key.");

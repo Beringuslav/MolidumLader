@@ -707,7 +707,7 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "Could not create the VCS DAT archive-discovery fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "# Base VCS archive declarations\\r\\n"
-        "CDIMAGE MODELS\\EXTRA.IMG\r\n"
+        "# Base VCS archive declarations\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");

@@ -1,4 +1,5 @@
 #include "../plugins/vcs/std.vcsfs/vcsfs.cpp"
+#include "../plugins/vcs/std.vcsfs/vcs_gxt_overlay.hpp"
 #include "../include/modloader/vcs_x64/stream_resource_classification.hpp"
 
 #include <cassert>
@@ -1660,6 +1661,92 @@ void TestLooseStreamResourceFilenameLookup() {
         "Loose streamed-resource lookup did not restore the next filename match.");
 }
 
+void TestVcsViceGxtCodecAndFxtInjection() {
+    using namespace modloader::vcs_x64;
+
+    ViceGxtFile original;
+    ViceGxtTable main;
+    main.name = "MAIN";
+    main.entries.push_back({"HELLO", {'S', 'T', 'O', 'C', 'K'}});
+    main.entries.push_back({"WORLD", {'W', 'O', 'R', 'L', 'D'}});
+    original.tables.push_back(main);
+
+    ViceGxtTable mission;
+    mission.name = "MISSION";
+    mission.entries.push_back({"MIS01", {'M', 'I', 'S', 'S', 'I', 'O', 'N'}});
+    original.tables.push_back(mission);
+
+    std::vector<std::uint8_t> encoded;
+    std::string error;
+    Require(WriteViceGxt(original, encoded, &error),
+        "Could not write a synthetic VCS Vice-format GXT fixture.");
+
+    ViceGxtFile parsed;
+    Require(ParseViceGxt(encoded, parsed, &error),
+        "Could not parse a synthetic VCS Vice-format GXT fixture.");
+    Require(parsed.tables.size() == 2 &&
+            parsed.tables[0].name == "MAIN" &&
+            parsed.tables[1].name == "MISSION",
+        "VCS GXT round-trip did not preserve the MAIN and auxiliary tables.");
+
+    std::vector<ViceGxtTextEntry> fxt_entries;
+    Require(ParseFxtText(
+        "HELLO Replaced text # inline comment\n"
+        "NEWKEY Added by FXT\n"
+        "LONGKEYS Truncated to seven\n"
+        "# full-line comment\n"
+        "INVALIDWITHOUTVALUE\n",
+        fxt_entries, &error),
+        "The original std.text FXT line parser rejected a valid input file.");
+    Require(fxt_entries.size() == 3 &&
+            fxt_entries[0].key == "HELLO" &&
+            fxt_entries[1].key == "NEWKEY" &&
+            fxt_entries[2].key == "LONGKEY",
+        "The VCS FXT parser did not preserve key normalization and seven-byte hashing.");
+
+    MergeFxtIntoViceGxt(parsed, fxt_entries);
+    std::vector<std::uint8_t> merged_bytes;
+    Require(WriteViceGxt(parsed, merged_bytes, &error),
+        "Could not write a VCS GXT file with injected FXT entries.");
+
+    ViceGxtFile merged;
+    Require(ParseViceGxt(merged_bytes, merged, &error),
+        "Could not re-open the VCS GXT file after FXT injection.");
+    const auto find_text = [](const ViceGxtTable& table, const char* key)
+        -> const ViceGxtTextEntry* {
+        const auto found = std::find_if(table.entries.begin(), table.entries.end(),
+            [&](const ViceGxtTextEntry& entry) {
+                return entry.key == key;
+            });
+        return found == table.entries.end() ? nullptr : &*found;
+    };
+    const ViceGxtTextEntry* replaced = find_text(merged.tables[0], "HELLO");
+    const ViceGxtTextEntry* added = find_text(merged.tables[0], "NEWKEY");
+    const ViceGxtTextEntry* truncated = find_text(merged.tables[0], "LONGKEY");
+    const ViceGxtTextEntry* preserved = find_text(merged.tables[0], "WORLD");
+    Require(replaced && replaced->value == std::vector<std::uint16_t>(
+                {'R', 'e', 'p', 'l', 'a', 'c', 'e', 'd', ' ', 't', 'e', 'x', 't'}),
+        "An FXT entry did not replace the matching VCS GXT key.");
+    Require(added && added->value == std::vector<std::uint16_t>(
+                {'A', 'd', 'd', 'e', 'd', ' ', 'b', 'y', ' ', 'F', 'X', 'T'}),
+        "A new FXT entry was not injected into the VCS MAIN GXT table.");
+    Require(truncated && preserved &&
+            preserved->value == std::vector<std::uint16_t>({'W', 'O', 'R', 'L', 'D'}),
+        "FXT injection damaged an unrelated stock GXT entry.");
+    Require(merged.tables.size() == 2 &&
+            find_text(merged.tables[1], "MIS01") != nullptr,
+        "FXT injection did not preserve an existing auxiliary mission table.");
+
+    std::vector<std::uint8_t> invalid = encoded;
+    invalid[16] = 0xFF;
+    invalid[17] = 0xFF;
+    invalid[18] = 0xFF;
+    invalid[19] = 0xFF;
+    ViceGxtFile rejected;
+    Require(!ParseViceGxt(invalid, rejected, &error),
+        "The VCS GXT parser accepted an out-of-range TKEY table offset.");
+}
+
 void TestGxtAndScmFilenameOverlayLookup() {
     g_named_file_overlays.clear();
 
@@ -2751,6 +2838,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
+        TestVcsViceGxtCodecAndFxtInjection();
         TestGxtAndScmFilenameOverlayLookup();
         TestAudioSamplePathSuffixLookup();
         TestTrackStreamPakFilenameLookup();

@@ -480,6 +480,7 @@ void TestDefaultDatVcsDirectives() {
 }
 
 void TestCustomArchiveAutoRegistration() {
+    ClearDataDiscoveredArchiveSpecsForTests();
     g_overlay.clear();
     g_archive_overlays.clear();
     g_archive_states.clear();

@@ -451,7 +451,7 @@ constexpr DataSpec kDataSpecs[] = {
     {"default", "data\\default.dat"},
 };
 
-const char* const kGtaDatSections[] = {
+// IMG is accepted as the original GTA III/VC spelling and normalized to VCS CDIMAGE.\nconst char* const kGtaDatSections[] = {
     "IMG", "IMAGEPATH", "CDIMAGE", "TEXDICTION", "MODELFILE",
     "IDE", "COLFILE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
@@ -574,7 +574,7 @@ std::string DataDirectiveKey(const DataDirective& directive) {
 void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
     std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
     if (!input) {
-        LogVcsfs("std.vcsfs: could not read the base VCS DAT while discovering IMG archives.");
+        LogVcsfs("std.vcsfs: could not read a base VCS DAT while discovering IMG archives.");
         return;
     }
 

@@ -744,6 +744,8 @@ void TestReclassifyResourceBackToLooseBeforeDatOpen() {
     g_loose_stream_resource_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
     ClearDataDiscoveredArchiveSpecsForTests();
 
     OverlayEntry directory;
@@ -801,6 +803,8 @@ void TestReclassifyResourceBackToLooseBeforeDatOpen() {
     g_loose_stream_resource_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
     ClearDataDiscoveredArchiveSpecsForTests();
 }
 

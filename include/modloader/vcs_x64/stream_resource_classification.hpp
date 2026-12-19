@@ -6,8 +6,9 @@
 namespace modloader {
 namespace vcs_x64 {
 
-// Resource classes confirmed in the pinned upstream std.stream implementation.
-// This deliberately does not enable game-specific IPL/DAT/RRR/SCM handling for VCS.
+// Common resource classes follow upstream std.stream; standalone .anim is a
+// VCS-specific extension confirmed by GAME.DTZ extraction. This deliberately
+// does not enable unverified IPL/DAT/RRR/SCM streaming behaviours for VCS.
 enum class StreamResourceType {
     None,
     ImgArchive,
@@ -31,7 +32,7 @@ inline bool StreamAsciiEqualNoCase(const std::string& left, const char* right) {
     return i == left.size() && right[i] == '\0';
 }
 
-// Mirrors the common, game-independent part of upstream GetResTypeFromExtension.
+// Mirrors the common upstream resource lookup and adds the verified VCS .anim type.
 // The directory name is intentionally irrelevant: xyz\\car.dff is a loose
 // stream resource just like car.dff at the mod root.
 inline StreamResourceType ClassifyStreamResourcePath(const std::string& path) {

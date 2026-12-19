@@ -119,18 +119,52 @@ using Store = gta3::data_store<Traits,
 
 inline bool MergeTexts(
     const std::vector<std::string>& sources, std::string& output_text) {
-    Store merged;
+    // Keep the upstream surfinfo.dat record layout and key (hash of the
+    // surface name), but read the fixed 29-character field explicitly.
+    // The generic data_slice scanner can accept a partial record and leave an
+    // empty store on this VCS toolchain, which silently drops every surface.
+    std::map<std::size_t, value_type> merged;
+
     for (const std::string& source : sources) {
-        Store current;
-        std::istringstream input(source);
-        if (!gta3::parse_from_stream()(current, input)) return false;
-        merged.force_merge(current);
+        std::istringstream lines(source);
+        std::string line;
+        while (std::getline(lines, line)) {
+            gta3::trim_config_line(line);
+            if (line.empty()) continue;
+
+            std::istringstream record(line);
+            std::string surface_name;
+            std::string texture_name;
+            real_t first_value;
+            real_t second_value;
+            std::string first_material;
+            std::string second_material;
+            pack<char, 29> fixed_values{};
+            std::string trailing_value;
+
+            if (!(record >> surface_name >> texture_name >>
+                  first_value >> second_value >>
+                  first_material >> second_material))
+                return false;
+            for (char& value : fixed_values) {
+                if (!(record >> value)) return false;
+            }
+            if (!(record >> trailing_value)) return false;
+
+            record >> std::ws;
+            if (!record.eof()) return false;
+
+            value_type value(surface_name, texture_name,
+                first_value, second_value, first_material,
+                second_material, fixed_values, trailing_value);
+            merged[modloader::hash(surface_name)] = std::move(value);
+        }
     }
 
     std::ostringstream output;
     std::string line;
-    for (const auto& item : merged.container()) {
-        if (!Store::getline(item.first, item.second, line)) return false;
+    for (const auto& item : merged) {
+        if (!item.second.get(line)) return false;
         output << line << '\n';
     }
     if (!output.good()) return false;

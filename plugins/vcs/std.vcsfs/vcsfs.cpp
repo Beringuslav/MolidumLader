@@ -271,7 +271,7 @@ void ScanArchivePairsInDirectory(
     const std::string& relative_directory,
     std::vector<ArchiveSpec>& discovered) {
     std::string pattern = full_directory;
-    if (!pattern.empty() && pattern.back() != '\\\\') pattern.push_back('\\\\');
+    if (!pattern.empty() && pattern.back() != '\\') pattern.push_back('\\');
     pattern.push_back('*');
 
     WIN32_FIND_DATAA find_data{};
@@ -283,9 +283,9 @@ void ScanArchivePairsInDirectory(
         if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
         if (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
 
-        const std::string full_path = full_directory + "\\\\" + name;
+        const std::string full_path = full_directory + "\\" + name;
         const std::string relative_path = relative_directory.empty()
-            ? name : relative_directory + "\\\\" + name;
+            ? name : relative_directory + "\\" + name;
         if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             if (!IsArchiveScanExcludedDirectory(name))
                 ScanArchivePairsInDirectory(full_path, relative_path, discovered);
@@ -300,7 +300,7 @@ void ScanArchivePairsInDirectory(
         if (!IsRegularFileA(g_game_path + image_relative)) continue;
 
         const std::string stem = relative_path.substr(0, dot);
-        const std::size_t slash = stem.find_last_of('\\\\');
+        const std::size_t slash = stem.find_last_of('\\');
         const std::string id = slash == std::string::npos
             ? stem : stem.substr(slash + 1);
         const bool duplicate = std::any_of(
@@ -325,7 +325,7 @@ void ScanArchivePairsInDirectory(
 void DiscoverOnDiskArchivePairs() {
     std::vector<ArchiveSpec> scanned;
     std::string root = g_game_path;
-    while (!root.empty() && (root.back() == '\\\\' || root.back() == '/'))
+    while (!root.empty() && (root.back() == '\\' || root.back() == '/'))
         root.pop_back();
     ScanArchivePairsInDirectory(root, "", scanned);
 

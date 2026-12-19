@@ -166,6 +166,21 @@ void TestGtaDatMerge() {
         "IDE data\\default.ide\r\n"
         "COLFILE 0 models\\map.col\r\n"
         "MAPZONE data\\mapzone.zon\r\n"
+        "#SPLASH loadsc2\r\n"
+        "IPL DATA\\MAP.ZON\r\n"
+        "IPL DATA\\NAVIG.ZON\r\n"
+        "IPL DATA\\INFO.ZON\r\n"
+        "#SPLASH loadsc3\r\n"
+        "IPL DATA\\PATHS.IPL\r\n"
+        "IPL DATA\\CULL.IPL\r\n"
+        "IPL DATA\\OCCLU.IPL\r\n"
+        "#SPLASH loadsc4\r\n"
+        "IPL data\\map.zon\r\n"
+        "IPL data\\navig.zon\r\n"
+        "IPL data\\info.zon\r\n"
+        "IPL data\\paths.ipl\r\n"
+        "IPL data\\cull.ipl\r\n"
+        "IPL data\\occlu.ipl\r\n"
         "EXIT data\\exit.ipl\r\n");
 
     const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";

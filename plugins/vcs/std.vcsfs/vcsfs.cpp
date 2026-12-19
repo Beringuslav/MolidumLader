@@ -4451,7 +4451,7 @@ int OnStartup(modloader_plugin_t* data) {
     g_started = true;
     if (data->loader->Log) {
         const std::string message =
-            "std.vcsfs: VCS x64 loose-file, IMG V1 and gta.dat/default.dat overlays initialized; " +
+            "std.vcsfs: VCS x64 loose-file, IMG V1, DAT, GXT/SCM, movie and FX filename overlays initialized; " +
             std::to_string(5 + optional_hooks) +
             " game IAT hooks installed (including ReadFile verification and optional attributes).";
         data->loader->Log(message.c_str());
@@ -5158,7 +5158,7 @@ void Update(modloader_plugin_t*) {
 }
 
 const char* GetVersion(modloader_plugin_t*) {
-    return "0.5";
+    return "0.6";
 }
 
 const char* GetAuthor(modloader_plugin_t*) {

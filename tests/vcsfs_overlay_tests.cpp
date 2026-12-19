@@ -1648,6 +1648,139 @@ void TestVcsIdeOverlayMerge() {
     g_ide_cache_paths.clear();
 }
 
+void TestVcsCarcolsOverlayMerge() {
+    g_overlay.clear();
+    g_carcols_cache_paths.clear();
+    g_carcols_cache_generation = 0;
+    g_carcols_restart_log_sent = false;
+
+    const std::string key = "data\\carcols.dat";
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create stock carcols fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods"),
+        "Could not create carcols mods fixture root.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\low"),
+        "Could not create low-priority carcols mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high"),
+        "Could not create high-priority carcols mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\newest"),
+        "Could not create newest carcols mod folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\low\\data"),
+        "Could not create low-priority carcols fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
+        "Could not create high-priority carcols fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
+        "Could not create newest carcols fixture folder.");
+
+    WriteText(g_game_path + key,
+        "col\n"
+        "15.15.15\n"
+        "202.202.202\n"
+        "end\n"
+        "car\n"
+        "autogyro, -15,-16, -15,-16\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
+        "end\n");
+
+    const std::string low_path = g_game_path + "mods\\low\\" + key;
+    const std::string high_path = g_game_path + "mods\\high\\" + key;
+    const std::string newest_path = g_game_path + "mods\\newest\\" + key;
+    WriteText(low_path,
+        "col\n"
+        "1.2.3\n"
+        "4.5.6\n"
+        "end\n"
+        "car\n"
+        "autogyro, 1,2\n"
+        "lowcar, 3,4\n"
+        "end\n");
+    WriteText(high_path,
+        "col\n"
+        "7.8.9\n"
+        "10.11.12\n"
+        "end\n"
+        "car\n"
+        "autogyro, 5,6\n"
+        "highcar, 7,8\n"
+        "end\n");
+
+    OverlayEntry low;
+    low.full_path = low_path;
+    low.mod_name = "Low";
+    low.mod_id = 201;
+    low.priority = 25;
+    AddOverlayCandidate(g_overlay, key, low);
+
+    OverlayEntry high;
+    high.full_path = high_path;
+    high.mod_name = "High";
+    high.mod_id = 202;
+    high.priority = 80;
+    AddOverlayCandidate(g_overlay, key, high);
+
+    std::string first_cache;
+    Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
+        "The carcols path was not redirected to a merged cache.");
+    const std::string first_merged = ReadText(first_cache);
+    Require(first_merged.find("7 8 9") != std::string::npos &&
+        first_merged.find("10 11 12") != std::string::npos,
+        "The highest-priority carcols palette rows did not override lower-priority rows.");
+    Require(first_merged.find("15 15 15") == std::string::npos &&
+        first_merged.find("1 2 3") == std::string::npos,
+        "A lower-priority carcols palette row survived the merge.");
+    Require(first_merged.find("autogyro 5 6") != std::string::npos &&
+        first_merged.find("autogyro 1 2") == std::string::npos,
+        "The highest-priority vehicle colour assignment did not win.");
+    Require(first_merged.find("lowcar 3 4") != std::string::npos &&
+        first_merged.find("highcar 7 8") != std::string::npos &&
+        first_merged.find("admiral 10 10 74 74") != std::string::npos,
+        "The carcols merge did not preserve unique vehicle assignments.");
+    Require(first_merged.find("biplane -15 -16 -15 -16") != std::string::npos,
+        "VCS negative sentinel colour IDs were not preserved as signed values.");
+
+    std::string reused_cache;
+    Require(FindCarcolsCachePathA(key, reused_cache) && reused_cache == first_cache,
+        "The merged carcols cache path was not reused after its first build.");
+
+    WriteText(newest_path,
+        "col\n"
+        "13.14.15\n"
+        "16.17.18\n"
+        "end\n"
+        "car\n"
+        "autogyro, 9,10\n"
+        "newestcar, 11,12\n"
+        "end\n");
+    OverlayEntry newest;
+    newest.full_path = newest_path;
+    newest.mod_name = "Newest";
+    newest.mod_id = 203;
+    newest.priority = 100;
+    AddOverlayCandidate(g_overlay, key, newest);
+    InvalidateCarcolsCachePaths();
+
+    std::string refreshed_cache;
+    Require(FindOverlayPathA((g_game_path + key).c_str(), refreshed_cache),
+        "The carcols cache was not rebuilt after a mod change.");
+    Require(refreshed_cache != first_cache,
+        "A carcols cache rebuild reused the old path while its previous file could still be open.");
+    const std::string refreshed = ReadText(refreshed_cache);
+    Require(refreshed.find("13 14 15") != std::string::npos &&
+        refreshed.find("16 17 18") != std::string::npos &&
+        refreshed.find("autogyro 9 10") != std::string::npos &&
+        refreshed.find("newestcar 11 12") != std::string::npos,
+        "The refreshed carcols cache did not include the newest higher-priority mod.");
+    Require(refreshed.find("autogyro 5 6") == std::string::npos &&
+        refreshed.find("biplane -15 -16 -15 -16") != std::string::npos,
+        "The refreshed carcols cache lost priority or signed sentinel semantics.");
+
+    g_overlay.clear();
+    g_carcols_cache_paths.clear();
+    g_carcols_cache_generation = 0;
+    g_carcols_restart_log_sent = false;
+}
+
 void TestCustomArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
@@ -1752,6 +1885,7 @@ int main() {
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
         TestVcsIdeOverlayMerge();
+        TestVcsCarcolsOverlayMerge();
         TestCustomArchiveAutoRegistration();
         TestExtendedLengthPathHelpers();
         TestCreateFileOverlayHooks();

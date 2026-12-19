@@ -590,6 +590,7 @@ void TestCustomArchiveAutoRegistration() {
     g_archive_overlays.clear();
     g_archive_states.clear();
     g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
     g_data_overlays.clear();
     g_data_states.clear();
 
@@ -725,10 +726,26 @@ void TestCustomArchiveAutoRegistration() {
             ReadText(active_cache_path) == merged,
         "The active VCS DAT cache changed before restart after custom archive removal.");
 
+    DiscoverModArchivePairsFromOverlay();
+    ReclassifyInstalledStreamResources();
+    const auto remaining_archive = g_archive_overlays.find(custom_stream_archive);
+    Require(remaining_archive == g_archive_overlays.end() ||
+            remaining_archive->second.find("vehicle.dff") == remaining_archive->second.end(),
+        "A loose resource remained trapped in an IMG overlay after its archive pair was removed.");
+    const auto loose_resources =
+        g_loose_stream_resource_overlays.find("vehicle.dff");
+    Require(loose_resources != g_loose_stream_resource_overlays.end() &&
+            loose_resources->second.find(resource.full_path) != loose_resources->second.end(),
+        "A resource was not returned to the loose stream index after its custom IMG pair was removed.");
+    Require(FindStreamResourceOverlay(
+        g_stream_resource_overlays, "models\\vehicle.dff") != nullptr,
+        "A resource returned to loose mode was not available through filename lookup.");
+
     g_overlay.clear();
     g_archive_overlays.clear();
     g_archive_states.clear();
     g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
     g_data_overlays.clear();
     g_data_states.clear();
     ClearDataDiscoveredArchiveSpecsForTests();

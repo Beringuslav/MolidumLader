@@ -1748,6 +1748,73 @@ void TestVcsViceGxtCodecAndFxtInjection() {
         "The VCS GXT parser accepted an out-of-range TKEY table offset.");
 }
 
+void TestVcsFxtFileOverlayCache() {
+    using namespace modloader::vcs_x64;
+
+    const std::string relative_gxt = "text\\vcs_fxt_test.gxt";
+    const std::string base_gxt_path = g_game_path + relative_gxt;
+    const std::string fxt_path =
+        g_game_path + "modloader\\fxt_test\\strings.fxt";
+    Require(EnsureDirectoryA(g_game_path + "text"),
+        "Could not create the VCS text fixture directory.");
+    Require(EnsureDirectoryA(g_game_path + "modloader\\fxt_test"),
+        "Could not create the FXT fixture directory.");
+
+    ViceGxtFile base;
+    ViceGxtTable main;
+    main.name = "MAIN";
+    main.entries.push_back({"HELLO", {'S', 'T', 'O', 'C', 'K'}});
+    base.tables.push_back(main);
+    std::vector<std::uint8_t> base_bytes;
+    std::string error;
+    Require(WriteViceGxt(base, base_bytes, &error),
+        "Could not create the base GXT fixture.");
+    WriteBytes(base_gxt_path,
+        std::vector<char>(base_bytes.begin(), base_bytes.end()));
+    WriteText(fxt_path,
+        "HELLO Replaced by FXT\n"
+        "NEWKEY Added by VCS std.text\n");
+
+    OverlayEntry fxt;
+    fxt.full_path = fxt_path;
+    fxt.mod_name = "fxt_test";
+    fxt.mod_id = 9001;
+    fxt.priority = 90;
+    AddNamedFileCandidate(g_named_file_overlays, "strings.fxt", fxt);
+
+    AcquireSRWLockExclusive(&g_text_cache_lock);
+    g_text_cache_paths.clear();
+    ++g_text_cache_generation;
+    ReleaseSRWLockExclusive(&g_text_cache_lock);
+
+    std::string redirected_path;
+    Require(FindOverlayPathA("TEXT\\VCS_FXT_TEST.GXT", redirected_path),
+        "The VCS language GXT was not redirected through the FXT cache.");
+    Require(redirected_path.find("vcs-text") != std::string::npos,
+        "The VCS FXT resolver did not return its generated GXT cache.");
+
+    const std::vector<char> merged_bytes = ReadBytes(redirected_path);
+    ViceGxtFile merged;
+    Require(ParseViceGxt(
+        std::vector<std::uint8_t>(merged_bytes.begin(), merged_bytes.end()),
+        merged, &error),
+        "The generated VCS FXT cache is not a valid Vice-format GXT.");
+    const auto find_text = [](const ViceGxtTable& table, const char* key)
+        -> const ViceGxtTextEntry* {
+        const auto found = std::find_if(table.entries.begin(), table.entries.end(),
+            [&](const ViceGxtTextEntry& entry) {
+                return entry.key == key;
+            });
+        return found == table.entries.end() ? nullptr : &*found;
+    };
+    Require(find_text(merged.tables[0], "HELLO") &&
+            find_text(merged.tables[0], "NEWKEY"),
+        "The generated VCS GXT cache did not contain both replaced and injected FXT keys.");
+
+    RemoveNamedFileCandidate(g_named_file_overlays, "strings.fxt", fxt.mod_id);
+    InvalidateGxtCachePaths();
+}
+
 void TestGxtAndScmFilenameOverlayLookup() {
     g_named_file_overlays.clear();
 
@@ -2840,6 +2907,7 @@ int main() {
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
         TestVcsViceGxtCodecAndFxtInjection();
+        TestVcsFxtFileOverlayCache();
         TestGxtAndScmFilenameOverlayLookup();
         TestAudioSamplePathSuffixLookup();
         TestTrackStreamPakFilenameLookup();

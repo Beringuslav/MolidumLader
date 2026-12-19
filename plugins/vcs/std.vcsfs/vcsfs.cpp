@@ -895,7 +895,12 @@ bool GetStreamArchiveForPath(
 
     const std::string candidate_id = parent.substr(0, dot);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (_stricmp(candidate_id.c_str(), spec.id.c_str()) == 0) {
+        const bool stock_basename = spec.stock &&
+            _stricmp(candidate_id.c_str(), spec.id.c_str()) == 0;
+        const bool exact_custom_parent = !spec.stock &&
+            _stricmp(parent.c_str(), spec.image_relative.substr(
+                0, spec.image_relative.find_last_of('.')).c_str()) == 0;
+        if (stock_basename || exact_custom_parent) {
             archive_id = spec.id;
             return true;
         }
@@ -1259,8 +1264,12 @@ bool GetArchivePairInfo(
     const std::string archive_name = stem_slash == std::string::npos
         ? stem : stem.substr(stem_slash + 1);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        const std::string spec_name = spec.id;
-        if (_stricmp(archive_name.c_str(), spec_name.c_str()) == 0) {
+        const bool exact_custom_path = !spec.stock &&
+            (_stricmp(relative_key.c_str(), spec.directory_relative.c_str()) == 0 ||
+             _stricmp(relative_key.c_str(), spec.image_relative.c_str()) == 0);
+        const bool stock_basename = spec.stock &&
+            _stricmp(archive_name.c_str(), spec.id.c_str()) == 0;
+        if (exact_custom_path || stock_basename) {
             directory_relative = spec.directory_relative;
             image_relative = spec.image_relative;
             archive_id = spec.id;

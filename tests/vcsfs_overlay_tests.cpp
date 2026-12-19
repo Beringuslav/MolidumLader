@@ -377,7 +377,7 @@ void TestCustomArchiveAutoRegistration() {
     std::string rebuilt_cache_path;
     Require(BuildDataCacheLocked(kDataSpecs[0], {}, rebuilt_cache_path),
         "The VCS DAT could not be rebuilt after registering a custom archive.");
-    Require(ReadText(rebuilt_cache_path).find(StringRawPlaceholder) != std::string::npos,
+    Require(ReadText(rebuilt_cache_path).find("CDIMAGE qaz\\custom.img\r\n") != std::string::npos,
         "A second DAT build dropped the custom archive after it was discovered from the first merged DAT.");
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.dir", 51);
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.img", 51);

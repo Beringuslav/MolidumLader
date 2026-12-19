@@ -70,6 +70,9 @@ struct TargetProfile {
     PVOID* get_file_attributes_ex_w_iat = nullptr;
     PVOID* find_first_file_ex_a_iat = nullptr;
     PVOID* bink_open_iat = nullptr;
+    PVOID* bass_stream_create_file_iat = nullptr;
+    PVOID* bass_music_load_iat = nullptr;
+    PVOID* bass_sample_load_iat = nullptr;
 };
 
 namespace detail {
@@ -575,6 +578,19 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
             detail::FindImportSlot(base, nt, "bink2w64.dll", "BinkOpen");
     if (candidate.bink_open_iat && !*candidate.bink_open_iat)
         candidate.bink_open_iat = nullptr;
+    candidate.bass_stream_create_file_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_StreamCreateFile");
+    candidate.bass_music_load_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_MusicLoad");
+    candidate.bass_sample_load_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_SampleLoad");
+    if (candidate.bass_stream_create_file_iat &&
+        !*candidate.bass_stream_create_file_iat)
+        candidate.bass_stream_create_file_iat = nullptr;
+    if (candidate.bass_music_load_iat && !*candidate.bass_music_load_iat)
+        candidate.bass_music_load_iat = nullptr;
+    if (candidate.bass_sample_load_iat && !*candidate.bass_sample_load_iat)
+        candidate.bass_sample_load_iat = nullptr;
 
     const std::uint32_t entity_prefix[] = {0x3AA94F, 0x3B121D, 0x3A8965, 0x3A7588};
     const std::uint32_t building_prefix[] = {0x3AA94F, 0x3AF93B, 0x3A8965, 0x3A7588};

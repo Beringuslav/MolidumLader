@@ -7,6 +7,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -14,6 +15,7 @@
 namespace vcsml_iat {
 
 struct Patch {
+    HMODULE module = nullptr;
     ULONG_PTR* slot = nullptr;
     ULONG_PTR original = 0;
     ULONG_PTR replacement = 0;
@@ -159,7 +161,7 @@ inline bool Apply(HMODULE module, const char* library, const char* symbol,
             }
             return false;
         }
-        patches.push_back(Patch{slot, original, replacement, symbol});
+        patches.push_back(Patch{module, slot, original, replacement, symbol});
         return true;
     });
 }
@@ -196,9 +198,34 @@ inline bool ApplyAnyLibrary(HMODULE module, const char* symbol,
             }
             return false;
         }
-        patches.push_back(Patch{slot, original, replacement, symbol});
+        patches.push_back(Patch{module, slot, original, replacement, symbol});
         return true;
     });
+}
+
+
+inline void RestoreModule(HMODULE module, std::vector<Patch>& patches) {
+    if (!module) return;
+    for (auto it = patches.rbegin(); it != patches.rend(); ++it) {
+        if (it->module != module || !it->slot ||
+            *it->slot != it->replacement) continue;
+        DWORD old_protection = 0;
+        if (!VirtualProtect(it->slot, sizeof(*it->slot), PAGE_READWRITE, &old_protection))
+            continue;
+        *it->slot = it->original;
+        DWORD ignored = 0;
+        VirtualProtect(it->slot, sizeof(*it->slot), old_protection, &ignored);
+    }
+    patches.erase(std::remove_if(patches.begin(), patches.end(),
+        [module](const Patch& patch) { return patch.module == module; }),
+        patches.end());
+}
+
+inline void DiscardModule(HMODULE module, std::vector<Patch>& patches) {
+    if (!module) return;
+    patches.erase(std::remove_if(patches.begin(), patches.end(),
+        [module](const Patch& patch) { return patch.module == module; }),
+        patches.end());
 }
 
 inline void Restore(std::vector<Patch>& patches) {

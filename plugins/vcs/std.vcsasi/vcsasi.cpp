@@ -33,7 +33,9 @@ struct ModulePathContext {
     std::string game_root;
     std::string translation_directory;
     std::wstring full_path_wide;
+    std::wstring game_root_wide;
     std::string module_name;
+    HMODULE dependent_modules[32] = {};
     volatile LONG loading = 1;
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
@@ -282,18 +284,45 @@ bool IsIncompatibleModule(const std::string& key, std::uint64_t size) {
 }
 
 
-ModulePathContext* FindModulePathContext(const void* caller_address) {
+bool ContextOwnsModule(const ModulePathContext* context, HMODULE module) {
+    if (!context || !module) return false;
+    if (context->module == module) return true;
+    for (std::size_t i = 0; i < _countof(context->dependent_modules); ++i) {
+        PVOID volatile* address = reinterpret_cast<PVOID volatile*>(
+            const_cast<HMODULE*>(&context->dependent_modules[i]));
+        if (InterlockedCompareExchangePointer(address, nullptr, nullptr) == module)
+            return true;
+    }
+    return false;
+}
+
+bool RecordDependentModule(ModulePathContext* context, HMODULE module) {
+    if (!context || !module) return false;
+    for (std::size_t i = 0; i < _countof(context->dependent_modules); ++i) {
+        PVOID volatile* address = reinterpret_cast<PVOID volatile*>(
+            &context->dependent_modules[i]);
+        PVOID current = InterlockedCompareExchangePointer(address, nullptr, nullptr);
+        if (current == module) return true;
+        if (!current && InterlockedCompareExchangePointer(address, module, nullptr) == nullptr)
+            return true;
+    }
+    return false;
+}
+
+ModulePathContext* FindModulePathContext(
+    const void* caller_address, HMODULE* caller_module_out = nullptr) {
     if (!caller_address) return nullptr;
     HMODULE caller_module = nullptr;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
             reinterpret_cast<LPCSTR>(caller_address), &caller_module))
         return nullptr;
+    if (caller_module_out) *caller_module_out = caller_module;
 
     ModulePathContext* result = nullptr;
     AcquireSRWLockShared(&g_module_path_context_lock);
     for (ModulePathContext* context : g_module_path_contexts) {
-        if (context && context->module == caller_module) {
+        if (ContextOwnsModule(context, caller_module)) {
             result = context;
             break;
         }
@@ -327,8 +356,10 @@ bool CanTranslatePathW(const ModulePathContext* context, LPCWSTR path) {
 }
 
 bool ShouldUseCallerModuleForGetModuleFileName(
-    const ModulePathContext* context, HMODULE requested_module) {
-    if (!context || !context->module || requested_module)
+    const ModulePathContext* context, HMODULE requested_module,
+    HMODULE caller_module) {
+    if (!context || !context->module || requested_module ||
+        caller_module != context->module)
         return false;
 
     // Preserve the original std.asi compatibility workaround for these two
@@ -360,20 +391,23 @@ void SetModulePathContextModule(ModulePathContext* context, HMODULE module) {
     AcquireSRWLockExclusive(&g_module_path_context_lock);
     context->module = module;
     ReleaseSRWLockExclusive(&g_module_path_context_lock);
+    RecordDependentModule(context, module);
 }
 
 __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameA(
     HMODULE module, LPSTR filename, DWORD size) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
-    if (ShouldUseCallerModuleForGetModuleFileName(context, module))
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    if (ShouldUseCallerModuleForGetModuleFileName(context, module, caller_module))
         module = context->module;
     return ::GetModuleFileNameA(module, filename, size);
 }
 
 __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameW(
     HMODULE module, LPWSTR filename, DWORD size) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
-    if (ShouldUseCallerModuleForGetModuleFileName(context, module))
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    if (ShouldUseCallerModuleForGetModuleFileName(context, module, caller_module))
         module = context->module;
     return ::GetModuleFileNameW(module, filename, size);
 }
@@ -937,10 +971,12 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructW(
 }
 
 
-ULONG_PTR FindOriginalImport(const ModulePathContext* context, const char* symbol) {
-    if (!context || !symbol) return 0;
+ULONG_PTR FindOriginalImport(
+    const ModulePathContext* context, HMODULE module, const char* symbol) {
+    if (!context || !module || !symbol) return 0;
     for (auto it = context->patches.rbegin(); it != context->patches.rend(); ++it) {
-        if (it->symbol && std::strcmp(it->symbol, symbol) == 0)
+        if (it->module == module && it->symbol &&
+            std::strcmp(it->symbol, symbol) == 0)
             return it->original;
     }
     return 0;
@@ -948,10 +984,11 @@ ULONG_PTR FindOriginalImport(const ModulePathContext* context, const char* symbo
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
     void* device, LPCSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateTextureFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXCreateTextureFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -964,10 +1001,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileW(
     void* device, LPCWSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateTextureFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXCreateTextureFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -981,11 +1019,12 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileW(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileA(
     LPCSTR path, const void* defines, void* include, LPCSTR entry_point,
     LPCSTR profile, DWORD flags, void* shader, void* errors, void* constants) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCSTR, const void*, void*, LPCSTR,
         LPCSTR, DWORD, void*, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCompileShaderFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXCompileShaderFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1000,11 +1039,12 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileA(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileW(
     LPCWSTR path, const void* defines, void* include, LPCWSTR entry_point,
     LPCWSTR profile, DWORD flags, void* shader, void* errors, void* constants) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, const void*, void*, LPCWSTR,
         LPCWSTR, DWORD, void*, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCompileShaderFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXCompileShaderFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1018,10 +1058,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileW(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileA(
     LPCSTR path, void* include, DWORD flags, void* shader, void* errors) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCSTR, void*, DWORD, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXAssembleShaderFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXAssembleShaderFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1034,10 +1075,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileA(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileW(
     LPCWSTR path, void* include, DWORD flags, void* shader, void* errors) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, void*, DWORD, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXAssembleShaderFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXAssembleShaderFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1050,10 +1092,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileW(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileA(
     void* device, LPCSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateVolumeTextureFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXCreateVolumeTextureFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1066,10 +1109,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileA(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileW(
     void* device, LPCWSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateVolumeTextureFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXCreateVolumeTextureFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1082,10 +1126,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileW(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileA(
     void* device, LPCSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateCubeTextureFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXCreateCubeTextureFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1098,10 +1143,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileA(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileW(
     void* device, LPCWSTR path, void* texture) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateCubeTextureFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXCreateCubeTextureFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1115,10 +1161,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileW(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
     LPCSTR path, DWORD options, void* device, void* adjacency,
     void* materials, DWORD* material_count, void* mesh) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, void*, void*, DWORD*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXLoadMeshFromXA"));
+        FindOriginalImport(context, caller_module, "D3DXLoadMeshFromXA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1132,10 +1179,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
     LPCWSTR path, DWORD options, void* device, void* adjacency,
     void* materials, DWORD* material_count, void* mesh) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, void*, void*, DWORD*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXLoadMeshFromXW"));
+        FindOriginalImport(context, caller_module, "D3DXLoadMeshFromXW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1149,11 +1197,12 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileA(
     void* device, LPCSTR path, const void* defines, void* include,
     DWORD flags, void* pool, void* effect, void* errors) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCSTR, const void*, void*,
         DWORD, void*, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateEffectFromFileA"));
+        FindOriginalImport(context, caller_module, "D3DXCreateEffectFromFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1167,11 +1216,12 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileA(
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileW(
     void* device, LPCWSTR path, const void* defines, void* include,
     DWORD flags, void* pool, void* effect, void* errors) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCWSTR, const void*, void*,
         DWORD, void*, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXCreateEffectFromFileW"));
+        FindOriginalImport(context, caller_module, "D3DXCreateEffectFromFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1184,10 +1234,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileW(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
     LPCSTR path, DWORD format, void* surface, const void* palette, const void* rect) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, const void*, const void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXSaveSurfaceToFileA"));
+        FindOriginalImport(context, caller_module, "D3DXSaveSurfaceToFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateA(
@@ -1200,10 +1251,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
     LPCWSTR path, DWORD format, void* surface, const void* palette, const void* rect) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, const void*, const void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DXSaveSurfaceToFileW"));
+        FindOriginalImport(context, caller_module, "D3DXSaveSurfaceToFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
@@ -1216,9 +1268,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
 
 
 __declspec(noinline) int __cdecl RedirectAccess(LPCSTR path, int mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCSTR, int);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_access"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_access"));
     if (!original) return -1;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1230,9 +1283,10 @@ __declspec(noinline) int __cdecl RedirectAccess(LPCSTR path, int mode) {
 }
 
 __declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCWSTR, int);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_waccess"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_waccess"));
     if (!original) return -1;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1244,9 +1298,10 @@ __declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
 }
 
 __declspec(noinline) void* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCSTR, LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "fopen"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "fopen"));
     if (!original) return nullptr;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
@@ -1258,9 +1313,10 @@ __declspec(noinline) void* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
 
 __declspec(noinline) void* __cdecl RedirectFreopen(
     LPCSTR path, LPCSTR mode, void* stream) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCSTR, LPCSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "freopen"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "freopen"));
     if (!original) return nullptr;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
@@ -1272,9 +1328,10 @@ __declspec(noinline) void* __cdecl RedirectFreopen(
 
 __declspec(noinline) int __cdecl RedirectFopenS(
     void** stream, LPCSTR path, LPCSTR mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCSTR, LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "fopen_s"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "fopen_s"));
     if (!original) return EINVAL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
@@ -1286,9 +1343,10 @@ __declspec(noinline) int __cdecl RedirectFopenS(
 
 __declspec(noinline) int __cdecl RedirectFreopenS(
     void** stream, LPCSTR path, LPCSTR mode, void* old_stream) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCSTR, LPCSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "freopen_s"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "freopen_s"));
     if (!original) return EINVAL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
@@ -1299,9 +1357,10 @@ __declspec(noinline) int __cdecl RedirectFreopenS(
 }
 
 __declspec(noinline) int __cdecl RedirectRename(LPCSTR old_path, LPCSTR new_path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCSTR, LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "rename"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "rename"));
     if (!original) return EINVAL;
     std::string resolved_old;
     std::string resolved_new;
@@ -1319,9 +1378,10 @@ __declspec(noinline) int __cdecl RedirectRename(LPCSTR old_path, LPCSTR new_path
 }
 
 __declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "remove"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "remove"));
     if (!original) return EINVAL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
@@ -1333,9 +1393,10 @@ __declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
 }
 
 __declspec(noinline) void* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCWSTR, LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfopen"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfopen"));
     if (!original) return nullptr;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
@@ -1347,9 +1408,10 @@ __declspec(noinline) void* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
 
 __declspec(noinline) void* __cdecl RedirectWfreopen(
     LPCWSTR path, LPCWSTR mode, void* stream) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCWSTR, LPCWSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfreopen"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfreopen"));
     if (!original) return nullptr;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
@@ -1361,9 +1423,10 @@ __declspec(noinline) void* __cdecl RedirectWfreopen(
 
 __declspec(noinline) int __cdecl RedirectWfopenS(
     void** stream, LPCWSTR path, LPCWSTR mode) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCWSTR, LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfopen_s"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfopen_s"));
     if (!original) return EINVAL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
@@ -1375,9 +1438,10 @@ __declspec(noinline) int __cdecl RedirectWfopenS(
 
 __declspec(noinline) int __cdecl RedirectWfreopenS(
     void** stream, LPCWSTR path, LPCWSTR mode, void* old_stream) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCWSTR, LPCWSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfreopen_s"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfreopen_s"));
     if (!original) return EINVAL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
@@ -1388,9 +1452,10 @@ __declspec(noinline) int __cdecl RedirectWfreopenS(
 }
 
 __declspec(noinline) int __cdecl RedirectWrename(LPCWSTR old_path, LPCWSTR new_path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCWSTR, LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wrename"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wrename"));
     if (!original) return EINVAL;
     std::wstring resolved_old;
     std::wstring resolved_new;
@@ -1408,9 +1473,10 @@ __declspec(noinline) int __cdecl RedirectWrename(LPCWSTR old_path, LPCWSTR new_p
 }
 
 __declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wremove"));
+    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wremove"));
     if (!original) return EINVAL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1425,11 +1491,12 @@ __declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
 __declspec(noinline) HRESULT WINAPI RedirectD3DCompileFromFile(
     LPCWSTR path, const void* defines, void* include, LPCSTR entry_point,
     LPCSTR target, UINT flags1, UINT flags2, void* code, void* errors) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, const void*, void*, LPCSTR,
         LPCSTR, UINT, UINT, void*, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DCompileFromFile"));
+        FindOriginalImport(context, caller_module, "D3DCompileFromFile"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1443,10 +1510,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DCompileFromFile(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DReadFileToBlob(
     LPCWSTR path, void* blob) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(LPCWSTR, void*);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DReadFileToBlob"));
+        FindOriginalImport(context, caller_module, "D3DReadFileToBlob"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
@@ -1459,10 +1527,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DReadFileToBlob(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
     void* blob, LPCWSTR path, BOOL overwrite) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = HRESULT (WINAPI *)(void*, LPCWSTR, BOOL);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "D3DWriteBlobToFile"));
+        FindOriginalImport(context, caller_module, "D3DWriteBlobToFile"));
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
@@ -1476,10 +1545,11 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
 
 __declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
     BOOL memory, const void* file, ULONGLONG offset, ULONGLONG length, DWORD flags) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = DWORD (WINAPI *)(BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "BASS_StreamCreateFile"));
+        FindOriginalImport(context, caller_module, "BASS_StreamCreateFile"));
     if (!original) return 0;
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
@@ -1494,10 +1564,11 @@ __declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
 __declspec(noinline) DWORD WINAPI RedirectBassMusicLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD flags, DWORD frequency) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = DWORD (WINAPI *)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "BASS_MusicLoad"));
+        FindOriginalImport(context, caller_module, "BASS_MusicLoad"));
     if (!original) return 0;
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
@@ -1512,10 +1583,11 @@ __declspec(noinline) DWORD WINAPI RedirectBassMusicLoad(
 __declspec(noinline) DWORD WINAPI RedirectBassSampleLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD maximum, DWORD flags) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = DWORD (WINAPI *)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
     Function original = reinterpret_cast<Function>(
-        FindOriginalImport(context, "BASS_SampleLoad"));
+        FindOriginalImport(context, caller_module, "BASS_SampleLoad"));
     if (!original) return 0;
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
@@ -1527,8 +1599,8 @@ __declspec(noinline) DWORD WINAPI RedirectBassSampleLoad(
     return original(memory, file, offset, length, maximum, flags);
 }
 
-bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
-    if (!context || !context->module) return false;
+bool PatchModulePathImports(ModulePathContext* context, HMODULE module, bool include_d3dx) {
+    if (!context || !module) return false;
     context->patches.reserve(128);
     struct ImportRedirect {
         const char* symbol;
@@ -1581,9 +1653,9 @@ bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
         {"WritePrivateProfileStructW", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructW)}
     };
     for (const ImportRedirect& redirect : redirects) {
-        if (!vcsml_iat::Apply(context->module, "KERNEL32.dll", redirect.symbol,
+        if (!vcsml_iat::Apply(module, "KERNEL32.dll", redirect.symbol,
                 redirect.replacement, context->patches)) {
-            vcsml_iat::Restore(context->patches);
+            vcsml_iat::RestoreModule(module, context->patches);
             return false;
         }
     }
@@ -1608,9 +1680,9 @@ bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
             {"D3DXSaveSurfaceToFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW)}
         };
         for (const ImportRedirect& redirect : d3dx_redirects) {
-            if (!vcsml_iat::ApplyAnyLibrary(context->module, redirect.symbol,
+            if (!vcsml_iat::ApplyAnyLibrary(module, redirect.symbol,
                     redirect.replacement, context->patches)) {
-                vcsml_iat::Restore(context->patches);
+                vcsml_iat::RestoreModule(module, context->patches);
                 return false;
             }
         }
@@ -1631,9 +1703,9 @@ bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
             {"_wremove", reinterpret_cast<ULONG_PTR>(&RedirectWremove)}
         };
         for (const ImportRedirect& redirect : crt_redirects) {
-            if (!vcsml_iat::ApplyAnyLibrary(context->module, redirect.symbol,
+            if (!vcsml_iat::ApplyAnyLibrary(module, redirect.symbol,
                     redirect.replacement, context->patches)) {
-                vcsml_iat::Restore(context->patches);
+                vcsml_iat::RestoreModule(module, context->patches);
                 return false;
             }
         }
@@ -1643,9 +1715,9 @@ bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
             {"D3DWriteBlobToFile", reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile)}
         };
         for (const ImportRedirect& redirect : d3dcompiler_redirects) {
-            if (!vcsml_iat::ApplyAnyLibrary(context->module, redirect.symbol,
+            if (!vcsml_iat::ApplyAnyLibrary(module, redirect.symbol,
                     redirect.replacement, context->patches)) {
-                vcsml_iat::Restore(context->patches);
+                vcsml_iat::RestoreModule(module, context->patches);
                 return false;
             }
         }
@@ -1655,9 +1727,9 @@ bool PatchModulePathImports(ModulePathContext* context, bool include_d3dx) {
             {"BASS_SampleLoad", reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad)}
         };
         for (const ImportRedirect& redirect : bass_redirects) {
-            if (!vcsml_iat::Apply(context->module, "bass.dll", redirect.symbol,
+            if (!vcsml_iat::Apply(module, "bass.dll", redirect.symbol,
                     redirect.replacement, context->patches)) {
-                vcsml_iat::Restore(context->patches);
+                vcsml_iat::RestoreModule(module, context->patches);
                 return false;
             }
         }
@@ -1699,14 +1771,24 @@ VOID CALLBACK OnModuleDllNotification(
     auto* context = static_cast<ModulePathContext*>(parameter);
     const PUNICODE_STRING full_name = notification->Loaded.FullDllName;
     if (!full_name || !full_name->Buffer ||
-        (full_name->Length % sizeof(wchar_t)) != 0 ||
-        !vcsml_module_path::MatchesLoaderNotificationPath(
-            full_name->Buffer, full_name->Length / sizeof(wchar_t),
-            context->full_path_wide)) return;
+        (full_name->Length % sizeof(wchar_t)) != 0) return;
 
-    SetModulePathContextModule(context, static_cast<HMODULE>(notification->Loaded.DllBase));
-    // Patch the complete WinAPI/CRT import set before the module's DllMain runs.
-    context->imports_patched = PatchModulePathImports(context, true);
+    const HMODULE loaded_module =
+        static_cast<HMODULE>(notification->Loaded.DllBase);
+    const std::size_t path_length = full_name->Length / sizeof(wchar_t);
+    if (vcsml_module_path::MatchesLoaderNotificationPath(
+            full_name->Buffer, path_length, context->full_path_wide)) {
+        SetModulePathContextModule(context, loaded_module);
+        // Preserve the original std.asi early IAT interception for the ASI itself.
+        context->imports_patched =
+            PatchModulePathImports(context, loaded_module, true);
+        return;
+    }
+
+    // Dependencies are recorded here and patched after LoadLibraryEx returns.
+    if (vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
+            full_name->Buffer, path_length, context->game_root_wide))
+        RecordDependentModule(context, loaded_module);
 }
 
 class ScopedDllNotification {
@@ -1745,13 +1827,48 @@ bool IsModuleStillLoaded(HMODULE module) {
         reinterpret_cast<LPCSTR>(module), &current) != FALSE && current == module;
 }
 
+void PatchCapturedDependencyImports(ModulePathContext* context) {
+    if (!context) return;
+    for (HMODULE& slot : context->dependent_modules) {
+        HMODULE dependency = reinterpret_cast<HMODULE>(
+            InterlockedCompareExchangePointer(
+                reinterpret_cast<PVOID volatile*>(&slot), nullptr, nullptr));
+        if (!dependency || dependency == context->module ||
+            !IsModuleStillLoaded(dependency))
+            continue;
+        if (!PatchModulePathImports(context, dependency, true))
+            Log("could not patch path imports in dependency module %p",
+                static_cast<void*>(dependency));
+    }
+}
+
+void RestoreModulePathImports(ModulePathContext* context) {
+    if (!context) return;
+    if (context->module) {
+        if (IsModuleStillLoaded(context->module))
+            vcsml_iat::RestoreModule(context->module, context->patches);
+        else
+            vcsml_iat::DiscardModule(context->module, context->patches);
+    }
+    for (HMODULE& slot : context->dependent_modules) {
+        HMODULE dependency = reinterpret_cast<HMODULE>(
+            InterlockedCompareExchangePointer(
+                reinterpret_cast<PVOID volatile*>(&slot), nullptr, nullptr));
+        if (!dependency || dependency == context->module) continue;
+        if (IsModuleStillLoaded(dependency))
+            vcsml_iat::RestoreModule(dependency, context->patches);
+        else
+            vcsml_iat::DiscardModule(dependency, context->patches);
+    }
+}
+
 bool ReleaseLoadedModule(LoadedModule& entry) {
     if (entry.handle && !FreeLibrary(entry.handle)) {
         Log("FreeLibrary failed while unloading mod module.");
         return false;
     }
-    if (entry.path_context && entry.handle && IsModuleStillLoaded(entry.handle))
-        vcsml_iat::Restore(entry.path_context->patches);
+    if (entry.path_context)
+        RestoreModulePathImports(entry.path_context);
     if (entry.path_context) {
         UnregisterModulePathContext(entry.path_context);
         delete entry.path_context;
@@ -2582,8 +2699,7 @@ int OnShutdown(modloader_plugin_t*) {
     }
     for (auto it = g_loaded_modules.rbegin(); it != g_loaded_modules.rend(); ++it) {
         if (!ReleaseLoadedModule(*it) && it->path_context) {
-            if (IsModuleStillLoaded(it->handle))
-                vcsml_iat::Restore(it->path_context->patches);
+            RestoreModulePathImports(it->path_context);
             UnregisterModulePathContext(it->path_context);
             delete it->path_context;
             it->path_context = nullptr;
@@ -2660,6 +2776,13 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     const std::string module_directory = GetParentDirectory(full_path);
     auto* path_context = new ModulePathContext();
     path_context->game_root = g_game_root;
+    std::wstring game_root_wide;
+    if (!vcsml_module_path::ToWide(g_game_root, game_root_wide) ||
+        !vcsml_module_path::FullPathW(game_root_wide, path_context->game_root_wide)) {
+        delete path_context;
+        Log("could not normalize the game root for dependency import tracking.");
+        return 1;
+    }
     path_context->module_name = LowerAscii(module_name);
     path_context->translation_directory =
         vcsml_module_path::TranslationDirectory(full_path, !IsCleoModule(key));
@@ -2673,7 +2796,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             full_path.c_str());
         return 1;
     }
-    path_context->patches.reserve(128);
+    path_context->patches.reserve(4096);
     RegisterModulePathContext(path_context);
 
     HMODULE module = nullptr;
@@ -2691,6 +2814,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         }
     }
     InterlockedExchange(&path_context->loading, 0);
+    PatchCapturedDependencyImports(path_context);
 
     if (!working_directory_ready) {
         UnregisterModulePathContext(path_context);
@@ -2700,8 +2824,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
     if (!module) {
         const DWORD error = GetLastError();
-        if (path_context->module && IsModuleStillLoaded(path_context->module))
-            vcsml_iat::Restore(path_context->patches);
+        RestoreModulePathImports(path_context);
         UnregisterModulePathContext(path_context);
         delete path_context;
         Log("failed to load native x64 module %s (Win32 error 0x%08lX).",
@@ -2712,7 +2835,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (!path_context->module) SetModulePathContextModule(path_context, module);
     // Reapply after LoadLibrary in case this Windows build performs import
     // resolution after the LdrRegisterDllNotification callback.
-    path_context->imports_patched = PatchModulePathImports(path_context, true);
+    path_context->imports_patched = PatchModulePathImports(path_context, module, true);
     if (!path_context->imports_patched)
         Log("native module loaded without complete Win32 path redirects: %s",
             full_path.c_str());

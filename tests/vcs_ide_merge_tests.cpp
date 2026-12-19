@@ -1,6 +1,7 @@
 #include "../plugins/vcs/std.vcsfs/vcs_ide_merge.hpp"
 
 #include <cassert>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@ int main() {
 
     std::string merged;
     assert(vcs_ide_merge::MergeTexts({stock, mod}, merged));
+    std::cout << "MERGED IDE OUTPUT:\\n" << merged << std::endl;
 
     assert(merged.find("310, replacement_model") != std::string::npos);
     assert(merged.find("310, hash_00000000") == std::string::npos);

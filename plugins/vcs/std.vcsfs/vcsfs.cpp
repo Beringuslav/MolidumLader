@@ -56,9 +56,9 @@ SRWLOCK g_redirected_handles_lock = SRWLOCK_INIT;
 std::unordered_map<HANDLE, RedirectedHandleInfo> g_redirected_handles;
 
 struct ArchiveSpec {
-    const char* id;
-    const char* directory_relative;
-    const char* image_relative;
+    std::string id;
+    std::string directory_relative;
+    std::string image_relative;
 };
 
 struct ArchiveState {
@@ -167,13 +167,22 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
 // path and mod ID; this list only gates merging loose entries into an existing
 // base archive. The statically observed TXD pair remains disabled until its on-disk
 // files and directory format are checked.
-constexpr ArchiveSpec kArchiveSpecs[] = {
+const ArchiveSpec kArchiveSpecs[] = {
     {"gta3", "models\\gta3.dir", "models\\gta3.img"},
     {"mainla", "models\\mainla.dir", "models\\mainla.img"},
     {"mall", "models\\mall.dir", "models\\mall.img"},
     {"beach", "models\\beach.dir", "models\\beach.img"},
     {"cuts", "anim\\cuts.dir", "anim\\cuts.img"},
 };
+
+std::vector<ArchiveSpec> g_discovered_archive_specs;
+
+std::vector<ArchiveSpec> GetArchiveSpecs() {
+    std::vector<ArchiveSpec> specs(std::begin(kArchiveSpecs), std::end(kArchiveSpecs));
+    specs.insert(specs.end(), g_discovered_archive_specs.begin(),
+                 g_discovered_archive_specs.end());
+    return specs;
+}
 
 std::string g_game_path;
 modloader_plugin_t* g_plugin = nullptr;
@@ -559,6 +568,55 @@ std::string DataDirectiveKey(const DataDirective& directive) {
     return key;
 }
 
+void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
+    std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
+    if (!input) {
+        LogVcsfs("std.vcsfs: could not read the base VCS DAT while discovering IMG archives.");
+        return;
+    }
+
+    std::string line;
+    while (std::getline(input, line)) {
+        DataDirective directive;
+        bool ignored_line = false;
+        if (!ParseGtaDatLine(line, directive, ignored_line)) continue;
+        if (directive.section != "IMG" && directive.section != "CDIMAGE") continue;
+
+        const std::size_t dot = directive.path.find_last_of('.');
+        const std::size_t slash = directive.path.find_last_of('\\\\');
+        if (dot == std::string::npos ||
+            (slash != std::string::npos && dot < slash) ||
+            _stricmp(directive.path.c_str() + dot + 1, "img") != 0) continue;
+
+        const std::string stem = directive.path.substr(0, dot);
+        const std::size_t name_start = stem.find_last_of('\\\\');
+        const std::string id = name_start == std::string::npos
+            ? stem : stem.substr(name_start + 1);
+        if (id.empty()) continue;
+
+        bool already_known = false;
+        for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+            if (_stricmp(spec.image_relative.c_str(), directive.path.c_str()) == 0 ||
+                _stricmp(spec.id.c_str(), id.c_str()) == 0) {
+                already_known = true;
+                break;
+            }
+        }
+        if (already_known) continue;
+
+        ArchiveSpec spec;
+        spec.id = id;
+        spec.directory_relative = stem + ".dir";
+        spec.image_relative = directive.path;
+        g_discovered_archive_specs.push_back(std::move(spec));
+    }
+
+    const std::string message = "std.vcsfs: discovered " +
+        std::to_string(g_discovered_archive_specs.size()) +
+        " additional stock IMG archive(s) from gta_vcs.dat.";
+    LogVcsfs(message.c_str());
+}
+
 bool EnsureDirectoryA(const std::string& path);
 
 bool BuildDataCacheLocked(
@@ -792,7 +850,7 @@ bool GetStreamArchiveForPath(
         _stricmp(parent.c_str() + dot + 1, "img") != 0) return false;
 
     const std::string candidate_id = parent.substr(0, dot);
-    for (const ArchiveSpec& spec : kArchiveSpecs) {
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (_stricmp(candidate_id.c_str(), spec.id) == 0) {
             archive_id = spec.id;
             return true;
@@ -1688,6 +1746,9 @@ int OnStartup(modloader_plugin_t* data) {
 
     g_game_path = NormalizeGameRoot(data->loader->gamepath);
     if (g_game_path.empty()) return 1;
+
+    g_discovered_archive_specs.clear();
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\\\gta_vcs.dat");
 
     if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
         if (data->loader->Log)

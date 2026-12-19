@@ -822,6 +822,12 @@ void TestModLoaderPriorityTieOrder() {
     file.pos_filedir = static_cast<std::uint8_t>(std::strlen("modloader\\zeta_mod\\"));
     Require(GetModNameFromFile(&file) == "zeta_mod",
         "The VCS filesystem plugin did not extract the original Mod Loader mod-folder name.");
+    modloader_file_t extended_file = file;
+    extended_file.pos_eos = 0;
+    extended_file._rsv1 = MODLOADER_FILE_EXTENDED_PATH_FLAG |
+        static_cast<std::uint32_t>(std::strlen("modloader\\zeta_mod\\"));
+    Require(GetModNameFromFile(&extended_file) == "zeta_mod",
+        "The VCS extended-path ABI did not preserve the original Mod Loader mod-folder name.");
 
     OverlayCandidates candidates;
     OverlayEntry alpha;

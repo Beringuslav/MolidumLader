@@ -1608,6 +1608,26 @@ void TestVcsStreamResourceClassification() {
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
 
+void TestCleoScriptsAreNotGenericFileOverlays() {
+    std::string key;
+    Require(!GetNamedFileOverlayKey("CLEO\\mission.cm", key),
+        "A CLEO custom mission was incorrectly classified as a generic named-file overlay.");
+    Require(!GetNamedFileOverlayKey("CLEO\\script.cs", key) &&
+        !GetNamedFileOverlayKey("CLEO\\script.cs3", key) &&
+        !GetNamedFileOverlayKey("CLEO\\script.cs4", key) &&
+        !GetNamedFileOverlayKey("CLEO\\script.cs5", key),
+        "A CLEO script was incorrectly classified as a generic named-file overlay.");
+    Require(IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs") &&
+        IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs3") &&
+        IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs4") &&
+        IsUnsupportedBinaryOrScriptPath("CLEO\\script.cs5") &&
+        IsUnsupportedBinaryOrScriptPath("CLEO\\mission.cm"),
+        "A CLEO script extension was not excluded from generic VCSFS file handling.");
+    Require(GetNamedFileOverlayKey("scripts\\main.scm", key) &&
+        key == "scm\\main.scm",
+        "The standard std.scm main mission override was incorrectly disabled.");
+}
+
 void TestStandardMoviesFxAndSpritesRouting() {
     std::string filename;
     std::string key;
@@ -3137,7 +3157,8 @@ int main() {
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestDirectorylessIndexRebuiltAfterDatRefresh();
         TestStockArchiveDiscoveryFromVcsDat();
-        TestStandardMoviesFxAndSpritesRouting();
+        TestCleoScriptsAreNotGenericFileOverlays();
+    TestStandardMoviesFxAndSpritesRouting();
         TestLooseStreamResourceFilenameLookup();
         TestDiscoveredArchiveRefreshRemovesStaleSpecs();
         TestArchivePairGuard();

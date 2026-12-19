@@ -2408,41 +2408,6 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
         return MODLOADER_BEHAVIOUR_YES;
     }
 
-    const std::vector<std::string> directoryless_targets =
-        GetDirectorylessImageTargetsForModPath(key);
-    if (!directoryless_targets.empty() && !HasSiblingDirectoryFile(entry.full_path)) {
-        AcquireSRWLockExclusive(&g_overlay_lock);
-        AddOverlayCandidate(g_overlay, key, entry);
-        for (const std::string& target : directoryless_targets)
-            AddOverlayCandidate(g_directoryless_img_overlays, target, entry);
-        g_directoryless_img_file_targets[NormalizeAbsolutePathKey(entry.full_path)] =
-            directoryless_targets;
-        ReleaseSRWLockExclusive(&g_overlay_lock);
-        for (const std::string& target : directoryless_targets)
-            MarkDirectorylessImageDirty(target);
-        InterlockedIncrement(&g_diag_loose_installed);
-        return 0;
-    }
-
-    const std::string normalized_full_path = NormalizeAbsolutePathKey(full_path);
-    std::vector<std::string> directoryless_targets;
-    AcquireSRWLockExclusive(&g_overlay_lock);
-    const auto directoryless_file = g_directoryless_img_file_targets.find(normalized_full_path);
-    if (directoryless_file != g_directoryless_img_file_targets.end()) {
-        directoryless_targets = directoryless_file->second;
-        for (const std::string& target : directoryless_targets)
-            RemoveOverlayCandidate(g_directoryless_img_overlays, target, mod_id);
-        RemoveOverlayCandidate(g_overlay, key, mod_id);
-        g_directoryless_img_file_targets.erase(directoryless_file);
-    }
-    ReleaseSRWLockExclusive(&g_overlay_lock);
-    if (!directoryless_targets.empty()) {
-        for (const std::string& target : directoryless_targets)
-            MarkDirectorylessImageDirty(target);
-        InterlockedIncrement(&g_diag_loose_removed);
-        return 0;
-    }
-
     std::string archive_id;
     std::string archive_filename;
     if (GetStreamArchiveForPath(key, archive_id, archive_filename)) {

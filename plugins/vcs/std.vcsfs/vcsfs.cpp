@@ -1181,6 +1181,45 @@ bool RemoveReadmeOverlay(
     return true;
 }
 
+std::vector<ReadmeOverlay> GetReadmeOverlaysInOrder() {
+    std::vector<ReadmeOverlay> readmes;
+    AcquireSRWLockShared(&g_readme_lock);
+    readmes.reserve(g_readme_overlays.size());
+    for (const auto& item : g_readme_overlays)
+        readmes.push_back(item.second);
+    ReleaseSRWLockShared(&g_readme_lock);
+
+    std::sort(readmes.begin(), readmes.end(),
+        [](const ReadmeOverlay& left, const ReadmeOverlay& right) {
+            if (left.entry.priority != right.entry.priority)
+                return left.entry.priority < right.entry.priority;
+            if (left.entry.mod_name.empty() != right.entry.mod_name.empty())
+                return left.entry.mod_name.empty();
+            if (!left.entry.mod_name.empty() &&
+                _stricmp(left.entry.mod_name.c_str(), right.entry.mod_name.c_str()) != 0)
+                return _stricmp(left.entry.mod_name.c_str(), right.entry.mod_name.c_str()) < 0;
+            if (left.entry.mod_id != right.entry.mod_id)
+                return left.entry.mod_id < right.entry.mod_id;
+            return _stricmp(
+                left.entry.full_path.c_str(), right.entry.full_path.c_str()) < 0;
+        });
+    return readmes;
+}
+
+std::string GetReadmeIdeText() {
+    std::string text;
+    for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
+        text += readme.ide_text;
+    return text;
+}
+
+std::string GetReadmeCarcolsText() {
+    std::string text;
+    for (const ReadmeOverlay& readme : GetReadmeOverlaysInOrder())
+        text += readme.carcols_text;
+    return text;
+}
+
 void MarkReadmeDataDirty() {
     AcquireSRWLockExclusive(&g_data_lock);
     DataState& state = g_data_states["gta_vcs"];

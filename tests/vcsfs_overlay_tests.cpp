@@ -1753,8 +1753,8 @@ void TestTrackStreamPakFilenameLookup() {
         "An unrelated extensionless file outside STREAMS was accepted.");
     Require(!GetStreamPakFileOverlayKey("STREAMS\\custom_track.ogg", selected_path),
         "An OGG file was incorrectly treated as an extensionless stream pack.");
-    Require(GetStreamPakLookupKey("custom_track", selected_path),
-        "The std.tracks lookup did not resolve an extensionless stream by basename.");
+    Require(GetStreamPakLookupKey("AUDIO\\STREAMS\\custom_track", selected_path),
+        "The std.tracks lookup did not resolve an extensionless stream through its STREAMS path.");
 
     Require(GetNamedFileOverlayKey("data\\traklkup.dat", selected_path),
         "The original std.tracks traklkup.dat override was not recognized.");

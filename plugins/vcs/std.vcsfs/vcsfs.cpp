@@ -3538,11 +3538,11 @@ void ReclassifyInstalledStreamResources() {
         };
 
         if (resource.in_archive) {
-            if (has_candidate(g_stream_resource_overlays) ||
-                has_candidate(g_loose_stream_resource_overlays))
+            // Keep the global filename index: upstream std.stream resolves
+            // resources by their hashed filename across every registered IMG.
+            // Only remove this candidate from the synthetic loose-archive set.
+            if (has_candidate(g_loose_stream_resource_overlays))
                 loose_index_changed = true;
-            RemoveStreamResourceCandidate(
-                g_stream_resource_overlays, resource.filename, resource.entry.full_path);
             RemoveStreamResourceCandidate(
                 g_loose_stream_resource_overlays, resource.filename, resource.entry.full_path);
         } else {

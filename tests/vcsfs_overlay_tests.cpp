@@ -706,7 +706,6 @@ void TestStockArchiveDiscoveryFromVcsDat() {
     Require(EnsureDirectoryA(g_game_path + "data"),
         "Could not create the VCS DAT archive-discovery fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
-        "# Base VCS archive declarations\\r\\n"
         "# Base VCS archive declarations\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
 

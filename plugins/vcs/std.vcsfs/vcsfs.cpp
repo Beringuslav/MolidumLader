@@ -1749,6 +1749,7 @@ int OnStartup(modloader_plugin_t* data) {
 
     g_discovered_archive_specs.clear();
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
+    DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
 
     if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
         if (data->loader->Log)

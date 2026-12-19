@@ -548,7 +548,8 @@ bool IsImgV2ArchiveA(const std::string& path) {
     std::uint32_t entry_count = 0;
     input.read(magic, sizeof(magic));
     input.read(reinterpret_cast<char*>(&entry_count), sizeof(entry_count));
-    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 || entry_count == 0)
+    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 ||
+        entry_count == 0 || entry_count > 1000000)
         return false;
     input.seekg(0, std::ios::end);
     const std::streamoff file_size = input.tellg();
@@ -3711,7 +3712,8 @@ bool BuildV1ArchiveFromV2(
     std::uint32_t entry_count = 0;
     input.read(magic, sizeof(magic));
     input.read(reinterpret_cast<char*>(&entry_count), sizeof(entry_count));
-    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 || entry_count == 0)
+    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 ||
+        entry_count == 0 || entry_count > 1000000)
         return false;
 
     input.seekg(0, std::ios::end);
@@ -3771,7 +3773,10 @@ bool BuildV1ArchiveFromV2(
     struct TemporaryV2ConversionFiles {
         const std::string& image_path;
         const std::string& directory_path;
-        bool keep = false;
+        bool keep;
+        TemporaryV2ConversionFiles(
+            const std::string& image, const std::string& directory)
+            : image_path(image), directory_path(directory), keep(false) {}
         ~TemporaryV2ConversionFiles() {
             if (!keep) {
                 DeleteFileA(ExtendedLengthPathA(image_path).c_str());

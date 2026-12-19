@@ -593,25 +593,79 @@ void DiscoverStockArchivesFromDataFile(
         return;
     }
 
+    auto archive_path_exists = [&](const std::string& relative_path) -> bool {
+        const std::string key = NormalizeDataPath(relative_path);
+        if (key.empty()) return false;
+        const std::string full_path = g_game_path + key;
+        const DWORD attributes =
+            GetFileAttributesA(ExtendedLengthPathA(full_path).c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) return true;
+
+        AcquireSRWLockShared(&g_overlay_lock);
+        const auto overlay = g_overlay.find(key);
+        const bool present = overlay != g_overlay.end() &&
+            FindBestOverlay(overlay->second) != nullptr;
+        ReleaseSRWLockShared(&g_overlay_lock);
+        return present;
+    };
+
     std::string line;
-    std::string image_path_prefix;
+    std::vector<std::string> image_path_prefixes;
     while (std::getline(input, line)) {
         DataDirective directive;
         bool ignored_line = false;
         if (!ParseGtaDatLine(line, directive, ignored_line)) continue;
 
         if (directive.section == "IMAGEPATH") {
-            image_path_prefix = directive.path;
-            if (!image_path_prefix.empty() && image_path_prefix.back() != '\\')
-                image_path_prefix.push_back('\\');
+            image_path_prefixes.clear();
+            std::size_t start = 0;
+            while (start <= directive.path.size()) {
+                const std::size_t separator = directive.path.find(';', start);
+                std::string prefix = TrimAscii(directive.path.substr(
+                    start, separator == std::string::npos
+                        ? std::string::npos : separator - start));
+                prefix = NormalizeDataPath(prefix);
+                while (!prefix.empty() && prefix.back() == '\\')
+                    prefix.pop_back();
+                if (!prefix.empty()) image_path_prefixes.push_back(prefix);
+                if (separator == std::string::npos) break;
+                start = separator + 1;
+            }
             continue;
         }
         if (directive.section != "CDIMAGE") continue;
 
-        std::string image_relative = directive.path;
-        if (!image_path_prefix.empty() &&
-            image_relative.find_first_of("\\\\/") == std::string::npos) {
-            image_relative = image_path_prefix + image_relative;
+        const std::string image_token = NormalizeDataPath(directive.path);
+        const bool absolute_path = !image_token.empty() &&
+            (image_token[0] == '\\' || image_token.find(':') != std::string::npos);
+        const bool has_subdirectory =
+            image_token.find_first_of("\\\\/") != std::string::npos;
+        std::vector<std::string> image_candidates;
+        if (!absolute_path && !has_subdirectory) {
+            for (const std::string& prefix : image_path_prefixes)
+                image_candidates.push_back(prefix + "\\" + image_token);
+        }
+        image_candidates.push_back(image_token);
+        if (!absolute_path && has_subdirectory) {
+            for (const std::string& prefix : image_path_prefixes)
+                image_candidates.push_back(prefix + "\\" + image_token);
+        }
+
+        std::string image_relative;
+        for (const std::string& candidate : image_candidates) {
+            if (archive_path_exists(candidate)) {
+                image_relative = NormalizeDataPath(candidate);
+                break;
+            }
+        }
+        if (image_relative.empty()) {
+            if (!absolute_path && !has_subdirectory &&
+                !image_path_prefixes.empty()) {
+                image_relative = image_path_prefixes.front() + "\\" + image_token;
+            } else {
+                image_relative = image_token;
+            }
         }
 
         const std::size_t dot = image_relative.find_last_of('.');

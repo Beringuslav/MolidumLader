@@ -2775,10 +2775,21 @@ bool FindWeaponCachePathA(
         readme_source_path = cache_directory + "\\readme_" +
             std::to_string(HashPath(relative_key)) + "_" +
             std::to_string(g_weapon_cache_generation) + ".dat";
-        if (!WriteTextFileA(readme_source_path, readme_text)) {
+        std::ofstream readme_output(
+            ExtendedLengthPathA(readme_source_path).c_str(),
+            std::ios::binary | std::ios::trunc);
+        if (!readme_output) {
             ReleaseSRWLockExclusive(&g_weapon_cache_lock);
             return false;
         }
+        readme_output.write(readme_text.data(),
+            static_cast<std::streamsize>(readme_text.size()));
+        readme_output.flush();
+        if (!readme_output) {
+            ReleaseSRWLockExclusive(&g_weapon_cache_lock);
+            return false;
+        }
+        readme_output.close();
     }
 
     std::vector<std::string> source_paths;

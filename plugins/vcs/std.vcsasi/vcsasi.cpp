@@ -247,6 +247,39 @@ bool IsReservedLoaderModule(const std::string& key) {
            filename == "vc.cleo.asi";
 }
 
+bool IsIncompatibleModule(const std::string& key, std::uint64_t size) {
+    struct IncompatibleModule {
+        const char* filename;
+        std::uint64_t size;
+    };
+    // Preserve the original std.asi path-translator compatibility exceptions.
+    // These are exact legacy binary-size signatures, not blanket filename bans.
+    static const IncompatibleModule incompatible[] = {
+        {"ragdoll.asi", 198656},
+        {"normalmap.asi", 83456},
+        {"outfit.asi", 88064},
+        {"colormod.asi", 111104},
+        {"dof.asi", 110592},
+        {"bullet.asi", 97280},
+        {"google.asi", 112128},
+        {"airlimit.asi", 79872},
+        {"killlog.asi", 98816},
+        {"weaponlimit.asi", 99840},
+        {"maplimit.asi", 50688},
+        {"gta_iv_hud.asi", 50688},
+        {"handlingadder.asi", 55296}
+    };
+
+    const std::size_t slash = key.find_last_of('\\');
+    const std::string filename = key.substr(
+        slash == std::string::npos ? 0 : slash + 1);
+    for (const IncompatibleModule& entry : incompatible) {
+        if (filename == entry.filename && size == entry.size)
+            return true;
+    }
+    return false;
+}
+
 
 ModulePathContext* FindModulePathContext(const void* caller_address) {
     if (!caller_address) return nullptr;
@@ -2458,6 +2491,11 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     if (!GetRelativeKey(file, key) ||
         !IsModuleExtension(key) ||
         IsReservedLoaderModule(key)) {
+        return MODLOADER_BEHAVIOUR_NO;
+    }
+    if (IsIncompatibleModule(key, file->size)) {
+        Log("incompatible legacy ASI binary skipped by the original std.asi compatibility rule: %s",
+            key.c_str());
         return MODLOADER_BEHAVIOUR_NO;
     }
 

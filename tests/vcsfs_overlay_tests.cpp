@@ -545,6 +545,35 @@ void TestCustomArchiveAutoRegistration() {
         "The custom archive pair candidates did not match by Mod Loader ID.");
     Require(!IsStockArchiveId(parsed_archive_id),
         "A custom archive was incorrectly classified as a stock archive.");
+
+    OverlayEntry resource;
+    resource.full_path = g_game_path + "mods\\qaz\\custom.img\\vehicle.dff";
+    resource.mod_name = "middle_mod";
+    resource.mod_id = 51;
+    resource.priority = 80;
+    AddOverlayCandidate(g_overlay, "qaz\\custom.img\\vehicle.dff", resource);
+    AddStreamResourceCandidate(g_stream_resource_overlays, "vehicle.dff", resource);
+    std::string custom_stream_archive;
+    std::string custom_stream_filename;
+    Require(!GetStreamArchiveForPath(
+        "qaz\\custom.img\\vehicle.dff", custom_stream_archive, custom_stream_filename),
+        "A custom IMG resource was classified before its archive pair was discovered.");
+    DiscoverModArchivePairsFromOverlay();
+    ReclassifyInstalledStreamResources();
+    Require(GetStreamArchiveForPath(
+        "qaz\\custom.img\\vehicle.dff", custom_stream_archive, custom_stream_filename) &&
+        custom_stream_archive != parsed_archive_id &&
+        custom_stream_filename == "vehicle.dff",
+        "A custom IMG pair installed by a mod was not discovered before stream-resource classification.");
+    const auto custom_entries = g_archive_overlays.find(custom_stream_archive);
+    Require(custom_entries != g_archive_overlays.end() &&
+            custom_entries->second.find("vehicle.dff") != custom_entries->second.end(),
+        "A resource installed before its custom IMG pair was not migrated into the archive overlay.");
+    Require(FindStreamResourceOverlay(
+        g_stream_resource_overlays, "models\\vehicle.dff") == nullptr,
+        "A resource migrated into a custom IMG archive remained in the loose stream index.");
+    Require(!IsStockArchiveId(parsed_archive_id),
+        "A custom archive was incorrectly classified as a stock archive.");
     Require(HasCustomArchiveRegistrations(),
         "The complete custom IMG pair was not discovered for automatic DAT registration.");
 
@@ -570,13 +599,9 @@ void TestCustomArchiveAutoRegistration() {
         custom_archive_id != parsed_archive_id &&
         !IsStockArchiveId(custom_archive_id),
         "The merged-DAT custom archive did not receive a stable path-specific identity.");
-    std::string custom_stream_archive;
-    std::string custom_stream_filename;
-    Require(GetStreamArchiveForPath(
-        "qaz\\custom.img\\vehicle.dff", custom_stream_archive, custom_stream_filename) &&
-        custom_stream_archive == custom_archive_id &&
-        custom_stream_filename == "vehicle.dff",
-        "A custom IMG archive discovered from the merged DAT did not route its loose resources.");
+    Require(custom_stream_archive == custom_archive_id &&
+            custom_stream_filename == "vehicle.dff",
+        "The merged-DAT custom archive identity did not match the pre-game archive registration.");
     std::string rebuilt_cache_path;
     Require(BuildDataCacheLocked(kDataSpecs[0], {}, rebuilt_cache_path),
         "The VCS DAT could not be rebuilt after registering a custom archive.");
@@ -595,6 +620,9 @@ void TestCustomArchiveAutoRegistration() {
         "The active VCS DAT cache changed before restart after custom archive removal.");
 
     g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+    g_stream_resource_overlays.clear();
     g_data_overlays.clear();
     g_data_states.clear();
     ClearDataDiscoveredArchiveSpecsForTests();

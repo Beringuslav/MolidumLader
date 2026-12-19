@@ -1677,6 +1677,40 @@ void TestLooseStreamResourceFilenameLookup() {
         "Loose streamed-resource lookup did not restore the next filename match.");
 }
 
+void TestVcsExtendedStandardDataMergers() {
+    std::string merged;
+
+    const std::vector<std::string> surface_audio_sources = {
+        "ASPHALT 1 0 0 0 0 0 0 0 0\n",
+        "ASPHALT 0 1 0 0 0 0 0 0 0\n"
+    };
+    Require(vcs_surfaceaudio_merge::MergeTexts(surface_audio_sources, merged),
+        "The VCS surface-audio data merger rejected a valid record.");
+    Require(merged.find("ASPHALT") != std::string::npos &&
+            merged.find("0 1 0 0 0 0 0 0 0") != std::string::npos,
+        "The VCS surface-audio merger did not apply the higher-priority keyed record.");
+
+    const std::vector<std::string> surface_info_sources = {
+        "ASPHALT asphalt 1.0 2.0 a b 12345678901234567890123456789 c\n",
+        "ASPHALT concrete 3.0 4.0 x y 98765432109876543210987654321 z\n"
+    };
+    Require(vcs_surfaceinfo_merge::MergeTexts(surface_info_sources, merged),
+        "The VCS surface-info data merger rejected a valid record.");
+    Require(merged.find("concrete") != std::string::npos &&
+            merged.find("asphalt") == std::string::npos,
+        "The VCS surface-info merger did not replace the record by its surface key.");
+
+    const std::vector<std::string> procedural_object_sources = {
+        "object_a model_a 1 2 3 4 5 6 7 8 9 10 11 12\n",
+        "object_b model_b 1 2 3 4 5 6 7 8 9 10 11 12\n"
+    };
+    Require(vcs_procobj_merge::MergeTexts(procedural_object_sources, merged),
+        "The VCS procedural-object data merger rejected valid records.");
+    Require(merged.find("object_a") != std::string::npos &&
+            merged.find("object_b") != std::string::npos,
+        "The VCS procedural-object merger did not retain unique records from both sources.");
+}
+
 void TestVcsViceGxtCodecAndFxtInjection() {
     using namespace modloader::vcs_x64;
 
@@ -3011,6 +3045,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
+        TestVcsExtendedStandardDataMergers();
         TestVcsViceGxtCodecAndFxtInjection();
         TestVcsFxtFileOverlayCache();
         TestGxtAndScmFilenameOverlayLookup();

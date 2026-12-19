@@ -539,6 +539,8 @@ const OverlayEntry* FindSfxPakOverlay(
     return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
 }
 
+std::string ExtendedLengthPathA(const std::string& path);
+
 bool IsImgV2ArchiveA(const std::string& path) {
     std::ifstream input(ExtendedLengthPathA(path), std::ios::binary);
     if (!input) return false;
@@ -3698,18 +3700,153 @@ bool BuildStreamResourceArchiveRegistrations(
     return true;
 }
 
+bool BuildV1ArchiveFromV2(
+    const std::string& source_image_path,
+    const std::string& target_directory_path,
+    const std::string& target_image_path) {
+    std::ifstream input(ExtendedLengthPathA(source_image_path), std::ios::binary);
+    if (!input) return false;
+
+    char magic[4]{};
+    std::uint32_t entry_count = 0;
+    input.read(magic, sizeof(magic));
+    input.read(reinterpret_cast<char*>(&entry_count), sizeof(entry_count));
+    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 || entry_count == 0)
+        return false;
+
+    input.seekg(0, std::ios::end);
+    const std::streamoff source_size_signed = input.tellg();
+    if (source_size_signed <= 0) return false;
+    const std::uint64_t source_size = static_cast<std::uint64_t>(source_size_signed);
+    const std::uint64_t directory_end = 8ull +
+        static_cast<std::uint64_t>(entry_count) * sizeof(ImgV2DirectoryEntry);
+    if (directory_end > source_size) return false;
+    const std::uint64_t payload_start_bytes =
+        ((directory_end + 2047ull) / 2048ull) * 2048ull;
+    if (payload_start_bytes >= source_size) return false;
+    const std::uint64_t payload_start_blocks = payload_start_bytes / 2048ull;
+    const std::uint64_t payload_size = source_size - payload_start_bytes;
+
+    std::vector<ImgV2DirectoryEntry> v2_entries(entry_count);
+    input.clear();
+    input.seekg(8, std::ios::beg);
+    input.read(reinterpret_cast<char*>(v2_entries.data()),
+        static_cast<std::streamsize>(v2_entries.size() * sizeof(ImgV2DirectoryEntry)));
+    if (!input) return false;
+
+    std::vector<ImgV1DirectoryEntry> v1_entries;
+    v1_entries.reserve(v2_entries.size());
+    for (const ImgV2DirectoryEntry& source_entry : v2_entries) {
+        if (!source_entry.filename[0]) continue;
+
+        // Stock IMG V2 archives use the streaming-size field and leave the
+        // archive-size field at zero. Differing non-zero sizes imply a packed
+        // representation that cannot be passed to the VCS IMG V1 loader.
+        if (source_entry.stream_size_blocks && source_entry.archive_size_blocks &&
+            source_entry.stream_size_blocks != source_entry.archive_size_blocks)
+            return false;
+        const std::uint32_t size_blocks = source_entry.stream_size_blocks
+            ? source_entry.stream_size_blocks : source_entry.archive_size_blocks;
+        if (!size_blocks || source_entry.offset_blocks < payload_start_blocks)
+            return false;
+
+        const std::uint64_t source_offset =
+            static_cast<std::uint64_t>(source_entry.offset_blocks) * 2048ull;
+        const std::uint64_t stored_size =
+            static_cast<std::uint64_t>(size_blocks) * 2048ull;
+        if (source_offset < payload_start_bytes ||
+            source_offset > source_size || stored_size > source_size - source_offset)
+            return false;
+
+        ImgV1DirectoryEntry converted{};
+        converted.offset_blocks = static_cast<std::uint32_t>(
+            source_entry.offset_blocks - payload_start_blocks);
+        converted.size_blocks = size_blocks;
+        std::memcpy(converted.filename, source_entry.filename,
+            sizeof(converted.filename));
+        v1_entries.push_back(converted);
+    }
+    if (v1_entries.empty()) return false;
+
+    DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
+    DeleteFileA(ExtendedLengthPathA(target_directory_path).c_str());
+
+    std::ofstream image_output(
+        ExtendedLengthPathA(target_image_path), std::ios::binary | std::ios::trunc);
+    if (!image_output) return false;
+    input.clear();
+    input.seekg(static_cast<std::streamoff>(payload_start_bytes), std::ios::beg);
+    char buffer[64 * 1024];
+    while (input) {
+        input.read(buffer, sizeof(buffer));
+        const std::streamsize count = input.gcount();
+        if (count > 0) image_output.write(buffer, count);
+        if (!image_output) return false;
+    }
+    image_output.flush();
+    const bool image_ok = static_cast<bool>(image_output);
+    image_output.close();
+    if (!image_ok) return false;
+
+    std::ofstream directory_output(
+        ExtendedLengthPathA(target_directory_path), std::ios::binary | std::ios::trunc);
+    if (!directory_output) {
+        DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
+        return false;
+    }
+    directory_output.write(reinterpret_cast<const char*>(v1_entries.data()),
+        static_cast<std::streamsize>(v1_entries.size() * sizeof(ImgV1DirectoryEntry)));
+    directory_output.flush();
+    const bool directory_ok = static_cast<bool>(directory_output);
+    directory_output.close();
+    if (!directory_ok) {
+        DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
+        DeleteFileA(ExtendedLengthPathA(target_directory_path).c_str());
+        return false;
+    }
+
+    (void)payload_size;
+    return true;
+}
+
 bool BuildArchiveCacheLocked(
     const ArchiveSpec& spec,
     const OverlayMap& overlays,
     const ArchiveBaseOverride& base_override,
     std::string& cache_directory_path,
     std::string& cache_image_path) {
-    if (overlays.empty() || g_game_path.empty()) return false;
+    if (g_game_path.empty() || (overlays.empty() && !base_override.active)) return false;
 
     const std::string base_directory_path = base_override.active
         ? base_override.directory_path : g_game_path + spec.directory_relative;
     const std::string base_image_path = base_override.active
         ? base_override.image_path : g_game_path + spec.image_relative;
+
+    const bool base_is_v2 = base_override.active &&
+        _stricmp(base_directory_path.c_str(), base_image_path.c_str()) == 0 &&
+        IsImgV2ArchiveA(base_image_path);
+    if (base_is_v2) {
+        cache_directory_path = g_game_path + "modloader\\.data\\cache\\vcs-stream";
+        if (!EnsureDirectoryA(cache_directory_path)) return false;
+        const std::string converted_base = cache_directory_path +
+            "\\vcsml_" + spec.id + "_v2base";
+        const std::string converted_image = converted_base + ".img";
+        const std::string converted_directory = converted_base + ".dir";
+        if (!BuildV1ArchiveFromV2(
+                base_image_path, converted_directory, converted_image)) {
+            LogVcsfs("std.vcsfs: rejected an IMG V2 archive with invalid or packed entries.");
+            return false;
+        }
+
+        ArchiveBaseOverride converted_override = base_override;
+        converted_override.directory_path = converted_directory;
+        converted_override.image_path = converted_image;
+        const bool built = BuildArchiveCacheLocked(
+            spec, overlays, converted_override, cache_directory_path, cache_image_path);
+        DeleteFileA(ExtendedLengthPathA(converted_image).c_str());
+        DeleteFileA(ExtendedLengthPathA(converted_directory).c_str());
+        return built;
+    }
 
     std::ifstream directory_input(ExtendedLengthPathA(base_directory_path), std::ios::binary);
     if (!directory_input) return false;

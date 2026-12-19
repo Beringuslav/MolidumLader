@@ -863,6 +863,9 @@ const char* const* GetDataSectionOrder(std::size_t& count) {
 
 SRWLOCK g_data_lock = SRWLOCK_INIT;
 SRWLOCK g_ide_cache_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::string> g_ide_cache_paths;
+std::uint64_t g_ide_cache_generation = 0;
+bool g_ide_restart_log_sent = false;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
 std::unordered_map<std::string, DataState> g_data_states;
 
@@ -1374,6 +1377,15 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
 
     AcquireSRWLockExclusive(&g_ide_cache_lock);
 
+    const auto cached = g_ide_cache_paths.find(relative_key);
+    if (cached != g_ide_cache_paths.end() && IsRegularFileA(cached->second)) {
+        cache_path = cached->second;
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return true;
+    }
+    if (cached != g_ide_cache_paths.end())
+        g_ide_cache_paths.erase(cached);
+
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
     const auto overlay = g_overlay.find(relative_key);
@@ -1398,6 +1410,7 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
     const bool has_base = IsRegularFileA(base_path);
     if (!has_base && overlays.size() == 1) {
         cache_path = overlays.front().full_path;
+        g_ide_cache_paths[relative_key] = cache_path;
         ReleaseSRWLockExclusive(&g_ide_cache_lock);
         return true;
     }
@@ -1416,7 +1429,8 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
     }
 
     cache_path = cache_directory + "\\vcsml_" +
-        std::to_string(HashPath(relative_key)) + ".ide";
+        std::to_string(HashPath(relative_key)) + "_" +
+        std::to_string(g_ide_cache_generation) + ".ide";
     const std::string temporary_path = cache_path + ".tmp";
     SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
     SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
@@ -1440,11 +1454,23 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
         return false;
     }
 
+    g_ide_cache_paths[relative_key] = cache_path;
     const std::string message =
         "std.vcsfs: merged VCS IDE file " + relative_key + ".";
     LogVcsfs(message.c_str());
     ReleaseSRWLockExclusive(&g_ide_cache_lock);
     return true;
+}
+
+void InvalidateIdeCachePaths() {
+    AcquireSRWLockExclusive(&g_ide_cache_lock);
+    if (!g_ide_cache_paths.empty() && !g_ide_restart_log_sent) {
+        LogVcsfs("std.vcsfs: IDE overlay changed after an IDE file was opened; restart the game to apply it.");
+        g_ide_restart_log_sent = true;
+    }
+    ++g_ide_cache_generation;
+    g_ide_cache_paths.clear();
+    ReleaseSRWLockExclusive(&g_ide_cache_lock);
 }
 
 bool GetStreamArchiveForPath(
@@ -2716,6 +2742,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_overlay_lock);
         for (const std::string& target : directoryless_targets)
             MarkDirectorylessArchiveTargetDirty(target);
+        if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
         InterlockedIncrement(&g_diag_loose_installed);
         return 0;
     }
@@ -2788,6 +2815,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_overlay_lock);
         InterlockedIncrement(&g_diag_loose_installed);
     }
+    if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     return 0;
 }
 
@@ -2842,6 +2870,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (!directoryless_targets.empty()) {
         for (const std::string& target : directoryless_targets)
             MarkDirectorylessArchiveTargetDirty(target);
+        if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
         return 0;
     }
 
@@ -2913,6 +2942,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
         ReleaseSRWLockExclusive(&g_overlay_lock);
     }
+    if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     return 0;
 }
 

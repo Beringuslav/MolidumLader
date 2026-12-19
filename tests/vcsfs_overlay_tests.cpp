@@ -904,6 +904,39 @@ void TestModLoaderPriorityTieOrder() {
         "Equal-priority whole-archive pairs did not follow the original core's mod-name ordering.");
 }
 
+void TestStreamFilenamePriorityAcrossPaths() {
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+
+    OverlayEntry exact;
+    exact.full_path = g_game_path + "modloader\\exact_path\\models\\shared.txd";
+    exact.mod_name = "exact_path";
+    exact.mod_id = 101;
+    exact.priority = 40;
+    AddOverlayCandidate(g_overlay, "models\\shared.txd", exact);
+
+    OverlayEntry streamed;
+    streamed.full_path = g_game_path + "modloader\\streamed_folder\\shared.txd";
+    streamed.mod_name = "streamed_folder";
+    streamed.mod_id = 102;
+    streamed.priority = 90;
+    AddStreamResourceCandidate(g_stream_resource_overlays, "shared.txd", streamed);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("models\\shared.txd", selected_path) &&
+            selected_path == streamed.full_path,
+        "A lower-priority exact-path overlay shadowed a higher-priority filename-based stream resource.");
+
+    exact.priority = 100;
+    AddOverlayCandidate(g_overlay, "models\\shared.txd", exact);
+    Require(FindOverlayPathA("models\\shared.txd", selected_path) &&
+            selected_path == exact.full_path,
+        "A higher-priority exact-path overlay did not beat a lower-priority filename-based stream resource.");
+
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+}
+
 void TestUpstreamStreamResourceClassification() {
     using modloader::vcs_x64::ClassifyStreamResourcePath;
     using modloader::vcs_x64::StreamResourceType;
@@ -1242,6 +1275,7 @@ int main() {
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
+        TestStreamFilenamePriorityAcrossPaths();
         TestUpstreamStreamResourceClassification();
         TestResourceRouting();
         TestStockArchiveDiscoveryFromVcsDat();

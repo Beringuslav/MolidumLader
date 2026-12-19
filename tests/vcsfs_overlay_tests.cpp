@@ -160,6 +160,10 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
         "Could not create high-priority IMG entry fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\entry_low"),
         "Could not create low-priority IMG entry fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\entry_zeta"),
+        "Could not create equal-priority winning IMG entry fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\entry_alpha"),
+        "Could not create equal-priority losing IMG entry fixture folder.");
 
     ImgV1DirectoryEntry base_entry{};
     base_entry.offset_blocks = 0;

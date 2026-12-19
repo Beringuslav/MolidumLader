@@ -962,10 +962,16 @@ bool ParseGtaDatLine(
         const std::size_t level_end = remainder.find_first_of(" \t");
         if (level_end == std::string::npos) return false;
         const std::string level_text = remainder.substr(0, level_end);
-        char* parse_end = nullptr;
-        const unsigned long long level = std::strtoull(level_text.c_str(), &parse_end, 10);
-        if (!parse_end || *parse_end || level > 0xFFFFFFFFull) return false;
-        directive.level = static_cast<std::uint32_t>(level);
+        // Match upstream gtadat_traits: std::stoi parses a signed int and the
+        // result is stored in uint32_t. VCS DATs can therefore carry negative
+        // COLFILE sentinels, which intentionally wrap to their 32-bit value.
+        // The original parser also leaves the default level (zero) in place
+        // when the token is malformed, rather than rejecting the whole line.
+        try {
+            directive.level = static_cast<std::uint32_t>(std::stoi(level_text));
+        } catch (const std::logic_error&) {
+            // Preserve the upstream default level of zero.
+        }
         remainder = TrimAscii(remainder.substr(level_end + 1));
     }
 

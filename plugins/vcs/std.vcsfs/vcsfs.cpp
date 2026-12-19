@@ -245,8 +245,22 @@ const ArchiveSpec kArchiveSpecs[] = {
 SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;
 std::vector<ArchiveSpec> g_discovered_archive_specs;
 
+bool IsRegularFileA(const std::string& path) {
+    const DWORD attributes = GetFileAttributesA(ExtendedLengthPathA(path).c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
 std::vector<ArchiveSpec> GetArchiveSpecs() {
-    std::vector<ArchiveSpec> specs(std::begin(kArchiveSpecs), std::end(kArchiveSpecs));
+    std::vector<ArchiveSpec> specs;
+    // A DAT CDIMAGE entry is not proof that the game uses a conventional
+    // external .dir pair: VCS also has directory-less world IMG streams.
+    // Enable V1 per-entry archive handling only when both real files exist.
+    for (const ArchiveSpec& spec : kArchiveSpecs) {
+        if (IsRegularFileA(g_game_path + spec.directory_relative) &&
+            IsRegularFileA(g_game_path + spec.image_relative))
+            specs.push_back(spec);
+    }
     AcquireSRWLockShared(&g_discovered_archive_lock);
     specs.insert(specs.end(), g_discovered_archive_specs.begin(),
                  g_discovered_archive_specs.end());
@@ -757,6 +771,10 @@ void DiscoverStockArchivesFromDataFile(
             _stricmp(image_relative.c_str() + dot + 1, "img") != 0) continue;
 
         const std::string stem = image_relative.substr(0, dot);
+        const std::string directory_relative = stem + ".dir";
+        if (!archive_path_exists(directory_relative) ||
+            !archive_path_exists(image_relative)) continue;
+
         const std::size_t name_start = stem.find_last_of('\\');
         const std::string basename = name_start == std::string::npos
             ? stem : stem.substr(name_start + 1);

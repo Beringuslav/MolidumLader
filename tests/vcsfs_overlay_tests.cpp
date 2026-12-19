@@ -703,9 +703,9 @@ void TestCustomArchiveAutoRegistration() {
         "Could not create the virtual custom IMG resource fixture folder.");
     resource.full_path = g_game_path + "mods\\qaz\\custom.img\\vehicle.dff";
     WriteText(resource.full_path, "CUSTOM-IMG-VEHICLE");
-    resource.mod_name = "middle_mod";
-    resource.mod_id = 51;
-    resource.priority = 80;
+    resource.mod_name = "resource_mod";
+    resource.mod_id = 54;
+    resource.priority = 90;
     AddOverlayCandidate(g_overlay, "qaz\\custom.img\\vehicle.dff", resource);
     AddStreamResourceCandidate(g_stream_resource_overlays, "vehicle.dff", resource);
     std::string custom_stream_archive;
@@ -741,9 +741,9 @@ void TestCustomArchiveAutoRegistration() {
     Require(merged ==
         "CDIMAGE models\\mainla.img\r\n"
         "CDIMAGE alpha_custom.img\r\n"
-        "CDIMAGE modloader\\.data\\cache\\vcs-stream\\vcsml_stream_51.img\r\n"
         "CDIMAGE qaz\\custom.img\r\n"
         "CDIMAGE zeta_custom.img\r\n"
+        "CDIMAGE modloader\\.data\\cache\\vcs-stream\\vcsml_stream_54.img\r\n"
         "IDE data\\default.ide\r\n",
         "Custom IMG registrations did not follow the original Mod Loader priority/name order.");
 

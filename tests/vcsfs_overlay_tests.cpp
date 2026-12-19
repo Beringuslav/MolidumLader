@@ -1385,7 +1385,7 @@ void TestStreamFilenamePriorityAcrossPaths() {
     g_stream_resource_overlays.clear();
 }
 
-void TestUpstreamStreamResourceClassification() {
+void TestVcsStreamResourceClassification() {
     using modloader::vcs_x64::ClassifyStreamResourcePath;
     using modloader::vcs_x64::StreamResourceType;
 
@@ -2312,7 +2312,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
-        TestUpstreamStreamResourceClassification();
+        TestVcsStreamResourceClassification();
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();

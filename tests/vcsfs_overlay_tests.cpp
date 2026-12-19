@@ -1483,13 +1483,55 @@ void TestLooseStreamResourceFilenameLookup() {
         "Loose streamed-resource lookup did not restore the next filename match.");
 }
 
+void TestGxtAndScmFilenameOverlayLookup() {
+    g_named_file_overlays.clear();
+
+    OverlayEntry low_gxt;
+    low_gxt.full_path = g_game_path + "modloader\\low_text\\TEXT\\ENGLISH.GXT";
+    low_gxt.mod_name = "low_text";
+    low_gxt.mod_id = 501;
+    low_gxt.priority = 30;
+    AddNamedFileCandidate(g_named_file_overlays, "TEXT\\ENGLISH.GXT", low_gxt);
+
+    OverlayEntry high_gxt;
+    high_gxt.full_path = g_game_path + "modloader\\high_text\\custom\\english.gxt";
+    high_gxt.mod_name = "high_text";
+    high_gxt.mod_id = 502;
+    high_gxt.priority = 90;
+    AddNamedFileCandidate(g_named_file_overlays, "custom\\english.gxt", high_gxt);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("TEXT\\ENGLISH.GXT", selected_path) &&
+            selected_path == high_gxt.full_path,
+        "VCS GXT filename lookup did not select the highest-priority language file.");
+
+    OverlayEntry scm;
+    scm.full_path = g_game_path + "modloader\\mission_pack\\MAIN.SCM";
+    scm.mod_name = "mission_pack";
+    scm.mod_id = 503;
+    scm.priority = 75;
+    AddNamedFileCandidate(g_named_file_overlays, "MAIN.SCM", scm);
+    Require(FindOverlayPathA("MAIN.SCM", selected_path) &&
+            selected_path == scm.full_path,
+        "VCS MAIN.SCM was not redirected from its original game-root filename.");
+
+    RemoveNamedFileCandidate(g_named_file_overlays, "custom\\english.gxt", high_gxt.mod_id);
+    Require(FindOverlayPathA("TEXT\\ENGLISH.GXT", selected_path) &&
+            selected_path == low_gxt.full_path,
+        "Removing a high-priority GXT did not restore the lower-priority language override.");
+
+    Require(!GetNamedFileOverlayKey("models\\vehicle.dff", selected_path),
+        "A streamed DFF was incorrectly classified as a named text/script file.");
+    g_named_file_overlays.clear();
+}
+
 void TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive() {
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\proper shaders\\ProperShaders.ASI"),
         "An uppercase ASI was incorrectly classified as an ordinary loose file.");
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\plugins\\NativePlugin.DLL"),
         "An uppercase DLL was incorrectly classified as an ordinary loose file.");
-    Require(IsUnsupportedBinaryOrScriptPath("modloader\\scripts\\mission.SCM"),
-        "An uppercase SCM was incorrectly classified as an ordinary loose file.");
+    Require(!IsUnsupportedBinaryOrScriptPath("modloader\\scripts\\mission.SCM"),
+        "A VCS SCM script was incorrectly rejected instead of being routed through std.scm filename lookup.");
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\scripts\\mission.Cs"),
         "A mixed-case CLEO script extension was incorrectly classified as an ordinary loose file.");
     Require(!IsUnsupportedBinaryOrScriptPath("modloader\\models\\vehicle.DFF"),
@@ -2312,6 +2354,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
+        TestGxtAndScmFilenameOverlayLookup();
         TestVcsStreamResourceClassification();
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();

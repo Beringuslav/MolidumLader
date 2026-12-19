@@ -4277,6 +4277,37 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
         registration.mod_id = selected_directory->mod_id;
         registrations.push_back(std::move(registration));
     }
+
+    // IMG V2 embeds its directory in the .IMG file and has no sibling .DIR.
+    // Register these custom archives so gta_vcs.dat can point at the converted
+    // V1 cache pair generated when the game opens the archive.
+    for (const auto& candidate : g_overlay) {
+        const std::string& key = candidate.first;
+        const std::size_t dot = key.find_last_of('.');
+        if (dot == std::string::npos ||
+            _stricmp(key.c_str() + dot + 1, "img") != 0) continue;
+
+        std::string directory_relative;
+        std::string image_relative;
+        std::string archive_id;
+        if (!GetArchivePairInfo(
+                key, directory_relative, image_relative, archive_id) ||
+            image_relative != key || IsStockArchiveId(archive_id) ||
+            g_overlay.find(directory_relative) != g_overlay.end()) continue;
+
+        const OverlayEntry* selected_directory = nullptr;
+        const OverlayEntry* selected_image = nullptr;
+        if (!FindMatchingArchivePair(
+                nullptr, &candidate.second, selected_directory, selected_image))
+            continue;
+
+        CustomArchiveRegistration registration;
+        registration.image_path = image_relative;
+        registration.mod_name = selected_image->mod_name;
+        registration.priority = selected_image->priority;
+        registration.mod_id = selected_image->mod_id;
+        registrations.push_back(std::move(registration));
+    }
     ReleaseSRWLockShared(&g_overlay_lock);
 
     std::sort(registrations.begin(), registrations.end(),

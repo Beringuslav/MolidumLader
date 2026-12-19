@@ -4540,6 +4540,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         bool ide_changed = false;
         bool carcols_changed = false;
         bool handling_changed = false;
+        bool weapon_changed = false;
         AcquireSRWLockExclusive(&g_readme_lock);
         const auto existing = g_readme_overlays.find(readme_key);
         if (existing != g_readme_overlays.end()) {
@@ -4547,12 +4548,14 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             ide_changed = !existing->second.ide_text.empty();
             carcols_changed = !existing->second.carcols_text.empty();
             handling_changed = !existing->second.handling_text.empty();
+            weapon_changed = !existing->second.weapon_text.empty();
         }
         if (parsed) {
             dat_changed = dat_changed || !readme.dat_directives.empty();
             ide_changed = ide_changed || !readme.ide_text.empty();
             carcols_changed = carcols_changed || !readme.carcols_text.empty();
             handling_changed = handling_changed || !readme.handling_text.empty();
+            weapon_changed = weapon_changed || !readme.weapon_text.empty();
             g_readme_overlays[readme_key] = std::move(readme);
         } else if (existing != g_readme_overlays.end()) {
             g_readme_overlays.erase(existing);
@@ -4562,6 +4565,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         if (ide_changed) InvalidateIdeCachePaths();
         if (carcols_changed) InvalidateCarcolsCachePaths();
         if (handling_changed) InvalidateHandlingCachePaths();
+        if (weapon_changed) InvalidateWeaponCachePaths();
         return 0;
     }
 
@@ -4713,6 +4717,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             if (!removed_readme.ide_text.empty()) InvalidateIdeCachePaths();
             if (!removed_readme.carcols_text.empty()) InvalidateCarcolsCachePaths();
             if (!removed_readme.handling_text.empty()) InvalidateHandlingCachePaths();
+            if (!removed_readme.weapon_text.empty()) InvalidateWeaponCachePaths();
         }
         InterlockedIncrement(&g_diag_uninstalled);
         return 0;

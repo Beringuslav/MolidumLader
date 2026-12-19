@@ -123,7 +123,8 @@ inline bool MergeTexts(
     // surface name), but read the fixed 29-character field explicitly.
     // The generic data_slice scanner can accept a partial record and leave an
     // empty store on this VCS toolchain, which silently drops every surface.
-    std::map<std::size_t, value_type> merged;
+    using Value = Traits::value_type;
+    std::map<std::size_t, Value> merged;
 
     for (const std::string& source : sources) {
         std::istringstream lines(source);
@@ -154,7 +155,7 @@ inline bool MergeTexts(
             record >> std::ws;
             if (!record.eof()) return false;
 
-            value_type value(surface_name, texture_name,
+            Value value(surface_name, texture_name,
                 first_value, second_value, first_material,
                 second_material, fixed_values, trailing_value);
             merged[modloader::hash(surface_name)] = std::move(value);

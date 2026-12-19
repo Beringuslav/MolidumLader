@@ -1095,7 +1095,7 @@ void TestResourceRouting() {
     Require(!GetStreamArchiveForPath("models\\mainla.img\\ped.ifp", archive, filename),
         "The dedicated ped.ifp override was incorrectly inserted into an IMG V1 archive.");
     Require(!GetStreamArchiveForPath("models\\txd.img\\custom.txd", archive, filename),
-        "A TXD archive must not be inferred from TEXDICTION entries without an actual CDIMAGE pair.");
+        "The native directory-less TXD image must not be parsed as an IMG V1 .dir/.img pair.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\settings.ini", archive, filename),
         "An INI file inside an IMG folder must not be injected as a streamed resource.");
     Require(!GetStreamArchiveForPath("models\\mainla.img\\shader.dds", archive, filename),
@@ -1103,8 +1103,9 @@ void TestResourceRouting() {
     Require(!GetStreamArchiveForPath("models\\mainla.img\\notes.txt", archive, filename),
         "An unrelated TXT file inside an IMG folder must not be injected as a streamed resource.");
 
-    Require(!GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename),
-        "An undeclared GTA III gta3.img archive was incorrectly treated as a VCS stock archive.");
+    Require(GetStreamArchiveForPath("models\\gta3.img\\car.dff", archive, filename) &&
+        archive == "gta3" && filename == "car.dff",
+        "The VCS engine's hardcoded MODELS\\GTA3.IMG archive was not registered for streamed resources.");
     Require(GetStreamArchiveForPath("models\\mainla.img\\car.dff", archive, filename) &&
         archive == "mainla" && filename == "car.dff",
         "A resource in the VCS MAINLA archive directory was not routed by its parent directory.");
@@ -1117,8 +1118,9 @@ void TestResourceRouting() {
     Require(GetStreamArchiveForPath("models\\beach.img\\custom.dff", archive, filename) &&
         archive == "beach" && filename == "custom.dff",
         "A DFF in beach.img directory was not routed by its parent directory.");
-    Require(!GetStreamArchiveForPath("anim\\cuts.img\\cutscene.ifp", archive, filename),
-        "An undeclared GTA III/VC cuts.img archive was incorrectly treated as a VCS stock archive.");
+    Require(GetStreamArchiveForPath("anim\\cuts.img\\cutscene.ifp", archive, filename) &&
+        archive == "cuts" && filename == "cutscene.ifp",
+        "The VCS engine's hardcoded ANIM\\CUTS.IMG archive was not registered for streamed resources.");
     Require(!GetStreamArchiveForPath("anim\\cuts.img\\ped.ifp", archive, filename),
         "ped.ifp must remain on its special non-IMG path.");
     Require(!GetStreamArchiveForPath(
@@ -1228,8 +1230,8 @@ void TestStockArchiveDiscoveryFromVcsDat() {
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
-    Require(GetArchiveSpecs().size() == 7,
-        "The on-disk scan and VCS DAT discovery did not register every complete IMG V1 pair.");
+    Require(GetArchiveSpecs().size() == 10,
+        "The on-disk scan, hardcoded VCS archives and DAT discovery did not register every archive.");
 
     std::string archive;
     std::string filename;

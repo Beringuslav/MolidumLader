@@ -969,9 +969,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -984,9 +985,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -1001,9 +1003,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, defines, include, entry_point, profile, flags,
                     shader, errors, constants);
 }
@@ -1019,9 +1022,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, defines, include, entry_point, profile, flags,
                     shader, errors, constants);
 }
@@ -1035,9 +1039,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, include, flags, shader, errors);
 }
 
@@ -1050,9 +1055,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, include, flags, shader, errors);
 }
 
@@ -1065,9 +1071,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -1080,9 +1087,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -1095,9 +1103,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -1110,9 +1119,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, texture);
 }
 
@@ -1126,9 +1136,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, options, device, adjacency, materials, material_count, mesh);
 }
 
@@ -1142,9 +1153,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, options, device, adjacency, materials, material_count, mesh);
 }
 
@@ -1159,9 +1171,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, defines, include, flags, pool, effect, errors);
 }
 
@@ -1176,9 +1189,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(device, path, defines, include, flags, pool, effect, errors);
 }
 
@@ -1191,9 +1205,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
     if (!original) return E_FAIL;
     std::string resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, format, surface, palette, rect);
 }
 
@@ -1206,9 +1221,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, format, surface, palette, rect);
 }
 
@@ -1220,9 +1236,10 @@ __declspec(noinline) int __cdecl RedirectAccess(LPCSTR path, int mode) {
     if (!original) return -1;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode);
 }
 
@@ -1233,9 +1250,10 @@ __declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
     if (!original) return -1;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode);
 }
 
@@ -1245,9 +1263,10 @@ __declspec(noinline) void* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "fopen"));
     if (!original) return nullptr;
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode);
 }
 
@@ -1258,9 +1277,10 @@ __declspec(noinline) void* __cdecl RedirectFreopen(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "freopen"));
     if (!original) return nullptr;
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode, stream);
 }
 
@@ -1271,9 +1291,10 @@ __declspec(noinline) int __cdecl RedirectFopenS(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "fopen_s"));
     if (!original) return EINVAL;
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(stream, path, mode);
 }
 
@@ -1284,9 +1305,10 @@ __declspec(noinline) int __cdecl RedirectFreopenS(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "freopen_s"));
     if (!original) return EINVAL;
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(stream, path, mode, old_stream);
 }
 
@@ -1315,9 +1337,10 @@ __declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
     if (!original) return EINVAL;
     std::string resolved;
     if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
+        }
     return original(path);
 }
 
@@ -1327,9 +1350,10 @@ __declspec(noinline) void* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfopen"));
     if (!original) return nullptr;
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode);
 }
 
@@ -1340,9 +1364,10 @@ __declspec(noinline) void* __cdecl RedirectWfreopen(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfreopen"));
     if (!original) return nullptr;
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, mode, stream);
 }
 
@@ -1353,9 +1378,10 @@ __declspec(noinline) int __cdecl RedirectWfopenS(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfopen_s"));
     if (!original) return EINVAL;
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(stream, path, mode);
 }
 
@@ -1366,9 +1392,10 @@ __declspec(noinline) int __cdecl RedirectWfreopenS(
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, "_wfreopen_s"));
     if (!original) return EINVAL;
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved))
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(stream, path, mode, old_stream);
 }
 
@@ -1397,9 +1424,10 @@ __declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
     if (!original) return EINVAL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path);
 }
 
@@ -1415,9 +1443,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DCompileFromFile(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, defines, include, entry_point, target,
                     flags1, flags2, code, errors);
 }
@@ -1431,9 +1460,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DReadFileToBlob(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(path, blob);
 }
 
@@ -1446,9 +1476,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
     if (!original) return E_FAIL;
     std::wstring resolved;
     if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
-            context->game_root, context->translation_directory, path, resolved))
+            context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
+        }
     return original(blob, path, overwrite);
 }
 
@@ -1463,9 +1494,10 @@ __declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
         vcsml_module_path::ResolveExistingA(context->game_root,
-            context->translation_directory, static_cast<LPCSTR>(file), resolved))
+            context->translation_directory, static_cast<LPCSTR>(file), resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         file = resolved.c_str();
+        }
     return original(memory, file, offset, length, flags);
 }
 
@@ -1480,9 +1512,10 @@ __declspec(noinline) DWORD WINAPI RedirectBassMusicLoad(
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
         vcsml_module_path::ResolveExistingA(context->game_root,
-            context->translation_directory, static_cast<LPCSTR>(file), resolved))
+            context->translation_directory, static_cast<LPCSTR>(file), resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         file = resolved.c_str();
+        }
     return original(memory, file, offset, length, flags, frequency);
 }
 
@@ -1497,9 +1530,10 @@ __declspec(noinline) DWORD WINAPI RedirectBassSampleLoad(
     std::string resolved;
     if (!memory && CanTranslatePathA(context, static_cast<LPCSTR>(file)) &&
         vcsml_module_path::ResolveExistingA(context->game_root,
-            context->translation_directory, static_cast<LPCSTR>(file), resolved))
+            context->translation_directory, static_cast<LPCSTR>(file), resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         file = resolved.c_str();
+        }
     return original(memory, file, offset, length, maximum, flags);
 }
 

@@ -1855,6 +1855,12 @@ void TestSfxBankFilenameLookup() {
         "The original std.bank eventvol.dat override was not recognized.");
     Require(GetNamedFileOverlayKey("data\\pakfiles.dat", selected_path),
         "The original std.bank pakfiles.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\animgrp.dat", selected_path),
+        "An original std.data animation group file was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\surfaud.dat", selected_path),
+        "An original std.data surface audio file was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\stream.ini", selected_path),
+        "The original std.stream configuration file was not recognized.");
 
     RemoveSfxPakCandidate(g_sfx_pak_overlays, "SFX\\GENRL", bank.mod_id);
     Require(!FindOverlayPathA("audio\\sfx\\GENRL", selected_path),

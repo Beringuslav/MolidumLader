@@ -81,36 +81,39 @@ inline bool IsLoaderNotificationPathWithinDirectory(
     const std::wstring& expected_directory) {
     if (!actual || expected_directory.empty()) return false;
 
-    // Ldr notifications can report DOS, NT (\\??\\), or extended (\\\\?\\) paths.
+    // Ldr notifications can report DOS, NT (\??\), or extended (\\?\) paths.
     if (actual_length >= 4 &&
-        ((actual[0] == L'\\\\' && actual[1] == L'\\\\' &&
-          actual[2] == L'?' && actual[3] == L'\\\\') ||
-         (actual[0] == L'\\\\' && actual[1] == L'?' &&
-          actual[2] == L'?' && actual[3] == L'\\\\'))) {
+        ((actual[0] == L'\\' && actual[1] == L'\\' &&
+          actual[2] == L'?' && actual[3] == L'\\') ||
+         (actual[0] == L'\\' && actual[1] == L'?' &&
+          actual[2] == L'?' && actual[3] == L'\\'))) {
         actual += 4;
         actual_length -= 4;
     }
 
-    std::wstring expected = expected_directory;
-    if (actual_length >= 4 && _wcsnicmp(actual, L"UNC\\\\", 4) == 0) {
-        if (expected.size() < 2 || expected[0] != L'\\\\' ||
-            expected[1] != L'\\\\') return false;
+    const wchar_t* expected = expected_directory.c_str();
+    std::size_t expected_length = expected_directory.size();
+    if (actual_length >= 4 && _wcsnicmp(actual, L"UNC\\", 4) == 0) {
+        if (expected_length < 2 || expected[0] != L'\\' ||
+            expected[1] != L'\\') return false;
         actual += 4;
         actual_length -= 4;
-        expected.erase(0, 2);
-    } else if (expected.size() >= 2 &&
-               expected[0] == L'\\\\' && expected[1] == L'\\\\') {
+        expected += 2;
+        expected_length -= 2;
+    } else if (expected_length >= 2 &&
+               expected[0] == L'\\' && expected[1] == L'\\') {
         return false;
     }
 
-    while (expected.size() > 3 &&
-        (expected.back() == L'\\\\' || expected.back() == L'/'))
-        expected.pop_back();
-    if (actual_length <= expected.size() ||
-        _wcsnicmp(actual, expected.c_str(), expected.size()) != 0)
+    while (expected_length > 3 &&
+        (expected[expected_length - 1] == L'\\' ||
+         expected[expected_length - 1] == L'/'))
+        --expected_length;
+    if (actual_length <= expected_length ||
+        _wcsnicmp(actual, expected, expected_length) != 0)
         return false;
-    return actual[expected.size()] == L'\\\\' ||
-        actual[expected.size()] == L'/';
+    return actual[expected_length] == L'\\' ||
+        actual[expected_length] == L'/';
 }
 
 inline std::string ParentDirectory(const std::string& path) {

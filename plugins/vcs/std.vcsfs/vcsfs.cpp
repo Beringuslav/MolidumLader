@@ -966,6 +966,9 @@ IatHook g_get_file_attributes_w_hook;
 IatHook g_get_file_attributes_ex_a_hook;
 IatHook g_get_file_attributes_ex_w_hook;
 IatHook g_find_first_file_ex_a_hook;
+IatHook g_bink_open_hook;
+using BinkOpenFn = void* (__cdecl*)(LPCSTR, unsigned int);
+BinkOpenFn g_bink_open_original = nullptr;
 
 using FindFirstFileExAFn = HANDLE(WINAPI*)(
     LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
@@ -4616,6 +4619,18 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     return !mod_path.empty();
 }
 
+void* __cdecl HookBinkOpen(LPCSTR file_name, unsigned int flags) {
+    const BinkOpenFn original = g_bink_open_original;
+    if (!original) return nullptr;
+
+    if (file_name) {
+        std::string redirected_path;
+        if (FindOverlayPathA(file_name, redirected_path))
+            return original(redirected_path.c_str(), flags);
+    }
+    return original(file_name, flags);
+}
+
 bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     if (creation_disposition != OPEN_EXISTING) return false;
 
@@ -4953,6 +4968,19 @@ int OnStartup(modloader_plugin_t* data) {
         LogVcsfs("std.vcsfs: optional FindFirstFileExA hook could not be installed.");
     }
 
+    if (g_target.bink_open_iat) {
+        g_bink_open_original = reinterpret_cast<BinkOpenFn>(*g_target.bink_open_iat);
+        if (g_bink_open_original &&
+            InstallIatHook(g_target.bink_open_iat,
+                reinterpret_cast<PVOID>(&HookBinkOpen), g_bink_open_hook)) {
+            ++optional_hooks;
+            LogVcsfs("std.vcsfs: optional BinkOpen hook installed for Bink movie overlays.");
+        } else {
+            g_bink_open_original = nullptr;
+            LogVcsfs("std.vcsfs: optional BinkOpen hook could not be installed.");
+        }
+    }
+
     g_started = true;
     if (data->loader->Log) {
         const std::string message =
@@ -4983,6 +5011,9 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_bink_open_hook.installed)
+        okay = RemoveIatHook(g_bink_open_hook) && okay;
+    g_bink_open_original = nullptr;
     if (g_find_first_file_ex_a_hook.installed)
         okay = RemoveIatHook(g_find_first_file_ex_a_hook) && okay;
     if (g_get_file_attributes_ex_w_hook.installed)

@@ -3250,6 +3250,25 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     entry.priority = GetEffectiveModPriority(
         entry.mod_name, file->parent ? file->parent->priority : 50);
 
+    if (IsReadmeTextPath(key)) {
+        ReadmeOverlay readme;
+        const std::string readme_key = NormalizeAbsolutePathKey(entry.full_path);
+        const bool parsed = ParseReadmeOverlay(entry.full_path, entry, readme);
+        bool changed = false;
+        AcquireSRWLockExclusive(&g_readme_lock);
+        const auto existing = g_readme_overlays.find(readme_key);
+        if (parsed) {
+            g_readme_overlays[readme_key] = std::move(readme);
+            changed = true;
+        } else if (existing != g_readme_overlays.end()) {
+            g_readme_overlays.erase(existing);
+            changed = true;
+        }
+        ReleaseSRWLockExclusive(&g_readme_lock);
+        if (changed) MarkReadmeDataDirty();
+        return 0;
+    }
+
     std::string data_target;
     if (GetDataTargetForPath(key, data_target)) {
         AcquireSRWLockExclusive(&g_data_lock);
@@ -3382,6 +3401,12 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
     std::string full_path;
     if (!GetRelativeKeyFromFile(file, key) || !BuildModFilePath(file, full_path)) return 1;
+
+    if (IsReadmeTextPath(key)) {
+        if (RemoveReadmeOverlay(full_path)) MarkReadmeDataDirty();
+        InterlockedIncrement(&g_diag_uninstalled);
+        return 0;
+    }
 
     InterlockedIncrement(&g_diag_uninstalled);
     const std::uint64_t mod_id = file->parent ? file->parent->id : 0;

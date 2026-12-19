@@ -2909,11 +2909,19 @@ void ReclassifyInstalledStreamResources() {
     ReleaseSRWLockShared(&g_overlay_lock);
     if (pending.empty()) return;
 
+    std::vector<PendingResource> migrated;
     std::vector<std::string> restart_messages;
     AcquireSRWLockExclusive(&g_archive_lock);
     for (const PendingResource& resource : pending) {
+        OverlayCandidates& archive_candidates =
+            g_archive_overlays[resource.archive_id][resource.filename];
+        const auto existing = archive_candidates.find(resource.entry.mod_id);
+        if (existing != archive_candidates.end() &&
+            existing->second.full_path == resource.entry.full_path) continue;
+
         AddOverlayCandidate(
             g_archive_overlays[resource.archive_id], resource.filename, resource.entry);
+        migrated.push_back(resource);
         ArchiveState& state = g_archive_states[resource.archive_id];
         state.dirty = true;
         if (state.used) {
@@ -2928,7 +2936,7 @@ void ReclassifyInstalledStreamResources() {
     ReleaseSRWLockExclusive(&g_archive_lock);
 
     AcquireSRWLockExclusive(&g_overlay_lock);
-    for (const PendingResource& resource : pending) {
+    for (const PendingResource& resource : migrated) {
         std::string streamed_filename;
         if (GetLooseStreamResourceName(resource.key, streamed_filename))
             RemoveStreamResourceCandidate(

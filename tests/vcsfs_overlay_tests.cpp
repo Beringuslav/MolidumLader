@@ -1642,6 +1642,45 @@ void TestTrackStreamPakFilenameLookup() {
     g_stream_pak_overlays.clear();
 }
 
+void TestSfxBankFilenameLookup() {
+    g_sfx_pak_overlays.clear();
+
+    OverlayEntry bank;
+    bank.full_path = g_game_path + "modloader\\sfx_pack\\SFX\\GENRL";
+    bank.mod_name = "sfx_pack";
+    bank.mod_id = 801;
+    bank.priority = 70;
+    AddSfxPakCandidate(g_sfx_pak_overlays, "SFX\\GENRL", bank);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("audio\\sfx\\GENRL", selected_path) &&
+            selected_path == bank.full_path,
+        "An extensionless SFX bank was not redirected by its filename.");
+
+    Require(GetSfxPakFileOverlayKey("SFX\\CUSTOM_BANK", selected_path),
+        "An extensionless file in an SFX folder was not recognized.");
+    Require(GetSfxPakFileOverlayKey("GENRL", selected_path),
+        "The original std.bank stock GENRL SFX pack was not recognized.");
+    Require(!GetSfxPakFileOverlayKey("models\\CUSTOM_BANK", selected_path),
+        "An unrelated extensionless file outside SFX was accepted.");
+    Require(!GetSfxPakFileOverlayKey("SFX\\CUSTOM_BANK.WAV", selected_path),
+        "A WAV sample was incorrectly classified as an extensionless SFX pack.");
+
+    Require(GetNamedFileOverlayKey("data\\banklkup.dat", selected_path),
+        "The original std.bank banklkup.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\bankslot.dat", selected_path),
+        "The original std.bank bankslot.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\eventvol.dat", selected_path),
+        "The original std.bank eventvol.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\pakfiles.dat", selected_path),
+        "The original std.bank pakfiles.dat override was not recognized.");
+
+    RemoveSfxPakCandidate(g_sfx_pak_overlays, "SFX\\GENRL", bank.mod_id);
+    Require(!FindOverlayPathA("audio\\sfx\\GENRL", selected_path),
+        "Removing an SFX bank left a stale filename override.");
+    g_sfx_pak_overlays.clear();
+}
+
 void TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive() {
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\proper shaders\\ProperShaders.ASI"),
         "An uppercase ASI was incorrectly classified as an ordinary loose file.");
@@ -2474,6 +2513,7 @@ int main() {
         TestGxtAndScmFilenameOverlayLookup();
         TestAudioSamplePathSuffixLookup();
         TestTrackStreamPakFilenameLookup();
+        TestSfxBankFilenameLookup();
         TestVcsStreamResourceClassification();
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();

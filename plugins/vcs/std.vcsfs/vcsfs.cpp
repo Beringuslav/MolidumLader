@@ -461,7 +461,7 @@ const char* const kGtaDatSections[] = {
 };
 
 const char* const kDefaultDatSections[] = {
-    "IDE", "TEXDICTION", "MODELFILE", "COLFILE", "MAPZONE",
+    "IDE", "TEXDICTION", "MODELFILE", "COLFILE",
     "IMG", "IMAGEPATH", "CDIMAGE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
 

@@ -889,8 +889,15 @@ bool BuildArchiveCacheLocked(
     for (const ImgV1DirectoryEntry& entry : entries) {
         if (!entry.filename[0]) continue;
         const std::uint64_t offset = static_cast<std::uint64_t>(entry.offset_blocks) * 2048ull;
-        const std::uint64_t size = static_cast<std::uint64_t>(entry.size_blocks) * 2048ull;
-        if (offset > base_image_size || size > base_image_size - offset) return false;
+        // IMG V1 stores the uncompressed size and the on-disk compressed size
+        // separately. When compressed_size_blocks is nonzero, only that many
+        // sectors are present in the archive image; validating size_blocks here
+        // rejects otherwise valid compressed base-game entries.
+        const std::uint16_t stored_size_blocks = entry.compressed_size_blocks
+            ? entry.compressed_size_blocks : entry.size_blocks;
+        const std::uint64_t stored_size =
+            static_cast<std::uint64_t>(stored_size_blocks) * 2048ull;
+        if (offset > base_image_size || stored_size > base_image_size - offset) return false;
     }
 
     cache_directory_path = g_game_path + "modloader\\.data\\cache\\vcs-stream";

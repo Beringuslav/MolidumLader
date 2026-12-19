@@ -596,7 +596,9 @@ void DiscoverStockArchivesFromDataFile(
     auto archive_path_exists = [&](const std::string& relative_path) -> bool {
         const std::string key = NormalizeDataPath(relative_path);
         if (key.empty()) return false;
-        const std::string full_path = g_game_path + key;
+        const bool absolute_path = key[0] == '\\' ||
+            key.find(':') != std::string::npos;
+        const std::string full_path = absolute_path ? key : g_game_path + key;
         const DWORD attributes =
             GetFileAttributesA(ExtendedLengthPathA(full_path).c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES &&

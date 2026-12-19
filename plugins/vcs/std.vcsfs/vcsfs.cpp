@@ -962,7 +962,10 @@ void DiscoverStockArchivesFromDataFile(
 
         const std::string stem = image_relative.substr(0, dot);
         const std::string directory_relative = stem + ".dir";
-        if (!archive_pair_exists(image_relative)) continue;
+        const bool complete_pair = archive_pair_exists(image_relative);
+        if (!complete_pair &&
+            (archive_path_exists(directory_relative) ||
+             !archive_path_exists(image_relative))) continue;
 
         const std::size_t name_start = stem.find_last_of('\\');
         const std::string basename = name_start == std::string::npos
@@ -994,10 +997,11 @@ void DiscoverStockArchivesFromDataFile(
 
         ArchiveSpec spec;
         spec.id = id;
-        spec.directory_relative = stem + ".dir";
+        spec.directory_relative = complete_pair ? directory_relative : std::string();
         spec.image_relative = image_relative;
         spec.source_data_file = source_key;
         spec.stock = stock_archive;
+        spec.directoryless = !complete_pair;
         source_specs.push_back(std::move(spec));
     }
 

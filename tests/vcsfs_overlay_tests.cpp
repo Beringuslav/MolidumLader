@@ -216,7 +216,7 @@ void TestGtaDatMerge() {
         "other\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
         discovered_directory == "mods\\dat_overlay_extra.dir" &&
         discovered_image == "mods\\dat_overlay_extra.img" && discovered_id == "dat_overlay_extra" &&
-        IsStockArchiveId("custom"),
+        IsStockArchiveId("dat_overlay_extra"),
         "An archive declared by a merged mod DAT was not added to VCS archive routing.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");

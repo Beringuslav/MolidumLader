@@ -579,19 +579,33 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
     }
 
     std::string line;
+    std::string image_path_prefix;
     while (std::getline(input, line)) {
         DataDirective directive;
         bool ignored_line = false;
         if (!ParseGtaDatLine(line, directive, ignored_line)) continue;
-        if (directive.section != "IMG" && directive.section != "CDIMAGE") continue;
 
-        const std::size_t dot = directive.path.find_last_of('.');
-        const std::size_t slash = directive.path.find_last_of('\\');
+        if (directive.section == "IMAGEPATH") {
+            image_path_prefix = directive.path;
+            if (!image_path_prefix.empty() && image_path_prefix.back() != '\\')
+                image_path_prefix.push_back('\\');
+            continue;
+        }
+        if (directive.section != "CDIMAGE") continue;
+
+        std::string image_relative = directive.path;
+        if (!image_path_prefix.empty() &&
+            image_relative.find_first_of("\\\\/") == std::string::npos) {
+            image_relative = image_path_prefix + image_relative;
+        }
+
+        const std::size_t dot = image_relative.find_last_of('.');
+        const std::size_t slash = image_relative.find_last_of('\\');
         if (dot == std::string::npos ||
             (slash != std::string::npos && dot < slash) ||
-            _stricmp(directive.path.c_str() + dot + 1, "img") != 0) continue;
+            _stricmp(image_relative.c_str() + dot + 1, "img") != 0) continue;
 
-        const std::string stem = directive.path.substr(0, dot);
+        const std::string stem = image_relative.substr(0, dot);
         const std::size_t name_start = stem.find_last_of('\\');
         const std::string id = name_start == std::string::npos
             ? stem : stem.substr(name_start + 1);
@@ -599,7 +613,7 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
 
         bool already_known = false;
         for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-            if (_stricmp(spec.image_relative.c_str(), directive.path.c_str()) == 0 ||
+            if (_stricmp(spec.image_relative.c_str(), image_relative.c_str()) == 0 ||
                 _stricmp(spec.id.c_str(), id.c_str()) == 0) {
                 already_known = true;
                 break;
@@ -610,13 +624,13 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
         ArchiveSpec spec;
         spec.id = id;
         spec.directory_relative = stem + ".dir";
-        spec.image_relative = directive.path;
+        spec.image_relative = image_relative;
         g_discovered_archive_specs.push_back(std::move(spec));
     }
 
     const std::string message = "std.vcsfs: discovered " +
         std::to_string(g_discovered_archive_specs.size()) +
-        " additional stock IMG archive(s) from gta_vcs.dat.";
+        " additional stock IMG archive(s) from the VCS DAT files.";
     LogVcsfs(message.c_str());
 }
 

@@ -90,11 +90,13 @@ struct ArchiveState {
 
 using OverlayCandidates = std::unordered_map<std::uint64_t, OverlayEntry>;
 using OverlayMap = std::unordered_map<std::string, OverlayCandidates>;
+using StreamResourceCandidates = std::unordered_map<std::string, OverlayEntry>;
+using StreamResourceOverlayMap = std::unordered_map<std::string, StreamResourceCandidates>;
 SRWLOCK g_overlay_lock = SRWLOCK_INIT;
 OverlayMap g_overlay;
 // Upstream std.stream resolves loose streamed resources by filename hash,
 // independently of the mod folder name. Keep the equivalent filename index.
-OverlayMap g_stream_resource_overlays;
+StreamResourceOverlayMap g_stream_resource_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
@@ -123,6 +125,31 @@ void RemoveOverlayCandidate(OverlayMap& overlays, const std::string& key,
     found->second.erase(mod_id);
     if (found->second.empty()) overlays.erase(found);
 }
+const OverlayEntry* FindBestStreamResourceCandidate(
+    const StreamResourceCandidates& candidates) {
+    const OverlayEntry* best = nullptr;
+    for (const auto& candidate : candidates) {
+        const OverlayEntry& entry = candidate.second;
+        if (!best || entry.priority > best->priority ||
+            (entry.priority == best->priority &&
+             _stricmp(entry.full_path.c_str(), best->full_path.c_str()) > 0))
+            best = &entry;
+    }
+    return best;
+}
+void AddStreamResourceCandidate(StreamResourceOverlayMap& overlays,
+                                const std::string& key,
+                                const OverlayEntry& entry) {
+    overlays[key][entry.full_path] = entry;
+}
+void RemoveStreamResourceCandidate(StreamResourceOverlayMap& overlays,
+                                   const std::string& key,
+                                   const std::string& full_path) {
+    const auto found = overlays.find(key);
+    if (found == overlays.end()) return;
+    found->second.erase(full_path);
+    if (found->second.empty()) overlays.erase(found);
+}
 bool GetLooseStreamResourceName(const std::string& key, std::string& filename) {
     const StreamResourceType type = ClassifyStreamResourcePath(key);
     if (type != StreamResourceType::Model &&
@@ -138,12 +165,13 @@ bool GetLooseStreamResourceName(const std::string& key, std::string& filename) {
     filename = slash == std::string::npos ? key : key.substr(slash + 1);
     return !filename.empty();
 }
-const OverlayEntry* FindStreamResourceOverlay(const OverlayMap& overlays,
-                                               const std::string& key) {
+const OverlayEntry* FindStreamResourceOverlay(
+    const StreamResourceOverlayMap& overlays, const std::string& key) {
     std::string filename;
     if (!GetLooseStreamResourceName(key, filename)) return nullptr;
     const auto found = overlays.find(filename);
-    return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
+    return found == overlays.end()
+        ? nullptr : FindBestStreamResourceCandidate(found->second);
 }
 bool FindMatchingArchivePair(const OverlayCandidates* directories,
                              const OverlayCandidates* images,
@@ -2134,7 +2162,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename))
-            AddOverlayCandidate(g_stream_resource_overlays, streamed_filename, entry);
+            AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
         ReleaseSRWLockExclusive(&g_overlay_lock);
         InterlockedIncrement(&g_diag_img_entries_installed);
     } else if (IsArchiveRelativePath(key)) {
@@ -2175,7 +2203,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AddOverlayCandidate(g_overlay, key, entry);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename))
-            AddOverlayCandidate(g_stream_resource_overlays, streamed_filename, entry);
+            AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
         ReleaseSRWLockExclusive(&g_overlay_lock);
         InterlockedIncrement(&g_diag_loose_installed);
     }
@@ -2188,7 +2216,8 @@ int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
 
 int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
-    if (!GetRelativeKeyFromFile(file, key)) return 1;
+    std::string full_path;
+    if (!GetRelativeKeyFromFile(file, key) || !BuildModFilePath(file, full_path)) return 1;
 
     InterlockedIncrement(&g_diag_uninstalled);
     const std::uint64_t mod_id = file->parent ? file->parent->id : 0;
@@ -2243,7 +2272,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename))
-            RemoveOverlayCandidate(g_stream_resource_overlays, streamed_filename, mod_id);
+            RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
         ReleaseSRWLockExclusive(&g_overlay_lock);
     } else if (IsArchiveRelativePath(key)) {
         std::string directory_relative;
@@ -2282,7 +2311,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename))
-            RemoveOverlayCandidate(g_stream_resource_overlays, streamed_filename, mod_id);
+            RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
         ReleaseSRWLockExclusive(&g_overlay_lock);
     }
     return 0;

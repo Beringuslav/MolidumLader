@@ -122,6 +122,9 @@ StreamResourceOverlayMap g_stream_resource_overlays;
 // directory entry. Keep them separate from per-archive overlays so they can be
 // packed into priority-ordered synthetic archives just like upstream std.stream.
 StreamResourceOverlayMap g_loose_stream_resource_overlays;
+// VCS text and script files use the original std.text/std.scm filename lookup
+// semantics. Keep these separate from streamed DFF/TXD/IFP resources.
+OverlayMap g_named_file_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
@@ -225,6 +228,49 @@ const OverlayEntry* FindStreamResourceOverlay(
     return found == overlays.end()
         ? nullptr : FindBestStreamResourceCandidate(found->second);
 }
+
+// The original std.text and std.scm plugins resolve GXT/SCM overrides by
+// filename, independently of the mod's directory. VCS uses the same lookup
+// contract for its GXT language file and MAIN.SCM mission script.
+bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
+    const std::size_t slash = path.find_last_of("\\/");
+    const std::size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+        return false;
+
+    const std::string extension = path.substr(dot + 1);
+    if (_stricmp(extension.c_str(), "gxt") != 0 &&
+        _stricmp(extension.c_str(), "scm") != 0) return false;
+
+    const std::string filename = slash == std::string::npos
+        ? path : path.substr(slash + 1);
+    if (filename.empty()) return false;
+    lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
+    return true;
+}
+
+void AddNamedFileCandidate(
+    OverlayMap& overlays, const std::string& path, const OverlayEntry& entry) {
+    std::string lookup_key;
+    if (GetNamedFileOverlayKey(path, lookup_key))
+        AddOverlayCandidate(overlays, lookup_key, entry);
+}
+
+void RemoveNamedFileCandidate(
+    OverlayMap& overlays, const std::string& path, std::uint64_t mod_id) {
+    std::string lookup_key;
+    if (GetNamedFileOverlayKey(path, lookup_key))
+        RemoveOverlayCandidate(overlays, lookup_key, mod_id);
+}
+
+const OverlayEntry* FindNamedFileOverlay(
+    const OverlayMap& overlays, const std::string& path) {
+    std::string lookup_key;
+    if (!GetNamedFileOverlayKey(path, lookup_key)) return nullptr;
+    const auto found = overlays.find(lookup_key);
+    return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
+}
+
 bool FindMatchingArchivePair(const OverlayCandidates* directories,
                              const OverlayCandidates* images,
                              const OverlayEntry*& directory,
@@ -4036,9 +4082,12 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     // higher-priority candidate merely because it was checked first.
     const OverlayEntry* streamed =
         FindStreamResourceOverlay(g_stream_resource_overlays, key);
+    const OverlayEntry* named = FindNamedFileOverlay(g_named_file_overlays, key);
     const OverlayEntry* selected = exact;
     if (streamed && (!selected || OverlayOutranks(*streamed, *selected)))
         selected = streamed;
+    if (named && (!selected || OverlayOutranks(*named, *selected)))
+        selected = named;
     if (selected) mod_path = selected->full_path;
     ReleaseSRWLockShared(&g_overlay_lock);
 
@@ -4439,6 +4488,7 @@ int OnShutdown(modloader_plugin_t* data) {
     g_overlay.clear();
     g_stream_resource_overlays.clear();
     g_loose_stream_resource_overlays.clear();
+    g_named_file_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     ReleaseSRWLockExclusive(&g_overlay_lock);
@@ -4477,8 +4527,7 @@ bool IsUnsupportedBinaryOrScriptPath(const std::string& key) {
            _stricmp(extension.c_str(), "cleo") == 0 ||
            _stricmp(extension.c_str(), "exe") == 0 ||
            _stricmp(extension.c_str(), "cs") == 0 ||
-           _stricmp(extension.c_str(), "cm") == 0 ||
-           _stricmp(extension.c_str(), "scm") == 0;
+           _stricmp(extension.c_str(), "cm") == 0;
 }
 
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
@@ -4696,6 +4745,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
+        AddNamedFileCandidate(g_named_file_overlays, key, entry);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
@@ -4860,6 +4910,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     } else {
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);
+        RemoveNamedFileCandidate(g_named_file_overlays, key, mod_id);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);

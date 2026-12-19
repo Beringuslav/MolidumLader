@@ -846,7 +846,8 @@ bool GetArchivePairInfo(
     std::string& archive_id);
 bool IsStockArchiveId(const std::string& archive_id);
 std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
-std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations();
+bool BuildLooseStreamArchiveRegistrations(
+    std::vector<CustomArchiveRegistration>& registrations);
 bool HasCustomArchiveRegistrations();
 bool HasLooseStreamResources();
 void MarkLooseStreamDataDirty();
@@ -1269,8 +1270,11 @@ bool BuildDataCacheLocked(
         if (cdimage_section < section_count) {
             std::vector<CustomArchiveRegistration> registrations =
                 CollectCustomArchiveRegistrations();
-            std::vector<CustomArchiveRegistration> loose_registrations =
-                BuildLooseStreamArchiveRegistrations();
+            std::vector<CustomArchiveRegistration> loose_registrations;
+            if (!BuildLooseStreamArchiveRegistrations(loose_registrations)) {
+                LogVcsfs("std.vcsfs: failed to build a loose streamed-resource IMG archive.");
+                return false;
+            }
             registrations.insert(
                 registrations.end(), loose_registrations.begin(), loose_registrations.end());
             std::sort(registrations.begin(), registrations.end(),
@@ -1710,7 +1714,8 @@ bool WriteArchivePadding(std::fstream& output, std::uint64_t& position) {
     return true;
 }
 
-std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
+bool BuildLooseStreamArchiveRegistrations(
+    std::vector<CustomArchiveRegistration>& registrations) {
     struct LooseArchiveGroup {
         OverlayEntry owner;
         std::vector<std::pair<std::string, OverlayEntry>> resources;
@@ -1736,10 +1741,9 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
     }
     ReleaseSRWLockShared(&g_overlay_lock);
 
-    std::vector<CustomArchiveRegistration> registrations;
     const std::string cache_directory =
         g_game_path + "modloader\\.data\\cache\\vcs-stream";
-    if (!groups.empty() && !EnsureDirectoryA(cache_directory)) return registrations;
+    if (!groups.empty() && !EnsureDirectoryA(cache_directory)) return false;
 
     for (LooseArchiveGroup& group : groups) {
         std::sort(group.resources.begin(), group.resources.end(),
@@ -1765,7 +1769,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
         std::fstream image_output(
             ExtendedLengthPathA(temporary_image_path),
             std::ios::binary | std::ios::out | std::ios::trunc);
-        if (!image_output) continue;
+        if (!image_output) return false;
 
         std::vector<ImgV1DirectoryEntry> entries;
         std::uint64_t position = 0;
@@ -1776,10 +1780,16 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
             if (filename.empty() || filename.size() >= kImgV1FilenameLength) continue;
 
             std::ifstream input(ExtendedLengthPathA(overlay.full_path), std::ios::binary);
-            if (!input) continue;
+            if (!input) {
+                okay = false;
+                break;
+            }
             input.seekg(0, std::ios::end);
             const std::streamoff size_signed = input.tellg();
-            if (size_signed <= 0) continue;
+            if (size_signed <= 0) {
+                okay = false;
+                break;
+            }
             const std::uint64_t size = static_cast<std::uint64_t>(size_signed);
             if (size > std::numeric_limits<std::uint64_t>::max() - 2047ull) {
                 okay = false;
@@ -1835,7 +1845,8 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
         okay = okay && !image_output.fail();
         if (!okay || entries.empty()) {
             DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
-            continue;
+            DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
+            return false;
         }
 
         std::ofstream directory_output(
@@ -1843,7 +1854,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
             std::ios::binary | std::ios::out | std::ios::trunc);
         if (!directory_output) {
             DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
-            continue;
+            return false;
         }
         directory_output.write(
             reinterpret_cast<const char*>(entries.data()),
@@ -1855,7 +1866,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
         if (!okay) {
             DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
             DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
-            continue;
+            return false;
         }
 
         if (!MoveFileExA(
@@ -1864,7 +1875,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             DeleteFileA(ExtendedLengthPathA(temporary_image_path).c_str());
             DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
-            continue;
+            return false;
         }
         if (!MoveFileExA(
                 ExtendedLengthPathA(temporary_directory_path).c_str(),
@@ -1872,7 +1883,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             DeleteFileA(ExtendedLengthPathA(image_path).c_str());
             DeleteFileA(ExtendedLengthPathA(temporary_directory_path).c_str());
-            continue;
+            return false;
         }
 
         CustomArchiveRegistration registration;
@@ -1882,7 +1893,7 @@ std::vector<CustomArchiveRegistration> BuildLooseStreamArchiveRegistrations() {
         registration.mod_id = group.owner.mod_id;
         registrations.push_back(std::move(registration));
     }
-    return registrations;
+    return true;
 }
 
 bool BuildArchiveCacheLocked(

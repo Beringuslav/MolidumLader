@@ -2063,7 +2063,7 @@ void TestVcsCarcolsOverlayMerge() {
         first_merged.find("1 2 3") == std::string::npos,
         "A lower-priority carcols palette row survived the merge.");
     Require(first_merged.find("autogyro 5 6") != std::string::npos &&
-        "autogyro  1 2\r\n"
+        first_merged.find("autogyro 1 2") == std::string::npos,
         "The highest-priority vehicle colour assignment did not win.");
     Require(first_merged.find("lowcar 3 4") != std::string::npos &&
         first_merged.find("highcar 7 8") != std::string::npos &&

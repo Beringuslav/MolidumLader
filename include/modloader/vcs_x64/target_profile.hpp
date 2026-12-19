@@ -28,6 +28,12 @@ struct TargetProfile {
     std::uintptr_t scm_get_var_ptr = 0;
     std::uintptr_t scm_update_compare = 0;
     std::uintptr_t scm_start_new_script = 0;
+    // Verified VCS 20th AE x64 resource/streaming entry points.
+    std::uintptr_t dat_directive_parser = 0;
+    std::uintptr_t streaming_setup = 0;
+    std::uintptr_t gta3_img_pair_loader = 0;
+    std::uintptr_t txd_img_directory_loader = 0;
+    std::uintptr_t txd_img_archive_loader = 0;
     std::uintptr_t entity_vtable = 0;
     std::uintptr_t building_vtable = 0;
     std::uintptr_t treadable_vtable = 0;
@@ -483,6 +489,11 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         {"0F B6 45 04 3D E6 00 00 00 0F 8C", 0x50E133, 0x50E100, 0x50E3D1, &TargetProfile::scm_get_var_ptr},
         {"0F B6 80 10 02 00 00 85 C0 74 2E 0F B6 85 F8 00 00 00", 0x52470A, 0x5246E0, 0x524851, &TargetProfile::scm_update_compare},
         {"48 8B 05 ?? ?? ?? ?? 48 89 45 08 E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B 4D 08 E8 ?? ?? ?? ?? 48 8B 45 08 8B 0D", 0x52415E, 0x524140, 0x5241DA, &TargetProfile::scm_start_new_script},
+        {"48 89 4C 24 08 55 57 48 81 EC 38 02 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 56 00 00 00 B8 CC CC CC CC F3 AB 48 8B 8C 24 58 02 00 00 48 8B 05 95 96 6D 00 48 33 C5 48 89 85 00 02 00 00 48 8D 0D", 0x5E4E20, 0x5E4E20, 0x5E5251, &TargetProfile::dat_directive_parser},
+        {"48 89 4C 24 08 55 57 48 81 EC 48 01 00 00 48 8D 6C 24 20 48 8D 0D 6C 0A F7 01 E8 15 38 D8 FF E8 E4 9B D7 FF 48 8B 95 40 01 00 00 48 8D 0D 56 A9", 0x62DB60, 0x62DB60, 0x62E113, &TargetProfile::streaming_setup},
+        {"48 89 54 24 10 48 89 4C 24 08 55 57 48 81 EC 48 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 1A 00 00 00 B8 CC CC CC CC F3 AB 48 8B 8C 24 68 01 00 00 48 8B 05 90 51 4A 00 48 33 C5 48 89 85 18 01 00 00 48 8D 0D BE 88 D8 01 E8 26 80 B9 FF 48 8D", 0x819320, 0x819320, 0x8193F2, &TargetProfile::gta3_img_pair_loader},
+        {"40 55 57 48 81 EC B8 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 36 00 00 00 B8 CC CC CC CC F3 AB 48 8D 0D 40 85 D8 01 E8 A8 7C B9 FF C6 85 B4 00", 0x8196C0, 0x8196C0, 0x8197E8, &TargetProfile::txd_img_directory_loader},
+        {"40 55 57 48 81 EC B8 04 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 C6 00 00 00 B8 CC CC CC CC F3 AB 48 8B 05 31 47 44 00 48 33 C5 48 89 85 80 04 00", 0x879D90, 0x879D90, 0x87A2D0, &TargetProfile::txd_img_archive_loader},
     };
 
     TargetProfile candidate{};

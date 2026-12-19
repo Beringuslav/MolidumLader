@@ -190,6 +190,7 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
 
     OverlayEntry pair_directory;
     pair_directory.full_path = replacement_directory;
+    pair_directory.mod_name = "archive_override";
     pair_directory.mod_id = 81;
     pair_directory.priority = 80;
     OverlayEntry pair_image = pair_directory;
@@ -199,15 +200,36 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
 
     OverlayEntry high;
     high.full_path = high_path;
+    high.mod_name = "entry_high";
     high.mod_id = 82;
     high.priority = 90;
     AddOverlayCandidate(g_archive_overlays["mainla"], "added.dff", high);
 
     OverlayEntry low;
     low.full_path = low_path;
+    low.mod_name = "entry_low";
     low.mod_id = 83;
     low.priority = 50;
     AddOverlayCandidate(g_archive_overlays["mainla"], "ignored.dff", low);
+
+    const std::string equal_winner_path =
+        g_game_path + "mods\\entry_zeta\\equal_zeta.dff";
+    const std::string equal_loser_path =
+        g_game_path + "mods\\entry_alpha\\equal_alpha.dff";
+    WriteText(equal_winner_path, "ZETA ENTRY");
+    WriteText(equal_loser_path, "ALPHA ENTRY");
+    OverlayEntry equal_winner;
+    equal_winner.full_path = equal_winner_path;
+    equal_winner.mod_name = "entry_zeta";
+    equal_winner.mod_id = 84;
+    equal_winner.priority = 80;
+    AddOverlayCandidate(g_archive_overlays["mainla"], "equal_zeta.dff", equal_winner);
+    OverlayEntry equal_loser;
+    equal_loser.full_path = equal_loser_path;
+    equal_loser.mod_name = "entry_alpha";
+    equal_loser.mod_id = 85;
+    equal_loser.priority = 80;
+    AddOverlayCandidate(g_archive_overlays["mainla"], "equal_alpha.dff", equal_loser);
 
     std::string selected_cache_path;
     Require(FindArchiveCachePathA("models\\mainla.dir", selected_cache_path),
@@ -216,14 +238,16 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
         "The merged whole-archive cache returned an unexpected directory path.");
 
     const std::vector<char> merged_directory = ReadBytes(selected_cache_path);
-    Require(merged_directory.size() == sizeof(ImgV1DirectoryEntry) * 2,
-        "The whole-archive cache did not preserve its base entry and add the winning loose entry.");
-    ImgV1DirectoryEntry entries[2]{};
+    Require(merged_directory.size() == sizeof(ImgV1DirectoryEntry) * 3,
+        "The whole-archive cache did not preserve its base entry and add the winning loose entries.");
+    ImgV1DirectoryEntry entries[3]{};
     std::memcpy(entries, merged_directory.data(), merged_directory.size());
     Require(EntryFilenameLower(entries[0]) == "whole.dff",
         "The replacement archive's original directory entry was not preserved.");
     Require(EntryFilenameLower(entries[1]) == "added.dff",
         "The higher-priority loose resource was not merged over the replacement archive.");
+    Require(EntryFilenameLower(entries[2]) == "equal_zeta.dff",
+        "Equal-priority IMG entries did not follow the original core's mod-name ordering.");
 
     const std::string merged_image_path =
         g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_mainla.img";

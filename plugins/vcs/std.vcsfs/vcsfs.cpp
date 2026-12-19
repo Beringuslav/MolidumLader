@@ -3725,8 +3725,6 @@ bool BuildV1ArchiveFromV2(
         ((directory_end + 2047ull) / 2048ull) * 2048ull;
     if (payload_start_bytes >= source_size) return false;
     const std::uint64_t payload_start_blocks = payload_start_bytes / 2048ull;
-    const std::uint64_t payload_size = source_size - payload_start_bytes;
-
     std::vector<ImgV2DirectoryEntry> v2_entries(entry_count);
     input.clear();
     input.seekg(8, std::ios::beg);
@@ -3770,6 +3768,17 @@ bool BuildV1ArchiveFromV2(
 
     DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
     DeleteFileA(ExtendedLengthPathA(target_directory_path).c_str());
+    struct TemporaryV2ConversionFiles {
+        const std::string& image_path;
+        const std::string& directory_path;
+        bool keep = false;
+        ~TemporaryV2ConversionFiles() {
+            if (!keep) {
+                DeleteFileA(ExtendedLengthPathA(image_path).c_str());
+                DeleteFileA(ExtendedLengthPathA(directory_path).c_str());
+            }
+        }
+    } temporary_files{target_image_path, target_directory_path};
 
     std::ofstream image_output(
         ExtendedLengthPathA(target_image_path), std::ios::binary | std::ios::trunc);
@@ -3790,22 +3799,15 @@ bool BuildV1ArchiveFromV2(
 
     std::ofstream directory_output(
         ExtendedLengthPathA(target_directory_path), std::ios::binary | std::ios::trunc);
-    if (!directory_output) {
-        DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
-        return false;
-    }
+    if (!directory_output) return false;
     directory_output.write(reinterpret_cast<const char*>(v1_entries.data()),
         static_cast<std::streamsize>(v1_entries.size() * sizeof(ImgV1DirectoryEntry)));
     directory_output.flush();
     const bool directory_ok = static_cast<bool>(directory_output);
     directory_output.close();
-    if (!directory_ok) {
-        DeleteFileA(ExtendedLengthPathA(target_image_path).c_str());
-        DeleteFileA(ExtendedLengthPathA(target_directory_path).c_str());
-        return false;
-    }
+    if (!directory_ok) return false;
 
-    (void)payload_size;
+    temporary_files.keep = true;
     return true;
 }
 

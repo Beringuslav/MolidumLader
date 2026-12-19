@@ -1278,6 +1278,67 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
     ClearDataDiscoveredArchiveSpecsForTests();
 }
 
+void TestDirectorylessIndexRebuiltAfterDatRefresh() {
+    ClearDataDiscoveredArchiveSpecsForTests();
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the directory-less DAT refresh fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "modloader"),
+        "Could not create the directory-less cache fixture folder.");
+
+    const std::string image_path = g_game_path + "modloader\\beach_mod\\beach.img";
+    const std::string lvz_path = g_game_path + "modloader\\beach_mod\\beach.lvz";
+    Require(EnsureDirectoryA(g_game_path + "modloader\\beach_mod"),
+        "Could not create the directory-less mod fixture folder.");
+    WriteText(image_path, "VCS directory-less IMG override");
+    WriteText(lvz_path, "VCS directory-less LVZ override");
+    WriteText(g_game_path + "data\\gta_vcs.dat",
+        "CDIMAGE MODELS\\BEACH.IMG\r\n");
+
+    OverlayEntry image;
+    image.full_path = image_path;
+    image.mod_name = "beach_mod";
+    image.mod_id = 701;
+    image.priority = 80;
+    OverlayEntry lvz = image;
+    lvz.full_path = lvz_path;
+    lvz.mod_id = 702;
+
+    AddOverlayCandidate(g_overlay, "models\\beach.img", image);
+    AddOverlayCandidate(g_overlay, "models\\beach.lvz", lvz);
+
+    std::unordered_map<std::string, OverlayEntry> no_dat_overlays;
+    std::string cache_path;
+    Require(BuildDataCacheLocked(kDataSpecs[0], no_dat_overlays, cache_path),
+        "The VCS DAT refresh fixture could not rebuild its merged cache.");
+
+    const auto refreshed = g_directoryless_img_overlays.find("models\\beach.img");
+    Require(refreshed != g_directoryless_img_overlays.end() &&
+            refreshed->second.find(image.mod_id) != refreshed->second.end(),
+        "A DAT cache refresh did not rebuild the directory-less IMG overlay index.");
+    const auto refreshed_lvz = g_directoryless_img_overlays.find("models\\beach.lvz");
+    Require(refreshed_lvz != g_directoryless_img_overlays.end() &&
+            refreshed_lvz->second.find(lvz.mod_id) != refreshed_lvz->second.end(),
+        "A DAT cache refresh did not rebuild the directory-less LVZ companion index.");
+
+    std::string selected_path;
+    Require(FindOverlayPathA("models\\beach.img", selected_path) &&
+            selected_path == image_path,
+        "A refreshed directory-less IMG overlay was not selected for the game's DAT path.");
+    selected_path.clear();
+    Require(FindOverlayPathA("models\\beach.lvz", selected_path) &&
+            selected_path == lvz_path,
+        "A refreshed directory-less LVZ overlay was not selected for the game's DAT path.");
+
+    g_overlay.clear();
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
+    AcquireSRWLockExclusive(&g_archive_lock);
+    g_directoryless_img_pinned_paths.clear();
+    ReleaseSRWLockExclusive(&g_archive_lock);
+    ClearDataDiscoveredArchiveSpecsForTests();
+}
+
+
 void TestStockArchiveDiscoveryFromVcsDat() {
     ClearDataDiscoveredArchiveSpecsForTests();
     Require(EnsureDirectoryA(g_game_path + "data"),
@@ -1575,6 +1636,7 @@ int main() {
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
+        TestDirectorylessIndexRebuiltAfterDatRefresh();
         TestStockArchiveDiscoveryFromVcsDat();
         TestLooseStreamResourceFilenameLookup();
         TestDiscoveredArchiveRefreshRemovesStaleSpecs();

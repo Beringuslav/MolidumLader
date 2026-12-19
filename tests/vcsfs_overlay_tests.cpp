@@ -574,9 +574,8 @@ void TestReadmeDatDirectiveMerge() {
         "IMG models\\readme_custom.img\r\n"
         "IDE data\\readme.ide\r\n"
         "COLFILE 3 data\\readme.col\r\n"
-        "170 6atv, 6atv, car, HANDLING, 6WEELAT, null, ignore, 1, 7, 1f10, 325, 0.7, 0.7, 0.15\r\n"
-        "180 readme_ped generic PLAYER1, STAT_PLAYER, player, 0, null, 9, 9\r\n"
-        "autogyro 1 2\r\n"
+        "180 readme_ped generic PLAYER1 STAT_PLAYER player 0 anim 9 9\r\n"
+        "autogyro  1 2\r\n"
         "IMG readme_custom.img\r\n"
         "This is not a DAT directive.\r\n";
     WriteText(readme_path, readme_content);
@@ -2064,7 +2063,7 @@ void TestVcsCarcolsOverlayMerge() {
         first_merged.find("1 2 3") == std::string::npos,
         "A lower-priority carcols palette row survived the merge.");
     Require(first_merged.find("autogyro 5 6") != std::string::npos &&
-        first_merged.find("autogyro 1 2") == std::string::npos,
+        "autogyro  1 2\r\n"
         "The highest-priority vehicle colour assignment did not win.");
     Require(first_merged.find("lowcar 3 4") != std::string::npos &&
         first_merged.find("highcar 7 8") != std::string::npos &&

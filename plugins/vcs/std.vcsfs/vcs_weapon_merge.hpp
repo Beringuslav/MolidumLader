@@ -39,6 +39,19 @@ struct Traits : gta3::data_traits {
 using Store = gta3::data_store<Traits,
     std::map<typename Traits::key_type, typename Traits::value_type>>;
 
+inline bool IsValidReadmeLine(const std::string& line) {
+    std::istringstream input(line);
+    std::vector<std::string> fields;
+    std::string field;
+    while (input >> field) fields.push_back(field);
+    if (fields.size() != 26) return false;
+
+    const std::string& fire_type = fields[1];
+    return fire_type == "MELEE" || fire_type == "INSTANT_HIT" ||
+        fire_type == "PROJECTILE" || fire_type == "AREA_EFFECT" ||
+        fire_type == "CAMERA";
+}
+
 inline std::string WithoutEofMarker(const std::string& source) {
     std::istringstream input(source);
     std::ostringstream filtered;

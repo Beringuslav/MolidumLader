@@ -536,7 +536,10 @@ bool ParseGtaDatLine(
     }
 
     directive = DataDirective{};
-    directive.section = section;
+    // GTA III/VC Mod Loader data files use IMG, while the VCS x64 executable
+    // recognizes CDIMAGE. Normalize the upstream directive at the VCS boundary
+    // so the native parser receives the directive it actually implements.
+    directive.section = section == "IMG" ? "CDIMAGE" : section;
 
     std::string remainder = section_end == std::string::npos
         ? std::string() : TrimAscii(line.substr(section_end + 1));
@@ -696,28 +699,28 @@ bool BuildDataCacheLocked(
         if (!merge_file(item.second.full_path)) return false;
     }
 
-    // The VCS level loader consumes IMG directives from gta_vcs.dat. Register
+    // The VCS executable consumes CDIMAGE directives from gta_vcs.dat. Register
     // complete custom .dir/.img pairs here so archives in arbitrary mod folders
     // become visible to the game's native streaming loader without hard-coded
     // executable addresses.
     if (spec.id == std::string("gta_vcs")) {
-        std::size_t img_section = 0;
-        while (img_section < section_count &&
-               std::strcmp(section_order[img_section], "IMG") != 0) ++img_section;
-        if (img_section < section_count) {
+        std::size_t cdimage_section = 0;
+        while (cdimage_section < section_count &&
+               std::strcmp(section_order[cdimage_section], "CDIMAGE") != 0) ++cdimage_section;
+        if (cdimage_section < section_count) {
             for (const CustomArchiveRegistration& archive :
                  CollectCustomArchiveRegistrations()) {
                 DataDirective directive;
-                directive.section = "IMG";
+                directive.section = "CDIMAGE";
                 directive.path = NormalizeDataPath(archive.image_path);
                 directive.has_path = !directive.path.empty();
                 if (!directive.has_path) continue;
 
                 const std::string key = DataDirectiveKey(directive);
                 if (indices.find(key) != indices.end()) continue;
-                const std::size_t item_index = sections[img_section].size();
-                sections[img_section].push_back(std::move(directive));
-                indices.emplace(key, std::make_pair(img_section, item_index));
+                const std::size_t item_index = sections[cdimage_section].size();
+                sections[cdimage_section].push_back(std::move(directive));
+                indices.emplace(key, std::make_pair(cdimage_section, item_index));
             }
         }
     }

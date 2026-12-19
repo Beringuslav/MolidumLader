@@ -234,7 +234,8 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
 // base archive. VCS default.dat loads TXDs through TEXDICTION; no TXD IMG pair is
 // assumed or required here.
 const ArchiveSpec kArchiveSpecs[] = {
-    // These are the stock archives declared by the supplied VCS gta_vcs.dat.
+    // Candidate paths declared by the supplied VCS gta_vcs.dat. GetArchiveSpecs
+    // activates each only when a real external .dir/.img pair exists on disk.
     // GTA III/VC names such as gta3.img and cuts.img are not VCS stock archives;
     // a mod providing those pairs must register them as custom CDIMAGE entries.
     {"mainla", "models\\mainla.dir", "models\\mainla.img"},

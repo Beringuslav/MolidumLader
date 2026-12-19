@@ -59,6 +59,9 @@ struct ArchiveSpec {
     std::string id;
     std::string directory_relative;
     std::string image_relative;
+    // True only when the archive belongs to the base game's DAT files.
+    // Custom archives added by a merged DAT remain mod-owned across rebuilds.
+    bool stock = true;
 };
 
 struct ArchiveState {
@@ -575,7 +578,8 @@ std::string DataDirectiveKey(const DataDirective& directive) {
     return key;
 }
 
-void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
+void DiscoverStockArchivesFromDataFile(
+    const std::string& data_path, bool stock_archive = true) {
     std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
     if (!input) {
         LogVcsfs("std.vcsfs: could not read a base VCS DAT while discovering IMG archives.");
@@ -629,14 +633,18 @@ void DiscoverStockArchivesFromDataFile(const std::string& data_path) {
         spec.id = id;
         spec.directory_relative = stem + ".dir";
         spec.image_relative = image_relative;
+        spec.stock = stock_archive;
         AcquireSRWLockExclusive(&g_discovered_archive_lock);
         g_discovered_archive_specs.push_back(std::move(spec));
         ReleaseSRWLockExclusive(&g_discovered_archive_lock);
     }
 
+    AcquireSRWLockShared(&g_discovered_archive_lock);
+    const std::size_t discovered_count = g_discovered_archive_specs.size();
+    ReleaseSRWLockShared(&g_discovered_archive_lock);
     const std::string message = "std.vcsfs: discovered " +
-        std::to_string(g_discovered_archive_specs.size()) +
-        " additional stock IMG archive(s) from the VCS DAT files.";
+        std::to_string(discovered_count) +
+        " additional IMG archive(s) from the VCS DAT files.";
     LogVcsfs(message.c_str());
 }
 
@@ -790,7 +798,7 @@ bool BuildDataCacheLocked(
     // The merged DAT may add CDIMAGE entries through IMAGEPATH or custom
     // archive registrations. Discover those effective paths before the game
     // starts opening the corresponding .dir/.img pairs.
-    DiscoverStockArchivesFromDataFile(cache_path);
+    DiscoverStockArchivesFromDataFile(cache_path, false);
     return true;
 }
 
@@ -1256,7 +1264,7 @@ bool GetArchivePairInfo(
 
 bool IsStockArchiveId(const std::string& archive_id) {
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (archive_id == spec.id) return true;
+        if (spec.stock && archive_id == spec.id) return true;
     }
     return false;
 }

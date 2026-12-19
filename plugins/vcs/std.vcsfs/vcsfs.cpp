@@ -23,6 +23,7 @@
 #include <cwchar>
 #include <fstream>
 #include <limits>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -843,6 +844,11 @@ struct DataDirective {
     bool has_path = false;
 };
 
+struct ReadmeOverlay {
+    OverlayEntry entry;
+    std::vector<DataDirective> dat_directives;
+};
+
 struct CustomArchiveRegistration {
     std::string image_path;
     std::string mod_name;
@@ -887,6 +893,8 @@ const char* const* GetDataSectionOrder(std::size_t& count) {
 }
 
 SRWLOCK g_data_lock = SRWLOCK_INIT;
+SRWLOCK g_readme_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, ReadmeOverlay> g_readme_overlays;
 SRWLOCK g_ide_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_ide_cache_paths;
 std::uint64_t g_ide_cache_generation = 0;

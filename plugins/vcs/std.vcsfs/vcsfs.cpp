@@ -590,20 +590,33 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
             }
         }
     }
-    if (found) return true;
-
     // GTA SA IMG V2 stores its directory inside the .IMG file. Accept that
     // single-file archive as a base override and convert it to a VCS IMG V1 pair.
+    // Compare its mod priority with any complete V1 pair instead of letting the
+    // archive format determine which mod wins.
     const OverlayEntry* best_v2 = nullptr;
     for (const auto& candidate : *images) {
         if (!IsImgV2ArchiveA(candidate.second.full_path)) continue;
         if (!best_v2 || OverlayOutranks(candidate.second, *best_v2))
             best_v2 = &candidate.second;
     }
-    if (!best_v2) return false;
-    directory = best_v2;
-    image = best_v2;
-    return true;
+    if (best_v2) {
+        if (!found) {
+            directory = best_v2;
+            image = best_v2;
+            return true;
+        }
+        OverlayEntry pair_rank = *directory;
+        pair_rank.priority = best_priority;
+        pair_rank.mod_name = best_mod_name;
+        pair_rank.mod_id = best_id;
+        if (OverlayOutranks(*best_v2, pair_rank)) {
+            directory = best_v2;
+            image = best_v2;
+            return true;
+        }
+    }
+    return found;
 }
 
 SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;

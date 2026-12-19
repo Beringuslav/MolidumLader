@@ -1727,16 +1727,17 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
 
     AcquireSRWLockShared(&g_overlay_lock);
     const auto it = g_overlay.find(key);
-    if (it != g_overlay.end()) {
-        const OverlayEntry* selected = FindBestOverlay(it->second);
-        if (selected) mod_path = selected->full_path;
-    }
-    if (mod_path.empty()) {
-        // Match upstream std.stream: loose DFF/TXD/COL/IFP resources are
-        // selected by filename, not by the arbitrary mod directory name.
-        const OverlayEntry* streamed = FindStreamResourceOverlay(g_stream_resource_overlays, key);
-        if (streamed) mod_path = streamed->full_path;
-    }
+    const OverlayEntry* exact = it == g_overlay.end()
+        ? nullptr : FindBestOverlay(it->second);
+    // Exact-path and upstream filename-based resource candidates participate
+    // in the same Mod Loader priority order; neither lookup may shadow a
+    // higher-priority candidate merely because it was checked first.
+    const OverlayEntry* streamed =
+        FindStreamResourceOverlay(g_stream_resource_overlays, key);
+    const OverlayEntry* selected = exact;
+    if (streamed && (!selected || OverlayOutranks(*streamed, *selected)))
+        selected = streamed;
+    if (selected) mod_path = selected->full_path;
     ReleaseSRWLockShared(&g_overlay_lock);
 
     if (!mod_path.empty() && IsArchiveRelativePath(key))

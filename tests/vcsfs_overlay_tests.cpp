@@ -339,6 +339,28 @@ void TestGtaDatMerge() {
     AddStreamResourceCandidate(
         g_loose_stream_resource_overlays, "loose_car.dff", loose_resource);
 
+    OverlayEntry collision_resource = loose_resource;
+    collision_resource.full_path = g_game_path + "mods\\loose\\collision.col";
+    WriteText(collision_resource.full_path, "COLLISION-COL");
+    AddStreamResourceCandidate(
+        g_stream_resource_overlays, "collision.col", collision_resource);
+    AddStreamResourceCandidate(
+        g_loose_stream_resource_overlays, "collision.col", collision_resource);
+
+    OverlayEntry animation_resource = loose_resource;
+    animation_resource.full_path = g_game_path + "mods\\loose\\animation.ifp";
+    WriteText(animation_resource.full_path, "ANIMATION-IFP");
+    AddStreamResourceCandidate(
+        g_stream_resource_overlays, "animation.ifp", animation_resource);
+    AddStreamResourceCandidate(
+        g_loose_stream_resource_overlays, "animation.ifp", animation_resource);
+
+    OverlayEntry ped_animation_resource = loose_resource;
+    ped_animation_resource.full_path = g_game_path + "mods\\loose\\ped.ifp";
+    WriteText(ped_animation_resource.full_path, "PED-ANIMATION-IFP");
+    AddStreamResourceCandidate(
+        g_stream_resource_overlays, "ped.ifp", ped_animation_resource);
+
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "CDIMAGE models\\mainla.img\r\n"
         "IDE data\\default.ide\r\n"
@@ -448,19 +470,33 @@ void TestGtaDatMerge() {
         "A higher-priority loose streamed resource was not registered through a generated IMG V1 pair.");
     const std::vector<char> loose_directory_bytes = ReadBytes(
         g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_stream_30.dir");
-    Require(loose_directory_bytes.size() == sizeof(ImgV1DirectoryEntry),
-        "The generated loose-resource IMG directory has an invalid record count.");
-    ImgV1DirectoryEntry loose_entry{};
-    std::memcpy(&loose_entry, loose_directory_bytes.data(), sizeof(loose_entry));
-    Require(EntryFilenameLower(loose_entry) == "loose_car.dff" &&
-            loose_entry.offset_blocks == 0 && loose_entry.size_blocks == 1,
-        "The generated loose-resource IMG directory did not preserve the resource entry.");
+    Require(loose_directory_bytes.size() == 3 * sizeof(ImgV1DirectoryEntry),
+        "The generated streamed-resource IMG directory has an invalid record count.");
+    ImgV1DirectoryEntry loose_entries[3]{};
+    std::memcpy(loose_entries, loose_directory_bytes.data(), sizeof(loose_entries));
+    Require(EntryFilenameLower(loose_entries[0]) == "animation.ifp" &&
+            EntryFilenameLower(loose_entries[1]) == "collision.col" &&
+            EntryFilenameLower(loose_entries[2]) == "loose_car.dff" &&
+            loose_entries[0].offset_blocks == 0 &&
+            loose_entries[1].offset_blocks == 1 &&
+            loose_entries[2].offset_blocks == 2 &&
+            loose_entries[0].size_blocks == 1 &&
+            loose_entries[1].size_blocks == 1 &&
+            loose_entries[2].size_blocks == 1,
+        "The generated streamed-resource IMG directory did not preserve DFF/TXD/COL/IFP entry semantics.");
     const std::vector<char> loose_image_bytes = ReadBytes(
         g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_stream_30.img");
-    Require(loose_image_bytes.size() == 2048 &&
+    Require(loose_image_bytes.size() == 6144 &&
             std::string(loose_image_bytes.begin(), loose_image_bytes.begin() + 13) ==
+                "ANIMATION-IFP" &&
+            std::string(loose_image_bytes.begin() + 2048, loose_image_bytes.begin() + 2061) ==
+                "COLLISION-COL" &&
+            std::string(loose_image_bytes.begin() + 4096, loose_image_bytes.begin() + 4109) ==
                 "LOOSE-CAR-DFF",
-        "The generated loose-resource IMG payload was not copied correctly.");
+        "The generated streamed-resource IMG payloads were not copied at their directory offsets.");
+    for (const ImgV1DirectoryEntry& entry : loose_entries)
+        Require(EntryFilenameLower(entry) != "ped.ifp",
+            "The special non-streamed ped.ifp resource was incorrectly packed into an IMG archive.");
     const std::vector<char> low_loose_image_bytes = ReadBytes(
         g_game_path + "modloader\\.data\\cache\\vcs-stream\\vcsml_stream_11.img");
     Require(low_loose_image_bytes.size() == 2048 &&

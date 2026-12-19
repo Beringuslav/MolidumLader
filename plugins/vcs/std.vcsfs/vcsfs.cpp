@@ -32,6 +32,7 @@ using namespace modloader::vcs_x64;
 
 struct OverlayEntry {
     std::string full_path;
+    std::string mod_name;
     std::uint64_t mod_id = 0;
     std::uint32_t priority = 50;
 };
@@ -91,6 +92,7 @@ struct ArchiveState {
 struct ArchiveBaseOverride {
     std::string directory_path;
     std::string image_path;
+    std::string mod_name;
     std::uint32_t priority = 0;
     bool active = false;
 };
@@ -108,15 +110,24 @@ SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
 
+// The original core sorts mods by ascending priority and then ascending mod name;
+// later installations win equal-priority conflicts. Keep that ordering here too.
+bool OverlayOutranks(const OverlayEntry& candidate, const OverlayEntry& current) {
+    if (candidate.priority != current.priority)
+        return candidate.priority > current.priority;
+    if (!candidate.mod_name.empty() && !current.mod_name.empty() &&
+        _stricmp(candidate.mod_name.c_str(), current.mod_name.c_str()) != 0)
+        return _stricmp(candidate.mod_name.c_str(), current.mod_name.c_str()) > 0;
+    return _stricmp(candidate.full_path.c_str(), current.full_path.c_str()) > 0;
+}
+
 // Keep every installed mod candidate so priority selection and uninstall fallback
 // do not depend on the order in which the core dispatches behaviour callbacks.
 const OverlayEntry* FindBestOverlay(const OverlayCandidates& candidates) {
     const OverlayEntry* best = nullptr;
     for (const auto& candidate : candidates) {
         const OverlayEntry& entry = candidate.second;
-        if (!best || entry.priority > best->priority ||
-            (entry.priority == best->priority &&
-             _stricmp(entry.full_path.c_str(), best->full_path.c_str()) > 0))
+        if (!best || OverlayOutranks(entry, *best))
             best = &entry;
     }
     return best;
@@ -137,9 +148,7 @@ const OverlayEntry* FindBestStreamResourceCandidate(
     const OverlayEntry* best = nullptr;
     for (const auto& candidate : candidates) {
         const OverlayEntry& entry = candidate.second;
-        if (!best || entry.priority > best->priority ||
-            (entry.priority == best->priority &&
-             _stricmp(entry.full_path.c_str(), best->full_path.c_str()) > 0))
+        if (!best || OverlayOutranks(entry, *best))
             best = &entry;
     }
     return best;
@@ -189,17 +198,22 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
     if (!directories || !images) return false;
     std::uint32_t best_priority = 0;
     std::uint64_t best_id = 0;
+    std::string best_mod_name;
     bool found = false;
     for (const auto& candidate : *directories) {
         const auto matching_image = images->find(candidate.first);
         if (matching_image == images->end()) continue;
         const std::uint32_t pair_priority = std::min(
             candidate.second.priority, matching_image->second.priority);
+        const bool better_tie = candidate.second.mod_name.empty() || best_mod_name.empty()
+            ? candidate.first > best_id
+            : _stricmp(candidate.second.mod_name.c_str(), best_mod_name.c_str()) > 0;
         if (!found || pair_priority > best_priority ||
-            (pair_priority == best_priority && candidate.first > best_id)) {
+            (pair_priority == best_priority && better_tie)) {
             found = true;
             best_priority = pair_priority;
             best_id = candidate.first;
+            best_mod_name = candidate.second.mod_name;
             directory = &candidate.second;
             image = &matching_image->second;
         }
@@ -428,6 +442,26 @@ bool GetRelativeKeyFromFile(const modloader_file_t* file, std::string& key) {
     const std::size_t length = static_cast<std::size_t>(path_length - relative_offset);
     key = NormalizeRelativePath(file->buffer + relative_offset, length);
     return !key.empty();
+}
+
+std::string GetModNameFromFile(const modloader_file_t* file) {
+    if (!file || !file->buffer) return {};
+    const std::uint32_t path_length = modloader_file_path_length(file);
+    const std::uint32_t relative_offset = modloader_file_mod_relative_offset(file);
+    if (!relative_offset || relative_offset > path_length) return {};
+
+    std::size_t end = relative_offset;
+    while (end && (file->buffer[end - 1] == '\\' ||
+                   file->buffer[end - 1] == '/')) --end;
+    std::size_t start = end;
+    while (start && file->buffer[start - 1] != '\\' &&
+                    file->buffer[start - 1] != '/') --start;
+    if (start == end) return {};
+
+    std::string name(file->buffer + start, end - start);
+    for (char& ch : name)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return name;
 }
 
 bool BuildModFilePath(const modloader_file_t* file, std::string& full_path) {
@@ -822,6 +856,9 @@ bool BuildDataCacheLocked(
         [](const auto& left, const auto& right) {
             if (left.second.priority != right.second.priority)
                 return left.second.priority < right.second.priority;
+            if (!left.second.mod_name.empty() && !right.second.mod_name.empty() &&
+                _stricmp(left.second.mod_name.c_str(), right.second.mod_name.c_str()) != 0)
+                return _stricmp(left.second.mod_name.c_str(), right.second.mod_name.c_str()) < 0;
             return _stricmp(
                 left.second.full_path.c_str(), right.second.full_path.c_str()) < 0;
         });
@@ -1150,8 +1187,15 @@ bool BuildArchiveCacheLocked(
     ordered_overlays.reserve(overlays.size());
     for (const auto& item : overlays) {
         const OverlayEntry* selected = FindBestOverlay(item.second);
-        if (selected && (!base_override.active ||
-                         selected->priority > base_override.priority))
+        const bool outranks_base = !base_override.active ||
+            (selected && (selected->priority > base_override.priority ||
+                (selected->priority == base_override.priority &&
+                 ((!selected->mod_name.empty() && !base_override.mod_name.empty() &&
+                   _stricmp(selected->mod_name.c_str(), base_override.mod_name.c_str()) > 0) ||
+                  ((selected->mod_name.empty() || base_override.mod_name.empty()) &&
+                   _stricmp(selected->full_path.c_str(),
+                            base_override.directory_path.c_str()) > 0))));
+        if (selected && outranks_base)
             ordered_overlays.emplace_back(item.first, *selected);
     }
     std::sort(ordered_overlays.begin(), ordered_overlays.end(),
@@ -1333,6 +1377,7 @@ bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_p
                     selected_directory, selected_image)) {
                 base_override.directory_path = selected_directory->full_path;
                 base_override.image_path = selected_image->full_path;
+                base_override.mod_name = selected_directory->mod_name;
                 base_override.priority = std::min(
                     selected_directory->priority, selected_image->priority);
                 base_override.active = true;
@@ -2159,6 +2204,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 
     OverlayEntry entry;
     entry.full_path = std::move(full_path);
+    entry.mod_name = GetModNameFromFile(file);
     entry.mod_id = file->parent ? file->parent->id : 0;
     entry.priority = file->parent ? file->parent->priority : 50;
 

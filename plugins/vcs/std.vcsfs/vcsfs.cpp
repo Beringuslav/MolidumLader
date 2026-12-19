@@ -1092,10 +1092,15 @@ void DiscoverStockArchivesFromDataFile(
 
         const std::string stem = image_relative.substr(0, dot);
         const std::string directory_relative = stem + ".dir";
+        const std::string world_master_relative = stem + ".lvz";
         const bool complete_pair = archive_pair_exists(image_relative);
+        // Stories V1A world archives are a matched IMG/LVZ pair. A bare IMG
+        // without either a DIR or its LVZ master is incomplete, not V1A.
+        const bool complete_world_pair =
+            archive_path_exists(image_relative) &&
+            archive_path_exists(world_master_relative);
         if (!complete_pair &&
-            (archive_path_exists(directory_relative) ||
-             !archive_path_exists(image_relative))) continue;
+            (archive_path_exists(directory_relative) || !complete_world_pair)) continue;
 
         const std::size_t name_start = stem.find_last_of('\\');
         const std::string basename = name_start == std::string::npos

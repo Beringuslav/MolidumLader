@@ -880,6 +880,28 @@ void TestModLoaderPriorityTieOrder() {
     winner = FindBestStreamResourceCandidate(stream_candidates);
     Require(winner && winner->mod_id == 2,
         "Equal-priority streamed-resource selection did not follow the original core's mod-name ordering.");
+
+    OverlayCandidates archive_directories;
+    OverlayCandidates archive_images;
+    OverlayEntry alpha_directory = alpha;
+    alpha_directory.full_path = g_game_path + "modloader\\alpha_mod\\mainla.dir";
+    OverlayEntry alpha_image = alpha_directory;
+    alpha_image.full_path = g_game_path + "modloader\\alpha_mod\\mainla.img";
+    OverlayEntry zeta_directory = zeta;
+    zeta_directory.full_path = g_game_path + "modloader\\zeta_mod\\mainla.dir";
+    OverlayEntry zeta_image = zeta_directory;
+    zeta_image.full_path = g_game_path + "modloader\\zeta_mod\\mainla.img";
+    archive_directories.emplace(alpha_directory.mod_id, alpha_directory);
+    archive_directories.emplace(zeta_directory.mod_id, zeta_directory);
+    archive_images.emplace(alpha_image.mod_id, alpha_image);
+    archive_images.emplace(zeta_image.mod_id, zeta_image);
+    const OverlayEntry* selected_directory = nullptr;
+    const OverlayEntry* selected_image = nullptr;
+    Require(FindMatchingArchivePair(
+        &archive_directories, &archive_images, selected_directory, selected_image) &&
+        selected_directory && selected_image && selected_directory->mod_id == 2 &&
+        selected_image->mod_id == 2,
+        "Equal-priority whole-archive pairs did not follow the original core's mod-name ordering.");
 }
 
 void TestUpstreamStreamResourceClassification() {

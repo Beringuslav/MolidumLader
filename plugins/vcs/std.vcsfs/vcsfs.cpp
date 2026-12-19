@@ -248,6 +248,7 @@ SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;
 std::vector<ArchiveSpec> g_discovered_archive_specs;
 std::string g_game_path;
 std::string ExtendedLengthPathA(const std::string& path);
+bool IsArchiveRelativePath(const std::string& path);
 
 bool IsRegularFileA(const std::string& path) {
     const DWORD attributes = GetFileAttributesA(ExtendedLengthPathA(path).c_str());

@@ -796,8 +796,8 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "Could not create the second IMAGEPATH search directory.");
     WriteText(g_game_path + "mods\\extra3.img", "VCS image path fixture");
     WriteText(g_game_path + "data\\default.dat",
-        "IMAGEPATH MODELS;MODS\\r\\n"
-        "CDIMAGE EXTRA3.IMG\\r\\n");
+        "IMAGEPATH MODELS;MODS\r\n"
+        "CDIMAGE EXTRA3.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");

@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <shellapi.h>
+#include <modloader/vcs_x64/module_path.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -16,6 +17,11 @@
 namespace {
 
 using namespace vcsml_bridge;
+
+bool IsCleoModulePath(const std::string& path) {
+    const std::size_t dot = path.find_last_of('.');
+    return dot != std::string::npos && _stricmp(path.c_str() + dot, ".cleo") == 0;
+}
 
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 SRWLOCK g_pipe_lock = SRWLOCK_INIT;
@@ -284,8 +290,13 @@ int Run(const char* pipe_name, const char* module_path) {
     if (!pipe_name || !module_path) return 10;
     g_module_path = module_path;
     const size_t module_separator = g_module_path.find_last_of("\\/");
-    if (module_separator == std::string::npos ||
-        !SetCurrentDirectoryA(g_module_path.substr(0, module_separator).c_str()))
+    if (module_separator == std::string::npos) return 16;
+    const std::string module_directory = g_module_path.substr(0, module_separator);
+    const std::string translation_directory =
+        vcsml_module_path::TranslationDirectory(
+            g_module_path, !IsCleoModulePath(g_module_path));
+    if (module_directory.empty() || translation_directory.empty() ||
+        !SetCurrentDirectoryA(module_directory.c_str()))
         return 16;
 
     g_pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
@@ -345,7 +356,11 @@ int Run(const char* pipe_name, const char* module_path) {
     host.read_module_memory = &HostReadModuleMemory;
     host.write_module_memory = &HostWriteModuleMemory;
 
-    const int init_result = initialize(&host);
+    int init_result = initialize(&host);
+    if (init_result == 0 && !SetCurrentDirectoryA(translation_directory.c_str())) {
+        const DWORD error = GetLastError();
+        init_result = static_cast<int>(error ? error : ERROR_PATH_NOT_FOUND);
+    }
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {

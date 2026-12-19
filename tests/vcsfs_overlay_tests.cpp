@@ -677,8 +677,10 @@ void TestCustomArchiveAutoRegistration() {
             custom_entries->second.find("vehicle.dff") != custom_entries->second.end(),
         "A resource installed before its custom IMG pair was not migrated into the archive overlay.");
     Require(FindStreamResourceOverlay(
-        g_stream_resource_overlays, "models\\vehicle.dff") == nullptr,
-        "A resource migrated into a custom IMG archive remained in the loose stream index.");
+        g_stream_resource_overlays, "models\\vehicle.dff") != nullptr &&
+        g_loose_stream_resource_overlays.find("vehicle.dff") ==
+            g_loose_stream_resource_overlays.end(),
+        "A resource migrated into a custom IMG archive lost its global filename priority or remained in the synthetic loose-archive index.");
     Require(!IsStockArchiveId(parsed_archive_id),
         "A custom archive was incorrectly classified as a stock archive.");
     Require(HasCustomArchiveRegistrations(),
@@ -776,8 +778,10 @@ void TestReclassifyResourceBackToLooseBeforeDatOpen() {
         "The resource was not classified inside the newly installed custom IMG pair.");
     Require(g_archive_overlays.find(archive_id) != g_archive_overlays.end() &&
             FindStreamResourceOverlay(
-                g_stream_resource_overlays, "switch.img\\vehicle.dff") == nullptr,
-        "The resource was not migrated out of the loose index into its custom archive.");
+                g_stream_resource_overlays, "switch.img\\vehicle.dff") != nullptr &&
+            g_loose_stream_resource_overlays.find("vehicle.dff") ==
+                g_loose_stream_resource_overlays.end(),
+        "The resource was not migrated into its custom archive while preserving global filename priority.");
 
     RemoveOverlayCandidate(g_overlay, "switch.dir", directory.mod_id);
     RemoveOverlayCandidate(g_overlay, "switch.img", image.mod_id);

@@ -1,0 +1,32 @@
+#include "../plugins/vcs/std.vcsfs/vcs_weapon_merge.hpp"
+
+#include <cassert>
+#include <string>
+#include <vector>
+
+int main() {
+    const std::string stock =
+        "# VCS weapon data\n"
+        "Colt45 INSTANT_HIT 35.0 200 500 17 20 100.0 0.1 1.0 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 100 101 1234 4\n"
+        "Python INSTANT_HIT 40.0 180 400 12 35 90.0 0.2 1.2 0.0 0.0 0.0 0.0 pistol 0.2 0.3 0.4 0.5 0.6 0.7 0.8 102 103 5678 4\n"
+        "ENDWEAPONDATA\n";
+
+    const std::string mod =
+        "Colt45 INSTANT_HIT 45.0 250 450 20 30 110.0 0.2 1.5 0.1 0.0 0.0 0.0 pistol 0.3 0.4 0.5 0.6 0.7 0.8 0.9 104 105 9999 5\n"
+        "LaserScope PROJECTILE 75.0 100 300 5 80 150.0 0.4 2.0 0.0 0.0 0.0 0.0 rifle 0.4 0.5 0.6 0.7 0.8 0.9 1.0 106 107 4321 6\n"
+        "ENDWEAPONDATA\n";
+
+    std::string merged;
+    assert(vcs_weapon_merge::MergeTexts({stock, mod}, merged));
+
+    assert(merged.find("Colt45 INSTANT_HIT 45") != std::string::npos);
+    assert(merged.find("Colt45 INSTANT_HIT 35") == std::string::npos);
+    assert(merged.find("Python INSTANT_HIT 40") != std::string::npos);
+    assert(merged.find("LaserScope PROJECTILE 75") != std::string::npos);
+
+    const std::size_t eof = merged.find("ENDWEAPONDATA");
+    assert(eof != std::string::npos);
+    assert(merged.find("ENDWEAPONDATA", eof + 1) == std::string::npos);
+
+    return 0;
+}

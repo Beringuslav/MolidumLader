@@ -1535,6 +1535,53 @@ void TestGxtAndScmFilenameOverlayLookup() {
     g_named_file_overlays.clear();
 }
 
+void TestAudioSamplePathSuffixLookup() {
+    g_audio_file_overlays.clear();
+
+    OverlayEntry generic;
+    generic.full_path = g_game_path + "modloader\\generic_audio\\audio\\sfx\\genrl\\beep.wav";
+    generic.mod_name = "generic_audio";
+    generic.mod_id = 601;
+    generic.priority = 90;
+    AddAudioFileCandidate(g_audio_file_overlays, "audio\\sfx\\genrl\\beep.wav", generic);
+
+    OverlayEntry radio;
+    radio.full_path = g_game_path + "modloader\\radio_pack\\audio\\sfx\\radio\\beep.wav";
+    radio.mod_name = "radio_pack";
+    radio.mod_id = 602;
+    radio.priority = 20;
+    AddAudioFileCandidate(g_audio_file_overlays, "audio\\sfx\\radio\\beep.wav", radio);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("AUDIO\\SFX\\RADIO\\BEEP.WAV", selected_path) &&
+            selected_path == radio.full_path,
+        "std.dmaudio path-suffix lookup did not select the closest duplicate WAV filename.");
+
+    OverlayEntry music;
+    music.full_path = g_game_path + "modloader\\music_pack\\audio\\streams\\track.vb";
+    music.mod_name = "music_pack";
+    music.mod_id = 603;
+    music.priority = 50;
+    AddAudioFileCandidate(g_audio_file_overlays, "audio\\streams\\track.vb", music);
+    Require(FindOverlayPathA("AUDIO\\STREAMS\\TRACK.VB", selected_path) &&
+            selected_path == music.full_path,
+        "A VCS VB audio stream was not routed through the standard audio filename index.");
+
+    Require(GetAudioFileOverlayKey("audio\\sfx\\sample.adf", selected_path),
+        "The original std.dmaudio ADF sample extension was not recognized.");
+    Require(GetAudioFileOverlayKey("audio\\sfx\\sample.mp3", selected_path),
+        "The original std.dmaudio MP3 sample extension was not recognized.");
+    Require(!GetAudioFileOverlayKey("audio\\sfx\\sample.flac", selected_path),
+        "An unsupported audio extension was accepted as an std.dmaudio sample.");
+
+    RemoveAudioFileCandidate(g_audio_file_overlays,
+        "audio\\sfx\\radio\\beep.wav", radio.mod_id, radio.full_path);
+    Require(FindOverlayPathA("AUDIO\\SFX\\RADIO\\BEEP.WAV", selected_path) &&
+            selected_path == generic.full_path,
+        "Removing a matching audio sample did not restore the remaining duplicate candidate.");
+    g_audio_file_overlays.clear();
+}
+
 void TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive() {
     Require(IsUnsupportedBinaryOrScriptPath("modloader\\proper shaders\\ProperShaders.ASI"),
         "An uppercase ASI was incorrectly classified as an ordinary loose file.");
@@ -2365,6 +2412,7 @@ int main() {
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
         TestGxtAndScmFilenameOverlayLookup();
+        TestAudioSamplePathSuffixLookup();
         TestVcsStreamResourceClassification();
         TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();

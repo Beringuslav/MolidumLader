@@ -525,6 +525,7 @@ struct DataDirective {
 
 struct CustomArchiveRegistration {
     std::string image_path;
+    std::string mod_name;
     std::uint32_t priority = 50;
     std::uint64_t mod_id = 0;
 };
@@ -1496,6 +1497,7 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
 
         CustomArchiveRegistration registration;
         registration.image_path = image_relative;
+        registration.mod_name = selected_directory->mod_name;
         registration.priority = std::min(
             selected_directory->priority, selected_image->priority);
         registration.mod_id = selected_directory->mod_id;
@@ -1508,6 +1510,9 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
            const CustomArchiveRegistration& right) {
             if (left.priority != right.priority)
                 return left.priority < right.priority;
+            if (!left.mod_name.empty() && !right.mod_name.empty() &&
+                _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
+                return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
             if (left.image_path != right.image_path)
                 return _stricmp(left.image_path.c_str(), right.image_path.c_str()) < 0;
             return left.mod_id < right.mod_id;

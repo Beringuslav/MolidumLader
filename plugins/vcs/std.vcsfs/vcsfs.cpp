@@ -256,17 +256,6 @@ std::vector<ArchiveSpec> GetArchiveSpecs() {
     return specs;
 }
 
-bool IsArchiveScanExcludedDirectory(const char* name) {
-    return _stricmp(name, "modloader") == 0 ||
-        _stricmp(name, "mods") == 0 ||
-        _stricmp(name, ".data") == 0 ||
-        _stricmp(name, ".git") == 0 ||
-        _stricmp(name, "plugins") == 0 ||
-        _stricmp(name, "scripts") == 0 ||
-        _stricmp(name, "logs") == 0 ||
-        _stricmp(name, "reshade-shaders") == 0;
-}
-
 void ScanArchivePairsInDirectory(
     const std::string& full_directory,
     const std::string& relative_directory,
@@ -282,18 +271,11 @@ void ScanArchivePairsInDirectory(
     do {
         const char* name = find_data.cFileName;
         if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
-        if (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
-
-        const std::string full_path = full_directory + "\\" + name;
-        const std::string relative_path = relative_directory.empty()
-            ? name : relative_directory + "\\" + name;
-        if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (!IsArchiveScanExcludedDirectory(name))
-                ScanArchivePairsInDirectory(full_path, relative_path, discovered);
+        if (find_data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
             continue;
-        }
 
-        std::string normalized_relative = relative_path;
+        std::string normalized_relative = relative_directory.empty()
+            ? name : relative_directory + "\\" + name;
         for (char& ch : normalized_relative) {
             if (ch == '/') ch = '\\';
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -318,7 +300,7 @@ void ScanArchivePairsInDirectory(
 
         ArchiveSpec spec;
         spec.id = id;
-        spec.directory_relative = relative_path;
+        spec.directory_relative = normalized_relative;
         spec.image_relative = image_relative;
         spec.source_data_file = "@filesystem";
         spec.stock = true;
@@ -334,6 +316,12 @@ void DiscoverOnDiskArchivePairs() {
     while (!root.empty() && (root.back() == '\\' || root.back() == '/'))
         root.pop_back();
     ScanArchivePairsInDirectory(root, "", scanned);
+    for (const char* directory : {"models", "anim", "data", "audio", "movies"}) {
+        const std::string full_directory = root + "\\" + directory;
+        if (GetFileAttributesA(ExtendedLengthPathA(full_directory).c_str()) !=
+            INVALID_FILE_ATTRIBUTES)
+            ScanArchivePairsInDirectory(full_directory, directory, scanned);
+    }
 
     AcquireSRWLockExclusive(&g_discovered_archive_lock);
     g_discovered_archive_specs.erase(

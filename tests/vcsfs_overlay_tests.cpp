@@ -1543,6 +1543,103 @@ void TestArchivePairGuard() {
     g_archive_states.clear();
 }
 
+void TestVcsIdeOverlayMerge() {
+    g_overlay.clear();
+    g_ide_cache_paths.clear();
+    g_ide_cache_generation = 0;
+    g_ide_restart_log_sent = false;
+
+    const std::string key = "data\\default.ide";
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create stock IDE fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\low\\data"),
+        "Could not create low-priority IDE fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\high\\data"),
+        "Could not create high-priority IDE fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
+        "Could not create newest IDE fixture folder.");
+
+    WriteText(g_game_path + key,
+        "objs\\n"
+        "310, stock_model, generic, 1, 80, 0\\n"
+        "320, stock_unique, generic, 1, 80, 0\\n"
+        "end\\n");
+
+    const std::string low_path = g_game_path + "mods\\low\\" + key;
+    const std::string high_path = g_game_path + "mods\\high\\" + key;
+    const std::string newest_path = g_game_path + "mods\\newest\\" + key;
+    WriteText(low_path,
+        "objs\\n"
+        "310, low_model, generic, 1, 90, 0\\n"
+        "311, low_unique, generic, 1, 90, 0\\n"
+        "end\\n");
+    WriteText(high_path,
+        "objs\\n"
+        "310, high_model, generic, 1, 100, 0\\n"
+        "312, high_unique, generic, 1, 100, 0\\n"
+        "end\\n");
+
+    OverlayEntry low;
+    low.full_path = low_path;
+    low.mod_name = "Low";
+    low.mod_id = 101;
+    low.priority = 25;
+    AddOverlayCandidate(g_overlay, key, low);
+
+    OverlayEntry high;
+    high.full_path = high_path;
+    high.mod_name = "High";
+    high.mod_id = 102;
+    high.priority = 80;
+    AddOverlayCandidate(g_overlay, key, high);
+
+    std::string first_cache;
+    Require(FindOverlayPathA(g_game_path + key, first_cache),
+        "The IDE path was not redirected to a merged cache.");
+    const std::string first_merged = ReadText(first_cache);
+    Require(first_merged.find("310 high_model") != std::string::npos,
+        "The highest-priority IDE entry did not override the stock and lower-priority entries.");
+    Require(first_merged.find("310 low_model") == std::string::npos &&
+        first_merged.find("310 stock_model") == std::string::npos,
+        "A lower-priority duplicate IDE entry survived the merge.");
+    Require(first_merged.find("311 low_unique") != std::string::npos &&
+        first_merged.find("312 high_unique") != std::string::npos &&
+        first_merged.find("320 stock_unique") != std::string::npos,
+        "The IDE merge did not preserve unique entries from stock and all mods.");
+
+    std::string reused_cache;
+    Require(FindIdeCachePathA(key, reused_cache) && reused_cache == first_cache,
+        "The merged IDE cache path was not reused after its first build.");
+
+    WriteText(newest_path,
+        "objs\\n"
+        "310, newest_model, generic, 1, 110, 0\\n"
+        "313, newest_unique, generic, 1, 110, 0\\n"
+        "end\\n");
+    OverlayEntry newest;
+    newest.full_path = newest_path;
+    newest.mod_name = "Newest";
+    newest.mod_id = 103;
+    newest.priority = 100;
+    AddOverlayCandidate(g_overlay, key, newest);
+    InvalidateIdeCachePaths();
+
+    std::string refreshed_cache;
+    Require(FindOverlayPathA(g_game_path + key, refreshed_cache),
+        "The IDE cache was not rebuilt after a mod change.");
+    Require(refreshed_cache != first_cache,
+        "An IDE cache rebuild reused the old path while its previous file could still be open.");
+    const std::string refreshed = ReadText(refreshed_cache);
+    Require(refreshed.find("310 newest_model") != std::string::npos &&
+        refreshed.find("313 newest_unique") != std::string::npos,
+        "The refreshed IDE cache did not include the newly installed higher-priority mod.");
+    Require(refreshed.find("310 high_model") == std::string::npos,
+        "The refreshed IDE cache retained a superseded duplicate entry.");
+
+    g_overlay.clear();
+    g_ide_cache_paths.clear();
+}
+
 void TestCustomArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
@@ -1646,6 +1743,7 @@ int main() {
         TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();
         TestDefaultDatVcsDirectives();
+        TestVcsIdeOverlayMerge();
         TestCustomArchiveAutoRegistration();
         TestExtendedLengthPathHelpers();
         TestCreateFileOverlayHooks();

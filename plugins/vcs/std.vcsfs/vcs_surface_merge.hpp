@@ -1,8 +1,8 @@
 #pragma once
 
-// VCS surface-info merger ported from the original Mod Loader
-// std.data/data_traits/surfinfo.cpp. Records are keyed by the FNV-1a hash
-// of their leading surface name, exactly like the upstream trait.
+// VCS surface table merger ported from the original Mod Loader std.data
+// surface_traits. The leading surface label is intentionally ignored by the
+// upstream format; records are keyed by their line index.
 
 #include <fstream>
 #include <list>
@@ -15,21 +15,21 @@
 
 namespace vcs_surface_merge {
 
-using Value = data_slice<
-    std::string, std::string, real_t, real_t, std::string, std::string,
-    pack<char, 29>, std::string>;
+using Value = data_slice<dummy_string, std::list<either<real_t, std::string>>>;
 
 struct Traits : gta3::data_traits {
     static const bool has_sections = false;
     static const bool per_line_section = false;
     static const bool is_reversed_kv = false;
 
-    using key_type = std::size_t;
+    using key_type = int;
     using value_type = Value;
 
-    key_type key_from_value(const value_type& value) {
-        return modloader::hash(get<0>(value));
+    key_type key_from_value(const value_type&) {
+        return surface_line++;
     }
+
+    int surface_line = 0;
 };
 
 using Store = gta3::data_store<Traits,

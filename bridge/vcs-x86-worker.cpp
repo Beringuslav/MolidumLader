@@ -153,6 +153,27 @@ uint32_t __cdecl HostReadModuleFile(const char* relative_path, void* buffer,
     return static_cast<uint32_t>(count);
 }
 
+uint32_t __cdecl HostWriteModuleFile(const char* relative_path,
+                                     const void* buffer, uint32_t data_size) {
+    if (!relative_path || (data_size && !buffer) || data_size > VCSML_BRIDGE_MAX_MESSAGE - 1024)
+        return 0;
+    const size_t path_size = std::strlen(relative_path);
+    if (path_size == 0 || path_size >= 1024 ||
+        path_size + 1 + data_size > VCSML_BRIDGE_MAX_MESSAGE)
+        return 0;
+    std::vector<unsigned char> payload(path_size + 1 + data_size);
+    std::memcpy(payload.data(), relative_path, path_size + 1);
+    if (data_size) std::memcpy(payload.data() + path_size + 1, buffer, data_size);
+    std::vector<unsigned char> response;
+    if (!SendMessage(WriteModuleFile, payload.data(),
+            static_cast<uint32_t>(payload.size()), response) ||
+        response.size() != sizeof(uint32_t))
+        return 0;
+    uint32_t status = 0;
+    std::memcpy(&status, response.data(), sizeof(status));
+    return status ? data_size : 0;
+}
+
 uint32_t __cdecl HostGetMainModuleInfo(uint64_t* base_address, uint64_t* image_size) {
     if (!base_address || !image_size) return 0;
     std::vector<unsigned char> response;
@@ -272,6 +293,7 @@ int Run(const char* pipe_name, const char* module_path) {
     host.write_main_memory = &HostWriteMainMemory;
     host.get_module_path = &HostGetModulePath;
     host.read_module_file = &HostReadModuleFile;
+    host.write_module_file = &HostWriteModuleFile;
 
     const int init_result = initialize(&host);
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);

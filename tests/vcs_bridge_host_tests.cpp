@@ -173,6 +173,34 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
+        case WriteModuleFile: {
+            if (payload.empty()) return false;
+            const auto* terminator = static_cast<const unsigned char*>(
+                std::memchr(payload.data(), 0, payload.size()));
+            if (!terminator) return false;
+            const size_t path_size = static_cast<size_t>(terminator - payload.data());
+            if (path_size == 0 ||
+                std::string(reinterpret_cast<const char*>(payload.data()), path_size) !=
+                    "bridge_write_probe.txt") return false;
+            const size_t slash = module_path.find_last_of("\\\\/");
+            if (slash == std::string::npos) return false;
+            const std::string output_path = module_path.substr(0, slash + 1) +
+                "bridge_write_probe.txt";
+            HANDLE output = CreateFileA(output_path.c_str(), GENERIC_WRITE, 0, nullptr,
+                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (output == INVALID_HANDLE_VALUE) return false;
+            const size_t data_size = payload.size() - path_size - 1;
+            DWORD written = 0;
+            const BOOL okay = data_size == 0 || WriteFile(output,
+                payload.data() + path_size + 1, static_cast<DWORD>(data_size),
+                &written, nullptr);
+            CloseHandle(output);
+            const uint32_t status = okay && written == data_size ? 1u : 0u;
+            response.resize(sizeof(status));
+            std::memcpy(response.data(), &status, sizeof(status));
+            break;
+        }
+
         case ReadGameFile:
             if (payload.empty()) return false;
             payload.back() = 0;
@@ -442,12 +470,31 @@ int Run(const char* worker_arg, const char* sample_arg) {
 
     DeleteFileA(shutdown_probe_path.c_str());
     DeleteFileA(module_probe_path.c_str());
+    const std::string write_probe_path = module_directory + "\\bridge_write_probe.txt";
+    HANDLE write_probe = CreateFileA(write_probe_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool write_probe_ok = false;
+    if (write_probe != INVALID_HANDLE_VALUE) {
+        char written_data[64] = {};
+        DWORD written_size = 0;
+        const BOOL read_ok = ReadFile(write_probe, written_data, sizeof(written_data),
+            &written_size, nullptr);
+        const char expected_write[] = "bridge-module-write-ok";
+        write_probe_ok = read_ok && written_size == sizeof(expected_write) - 1 &&
+            std::memcmp(written_data, expected_write, sizeof(expected_write) - 1) == 0;
+        CloseHandle(write_probe);
+    }
+    DeleteFileA(write_probe_path.c_str());
     DeleteFileA(module_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA((std::string(game_root) + "\\mods").c_str());
     RemoveDirectoryA(game_root);
 
     if (wait != WAIT_OBJECT_0 || exit_code != 0) return 14;
+    if (!write_probe_ok) {
+        std::fprintf(stderr, "Bridge module write service did not persist module-local data.\\n");
+        return 20;
+    }
     if (!shutdown_marker_ok) {
         std::fprintf(stderr, "Bridge module shutdown callback did not run in its module directory.\\n");
         return 19;

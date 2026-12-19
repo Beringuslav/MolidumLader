@@ -2002,6 +2002,23 @@ bool ReadModuleResource(const BridgeWorker* worker, const std::string& relative,
     return okay;
 }
 
+bool WriteModuleResource(const BridgeWorker* worker, const std::string& relative,
+                         const unsigned char* data, std::size_t size) {
+    if (size > VCSML_BRIDGE_MAX_MESSAGE || (size && !data)) return false;
+    std::string full_path;
+    if (!BuildSafeModulePath(worker, relative, full_path)) return false;
+    HANDLE file = CreateFileA(vcsml_module_path::ExtendedLengthPathA(full_path).c_str(),
+        GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const bool okay = size == 0 ||
+        (WriteFile(file, data, static_cast<DWORD>(size), &written, nullptr) && written == size);
+    CloseHandle(file);
+    if (!okay) DeleteFileA(vcsml_module_path::ExtendedLengthPathA(full_path).c_str());
+    return okay;
+}
+
 bool GetMainImageInfo(MainModuleInfo& info) {
     HMODULE executable = GetModuleHandleA(nullptr);
     if (!executable) return false;
@@ -2116,6 +2133,27 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                 payload.back() = 0;
                 const std::string relative(reinterpret_cast<const char*>(payload.data()));
                 ReadModuleResource(worker, relative, response_payload);
+            }
+            break;
+
+        case vcsml_bridge::WriteModuleFile:
+            if (!payload.empty()) {
+                const auto* terminator = static_cast<const unsigned char*>(
+                    std::memchr(payload.data(), 0, payload.size()));
+                if (terminator) {
+                    const std::size_t path_size = static_cast<std::size_t>(
+                        terminator - payload.data());
+                    if (path_size > 0) {
+                        const std::string relative(
+                            reinterpret_cast<const char*>(payload.data()), path_size);
+                        const std::size_t data_offset = path_size + 1;
+                        const bool okay = WriteModuleResource(worker, relative,
+                            payload.data() + data_offset, payload.size() - data_offset);
+                        const std::uint32_t status = okay ? 1u : 0u;
+                        response_payload.resize(sizeof(status));
+                        std::memcpy(response_payload.data(), &status, sizeof(status));
+                    }
+                }
             }
             break;
 

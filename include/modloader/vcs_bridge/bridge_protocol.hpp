@@ -29,6 +29,8 @@ typedef uint32_t (__cdecl *VCSML_BridgeGetModulePathFn)(
     char* buffer, uint32_t buffer_size);
 typedef uint32_t (__cdecl *VCSML_BridgeReadModuleFileFn)(
     const char* relative_path, void* buffer, uint32_t buffer_size);
+typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleFileFn)(
+    const char* relative_path, const void* buffer, uint32_t data_size);
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
@@ -42,6 +44,8 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeWriteMainMemoryFn write_main_memory;
     VCSML_BridgeGetModulePathFn get_module_path;
     VCSML_BridgeReadModuleFileFn read_module_file;
+    // Optional ABI v1 tail service; writes are confined to the module directory.
+    VCSML_BridgeWriteModuleFileFn write_module_file;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
@@ -69,7 +73,8 @@ enum MessageType : uint32_t {
     WriteMainMemory = 8,
     GetModulePath = 9,
     ReadModuleFile = 10,
-    Shutdown = 11
+    Shutdown = 11,
+    WriteModuleFile = 12
 };
 
 #pragma pack(push, 1)

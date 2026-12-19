@@ -12,7 +12,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         !host->log || !host->get_game_root || !host->read_game_file ||
         !host->get_main_module_info || !host->read_main_memory ||
         !host->write_main_memory || !host->get_module_path ||
-        !host->read_module_file)
+        !host->read_module_file || !host->write_module_file)
         return 1;
 
     g_host = host;
@@ -59,6 +59,11 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (g_host->read_module_file("../bridge_probe.txt", module_data,
                                  sizeof(module_data)) != 0)
         return 10;
+
+    const char write_probe[] = "bridge-module-write-ok";
+    if (g_host->write_module_file("bridge_write_probe.txt", write_probe,
+            static_cast<uint32_t>(sizeof(write_probe) - 1)) != sizeof(write_probe) - 1)
+        return 13;
 
     uint64_t image_base = 0;
     uint64_t image_size = 0;

@@ -262,7 +262,14 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool player_bitmap =
         _stricmp(extension.c_str(), "bmp") == 0 &&
         _stricmp(filename.c_str(), "player.bmp") == 0;
-    if (!text_or_script && !movie && !effect && !player_bitmap) return false;
+    const bool sfx_raw =
+        _stricmp(extension.c_str(), "raw") == 0 &&
+        _stricmp(filename.c_str(), "sfx.raw") == 0;
+    const bool sfx_sdt =
+        _stricmp(extension.c_str(), "sdt") == 0 &&
+        _stricmp(filename.c_str(), "sfx.sdt") == 0;
+    if (!text_or_script && !movie && !effect && !player_bitmap &&
+        !sfx_raw && !sfx_sdt) return false;
 
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);
     return true;
@@ -293,14 +300,14 @@ const OverlayEntry* FindNamedFileOverlay(
 std::string NormalizeAudioPath(const std::string& path) {
     std::string normalized(path);
     for (char& ch : normalized) {
-        if (ch == '/') ch = '\\\\';
+        if (ch == '/') ch = '\\';
         else ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
     return normalized;
 }
 
 bool GetAudioFileOverlayKey(const std::string& path, std::string& lookup_key) {
-    const std::size_t slash = path.find_last_of("\\\\/");
+    const std::size_t slash = path.find_last_of("\\/");
     const std::size_t dot = path.find_last_of('.');
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
         return false;
@@ -312,7 +319,7 @@ bool GetAudioFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const std::string filename = slash == std::string::npos
         ? path : path.substr(slash + 1);
     if (filename.empty()) return false;
-    lookup_key = NormalizeAudioPath(extension + "\\\\" + filename);
+    lookup_key = NormalizeAudioPath(extension + "\\" + filename);
     return true;
 }
 
@@ -324,8 +331,8 @@ std::size_t CountCommonAudioPathSuffixComponents(
     std::size_t candidate_end = candidate.size();
     std::size_t score = 0;
     while (source_end && candidate_end) {
-        const std::size_t source_separator = source.find_last_of('\\\\', source_end - 1);
-        const std::size_t candidate_separator = candidate.find_last_of('\\\\', candidate_end - 1);
+        const std::size_t source_separator = source.find_last_of('\\', source_end - 1);
+        const std::size_t candidate_separator = candidate.find_last_of('\\', candidate_end - 1);
         const std::size_t source_start = source_separator == std::string::npos
             ? 0 : source_separator + 1;
         const std::size_t candidate_start = candidate_separator == std::string::npos
@@ -4559,7 +4566,7 @@ int OnStartup(modloader_plugin_t* data) {
     g_started = true;
     if (data->loader->Log) {
         const std::string message =
-            "std.vcsfs: VCS x64 loose-file, IMG V1, DAT, GXT/SCM, movie and FX filename overlays initialized; " +
+            "std.vcsfs: VCS x64 loose-file, IMG V1, DAT, GXT/SCM, movie, FX and audio filename overlays initialized; " +
             std::to_string(5 + optional_hooks) +
             " game IAT hooks installed (including ReadFile verification and optional attributes).";
         data->loader->Log(message.c_str());
@@ -5269,7 +5276,7 @@ void Update(modloader_plugin_t*) {
 }
 
 const char* GetVersion(modloader_plugin_t*) {
-    return "0.6";
+    return "0.7";
 }
 
 const char* GetAuthor(modloader_plugin_t*) {

@@ -694,7 +694,7 @@ void DiscoverStockArchivesFromDataFile(
     const std::string& data_path, bool stock_archive = true) {
     std::string source_key = data_path;
     for (char& ch : source_key) {
-        if (ch == '/') ch = '\\\\';
+        if (ch == '/') ch = '\\';
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
     AcquireSRWLockExclusive(&g_discovered_archive_lock);

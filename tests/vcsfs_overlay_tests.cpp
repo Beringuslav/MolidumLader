@@ -221,6 +221,12 @@ void TestGtaDatMerge() {
         discovered_image == "mods\\dat_overlay_extra.img" && discovered_id == "dat_overlay_extra" &&
         !IsStockArchiveId("dat_overlay_extra"),
         "A merged-DAT archive was not retained as a mod-owned VCS archive registration.");
+    Require(GetArchivePairInfo(
+        "other\\dat_overlay_extra.dir", discovered_directory, discovered_image, discovered_id) &&
+        discovered_directory == "other\\dat_overlay_extra.dir" &&
+        discovered_image == "other\\dat_overlay_extra.img" &&
+        discovered_id == "other\\dat_overlay_extra",
+        "A custom archive basename leaked into a different mod folder.");
     Require(GetFileAttributesA((cache_path + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful DAT cache build left its temporary file behind.");
     const std::string original_cache = ReadText(cache_path);

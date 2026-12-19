@@ -196,7 +196,7 @@ bool GetLooseStreamResourceName(const std::string& key, std::string& filename) {
     // Upstream std.stream accepts streamed resources inside arbitrary *.img
     // folders as loose abstract resources too; the folder name does not make
     // the DFF/TXD/COL/IFP part of the archive file itself.
-    const std::size_t slash = key.find_last_of('\\');
+    const std::size_t slash = key.find_last_of("/\\");
     filename = slash == std::string::npos ? key : key.substr(slash + 1);
     return !filename.empty();
 }

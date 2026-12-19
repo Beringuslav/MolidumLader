@@ -883,6 +883,7 @@ bool GetStreamArchiveForPath(
     const std::size_t parent_start = key.find_last_of('\\', parent_end == 0 ? 0 : parent_end - 1);
     const std::size_t component_start = parent_start == std::string::npos ? 0 : parent_start + 1;
     const std::string parent = key.substr(component_start, parent_end - component_start);
+    const std::string parent_relative = key.substr(0, parent_end);
     const std::size_t dot = parent.find_last_of('.');
     if (dot == std::string::npos || dot + 1 >= parent.size() ||
         _stricmp(parent.c_str() + dot + 1, "img") != 0) return false;
@@ -892,7 +893,7 @@ bool GetStreamArchiveForPath(
         const bool stock_basename = spec.stock &&
             _stricmp(candidate_id.c_str(), spec.id.c_str()) == 0;
         const bool exact_custom_parent = !spec.stock &&
-            _stricmp(parent.c_str(), spec.image_relative.c_str()) == 0;
+            _stricmp(parent_relative.c_str(), spec.image_relative.c_str()) == 0;
         if (stock_basename || exact_custom_parent) {
             archive_id = spec.id;
             return true;

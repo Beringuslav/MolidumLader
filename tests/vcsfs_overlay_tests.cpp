@@ -1110,6 +1110,19 @@ void TestLooseStreamResourceFilenameLookup() {
         "Loose streamed-resource lookup did not restore the next filename match.");
 }
 
+void TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive() {
+    Require(IsUnsupportedBinaryOrScriptPath("modloader\\proper shaders\\ProperShaders.ASI"),
+        "An uppercase ASI was incorrectly classified as an ordinary loose file.");
+    Require(IsUnsupportedBinaryOrScriptPath("modloader\\plugins\\NativePlugin.DLL"),
+        "An uppercase DLL was incorrectly classified as an ordinary loose file.");
+    Require(IsUnsupportedBinaryOrScriptPath("modloader\\scripts\\mission.SCM"),
+        "An uppercase SCM was incorrectly classified as an ordinary loose file.");
+    Require(IsUnsupportedBinaryOrScriptPath("modloader\\scripts\\mission.Cs"),
+        "A mixed-case CLEO script extension was incorrectly classified as an ordinary loose file.");
+    Require(!IsUnsupportedBinaryOrScriptPath("modloader\\models\\vehicle.DFF"),
+        "A DFF model was incorrectly rejected as a binary or script module.");
+}
+
 void TestResourceRouting() {
     for (const char* stem : {"mall", "beach"}) {
         WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
@@ -1558,6 +1571,7 @@ int main() {
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
         TestUpstreamStreamResourceClassification();
+        TestUnsupportedBinaryAndScriptExtensionsAreCaseInsensitive();
         TestResourceRouting();
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestStockArchiveDiscoveryFromVcsDat();

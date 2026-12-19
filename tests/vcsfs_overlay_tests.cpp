@@ -228,6 +228,24 @@ void TestImgV2ArchiveConversion() {
     RemoveOverlayCandidate(g_overlay, "models\\custom_v2.img", custom_v2.mod_id);
     ReleaseSRWLockExclusive(&g_overlay_lock);
 
+    const std::string packed_v2_path = g_game_path + "mods\\v2\\packed.img";
+    ImgV2DirectoryEntry packed_entry = v2_entry;
+    packed_entry.archive_size_blocks = 2;
+    std::memcpy(v2_image.data() + 8, &packed_entry, sizeof(packed_entry));
+    WriteBytes(packed_v2_path, v2_image);
+    OverlayEntry packed_override = image_candidate;
+    packed_override.full_path = packed_v2_path;
+    packed_override.mod_id = 904;
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    AddOverlayCandidate(g_overlay, "models\\packed.img", packed_override);
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+    std::string raw_packed_path;
+    Require(!FindOverlayPathA("models\\packed.img", raw_packed_path),
+        "An unsupported packed IMG V2 archive fell through as a raw IMG V1 path.");
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    RemoveOverlayCandidate(g_overlay, "models\\packed.img", packed_override.mod_id);
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
     const std::string overlay_path = g_game_path + "mods\\v2overlay\\custom.dff";
     std::vector<char> overlay_bytes(1024, 0x33);
     WriteBytes(overlay_path, overlay_bytes);

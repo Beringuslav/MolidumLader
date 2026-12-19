@@ -1105,6 +1105,11 @@ bool TryParseReadmeIdeLine(
 }
 
 bool TryParseReadmeCarcolsLine(const std::string& line) {
+    static const std::regex readme_car_line(
+        R"(^\\w+\\s*(?:((?: (?: \\d+){2})+)|((?: (?: \\d+){4})+))\\s*$)",
+        std::regex_constants::ECMAScript | std::regex_constants::optimize);
+    if (!std::regex_match(line, readme_car_line)) return false;
+
     std::vector<std::string> sources;
     sources.push_back("car\n" + line + "\nend\n");
     std::string parsed;

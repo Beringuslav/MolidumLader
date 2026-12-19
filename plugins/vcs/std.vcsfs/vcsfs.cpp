@@ -1259,6 +1259,7 @@ bool GetStreamArchiveForPath(
 
     const std::string candidate_id = parent.substr(0, dot);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless) continue;
         const bool stock_basename = spec.stock &&
             _stricmp(candidate_id.c_str(), spec.id.c_str()) == 0;
         const bool exact_custom_parent = !spec.stock &&
@@ -1563,6 +1564,7 @@ bool EnsureArchiveCacheBuilt(
 bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_path) {
     if (!IsArchiveRelativePath(relative_key)) return false;
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless) continue;
         if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
             continue;
 
@@ -1651,6 +1653,13 @@ bool GetArchivePairInfo(
     const std::string stem = relative_key.substr(0, dot);
     if (stem.empty()) return false;
 
+    const std::string normalized_key = NormalizeDataPath(relative_key);
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless &&
+            _stricmp(normalized_key.c_str(), spec.image_relative.c_str()) == 0)
+            return false;
+    }
+
     directory_relative = stem + ".dir";
     image_relative = stem + ".img";
     archive_id = stem;
@@ -1662,6 +1671,7 @@ bool GetArchivePairInfo(
     const std::string archive_name = stem_slash == std::string::npos
         ? stem : stem.substr(stem_slash + 1);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless) continue;
         const bool exact_custom_path = !spec.stock &&
             (_stricmp(relative_key.c_str(), spec.directory_relative.c_str()) == 0 ||
              _stricmp(relative_key.c_str(), spec.image_relative.c_str()) == 0);
@@ -1679,7 +1689,7 @@ bool GetArchivePairInfo(
 
 bool IsStockArchiveId(const std::string& archive_id) {
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
-        if (spec.stock && archive_id == spec.id) return true;
+        if (!spec.directoryless && spec.stock && archive_id == spec.id) return true;
     }
     return false;
 }

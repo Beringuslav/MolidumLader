@@ -1698,7 +1698,8 @@ void TestVcsExtendedStandardDataMergers() {
         "The VCS surface-info data merger rejected a valid record.");
     Require(merged.find("concrete") != std::string::npos &&
             merged.find("asphalt") == std::string::npos,
-        "The VCS surface-info merger did not replace the record by its surface key.");
+        "The VCS surface-info merger did not replace the record by its surface key. Merged output: [" +
+            merged + "]");
 
     const std::vector<std::string> procedural_object_sources = {
         "object_a model_a 1 2 3 4 5 6 7 8 9 10 11 12\n",

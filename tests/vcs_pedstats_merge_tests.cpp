@@ -13,6 +13,8 @@ int main() {
 
     const std::string mod =
         "CIVMALE 120.0 11.0 4 3 2 1 7.0 8.0 9\n"
+        "CIVFEMALE 80.0 9.0 0 1 2 3 4.0 5.0 6\n"
+        "COP 90.0 8.0 1 1 1 1 3.0 4.0 5\n"
         "GANG1 75.0 6.0 2 2 2 2 2.0 3.0 4\n";
 
     std::string merged;

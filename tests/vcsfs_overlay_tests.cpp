@@ -208,6 +208,35 @@ void TestImgV2ArchiveConversion() {
             selected_image->full_path == v2_path,
         "A single-file IMG V2 archive was not recognized as a complete archive override.");
 
+    OverlayCandidates v1_directories;
+    OverlayCandidates mixed_images;
+    OverlayEntry v1_directory = image_candidate;
+    v1_directory.full_path = g_game_path + "mods\\v1\\mainla.dir";
+    v1_directory.mod_name = "low_v1";
+    v1_directory.mod_id = 905;
+    v1_directory.priority = 50;
+    OverlayEntry v1_image = v1_directory;
+    v1_image.full_path = g_game_path + "mods\\v1\\mainla.img";
+    v1_directories.emplace(v1_directory.mod_id, v1_directory);
+    mixed_images.emplace(v1_image.mod_id, v1_image);
+    OverlayEntry high_v2 = image_candidate;
+    high_v2.mod_name = "high_v2";
+    high_v2.mod_id = 906;
+    high_v2.priority = 100;
+    mixed_images.emplace(high_v2.mod_id, high_v2);
+    Require(FindMatchingArchivePair(
+                &v1_directories, &mixed_images, selected_directory, selected_image) &&
+            selected_directory == selected_image &&
+            selected_image->mod_id == high_v2.mod_id,
+        "A higher-priority IMG V2 archive did not outrank a lower-priority V1 pair.");
+
+    mixed_images[high_v2.mod_id].priority = 40;
+    Require(FindMatchingArchivePair(
+                &v1_directories, &mixed_images, selected_directory, selected_image) &&
+            selected_directory->mod_id == v1_directory.mod_id &&
+            selected_image->mod_id == v1_image.mod_id,
+        "A lower-priority IMG V2 archive incorrectly displaced a higher-priority V1 pair.");
+
     OverlayEntry custom_v2 = image_candidate;
     custom_v2.mod_name = "custom_v2_pack";
     custom_v2.mod_id = 903;

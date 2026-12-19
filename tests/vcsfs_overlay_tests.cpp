@@ -608,10 +608,10 @@ void TestArchivePairPathMapping() {
     Require(GetArchivePairInfo(
         "qaz\\gta3.dir", directory, image, archive_id),
         "A gta3.dir inside a mod folder was not recognized as a custom archive pair.");
-    Require(directory == "qaz\\gta3.dir" &&
-            image == "qaz\\gta3.img" &&
-            archive_id == "qaz\\gta3",
-        "A GTA III-named archive absent from the VCS DAT was incorrectly treated as stock.");
+    Require(directory == "models\\gta3.dir" &&
+            image == "models\\gta3.img" &&
+            archive_id == "gta3" && IsStockArchiveId("gta3"),
+        "A mod-provided gta3 pair was not routed to the VCS engine's hardcoded stock archive.");
 
     Require(GetArchivePairInfo(
         "qaz\\custom.img", directory, image, archive_id),

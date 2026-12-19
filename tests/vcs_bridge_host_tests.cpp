@@ -51,13 +51,13 @@ bool Respond(HANDLE pipe, const MessageHeader& request,
         (size == 0 || WriteExact(pipe, payload, size));
 }
 
-bool GetMainImageInfo(MainModuleInfo& info) {
-    HMODULE executable = GetModuleHandleA(nullptr);
-    if (!executable) return false;
-    const auto* base = reinterpret_cast<const unsigned char*>(executable);
+bool GetImageInfo(HMODULE module, MainModuleInfo& info) {
+    if (!module) return false;
+    const auto* base = reinterpret_cast<const unsigned char*>(module);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE ||
-        dos->e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)))
+        dos->e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) ||
+        static_cast<size_t>(dos->e_lfanew) > 0x100000)
         return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE ||
@@ -70,12 +70,33 @@ bool GetMainImageInfo(MainModuleInfo& info) {
     return true;
 }
 
+bool GetMainImageInfo(MainModuleInfo& info) {
+    return GetImageInfo(GetModuleHandleA(nullptr), info);
+}
+
+bool GetLoadedModuleInfo(const char* name, MainModuleInfo& info) {
+    return name && name[0] && GetImageInfo(GetModuleHandleA(name), info);
+}
+
 bool ValidateMainRange(const MainModuleInfo& info, uint64_t address, uint32_t size) {
     if (!size || address < info.base_address ||
         info.image_size > UINT64_MAX - info.base_address)
         return false;
     const uint64_t end = info.base_address + info.image_size;
     return address < end && size <= end - address;
+}
+
+bool ValidateLoadedModuleRange(uint64_t module_base, uint64_t address, uint32_t size) {
+    if (!module_base || module_base > static_cast<uint64_t>(UINTPTR_MAX)) return false;
+    HMODULE module = reinterpret_cast<HMODULE>(static_cast<uintptr_t>(module_base));
+    HMODULE verified = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(module), &verified) || verified != module)
+        return false;
+    MainModuleInfo info{};
+    return GetImageInfo(module, info) && info.base_address == module_base &&
+        ValidateMainRange(info, address, size);
 }
 
 bool ValidateCommittedRange(uint64_t address, uint32_t size, bool single_region) {
@@ -233,6 +254,58 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 response.resize(sizeof(info));
                 std::memcpy(response.data(), &info, sizeof(info));
             }
+            break;
+        }
+
+        case GetModuleInfo: {
+            if (payload.empty()) return false;
+            payload.back() = 0;
+            MainModuleInfo info{};
+            if (GetLoadedModuleInfo(
+                    reinterpret_cast<const char*>(payload.data()), info)) {
+                response.resize(sizeof(info));
+                std::memcpy(response.data(), &info, sizeof(info));
+            }
+            break;
+        }
+
+        case ReadModuleMemory: {
+            if (payload.size() != sizeof(ModuleMemoryRequest)) return false;
+            ModuleMemoryRequest request{};
+            std::memcpy(&request, payload.data(), sizeof(request));
+            if (ValidateLoadedModuleRange(request.module_base, request.address, request.size) &&
+                ValidateCommittedRange(request.address, request.size, false)) {
+                response.resize(request.size);
+                SIZE_T read = 0;
+                if (!ReadProcessMemory(GetCurrentProcess(),
+                        reinterpret_cast<const void*>(static_cast<uintptr_t>(request.address)),
+                        response.data(), request.size, &read) || read != request.size)
+                    response.clear();
+            }
+            break;
+        }
+
+        case WriteModuleMemory: {
+            if (payload.size() < sizeof(ModuleMemoryRequest)) return false;
+            ModuleMemoryRequest request{};
+            std::memcpy(&request, payload.data(), sizeof(request));
+            const size_t data_size = payload.size() - sizeof(request);
+            uint32_t status = 0;
+            if (request.size && request.size <= 4096 && request.size == data_size &&
+                ValidateLoadedModuleRange(request.module_base, request.address, request.size) &&
+                ValidateCommittedRange(request.address, request.size, true)) {
+                void* destination = reinterpret_cast<void*>(static_cast<uintptr_t>(request.address));
+                DWORD old_protection = 0;
+                if (VirtualProtect(destination, request.size, PAGE_EXECUTE_READWRITE, &old_protection)) {
+                    std::memcpy(destination, payload.data() + sizeof(request), request.size);
+                    FlushInstructionCache(GetCurrentProcess(), destination, request.size);
+                    DWORD ignored = 0;
+                    if (VirtualProtect(destination, request.size, old_protection, &ignored))
+                        status = 1;
+                }
+            }
+            response.resize(sizeof(status));
+            std::memcpy(response.data(), &status, sizeof(status));
             break;
         }
 

@@ -31,8 +31,13 @@ Available services:
 | `get_module_path` | Retrieve the bridge module's full path. |
 | `read_module_file` | Read a file relative to the bridge module directory. |
 | `write_module_file` | Write a file relative to the bridge module directory. |
+| `get_module_info` | Retrieve the base and image size of another loaded x64 module by filename. |
+| `read_module_memory` | Read bytes from within a specified loaded x64 module image. |
+| `write_module_memory` | Write up to 4096 bytes within a specified loaded x64 module image. |
 
 The module-file write service is an optional ABI v1 tail field. It does not change the ABI version. The host validates relative paths, rejects traversal outside the module directory, and does not create missing parent directories. The service replaces an existing target file.
+
+The module-info and module-memory services are also optional ABI v1 tail fields. Memory access is constrained to the image range of a currently loaded x64 module identified by its base address. Writes are limited to 4096 bytes, require a committed single memory region, temporarily adjust page protection, and restore the original protection. These services do not grant unrestricted process-memory access.
 
 Byte-count-returning file services return zero on failure; consequently, a zero-length read or write is indistinguishable from failure. Callers should use non-empty payloads when they need an unambiguous success result.
 

@@ -8,13 +8,15 @@ static unsigned g_ticks = 0;
 
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
-    if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_module_file) +
-            sizeof(host->write_module_file) ||
+    if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_module_memory) +
+            sizeof(host->write_module_memory) ||
         host->abi_version != VCSML_BRIDGE_ABI_VERSION ||
         !host->log || !host->get_game_root || !host->read_game_file ||
         !host->get_main_module_info || !host->read_main_memory ||
         !host->write_main_memory || !host->get_module_path ||
-        !host->read_module_file || !host->write_module_file)
+        !host->read_module_file || !host->write_module_file ||
+        !host->get_module_info || !host->read_module_memory ||
+        !host->write_module_memory)
         return 1;
 
     g_host = host;
@@ -83,6 +85,25 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     if (g_host->write_main_memory(image_base, signature, sizeof(signature)) != sizeof(signature))
         return 6;
+
+    uint64_t kernel_base = 0;
+    uint64_t kernel_size = 0;
+    if (!g_host->get_module_info("kernel32.dll", &kernel_base, &kernel_size) ||
+        kernel_base == 0 || kernel_size == 0)
+        return 15;
+    unsigned char kernel_signature[2] = {};
+    if (g_host->read_module_memory(kernel_base, kernel_base, kernel_signature,
+            sizeof(kernel_signature)) != sizeof(kernel_signature) ||
+        kernel_signature[0] != 'M' || kernel_signature[1] != 'Z')
+        return 16;
+    if (g_host->write_module_memory(kernel_base, kernel_base, kernel_signature,
+            sizeof(kernel_signature)) != sizeof(kernel_signature))
+        return 17;
+    if (g_host->read_module_memory(kernel_base, kernel_base + kernel_size,
+            kernel_signature, sizeof(kernel_signature)) != 0 ||
+        g_host->write_module_memory(kernel_base, kernel_base + kernel_size,
+            kernel_signature, sizeof(kernel_signature)) != 0)
+        return 18;
 
     unsigned char outside[2] = {};
     if (g_host->read_main_memory(image_base - 1, outside, sizeof(outside)) != 0 ||

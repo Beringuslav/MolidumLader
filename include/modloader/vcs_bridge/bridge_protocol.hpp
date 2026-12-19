@@ -31,6 +31,12 @@ typedef uint32_t (__cdecl *VCSML_BridgeReadModuleFileFn)(
     const char* relative_path, void* buffer, uint32_t buffer_size);
 typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleFileFn)(
     const char* relative_path, const void* buffer, uint32_t data_size);
+typedef uint32_t (__cdecl *VCSML_BridgeGetModuleInfoFn)(
+    const char* module_name, uint64_t* base_address, uint64_t* image_size);
+typedef uint32_t (__cdecl *VCSML_BridgeReadModuleMemoryFn)(
+    uint64_t module_base, uint64_t address, void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleMemoryFn)(
+    uint64_t module_base, uint64_t address, const void* buffer, uint32_t size);
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
@@ -46,6 +52,10 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeReadModuleFileFn read_module_file;
     // Optional ABI v1 tail service; writes are confined to the module directory.
     VCSML_BridgeWriteModuleFileFn write_module_file;
+    // Optional ABI v1 tail services for other loaded x64 module images.
+    VCSML_BridgeGetModuleInfoFn get_module_info;
+    VCSML_BridgeReadModuleMemoryFn read_module_memory;
+    VCSML_BridgeWriteModuleMemoryFn write_module_memory;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
@@ -74,7 +84,10 @@ enum MessageType : uint32_t {
     GetModulePath = 9,
     ReadModuleFile = 10,
     Shutdown = 11,
-    WriteModuleFile = 12
+    WriteModuleFile = 12,
+    GetModuleInfo = 13,
+    ReadModuleMemory = 14,
+    WriteModuleMemory = 15
 };
 
 #pragma pack(push, 1)
@@ -87,10 +100,17 @@ struct MemoryRequest {
     uint64_t address;
     uint32_t size;
 };
+
+struct ModuleMemoryRequest {
+    uint64_t module_base;
+    uint64_t address;
+    uint32_t size;
+};
 #pragma pack(pop)
 
 static_assert(sizeof(MainModuleInfo) == 16, "Bridge module-info ABI mismatch");
 static_assert(sizeof(MemoryRequest) == 12, "Bridge memory-request ABI mismatch");
+static_assert(sizeof(ModuleMemoryRequest) == 20, "Bridge module-memory ABI mismatch");
 
 #pragma pack(push, 1)
 struct MessageHeader {

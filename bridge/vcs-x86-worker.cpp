@@ -173,6 +173,54 @@ uint32_t __cdecl HostWriteModuleFile(const char* relative_path,
     return status ? data_size : 0;
 }
 
+uint32_t __cdecl HostGetModuleInfo(const char* module_name,
+                                     uint64_t* base_address, uint64_t* image_size) {
+    if (!module_name || !module_name[0] || !base_address || !image_size ||
+        std::strlen(module_name) >= 1024)
+        return 0;
+    std::vector<unsigned char> response;
+    if (!SendMessage(GetModuleInfo, module_name,
+            static_cast<uint32_t>(std::strlen(module_name) + 1), response) ||
+        response.size() != sizeof(MainModuleInfo))
+        return 0;
+    MainModuleInfo info{};
+    std::memcpy(&info, response.data(), sizeof(info));
+    *base_address = info.base_address;
+    *image_size = info.image_size;
+    return 1;
+}
+
+uint32_t __cdecl HostReadModuleMemory(uint64_t module_base, uint64_t address,
+                                      void* buffer, uint32_t size) {
+    if (!buffer || size == 0 || size > VCSML_BRIDGE_MAX_MESSAGE) return 0;
+    ModuleMemoryRequest request{module_base, address, size};
+    std::vector<unsigned char> response;
+    if (!SendMessage(ReadModuleMemory, &request, sizeof(request), response) ||
+        response.size() != size)
+        return 0;
+    std::memcpy(buffer, response.data(), size);
+    return size;
+}
+
+uint32_t __cdecl HostWriteModuleMemory(uint64_t module_base, uint64_t address,
+                                       const void* buffer, uint32_t size) {
+    if (!buffer || size == 0 || size > 4096 ||
+        size > VCSML_BRIDGE_MAX_MESSAGE - sizeof(ModuleMemoryRequest))
+        return 0;
+    ModuleMemoryRequest request{module_base, address, size};
+    std::vector<unsigned char> payload(sizeof(request) + size);
+    std::memcpy(payload.data(), &request, sizeof(request));
+    std::memcpy(payload.data() + sizeof(request), buffer, size);
+    std::vector<unsigned char> response;
+    if (!SendMessage(WriteModuleMemory, payload.data(),
+            static_cast<uint32_t>(payload.size()), response) ||
+        response.size() != sizeof(uint32_t))
+        return 0;
+    uint32_t status = 0;
+    std::memcpy(&status, response.data(), sizeof(status));
+    return status ? size : 0;
+}
+
 uint32_t __cdecl HostGetMainModuleInfo(uint64_t* base_address, uint64_t* image_size) {
     if (!base_address || !image_size) return 0;
     std::vector<unsigned char> response;
@@ -293,6 +341,9 @@ int Run(const char* pipe_name, const char* module_path) {
     host.get_module_path = &HostGetModulePath;
     host.read_module_file = &HostReadModuleFile;
     host.write_module_file = &HostWriteModuleFile;
+    host.get_module_info = &HostGetModuleInfo;
+    host.read_module_memory = &HostReadModuleMemory;
+    host.write_module_memory = &HostWriteModuleMemory;
 
     const int init_result = initialize(&host);
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);

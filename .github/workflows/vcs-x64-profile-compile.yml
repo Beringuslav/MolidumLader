@@ -84,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsfs\vcsfs.cpp /I include /link /OUT:build\std.vcsfs.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsfs\vcsfs.cpp /I include /external:I src\shared /external:I deps\boost /external:I deps\tinympl /external:I src\plugins\gta3\std.data /external:W0 /link /OUT:build\std.vcsfs.dll
       - name: Build native x64 ASI and DLL module plugin
         shell: pwsh
         run: |

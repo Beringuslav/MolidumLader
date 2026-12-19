@@ -1040,6 +1040,10 @@ void TestLooseStreamResourceFilenameLookup() {
 }
 
 void TestResourceRouting() {
+    for (const char* stem : {"mall", "beach"}) {
+        WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
+        WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
+    }
     std::string archive;
     std::string filename;
 

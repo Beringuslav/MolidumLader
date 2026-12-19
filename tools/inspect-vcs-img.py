@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Read-only forensic inspector for VCS .DIR archive files.
 
-The tool is read-only. The supplied VCS x64 executable confirms 0x20-byte
-directory records and a filename field beginning at byte offset 0x08. The
-remaining field semantics and the matching .DIR/.IMG payload still require
-inspection of the actual archive pair. The tool never writes to game files.
+The supplied VCS x64 executable confirms 0x20-byte directory records, two
+32-bit sector fields at offsets 0x00 and 0x04, and a filename field at 0x08.
+The matching .IMG is still required to validate each entry's payload bounds.
+The tool never writes to game files.
 """
 from __future__ import annotations
 
@@ -83,18 +83,16 @@ def inspect_directory(path: Path, record_size: int | None = None,
             name = name_field.split(b"\0", 1)[0]
             item["candidate_fields"] = {
                 "offset_blocks_u32_at_0": struct.unpack_from("<I", record, 0)[0],
-                "size_blocks_u16_at_4": struct.unpack_from("<H", record, 4)[0],
-                "compressed_size_blocks_u16_at_6": struct.unpack_from("<H", record, 6)[0],
+                "size_blocks_u32_at_4": struct.unpack_from("<I", record, 4)[0],
                 "name_bytes_8_to_31_hex": name_field.hex(" "),
                 "name_ascii_preview": printable_ascii(name),
             }
         result["records"].append(item)
 
     result["note"] = (
-        "The 0x20-byte record size and filename offset 0x08 are verified against "
-        "the supplied VCS x64 executable. The two 16-bit size fields and "
-        "their exact semantics still need confirmation against the matching "
-        ".DIR/.IMG pair."
+        "The 0x20-byte record size, 32-bit sector fields at offsets 0x00/0x04, "
+        "and filename offset 0x08 are verified against the supplied VCS x64 "
+        "executable. The matching .IMG is needed to validate payload bounds."
     )
     return result
 

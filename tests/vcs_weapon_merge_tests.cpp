@@ -16,6 +16,9 @@ int main() {
         "LaserScope PROJECTILE 75.0 100 300 5 80 150.0 0.4 2.0 0.0 0.0 0.0 0.0 rifle 0.4 0.5 0.6 0.7 0.8 0.9 1.0 106 107 4321 6\n"
         "ENDWEAPONDATA\n";
 
+    assert(vcs_weapon_merge::IsValidReadmeLine("Colt45 INSTANT_HIT 35.0 200 500 17 20 100.0 0.1 1.0 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 100 101 1234 4"));
+    assert(!vcs_weapon_merge::IsValidReadmeLine("this is not a weapon record"));
+
     std::string merged;
     assert(vcs_weapon_merge::MergeTexts({stock, mod}, merged));
 

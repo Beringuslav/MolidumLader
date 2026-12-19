@@ -1347,14 +1347,9 @@ bool GetStreamArchiveForPath(
     if (dot == std::string::npos || dot + 1 >= parent.size() ||
         _stricmp(parent.c_str() + dot + 1, "img") != 0) return false;
 
-    const std::string candidate_id = parent.substr(0, dot);
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (spec.directoryless) continue;
-        const bool stock_basename = spec.stock &&
-            _stricmp(candidate_id.c_str(), spec.id.c_str()) == 0;
-        const bool exact_custom_parent = !spec.stock &&
-            _stricmp(parent_relative.c_str(), spec.image_relative.c_str()) == 0;
-        if (stock_basename || exact_custom_parent) {
+        if (_stricmp(parent_relative.c_str(), spec.image_relative.c_str()) == 0) {
             archive_id = spec.id;
             return true;
         }
@@ -1760,18 +1755,29 @@ bool GetArchivePairInfo(
     const std::size_t stem_slash = stem.find_last_of('\\');
     const std::string archive_name = stem_slash == std::string::npos
         ? stem : stem.substr(stem_slash + 1);
+    // Prefer a path declared by DAT or discovered as a concrete custom pair.
+    // Only fall back to a stock basename when no exact archive path exists.
+    bool exact_match = false;
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (spec.directoryless) continue;
-        const bool exact_custom_path = !spec.stock &&
-            (_stricmp(relative_key.c_str(), spec.directory_relative.c_str()) == 0 ||
-             _stricmp(relative_key.c_str(), spec.image_relative.c_str()) == 0);
-        const bool stock_basename = spec.stock &&
-            _stricmp(archive_name.c_str(), spec.id.c_str()) == 0;
-        if (exact_custom_path || stock_basename) {
+        if (_stricmp(normalized_key.c_str(), spec.directory_relative.c_str()) == 0 ||
+            _stricmp(normalized_key.c_str(), spec.image_relative.c_str()) == 0) {
             directory_relative = spec.directory_relative;
             image_relative = spec.image_relative;
             archive_id = spec.id;
+            exact_match = true;
             break;
+        }
+    }
+    if (!exact_match) {
+        for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+            if (spec.directoryless || !spec.stock) continue;
+            if (_stricmp(archive_name.c_str(), spec.id.c_str()) == 0) {
+                directory_relative = spec.directory_relative;
+                image_relative = spec.image_relative;
+                archive_id = spec.id;
+                break;
+            }
         }
     }
     return true;

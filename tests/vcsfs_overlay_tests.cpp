@@ -1626,6 +1626,14 @@ void TestTrackStreamPakFilenameLookup() {
         "The original std.tracks traklkup.dat override was not recognized.");
     Require(GetNamedFileOverlayKey("data\\strmpaks.dat", selected_path),
         "The original std.tracks strmpaks.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\timecyc.dat", selected_path),
+        "The original std.data timecyc.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\popcycle.dat", selected_path),
+        "The original std.data popcycle.dat override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\flight3.dat", selected_path),
+        "The original std.data flight3.dat override was not recognized.");
+    Require(!GetNamedFileOverlayKey("data\\unrelated.dat", selected_path),
+        "An unrelated DAT file was accepted as a standard data override.");
 
     RemoveStreamPakCandidate(g_stream_pak_overlays,
         "STREAMS\\AA", stream.mod_id);

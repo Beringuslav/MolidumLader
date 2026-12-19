@@ -1711,6 +1711,43 @@ void TestVcsExtendedStandardDataMergers() {
         "The VCS procedural-object merger did not retain unique records from both sources.");
 }
 
+void TestVcsExtendedDataMergeCache() {
+    const std::string base_path = g_game_path + "data\\surfaceaudio.dat";
+    const std::string mod_path =
+        g_game_path + "modloader\\surface_audio_mod\\surfaceaudio.dat";
+    Require(EnsureDirectoryA(g_game_path + "data"),
+        "Could not create the VCS surface-audio base directory.");
+    Require(EnsureDirectoryA(g_game_path + "modloader\\surface_audio_mod"),
+        "Could not create the VCS surface-audio mod directory.");
+    WriteText(base_path, "ASPHALT 1 0 0 0 0 0 0 0 0\n");
+    WriteText(mod_path, "ASPHALT 0 1 0 0 0 0 0 0 0\n");
+
+    OverlayEntry overlay;
+    overlay.full_path = mod_path;
+    overlay.mod_name = "surface_audio_mod";
+    overlay.mod_id = 9010;
+    overlay.priority = 90;
+    AddNamedFileCandidate(g_named_file_overlays, "surfaceaudio.dat", overlay);
+
+    AcquireSRWLockExclusive(&g_extended_data_cache_lock);
+    g_extended_data_cache_paths.clear();
+    ++g_extended_data_cache_generation;
+    ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+
+    std::string redirected_path;
+    Require(FindOverlayPathA("DATA\\SURFACEAUDIO.DAT", redirected_path),
+        "The VCS SURFACEAUDIO.DAT file was not redirected through its keyed merge cache.");
+    const std::string merged = ReadText(redirected_path);
+    Require(merged.find("ASPHALT") != std::string::npos &&
+            merged.find("0 1 0 0 0 0 0 0 0") != std::string::npos &&
+            merged.find("1 0 0 0 0 0 0 0 0") == std::string::npos,
+        "The VCS SURFACEAUDIO.DAT cache did not apply the higher-priority keyed record.");
+
+    RemoveNamedFileCandidate(
+        g_named_file_overlays, "surfaceaudio.dat", overlay.mod_id);
+    InvalidateExtendedDataCachePaths();
+}
+
 void TestVcsViceGxtCodecAndFxtInjection() {
     using namespace modloader::vcs_x64;
 
@@ -3046,6 +3083,7 @@ int main() {
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
         TestVcsExtendedStandardDataMergers();
+        TestVcsExtendedDataMergeCache();
         TestVcsViceGxtCodecAndFxtInjection();
         TestVcsFxtFileOverlayCache();
         TestGxtAndScmFilenameOverlayLookup();

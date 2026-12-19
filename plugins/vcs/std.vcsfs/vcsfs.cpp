@@ -1276,7 +1276,7 @@ bool BuildDataCacheLocked(
         if (cdimage_section >= section_count ||
             std::strcmp(section_order[cdimage_section], "CDIMAGE") != 0) return false;
 
-        // Both explicit custom IMG pairs and loose streamed files are represented
+        // Both explicit custom IMG pairs and streamed resources are represented
         // as CDIMAGE events. Interleave them with DAT overlays by the original
         // Mod Loader priority/name ordering instead of appending every loose
         // archive last (which could let a lower-priority loose file win).
@@ -1284,7 +1284,7 @@ bool BuildDataCacheLocked(
             CollectCustomArchiveRegistrations();
         std::vector<CustomArchiveRegistration> loose_registrations;
         if (!BuildStreamResourceArchiveRegistrations(loose_registrations)) {
-            LogVcsfs("std.vcsfs: failed to build a loose streamed-resource IMG archive.");
+            LogVcsfs("std.vcsfs: failed to build a streamed-resource IMG archive.");
             return false;
         }
         registrations.insert(
@@ -3093,7 +3093,7 @@ void MarkStreamResourceDataDirty() {
     state.dirty = true;
     if (state.used && state.ready) {
         if (!state.restart_log_sent) {
-            LogVcsfs("std.vcsfs: loose streamed resources changed after gta_vcs.dat was opened; restart the game to apply them.");
+            LogVcsfs("std.vcsfs: streamed resources changed after gta_vcs.dat was opened; restart the game to apply them.");
             state.restart_log_sent = true;
         }
     } else {

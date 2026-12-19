@@ -846,7 +846,11 @@ constexpr DataSpec kDataSpecs[] = {
 // IMG is accepted as the original GTA III/VC spelling and normalized to VCS CDIMAGE.
 const char* const kGtaDatSections[] = {
     "IMG", "IMAGEPATH", "CDIMAGE", "TEXDICTION", "MODELFILE",
-    "IDE", "COLFILE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+    "IDE", "COLFILE", "MAPZONE", "IPL", "HIERFILE", "SPLASH",
+    // VCS-specific directives consumed by CFileLoader::ParseLevelFile.
+    // These are not part of the original III/VC/SA gtadat_traits table.
+    "PARTICLES", "PEDGRP", "POPCYCLE", "TIMECYCLE", "FRONTEND",
+    "P2DFX", "CARCOLS", "VEHAUDIO", "EXIT"
 };
 
 // The upstream gtadat_traits merger uses one canonical section order for both

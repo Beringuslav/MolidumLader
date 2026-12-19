@@ -58,6 +58,17 @@ struct ImgV1DirectoryEntry {
 static_assert(sizeof(ImgV1DirectoryEntry) == 32, "VCS IMG V1 directory entry must be 32 bytes");
 static_assert(offsetof(ImgV1DirectoryEntry, filename) == 8,
     "VCS IMG V1 filename must begin at byte offset 8");
+#pragma pack(push, 1)
+struct ImgV2DirectoryEntry {
+    std::uint32_t offset_blocks;
+    std::uint16_t stream_size_blocks;
+    std::uint16_t archive_size_blocks;
+    char filename[24];
+};
+#pragma pack(pop)
+static_assert(sizeof(ImgV2DirectoryEntry) == 32, "GTA SA IMG V2 directory entry must be 32 bytes");
+static_assert(offsetof(ImgV2DirectoryEntry, filename) == 8,
+    "GTA SA IMG V2 filename must begin at byte offset 8");
 constexpr std::size_t kImgV1FilenameLength = 24;
 
 struct RedirectedHandleInfo {
@@ -528,36 +539,68 @@ const OverlayEntry* FindSfxPakOverlay(
     return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
 }
 
+bool IsImgV2ArchiveA(const std::string& path) {
+    std::ifstream input(ExtendedLengthPathA(path), std::ios::binary);
+    if (!input) return false;
+    char magic[4]{};
+    std::uint32_t entry_count = 0;
+    input.read(magic, sizeof(magic));
+    input.read(reinterpret_cast<char*>(&entry_count), sizeof(entry_count));
+    if (!input || std::memcmp(magic, "VER2", sizeof(magic)) != 0 || entry_count == 0)
+        return false;
+    input.seekg(0, std::ios::end);
+    const std::streamoff file_size = input.tellg();
+    if (file_size < 0) return false;
+    const std::uint64_t directory_end = 8ull +
+        static_cast<std::uint64_t>(entry_count) * sizeof(ImgV2DirectoryEntry);
+    return directory_end <= static_cast<std::uint64_t>(file_size);
+}
+
 bool FindMatchingArchivePair(const OverlayCandidates* directories,
                              const OverlayCandidates* images,
                              const OverlayEntry*& directory,
                              const OverlayEntry*& image) {
     directory = nullptr;
     image = nullptr;
-    if (!directories || !images) return false;
+    if (!images) return false;
     std::uint32_t best_priority = 0;
     std::uint64_t best_id = 0;
     std::string best_mod_name;
     bool found = false;
-    for (const auto& candidate : *directories) {
-        const auto matching_image = images->find(candidate.first);
-        if (matching_image == images->end()) continue;
-        const std::uint32_t pair_priority = std::min(
-            candidate.second.priority, matching_image->second.priority);
-        const bool better_tie = candidate.second.mod_name.empty() || best_mod_name.empty()
-            ? candidate.first > best_id
-            : _stricmp(candidate.second.mod_name.c_str(), best_mod_name.c_str()) > 0;
-        if (!found || pair_priority > best_priority ||
-            (pair_priority == best_priority && better_tie)) {
-            found = true;
-            best_priority = pair_priority;
-            best_id = candidate.first;
-            best_mod_name = candidate.second.mod_name;
-            directory = &candidate.second;
-            image = &matching_image->second;
+    if (directories) {
+        for (const auto& candidate : *directories) {
+            const auto matching_image = images->find(candidate.first);
+            if (matching_image == images->end()) continue;
+            const std::uint32_t pair_priority = std::min(
+                candidate.second.priority, matching_image->second.priority);
+            const bool better_tie = candidate.second.mod_name.empty() || best_mod_name.empty()
+                ? candidate.first > best_id
+                : _stricmp(candidate.second.mod_name.c_str(), best_mod_name.c_str()) > 0;
+            if (!found || pair_priority > best_priority ||
+                (pair_priority == best_priority && better_tie)) {
+                found = true;
+                best_priority = pair_priority;
+                best_id = candidate.first;
+                best_mod_name = candidate.second.mod_name;
+                directory = &candidate.second;
+                image = &matching_image->second;
+            }
         }
     }
-    return found;
+    if (found) return true;
+
+    // GTA SA IMG V2 stores its directory inside the .IMG file. Accept that
+    // single-file archive as a base override and convert it to a VCS IMG V1 pair.
+    const OverlayEntry* best_v2 = nullptr;
+    for (const auto& candidate : *images) {
+        if (!IsImgV2ArchiveA(candidate.second.full_path)) continue;
+        if (!best_v2 || OverlayOutranks(candidate.second, *best_v2))
+            best_v2 = &candidate.second;
+    }
+    if (!best_v2) return false;
+    directory = best_v2;
+    image = best_v2;
+    return true;
 }
 
 SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;

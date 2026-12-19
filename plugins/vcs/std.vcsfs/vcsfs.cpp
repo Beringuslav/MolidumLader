@@ -499,10 +499,12 @@ const char* const kGtaDatSections[] = {
     "IDE", "COLFILE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
 
-const char* const kDefaultDatSections[] = {
-    "IDE", "TEXDICTION", "MODELFILE", "COLFILE",
-    "IMG", "IMAGEPATH", "CDIMAGE", "IPL", "HIERFILE", "SPLASH", "EXIT"
-};
+// The upstream gtadat_traits merger uses one canonical section order for both
+// gta.dat and default.dat. Section order is significant to the game's loaders.
+const char* const* GetDataSectionOrder(std::size_t& count) {
+    count = sizeof(kGtaDatSections) / sizeof(kGtaDatSections[0]);
+    return kGtaDatSections;
+}
 
 SRWLOCK g_data_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
@@ -753,11 +755,8 @@ bool BuildDataCacheLocked(
     std::string& cache_path) {
     if (g_game_path.empty()) return false;
 
-    const char* const* section_order = spec.id == std::string("default")
-        ? kDefaultDatSections : kGtaDatSections;
-    const std::size_t section_count = spec.id == std::string("default")
-        ? sizeof(kDefaultDatSections) / sizeof(kDefaultDatSections[0])
-        : sizeof(kGtaDatSections) / sizeof(kGtaDatSections[0]);
+    std::size_t section_count = 0;
+    const char* const* section_order = GetDataSectionOrder(section_count);
     std::vector<std::vector<DataDirective>> sections(section_count);
     std::unordered_map<std::string, std::pair<std::size_t, std::size_t>> indices;
     auto merge_file = [&](const std::string& path) -> bool {

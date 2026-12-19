@@ -1141,16 +1141,50 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     const std::vector<ArchiveSpec> specs = GetArchiveSpecs();
-    Require(std::none_of(specs.begin(), specs.end(),
+    const auto beach = std::find_if(specs.begin(), specs.end(),
         [](const ArchiveSpec& spec) {
             return _stricmp(spec.image_relative.c_str(), "models\\beach.img") == 0;
-        }),
-        "A directory-less VCS world IMG was incorrectly registered as an external IMG V1 pair.");
+        });
+    Require(beach != specs.end() && beach->directoryless,
+        "A VCS CDIMAGE without an external .dir file was not registered as directory-less.");
     std::string archive;
     std::string filename;
     Require(!GetStreamArchiveForPath(
         "models\\beach.img\\custom.dff", archive, filename),
         "A directory-less VCS world IMG was incorrectly routed through the IMG V1 cache.");
+
+    OverlayEntry image_override;
+    image_override.full_path = g_game_path + "mods\\beach_mod\\beach.img";
+    image_override.mod_name = "beach_mod";
+    image_override.mod_id = 601;
+    image_override.priority = 80;
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    AddOverlayCandidate(g_overlay, "mods\\beach_mod\\beach.img", image_override);
+    AddOverlayCandidate(g_directoryless_img_overlays, "models\\beach.img", image_override);
+    g_directoryless_img_file_targets[NormalizeAbsolutePathKey(image_override.full_path)] =
+        {"models\\beach.img"};
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("models\\beach.img", selected_path) &&
+            selected_path == image_override.full_path,
+        "A loose VCS V1A/ directory-less IMG replacement was not redirected by basename.");
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    RemoveOverlayCandidate(g_directoryless_img_overlays, "models\\beach.img", image_override.mod_id);
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+    selected_path.clear();
+    Require(FindOverlayPathA("models\\beach.img", selected_path) &&
+            selected_path == image_override.full_path,
+        "A directory-less VCS IMG path was not pinned after first use.");
+
+    AcquireSRWLockExclusive(&g_overlay_lock);
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
+    g_overlay.erase("mods\\beach_mod\\beach.img");
+    ReleaseSRWLockExclusive(&g_overlay_lock);
+    AcquireSRWLockExclusive(&g_archive_lock);
+    g_directoryless_img_pinned_paths.clear();
+    ReleaseSRWLockExclusive(&g_archive_lock);
 
     ClearDataDiscoveredArchiveSpecsForTests();
 }

@@ -196,7 +196,7 @@ void TestGtaDatMerge() {
     const std::vector<char> merged_bytes = ReadBytes(cache_path);
     const std::string merged(merged_bytes.begin(), merged_bytes.end());
     const std::string expected =
-        "IMG models\\gta3.img\r\n"
+        "CDIMAGE models\\gta3.img\r\n"
         "IDE data\\default.ide\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 2 models\\map.col\r\n"
@@ -346,10 +346,10 @@ void TestCustomArchiveAutoRegistration() {
         "A custom IMG pair did not cause a VCS DAT cache to be generated.");
     const std::string merged = ReadText(cache_path);
     Require(merged ==
-        "IMG models\\gta3.img\r\n"
-        "IMG qaz\\custom.img\r\n"
+        "CDIMAGE models\\gta3.img\r\n"
+        "CDIMAGE qaz\\custom.img\r\n"
         "IDE data\\default.ide\r\n",
-        "The custom IMG pair was not appended to the VCS IMG load list.");
+        "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
 
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.dir", 51);
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.img", 51);

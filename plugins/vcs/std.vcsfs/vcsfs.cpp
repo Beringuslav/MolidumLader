@@ -4823,6 +4823,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     std::string key;
     if (!ResolveGamePathA(input, key)) return false;
 
+    if (FindGxtCachePathA(key, mod_path)) return true;
     if (FindDataCachePathA(key, mod_path)) return true;
     if (FindIdeCachePathA(key, mod_path)) return true;
     if (FindCarcolsCachePathA(key, mod_path)) return true;
@@ -5701,6 +5702,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
     if (IsPedRelativePath(key)) InvalidatePedCachePaths();
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
+    if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     return 0;
 }
 
@@ -5868,6 +5870,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
     if (IsPedRelativePath(key)) InvalidatePedCachePaths();
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
+    if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     return 0;
 }
 

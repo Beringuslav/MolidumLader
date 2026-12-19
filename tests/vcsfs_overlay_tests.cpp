@@ -162,7 +162,7 @@ void TestGtaDatMerge() {
 
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "IMAGEPATH MODELS\\GENERIC\r\n"
-        "IMG models\\gta3.img\r\n"
+        "CDIMAGE models\\gta3.img\r\n"
         "IDE data\\default.ide\r\n"
         "COLFILE 0 models\\map.col\r\n"
         "EXIT data\\exit.ipl\r\n");
@@ -170,6 +170,7 @@ void TestGtaDatMerge() {
     const std::string low_path = g_game_path + "mods\\low\\data\\gta.dat";
     const std::string high_path = g_game_path + "mods\\high\\data\\gta_vc.dat";
     WriteText(low_path,
+        "IMG models\\gta3.img\r\n"
         "IDE data\\custom.ide\r\n"
         "COLFILE 1 models\\map.col\r\n"
         "EXIT data\\custom_exit.ipl\r\n");

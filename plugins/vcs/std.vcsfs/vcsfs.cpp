@@ -1285,9 +1285,9 @@ std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
     {"gta_vcs", "data\\gta_vcs.dat"},
+    {"default", "data\\default.dat"},
     // Older VCS PC data sets retain the GTA_VC.DAT filename.
     {"gta_vcs", "data\\gta_vc.dat"},
-    {"default", "data\\default.dat"},
 };
 
 // IMG is accepted as the original GTA III/VC spelling and normalized to VCS CDIMAGE.

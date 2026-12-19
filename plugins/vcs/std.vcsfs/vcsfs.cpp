@@ -250,6 +250,25 @@ bool IsRegularFileA(const std::string& path) {
 
 std::vector<ArchiveSpec> GetArchiveSpecs() {
     std::vector<ArchiveSpec> specs;
+
+    // VCS x64 registers these archives directly in its streaming setup; they
+    // are not all represented by CDIMAGE lines in gta_vcs.dat/default.dat.
+    const auto add_engine_archive = [&specs](
+        const char* id, const char* directory_relative,
+        const char* image_relative, bool directoryless) {
+        ArchiveSpec spec;
+        spec.id = id;
+        spec.directory_relative = directory_relative;
+        spec.image_relative = image_relative;
+        spec.source_data_file = "@engine";
+        spec.stock = true;
+        spec.directoryless = directoryless;
+        specs.push_back(std::move(spec));
+    };
+    add_engine_archive("gta3", "models\\gta3.dir", "models\\gta3.img", false);
+    add_engine_archive("cuts", "anim\\cuts.dir", "anim\\cuts.img", false);
+    add_engine_archive("txd", "", "models\\txd.img", true);
+
     AcquireSRWLockShared(&g_discovered_archive_lock);
     for (const ArchiveSpec& candidate : g_discovered_archive_specs) {
         const auto existing = std::find_if(specs.begin(), specs.end(),

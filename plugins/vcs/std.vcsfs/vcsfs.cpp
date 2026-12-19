@@ -5086,6 +5086,12 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
+    if (!g_target.bink_open_iat)
+        LogVcsfs("std.vcsfs: main executable has no direct BinkOpen import; Bink API path hook is unavailable.");
+    if (!g_target.bass_stream_create_file_iat &&
+        !g_target.bass_music_load_iat && !g_target.bass_sample_load_iat)
+        LogVcsfs("std.vcsfs: main executable has no direct BASS file-loader imports; BASS API path hooks are unavailable.");
+
     g_started = true;
     if (data->loader->Log) {
         const std::string message =

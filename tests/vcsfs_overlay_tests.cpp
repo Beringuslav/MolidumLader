@@ -394,6 +394,9 @@ void TestCustomArchiveAutoRegistration() {
     g_overlay.clear();
     g_data_overlays.clear();
     g_data_states.clear();
+    AcquireSRWLockExclusive(&g_discovered_archive_lock);
+    g_discovered_archive_specs.clear();
+    ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 }
 
 void TestArchivePairPathMapping() {

@@ -534,6 +534,65 @@ void TestExtendedLengthPathHelpers() {
         "The VFS could not read a file through an extended-length path.");
 }
 
+void TestCreateFileOverlayHooks() {
+    Require(EnsureDirectoryA(g_game_path + "models"),
+        "Could not create game-root file-open fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\create_file_test\\models"),
+        "Could not create mod file-open fixture folder.");
+
+    const std::string mod_file =
+        g_game_path + "mods\\create_file_test\\models\\fronten1.txd";
+    WriteText(mod_file, "redirected VCS texture bytes");
+
+    g_overlay.clear();
+    OverlayEntry overlay;
+    overlay.full_path = mod_file;
+    overlay.mod_id = 71;
+    overlay.priority = 80;
+    AddOverlayCandidate(g_overlay, "models\\fronten1.txd", overlay);
+
+    g_create_file_a_hook.original = reinterpret_cast<PVOID>(&CreateFileA);
+    g_read_file_hook.original = reinterpret_cast<PVOID>(&ReadFile);
+    HANDLE handle = HookCreateFileA(
+        "models\\fronten1.txd", GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(handle != INVALID_HANDLE_VALUE,
+        "CreateFileA did not open the selected loose-file overlay.");
+
+    char bytes[64] = {};
+    DWORD bytes_read = 0;
+    Require(HookReadFile(handle, bytes, sizeof(bytes), &bytes_read, nullptr) != FALSE,
+        "ReadFile did not read the redirected overlay handle.");
+    Require(std::string(bytes, bytes_read) == "redirected VCS texture bytes",
+        "CreateFileA/ReadFile returned the game-root file instead of the mod overlay.");
+    CloseHandle(handle);
+
+    std::wstring mod_file_w;
+    Require(AnsiToWide(mod_file, mod_file_w),
+        "Could not convert the mod file path to UTF-16.");
+    g_create_file_w_hook.original = reinterpret_cast<PVOID>(&CreateFileW);
+    handle = HookCreateFileW(
+        L"models\\fronten1.txd", GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(handle != INVALID_HANDLE_VALUE,
+        "CreateFileW did not open the selected loose-file overlay.");
+    std::memset(bytes, 0, sizeof(bytes));
+    bytes_read = 0;
+    Require(HookReadFile(handle, bytes, sizeof(bytes), &bytes_read, nullptr) != FALSE,
+        "ReadFile did not read the redirected Unicode handle.");
+    Require(std::string(bytes, bytes_read) == "redirected VCS texture bytes",
+        "CreateFileW/ReadFile returned the game-root file instead of the mod overlay.");
+    CloseHandle(handle);
+
+    g_create_file_a_hook.original = nullptr;
+    g_create_file_w_hook.original = nullptr;
+    g_read_file_hook.original = nullptr;
+    AcquireSRWLockExclusive(&g_redirected_handles_lock);
+    g_redirected_handles.clear();
+    ReleaseSRWLockExclusive(&g_redirected_handles_lock);
+    g_overlay.clear();
+}
+
 void TestFileAttributeOverlayHooks() {
     Require(EnsureDirectoryA(g_game_path + "mods\\attribute_test\\models"),
         "Could not create file-attribute overlay fixture.");
@@ -995,6 +1054,7 @@ int main() {
         TestDefaultDatVcsDirectives();
         TestCustomArchiveAutoRegistration();
         TestExtendedLengthPathHelpers();
+        TestCreateFileOverlayHooks();
         TestFileAttributeOverlayHooks();
         TestArchivePairPathMapping();
         TestOverlayPriorityAndFallback();

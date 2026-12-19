@@ -1723,9 +1723,8 @@ void TestGxtAndScmFilenameOverlayLookup() {
         "The original std.data IPL file override was not recognized.");
     Require(GetNamedFileOverlayKey("data\\mapzone.zon", selected_path),
         "The original std.data ZON file override was not recognized.");
-    Require(!GetNamedFileOverlayKey("models\\streamed.ipl", selected_path) ||
-            ClassifyStreamResourcePath("models\\streamed.ipl") == StreamResourceType::None,
-        "An IPL file was incorrectly enabled as an unverified VCS streamed resource.");
+    Require(ClassifyStreamResourcePath("models\\streamed.ipl") == StreamResourceType::None,
+        "A data-file IPL override was incorrectly enabled as an unverified VCS streamed resource.");
     Require(GetNamedFileOverlayKey("movies\\logo.mpg", selected_path),
         "The original std.movies logo.mpg override was not recognized.");
     Require(GetNamedFileOverlayKey("movies\\GTAtitlesGER.mpg", selected_path),

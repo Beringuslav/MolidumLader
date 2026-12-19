@@ -256,8 +256,7 @@ void TestImgV2ArchiveConversion() {
     Require(EnsureArchiveCacheBuilt(
         kTestMainlaArchive, base_override, cache_directory, cache_image),
         "An IMG V2 base archive without loose overlays was not converted into a VCS IMG V1 cache.");
-    const std::vector<char> base_only_directory =
-        ReadBytes(cache_directory + "\\vcsml_mainla.dir");
+    const std::vector<char> base_only_directory = ReadBytes(cache_directory);
     Require(base_only_directory.size() == sizeof(ImgV1DirectoryEntry),
         "The V2-only conversion did not create its V1 directory entry.");
     const std::vector<char> base_only_image = ReadBytes(cache_image);

@@ -2637,8 +2637,8 @@ bool FindObjectCachePathA(
         g_object_cache_paths.erase(cached);
 
     // Upstream std.data identifies object.dat by filename and keys each
-    // record by object name. Collect same-named overlays from any mod
-    // subdirectory rather than requiring the stock directory layout.
+    // record by the case-insensitive model name. Collect same-named overlays
+    // from any mod subdirectory rather than requiring the stock directory layout.
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
     for (const auto& item : g_overlay) {

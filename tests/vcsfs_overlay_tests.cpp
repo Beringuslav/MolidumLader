@@ -708,7 +708,7 @@ void TestLooseStreamResourceFilenameLookup() {
         filename == "ped.ifp",
         "The dedicated ped.ifp override was not retained inside an IMG-named folder.");
 
-    OverlayMap overlays;
+    StreamResourceOverlayMap overlays;
     OverlayEntry low;
     low.mod_id = 1;
     low.priority = 20;
@@ -717,16 +717,26 @@ void TestLooseStreamResourceFilenameLookup() {
     high.mod_id = 2;
     high.priority = 90;
     high.full_path = g_game_path + "modloader\\other\\fronten1.txd";
-    AddOverlayCandidate(overlays, "fronten1.txd", low);
-    AddOverlayCandidate(overlays, "fronten1.txd", high);
+    OverlayEntry high_same_mod_duplicate = high;
+    high_same_mod_duplicate.full_path =
+        g_game_path + "modloader\\z_other_archive\\fronten1.txd";
+    AddStreamResourceCandidate(overlays, "fronten1.txd", low);
+    AddStreamResourceCandidate(overlays, "fronten1.txd", high);
+    AddStreamResourceCandidate(overlays, "fronten1.txd", high_same_mod_duplicate);
     const OverlayEntry* selected =
         FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
-    Require(selected && selected->mod_id == 2,
-        "Loose streamed-resource lookup did not select the highest-priority filename match.");
+    Require(selected && selected->mod_id == 2 &&
+            selected->full_path == high_same_mod_duplicate.full_path,
+        "Loose streamed-resource lookup did not preserve and deterministically select same-mod filename duplicates.");
     selected = FindStreamResourceOverlay(overlays, "models\\gta3.img\\fronten1.txd");
     Require(selected && selected->mod_id == 2,
         "A loose streamed resource inside an IMG-named folder did not use upstream filename lookup.");
-    RemoveOverlayCandidate(overlays, "fronten1.txd", 2);
+    RemoveStreamResourceCandidate(
+        overlays, "fronten1.txd", high_same_mod_duplicate.full_path);
+    selected = FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
+    Require(selected && selected->full_path == high.full_path,
+        "Removing one duplicate stream resource also removed another file from the same mod.");
+    RemoveStreamResourceCandidate(overlays, "fronten1.txd", high.full_path);
     selected = FindStreamResourceOverlay(overlays, "models\\fronten1.txd");
     Require(selected && selected->mod_id == 1,
         "Loose streamed-resource lookup did not restore the next filename match.");

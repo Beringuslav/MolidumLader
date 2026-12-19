@@ -1916,6 +1916,8 @@ void TestVcsIdeOverlayMerge() {
         "Could not create high-priority IDE fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
         "Could not create newest IDE fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\root"),
+        "Could not create root-fallback IDE fixture folder.");
 
     WriteText(g_game_path + key,
         "objs\n"
@@ -1926,6 +1928,8 @@ void TestVcsIdeOverlayMerge() {
     const std::string low_path = g_game_path + "mods\\low\\" + key;
     const std::string high_path = g_game_path + "mods\\high\\" + key;
     const std::string newest_path = g_game_path + "mods\\newest\\" + key;
+    const std::string root_path = g_game_path + "default.ide";
+    const std::string root_mod_path = g_game_path + "mods\\root\\default.ide";
     WriteText(low_path,
         "objs\n"
         "310, low_model, generic, 1, 90, 0\n"
@@ -1935,6 +1939,14 @@ void TestVcsIdeOverlayMerge() {
         "objs\n"
         "310, high_model, generic, 1, 100, 0\n"
         "312, high_unique, generic, 1, 100, 0\n"
+        "end\n");
+    WriteText(root_path,
+        "objs\n"
+        "330, root_model, generic, 1, 80, 0\n"
+        "end\n");
+    WriteText(root_mod_path,
+        "objs\n"
+        "330, modloader_model, generic, 1, 90, 0\n"
         "end\n");
 
     OverlayEntry low;
@@ -1951,6 +1963,20 @@ void TestVcsIdeOverlayMerge() {
     high.priority = 80;
     AddOverlayCandidate(g_overlay, key, high);
 
+    OverlayEntry root;
+    root.full_path = root_path;
+    root.mod_name = "";
+    root.mod_id = 0;
+    root.priority = 0;
+    AddOverlayCandidate(g_overlay, "default.ide", root);
+
+    OverlayEntry root_mod;
+    root_mod.full_path = root_mod_path;
+    root_mod.mod_name = "RootMod";
+    root_mod.mod_id = 104;
+    root_mod.priority = 50;
+    AddOverlayCandidate(g_overlay, "default.ide", root_mod);
+
     std::string first_cache;
     Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The IDE path was not redirected to a merged cache.");
@@ -1960,6 +1986,9 @@ void TestVcsIdeOverlayMerge() {
     Require(first_merged.find("310 low_model") == std::string::npos &&
         first_merged.find("310 stock_model") == std::string::npos,
         "A lower-priority duplicate IDE entry survived the merge.");
+    Require(first_merged.find("330 modloader_model") != std::string::npos &&
+        first_merged.find("330 root_model") == std::string::npos,
+        "The modloader-root IDE overlay did not outrank the executable-root fallback.");
     Require(first_merged.find("311 low_unique") != std::string::npos &&
         first_merged.find("312 high_unique") != std::string::npos &&
         first_merged.find("320 stock_unique") != std::string::npos,
@@ -2021,6 +2050,8 @@ void TestVcsCarcolsOverlayMerge() {
         "Could not create high-priority carcols fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\newest\\data"),
         "Could not create newest carcols fixture folder.");
+    Require(EnsureDirectoryA(g_game_path + "mods\\root"),
+        "Could not create root-fallback carcols fixture folder.");
 
     WriteText(g_game_path + key,
         "col\n"
@@ -2036,6 +2067,8 @@ void TestVcsCarcolsOverlayMerge() {
     const std::string low_path = g_game_path + "mods\\low\\" + key;
     const std::string high_path = g_game_path + "mods\\high\\" + key;
     const std::string newest_path = g_game_path + "mods\\newest\\" + key;
+    const std::string root_path = g_game_path + "carcols.dat";
+    const std::string root_mod_path = g_game_path + "mods\\root\\carcols.dat";
     WriteText(low_path,
         "col\n"
         "1.2.3\n"
@@ -2054,6 +2087,12 @@ void TestVcsCarcolsOverlayMerge() {
         "autogyro, 5,6\n"
         "highcar, 7,8\n"
         "end\n");
+    WriteText(root_path,
+        "col\n1.1.1\n2.2.2\nend\n"
+        "car\nrootcar, 1,2\nend\n");
+    WriteText(root_mod_path,
+        "col\n3.3.3\n4.4.4\nend\n"
+        "car\nrootcar, 5,6\nend\n");
 
     OverlayEntry low;
     low.full_path = low_path;
@@ -2069,6 +2108,20 @@ void TestVcsCarcolsOverlayMerge() {
     high.priority = 80;
     AddOverlayCandidate(g_overlay, key, high);
 
+    OverlayEntry root;
+    root.full_path = root_path;
+    root.mod_name = "";
+    root.mod_id = 0;
+    root.priority = 0;
+    AddOverlayCandidate(g_overlay, "carcols.dat", root);
+
+    OverlayEntry root_mod;
+    root_mod.full_path = root_mod_path;
+    root_mod.mod_name = "RootMod";
+    root_mod.mod_id = 204;
+    root_mod.priority = 50;
+    AddOverlayCandidate(g_overlay, "carcols.dat", root_mod);
+
     std::string first_cache;
     Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The carcols path was not redirected to a merged cache.");
@@ -2082,6 +2135,9 @@ void TestVcsCarcolsOverlayMerge() {
     Require(first_merged.find("autogyro 5 6") != std::string::npos &&
         first_merged.find("autogyro 1 2") == std::string::npos,
         "The highest-priority vehicle colour assignment did not win.");
+    Require(first_merged.find("rootcar 5 6") != std::string::npos &&
+        first_merged.find("rootcar 1 2") == std::string::npos,
+        "The modloader-root carcols overlay did not outrank the executable-root fallback.");
     Require(first_merged.find("lowcar 3 4") != std::string::npos &&
         first_merged.find("highcar 7 8") != std::string::npos &&
         first_merged.find("admiral 10 10 74 74") != std::string::npos,

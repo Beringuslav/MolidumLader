@@ -2519,9 +2519,9 @@ bool FindWeaponCachePathA(
     if (cached != g_weapon_cache_paths.end())
         g_weapon_cache_paths.erase(cached);
 
-    // Upstream std.data identifies weapon.dat by filename and merges its
-    // fixed-length group rows by line index. Collect same-named overlays from
-    // any mod subdirectory rather than requiring the stock directory layout.
+    // Upstream std.data identifies weapon.dat by filename and keys each
+    // record by weapon name. Collect same-named overlays from any mod
+    // subdirectory rather than requiring the stock directory layout.
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
     for (const auto& item : g_overlay) {

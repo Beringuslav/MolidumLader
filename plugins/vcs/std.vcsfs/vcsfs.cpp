@@ -967,8 +967,17 @@ IatHook g_get_file_attributes_ex_a_hook;
 IatHook g_get_file_attributes_ex_w_hook;
 IatHook g_find_first_file_ex_a_hook;
 IatHook g_bink_open_hook;
+IatHook g_bass_stream_create_file_hook;
+IatHook g_bass_music_load_hook;
+IatHook g_bass_sample_load_hook;
 using BinkOpenFn = void* (__cdecl*)(LPCSTR, unsigned int);
+using BassStreamCreateFileFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
+using BassMusicLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
+using BassSampleLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
 BinkOpenFn g_bink_open_original = nullptr;
+BassStreamCreateFileFn g_bass_stream_create_file_original = nullptr;
+BassMusicLoadFn g_bass_music_load_original = nullptr;
+BassSampleLoadFn g_bass_sample_load_original = nullptr;
 
 using FindFirstFileExAFn = HANDLE(WINAPI*)(
     LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
@@ -4631,6 +4640,46 @@ void* __cdecl HookBinkOpen(LPCSTR file_name, unsigned int flags) {
     return original(file_name, flags);
 }
 
+DWORD WINAPI HookBassStreamCreateFile(
+    BOOL memory, const void* file, ULONGLONG offset, ULONGLONG length, DWORD flags) {
+    const BassStreamCreateFileFn original = g_bass_stream_create_file_original;
+    if (!original) return 0;
+    if (!memory && file) {
+        std::string redirected_path;
+        if (FindOverlayPathA(static_cast<LPCSTR>(file), redirected_path))
+            return original(memory, redirected_path.c_str(), offset, length, flags);
+    }
+    return original(memory, file, offset, length, flags);
+}
+
+DWORD WINAPI HookBassMusicLoad(
+    BOOL memory, const void* file, ULONGLONG offset,
+    DWORD length, DWORD flags, DWORD frequency) {
+    const BassMusicLoadFn original = g_bass_music_load_original;
+    if (!original) return 0;
+    if (!memory && file) {
+        std::string redirected_path;
+        if (FindOverlayPathA(static_cast<LPCSTR>(file), redirected_path))
+            return original(memory, redirected_path.c_str(),
+                offset, length, flags, frequency);
+    }
+    return original(memory, file, offset, length, flags, frequency);
+}
+
+DWORD WINAPI HookBassSampleLoad(
+    BOOL memory, const void* file, ULONGLONG offset,
+    DWORD length, DWORD max_samples, DWORD flags) {
+    const BassSampleLoadFn original = g_bass_sample_load_original;
+    if (!original) return 0;
+    if (!memory && file) {
+        std::string redirected_path;
+        if (FindOverlayPathA(static_cast<LPCSTR>(file), redirected_path))
+            return original(memory, redirected_path.c_str(),
+                offset, length, max_samples, flags);
+    }
+    return original(memory, file, offset, length, max_samples, flags);
+}
+
 bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     if (creation_disposition != OPEN_EXISTING) return false;
 
@@ -4981,6 +5030,49 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
+    if (g_target.bass_stream_create_file_iat) {
+        g_bass_stream_create_file_original =
+            reinterpret_cast<BassStreamCreateFileFn>(*g_target.bass_stream_create_file_iat);
+        if (g_bass_stream_create_file_original &&
+            InstallIatHook(g_target.bass_stream_create_file_iat,
+                reinterpret_cast<PVOID>(&HookBassStreamCreateFile),
+                g_bass_stream_create_file_hook)) {
+            ++optional_hooks;
+            LogVcsfs("std.vcsfs: optional BASS_StreamCreateFile hook installed.");
+        } else {
+            g_bass_stream_create_file_original = nullptr;
+            LogVcsfs("std.vcsfs: optional BASS_StreamCreateFile hook could not be installed.");
+        }
+    }
+    if (g_target.bass_music_load_iat) {
+        g_bass_music_load_original =
+            reinterpret_cast<BassMusicLoadFn>(*g_target.bass_music_load_iat);
+        if (g_bass_music_load_original &&
+            InstallIatHook(g_target.bass_music_load_iat,
+                reinterpret_cast<PVOID>(&HookBassMusicLoad),
+                g_bass_music_load_hook)) {
+            ++optional_hooks;
+            LogVcsfs("std.vcsfs: optional BASS_MusicLoad hook installed.");
+        } else {
+            g_bass_music_load_original = nullptr;
+            LogVcsfs("std.vcsfs: optional BASS_MusicLoad hook could not be installed.");
+        }
+    }
+    if (g_target.bass_sample_load_iat) {
+        g_bass_sample_load_original =
+            reinterpret_cast<BassSampleLoadFn>(*g_target.bass_sample_load_iat);
+        if (g_bass_sample_load_original &&
+            InstallIatHook(g_target.bass_sample_load_iat,
+                reinterpret_cast<PVOID>(&HookBassSampleLoad),
+                g_bass_sample_load_hook)) {
+            ++optional_hooks;
+            LogVcsfs("std.vcsfs: optional BASS_SampleLoad hook installed.");
+        } else {
+            g_bass_sample_load_original = nullptr;
+            LogVcsfs("std.vcsfs: optional BASS_SampleLoad hook could not be installed.");
+        }
+    }
+
     g_started = true;
     if (data->loader->Log) {
         const std::string message =
@@ -5011,6 +5103,18 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_bass_sample_load_hook.installed)
+        okay = RemoveIatHook(g_bass_sample_load_hook) && okay;
+    if (!g_bass_sample_load_hook.installed)
+        g_bass_sample_load_original = nullptr;
+    if (g_bass_music_load_hook.installed)
+        okay = RemoveIatHook(g_bass_music_load_hook) && okay;
+    if (!g_bass_music_load_hook.installed)
+        g_bass_music_load_original = nullptr;
+    if (g_bass_stream_create_file_hook.installed)
+        okay = RemoveIatHook(g_bass_stream_create_file_hook) && okay;
+    if (!g_bass_stream_create_file_hook.installed)
+        g_bass_stream_create_file_original = nullptr;
     if (g_bink_open_hook.installed)
         okay = RemoveIatHook(g_bink_open_hook) && okay;
     if (!g_bink_open_hook.installed)

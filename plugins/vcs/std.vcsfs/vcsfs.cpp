@@ -123,7 +123,9 @@ std::unordered_map<std::string, std::string> g_directoryless_img_pinned_paths;
 bool OverlayOutranks(const OverlayEntry& candidate, const OverlayEntry& current) {
     if (candidate.priority != current.priority)
         return candidate.priority > current.priority;
-    if (!candidate.mod_name.empty() && !current.mod_name.empty() &&
+    if (candidate.mod_name.empty() != current.mod_name.empty())
+        return !candidate.mod_name.empty();
+    if (!candidate.mod_name.empty() &&
         _stricmp(candidate.mod_name.c_str(), current.mod_name.c_str()) != 0)
         return _stricmp(candidate.mod_name.c_str(), current.mod_name.c_str()) > 0;
     return _stricmp(candidate.full_path.c_str(), current.full_path.c_str()) > 0;
@@ -133,7 +135,9 @@ bool OverlayOutranksArchiveBase(
     const OverlayEntry& candidate, const ArchiveBaseOverride& base) {
     if (candidate.priority != base.priority)
         return candidate.priority > base.priority;
-    if (!candidate.mod_name.empty() && !base.mod_name.empty() &&
+    if (candidate.mod_name.empty() != base.mod_name.empty())
+        return !candidate.mod_name.empty();
+    if (!candidate.mod_name.empty() &&
         _stricmp(candidate.mod_name.c_str(), base.mod_name.c_str()) != 0)
         return _stricmp(candidate.mod_name.c_str(), base.mod_name.c_str()) > 0;
     return _stricmp(candidate.full_path.c_str(), base.directory_path.c_str()) > 0;
@@ -1302,7 +1306,9 @@ bool BuildDataCacheLocked(
         [](const DataMergeEvent& left, const DataMergeEvent& right) {
             if (left.priority != right.priority)
                 return left.priority < right.priority;
-            if (!left.mod_name.empty() && !right.mod_name.empty() &&
+            if (left.mod_name.empty() != right.mod_name.empty())
+                return left.mod_name.empty();
+            if (!left.mod_name.empty() &&
                 _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
                 return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
             if (left.mod_id != right.mod_id)
@@ -2349,7 +2355,9 @@ std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations() {
            const CustomArchiveRegistration& right) {
             if (left.priority != right.priority)
                 return left.priority < right.priority;
-            if (!left.mod_name.empty() && !right.mod_name.empty() &&
+            if (left.mod_name.empty() != right.mod_name.empty())
+                return left.mod_name.empty();
+            if (!left.mod_name.empty() &&
                 _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) != 0)
                 return _stricmp(left.mod_name.c_str(), right.mod_name.c_str()) < 0;
             if (left.image_path != right.image_path)

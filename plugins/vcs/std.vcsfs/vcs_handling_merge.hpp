@@ -6,6 +6,7 @@
 // Mod Loader's section + case-insensitive model-name merge key.
 
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <list>
 #include <map>
@@ -66,6 +67,25 @@ inline bool WriteGroupedRecords(const Store& store, std::ostream& output) {
     return output.good();
 }
 
+inline bool IsNumericToken(const std::string& token) {
+    char* end = nullptr;
+    std::strtod(token.c_str(), &end);
+    return end != token.c_str() && end && *end == '\0';
+}
+
+inline bool IsUnsignedToken(const std::string& token) {
+    char* end = nullptr;
+    std::strtoull(token.c_str(), &end, 0);
+    return end != token.c_str() && end && *end == '\0';
+}
+
+inline bool IsNumericRange(
+    const std::vector<std::string>& fields, std::size_t first, std::size_t last) {
+    for (std::size_t i = first; i <= last; ++i)
+        if (!IsNumericToken(fields[i])) return false;
+    return true;
+}
+
 inline bool IsValidLine(const std::string& line) {
     std::istringstream input(line);
     std::vector<std::string> fields;
@@ -73,11 +93,22 @@ inline bool IsValidLine(const std::string& line) {
     while (input >> field) fields.push_back(field);
     if (fields.empty()) return false;
 
-    if (fields[0] == "%") return fields.size() >= 16;
-    if (fields[0] == "!") return fields.size() >= 17;
-    if (fields[0] == "$") return fields.size() >= 21;
+    if (fields[0] == "%") {
+        return fields.size() == 16 && IsNumericRange(fields, 2, 15);
+    }
+    if (fields[0] == "!") {
+        return fields.size() == 17 && IsNumericRange(fields, 2, 16);
+    }
+    if (fields[0] == "$") {
+        return fields.size() == 21 && IsNumericRange(fields, 2, 20);
+    }
     if (fields[0][0] == ';' || fields[0][0] == '#') return false;
-    return fields.size() >= 34;
+    if (fields.size() != 34 || fields[15].size() != 1 || fields[16].size() != 1)
+        return false;
+    return IsNumericRange(fields, 1, 14) &&
+        IsNumericRange(fields, 17, 30) &&
+        IsUnsignedToken(fields[31]) &&
+        IsNumericRange(fields, 32, 33);
 }
 
 inline std::string WithoutEofMarker(const std::string& source) {

@@ -567,9 +567,6 @@ void TestCreateFileOverlayHooks() {
         "CreateFileA/ReadFile returned the game-root file instead of the mod overlay.");
     CloseHandle(handle);
 
-    std::wstring mod_file_w;
-    Require(AnsiToWide(mod_file, mod_file_w),
-        "Could not convert the mod file path to UTF-16.");
     g_create_file_w_hook.original = reinterpret_cast<PVOID>(&CreateFileW);
     handle = HookCreateFileW(
         L"models\\fronten1.txd", GENERIC_READ, FILE_SHARE_READ,

@@ -1692,6 +1692,26 @@ void TestGxtAndScmFilenameOverlayLookup() {
             selected_path == scm.full_path,
         "VCS MAIN.SCM was not redirected from its original game-root filename.");
 
+    OverlayEntry ipl;
+    ipl.full_path = g_game_path + "modloader\\custom_map\\data\\maps\\custom.ipl";
+    ipl.mod_name = "custom_map";
+    ipl.mod_id = 504;
+    ipl.priority = 80;
+    AddNamedFileCandidate(g_named_file_overlays, "data\\maps\\custom.ipl", ipl);
+    Require(FindOverlayPathA("data\\maps\\custom.ipl", selected_path) &&
+            selected_path == ipl.full_path,
+        "A VCS IPL referenced by the merged DAT was not redirected to its mod file.");
+
+    OverlayEntry zon;
+    zon.full_path = g_game_path + "modloader\\custom_zone\\data\\mapzone.zon";
+    zon.mod_name = "custom_zone";
+    zon.mod_id = 505;
+    zon.priority = 70;
+    AddNamedFileCandidate(g_named_file_overlays, "data\\mapzone.zon", zon);
+    Require(FindOverlayPathA("data\\mapzone.zon", selected_path) &&
+            selected_path == zon.full_path,
+        "A VCS ZON data-file override was not redirected by its filename.");
+
     RemoveNamedFileCandidate(g_named_file_overlays, "custom\\english.gxt", high_gxt.mod_id);
     Require(FindOverlayPathA("TEXT\\ENGLISH.GXT", selected_path) &&
             selected_path == low_gxt.full_path,
@@ -1699,6 +1719,13 @@ void TestGxtAndScmFilenameOverlayLookup() {
 
     Require(!GetNamedFileOverlayKey("models\\vehicle.dff", selected_path),
         "A streamed DFF was incorrectly classified as a named file override.");
+    Require(GetNamedFileOverlayKey("data\\maps\\custom.ipl", selected_path),
+        "The original std.data IPL file override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\mapzone.zon", selected_path),
+        "The original std.data ZON file override was not recognized.");
+    Require(!GetNamedFileOverlayKey("models\\streamed.ipl", selected_path) ||
+            ClassifyStreamResourcePath("models\\streamed.ipl") == StreamResourceType::None,
+        "An IPL file was incorrectly enabled as an unverified VCS streamed resource.");
     Require(GetNamedFileOverlayKey("movies\\logo.mpg", selected_path),
         "The original std.movies logo.mpg override was not recognized.");
     Require(GetNamedFileOverlayKey("movies\\GTAtitlesGER.mpg", selected_path),

@@ -452,13 +452,13 @@ constexpr DataSpec kDataSpecs[] = {
 };
 
 const char* const kGtaDatSections[] = {
-    "IMG", "CDIMAGE", "TEXDICTION", "MODELFILE", "IDE",
-    "COLFILE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+    "IMG", "IMAGEPATH", "CDIMAGE", "TEXDICTION", "MODELFILE",
+    "IDE", "COLFILE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
 
 const char* const kDefaultDatSections[] = {
     "IDE", "TEXDICTION", "MODELFILE", "COLFILE",
-    "IMG", "CDIMAGE", "MAPZONE", "IPL", "HIERFILE", "SPLASH", "EXIT"
+    "IMG", "IMAGEPATH", "CDIMAGE", "IPL", "HIERFILE", "SPLASH", "EXIT"
 };
 
 SRWLOCK g_data_lock = SRWLOCK_INIT;

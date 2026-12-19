@@ -1594,7 +1594,7 @@ void TestVcsIdeOverlayMerge() {
     AddOverlayCandidate(g_overlay, key, high);
 
     std::string first_cache;
-    Require(FindOverlayPathA(g_game_path + key, first_cache),
+    Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The IDE path was not redirected to a merged cache.");
     const std::string first_merged = ReadText(first_cache);
     Require(first_merged.find("310 high_model") != std::string::npos,
@@ -1625,7 +1625,7 @@ void TestVcsIdeOverlayMerge() {
     InvalidateIdeCachePaths();
 
     std::string refreshed_cache;
-    Require(FindOverlayPathA(g_game_path + key, refreshed_cache),
+    Require(FindOverlayPathA((g_game_path + key).c_str(), refreshed_cache),
         "The IDE cache was not rebuilt after a mod change.");
     Require(refreshed_cache != first_cache,
         "An IDE cache rebuild reused the old path while its previous file could still be open.");

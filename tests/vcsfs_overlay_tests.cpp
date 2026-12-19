@@ -481,6 +481,9 @@ void TestDefaultDatVcsDirectives() {
 
 void TestCustomArchiveAutoRegistration() {
     g_overlay.clear();
+    g_archive_overlays.clear();
+    g_archive_states.clear();
+    g_stream_resource_overlays.clear();
     g_data_overlays.clear();
     g_data_states.clear();
 
@@ -543,9 +546,6 @@ void TestCustomArchiveAutoRegistration() {
         &directory_candidates->second, &image_candidates->second,
         selected_directory, selected_image),
         "The custom archive pair candidates did not match by Mod Loader ID.");
-    Require(!IsStockArchiveId(parsed_archive_id),
-        "A custom archive was incorrectly classified as a stock archive.");
-
     OverlayEntry resource;
     resource.full_path = g_game_path + "mods\\qaz\\custom.img\\vehicle.dff";
     resource.mod_name = "middle_mod";

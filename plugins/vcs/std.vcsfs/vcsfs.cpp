@@ -2778,21 +2778,26 @@ bool FindWeaponCachePathA(
         readme_source_path = cache_directory + "\\readme_" +
             std::to_string(HashPath(relative_key)) + "_" +
             std::to_string(g_weapon_cache_generation) + ".dat";
+        const std::string extended_readme_path = ExtendedLengthPathA(readme_source_path);
+        SetFileAttributesA(extended_readme_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(extended_readme_path.c_str());
         std::ofstream readme_output(
-            ExtendedLengthPathA(readme_source_path).c_str(),
-            std::ios::binary | std::ios::trunc);
+            extended_readme_path, std::ios::binary | std::ios::trunc);
         if (!readme_output) {
+            DeleteFileA(extended_readme_path.c_str());
             ReleaseSRWLockExclusive(&g_weapon_cache_lock);
             return false;
         }
         readme_output.write(readme_text.data(),
             static_cast<std::streamsize>(readme_text.size()));
         readme_output.flush();
-        if (!readme_output) {
+        const bool readme_written = static_cast<bool>(readme_output);
+        readme_output.close();
+        if (!readme_written || readme_output.fail()) {
+            DeleteFileA(extended_readme_path.c_str());
             ReleaseSRWLockExclusive(&g_weapon_cache_lock);
             return false;
         }
-        readme_output.close();
     }
 
     std::vector<std::string> source_paths;

@@ -1141,18 +1141,24 @@ void TestModLoaderPriorityTieOrder() {
     zeta.mod_name = "zeta_mod";
     zeta.mod_id = 2;
     zeta.priority = 50;
+    OverlayEntry root_file;
+    root_file.full_path = g_game_path + "z_root_shared.txd";
+    root_file.mod_id = 0;
+    root_file.priority = 50;
     candidates.emplace(alpha.mod_id, alpha);
     candidates.emplace(zeta.mod_id, zeta);
+    candidates.emplace(root_file.mod_id, root_file);
     const OverlayEntry* winner = FindBestOverlay(candidates);
     Require(winner && winner->mod_id == 2,
-        "Equal-priority overlay selection did not follow the original core's mod-name ordering.");
+        "Equal-priority overlay selection did not follow the original core's mod-name ordering or prefer modloader files over root files.");
 
     StreamResourceCandidates stream_candidates;
     stream_candidates.emplace(alpha.full_path, alpha);
     stream_candidates.emplace(zeta.full_path, zeta);
+    stream_candidates.emplace(root_file.full_path, root_file);
     winner = FindBestStreamResourceCandidate(stream_candidates);
     Require(winner && winner->mod_id == 2,
-        "Equal-priority streamed-resource selection did not follow the original core's mod-name ordering.");
+        "Equal-priority streamed-resource selection did not follow the original core's mod-name ordering or prefer modloader files over root files.");
 
     OverlayCandidates archive_directories;
     OverlayCandidates archive_images;

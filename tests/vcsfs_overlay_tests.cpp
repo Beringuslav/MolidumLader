@@ -1224,6 +1224,25 @@ void TestDiscoveredArchiveRefreshRemovesStaleSpecs() {
         "models\\refresh.img\\custom.dff", archive, filename),
         "A removed DAT CDIMAGE declaration left a stale archive registration.");
 
+    OverlayEntry mixed_directory;
+    mixed_directory.full_path = g_game_path + "mods\\mixed_dir\\mixed.dir";
+    mixed_directory.mod_name = "mixed_dir";
+    mixed_directory.mod_id = 201;
+    mixed_directory.priority = 50;
+    OverlayEntry mixed_image;
+    mixed_image.full_path = g_game_path + "mods\\mixed_img\\mixed.img";
+    mixed_image.mod_name = "mixed_img";
+    mixed_image.mod_id = 202;
+    mixed_image.priority = 50;
+    AddOverlayCandidate(g_overlay, "models\\mixed.dir", mixed_directory);
+    AddOverlayCandidate(g_overlay, "models\\mixed.img", mixed_image);
+    WriteText(data_path, "CDIMAGE MODELS\\MIXED.IMG\r\n");
+    DiscoverStockArchivesFromDataFile(data_path);
+    Require(!GetStreamArchiveForPath(
+        "models\\mixed.img\\custom.dff", archive, filename),
+        "An IMG pair split across different mods was incorrectly registered.");
+    g_overlay.clear();
+
     g_discovered_archive_specs.clear();
 }
 

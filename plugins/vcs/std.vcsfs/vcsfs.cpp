@@ -2511,12 +2511,17 @@ bool IsWeaponRelativePath(const std::string& key) {
     const std::size_t separator = key.find_last_of("\\\\/");
     const std::string basename = separator == std::string::npos
         ? key : key.substr(separator + 1);
-    return _stricmp(basename.c_str(), "weapon.dat") == 0;
+    return _stricmp(basename.c_str(), "weapon.dat") == 0 ||
+        _stricmp(basename.c_str(), "weapon_multi.dat") == 0;
 }
 
 bool FindWeaponCachePathA(
     const std::string& relative_key, std::string& cache_path) {
     if (!IsWeaponRelativePath(relative_key) || g_game_path.empty()) return false;
+
+    const std::size_t target_separator = relative_key.find_last_of("\\\\/");
+    const std::string target_basename = target_separator == std::string::npos
+        ? relative_key : relative_key.substr(target_separator + 1);
 
     AcquireSRWLockExclusive(&g_weapon_cache_lock);
 
@@ -2529,13 +2534,17 @@ bool FindWeaponCachePathA(
     if (cached != g_weapon_cache_paths.end())
         g_weapon_cache_paths.erase(cached);
 
-    // Upstream std.data identifies weapon.dat by filename and keys each
-    // record by weapon name. Collect same-named overlays from any mod
-    // subdirectory rather than requiring the stock directory layout.
+    // The VCS weapon and weapon_multi tables share the same record layout,
+    // but remain independent stores. Match the requested basename exactly
+    // while collecting same-named overlays from any mod subdirectory.
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
     for (const auto& item : g_overlay) {
         if (!IsWeaponRelativePath(item.first)) continue;
+        const std::size_t item_separator = item.first.find_last_of("\\\\/");
+        const std::string item_basename = item_separator == std::string::npos
+            ? item.first : item.first.substr(item_separator + 1);
+        if (_stricmp(item_basename.c_str(), target_basename.c_str()) != 0) continue;
         for (const auto& candidate : item.second)
             overlays.push_back(candidate.second);
     }

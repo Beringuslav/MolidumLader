@@ -707,6 +707,13 @@ void DiscoverStockArchivesFromDataFile(
         return present;
     };
 
+    auto archive_pair_exists = [&](const std::string& image_path) -> bool {
+        const std::size_t dot = image_path.find_last_of('.');
+        if (dot == std::string::npos) return false;
+        return archive_path_exists(image_path.substr(0, dot) + ".dir") &&
+            archive_path_exists(image_path);
+    };
+
     std::string line;
     std::vector<std::string> image_path_prefixes;
     while (std::getline(input, line)) {
@@ -751,7 +758,7 @@ void DiscoverStockArchivesFromDataFile(
 
         std::string image_relative;
         for (const std::string& candidate : image_candidates) {
-            if (archive_path_exists(candidate)) {
+            if (archive_pair_exists(candidate)) {
                 image_relative = NormalizeDataPath(candidate);
                 break;
             }
@@ -773,8 +780,7 @@ void DiscoverStockArchivesFromDataFile(
 
         const std::string stem = image_relative.substr(0, dot);
         const std::string directory_relative = stem + ".dir";
-        if (!archive_path_exists(directory_relative) ||
-            !archive_path_exists(image_relative)) continue;
+        if (!archive_pair_exists(image_relative)) continue;
 
         const std::size_t name_start = stem.find_last_of('\\');
         const std::string basename = name_start == std::string::npos

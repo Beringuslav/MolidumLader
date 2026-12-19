@@ -4558,6 +4558,25 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (FindObjectCachePathA(key, mod_path)) return true;
     if (FindParticleCachePathA(key, mod_path)) return true;
     if (FindArchiveCachePathA(key, mod_path)) return true;
+
+    // Never expose a raw IMG V2 file to the VCS IMG V1 loader if conversion
+    // failed (for example, because the archive contains packed entries).
+    std::string archive_directory;
+    std::string archive_image;
+    std::string archive_id;
+    if (GetArchivePairInfo(key, archive_directory, archive_image, archive_id) &&
+        _stricmp(key.c_str(), archive_image.c_str()) == 0) {
+        bool unconverted_v2 = false;
+        AcquireSRWLockShared(&g_overlay_lock);
+        const auto image_override = g_overlay.find(key);
+        if (image_override != g_overlay.end()) {
+            const OverlayEntry* candidate = FindBestOverlay(image_override->second);
+            unconverted_v2 = candidate && IsImgV2ArchiveA(candidate->full_path);
+        }
+        ReleaseSRWLockShared(&g_overlay_lock);
+        if (unconverted_v2) return false;
+    }
+
     if (FindExplicitArchivePathA(key, mod_path)) return true;
     if (FindDirectorylessArchiveOverlayPathA(key, mod_path)) return true;
     if (IsDirectorylessArchivePath(key)) return false;

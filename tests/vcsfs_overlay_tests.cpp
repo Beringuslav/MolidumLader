@@ -264,6 +264,8 @@ void TestGtaDatMerge() {
         "GTA III gta3.dat alias was not mapped to GTA_VCS.DAT.");
     Require(GetDataTargetForPath("data\\default.dat", target) && target == "default",
         "default.dat was not mapped to DEFAULT.DAT.");
+    Require(!GetDataTargetForPath("data\\fonts.dat", target),
+        "VCS fonts.dat was incorrectly treated as a GTA_VCS.DAT merge instead of a direct file override.");
 
     const std::string bad_path = g_game_path + "mods\\high\\data\\gta3.dat";
     WriteText(bad_path, "UNKNOWN_DIRECTIVE data\\bad.dat\r\n");

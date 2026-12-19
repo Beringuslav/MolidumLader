@@ -300,6 +300,15 @@ std::vector<std::string> GetDirectorylessImageTargetsForModPath(
     return targets;
 }
 
+bool IsDirectorylessImagePath(const std::string& relative_key) {
+    const std::string key = NormalizeDataPath(relative_key);
+    for (const ArchiveSpec& spec : GetArchiveSpecs()) {
+        if (spec.directoryless &&
+            _stricmp(spec.image_relative.c_str(), key.c_str()) == 0) return true;
+    }
+    return false;
+}
+
 bool FindDirectorylessImageOverlayPathA(
     const std::string& relative_key, std::string& selected_path) {
     const std::string key = NormalizeDataPath(relative_key);
@@ -311,6 +320,15 @@ bool FindDirectorylessImageOverlayPathA(
         });
     if (spec == specs.end()) return false;
 
+    AcquireSRWLockShared(&g_archive_lock);
+    const auto already_pinned = g_directoryless_img_pinned_paths.find(spec->image_relative);
+    if (already_pinned != g_directoryless_img_pinned_paths.end()) {
+        selected_path = already_pinned->second;
+        ReleaseSRWLockShared(&g_archive_lock);
+        return !selected_path.empty();
+    }
+    ReleaseSRWLockShared(&g_archive_lock);
+
     std::string candidate_path;
     AcquireSRWLockShared(&g_overlay_lock);
     const auto candidates = g_directoryless_img_overlays.find(spec->image_relative);
@@ -319,16 +337,11 @@ bool FindDirectorylessImageOverlayPathA(
         if (best) candidate_path = best->full_path;
     }
     ReleaseSRWLockShared(&g_overlay_lock);
-    if (candidate_path.empty()) return false;
 
     AcquireSRWLockExclusive(&g_archive_lock);
-    const auto pinned = g_directoryless_img_pinned_paths.find(spec->image_relative);
-    if (pinned != g_directoryless_img_pinned_paths.end())
-        selected_path = pinned->second;
-    else {
-        g_directoryless_img_pinned_paths.emplace(spec->image_relative, candidate_path);
-        selected_path = candidate_path;
-    }
+    const auto inserted = g_directoryless_img_pinned_paths.emplace(
+        spec->image_relative, candidate_path);
+    selected_path = inserted.first->second;
     ReleaseSRWLockExclusive(&g_archive_lock);
     return !selected_path.empty();
 }

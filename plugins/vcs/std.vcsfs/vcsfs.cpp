@@ -1098,7 +1098,7 @@ bool ParseReadmeDatDirectives(
 
 bool TryParseReadmeIdeLine(
     const std::string& line, const char* section) {
-    const std::size_t token_end = line.find_first_of(" \\t,");
+    const std::size_t token_end = line.find_first_of(" \t,");
     const std::string first_token = line.substr(0, token_end);
     if (first_token.empty()) return false;
 
@@ -1115,7 +1115,7 @@ bool TryParseReadmeCarcolsLine(const std::string& line) {
         std::regex_constants::ECMAScript | std::regex_constants::optimize);
     if (!std::regex_match(line, readme_car_line)) return false;
 
-    const std::size_t token_end = line.find_first_of(" \\t,");
+    const std::size_t token_end = line.find_first_of(" \t,");
     const std::string first_token = line.substr(0, token_end);
     if (first_token.empty()) return false;
 

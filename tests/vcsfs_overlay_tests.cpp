@@ -442,14 +442,25 @@ void TestDefaultDatVcsDirectives() {
         "MODELFILE MODELS\\GENERIC\\AIR_VLO.DFF\r\n"
         "MODELFILE MODELS\\GENERIC\\WHEELS.DFF\r\n"
         "COLFILE 0 MODELS\\COLL\\VEHICLES.COL\r\n"
-        "COLFILE 0 MODELS\\COLL\\WEAPONS.COL\r\n");
+        "COLFILE 0 MODELS\\COLL\\WEAPONS.COL\r\n"
+        "PARTICLES MODELS\\PARTICLE.TXD\r\n"
+        "PEDGRP DATA\\PEDGRP.DAT\r\n"
+        "POPCYCLE DATA\\POPCYCLE.DAT\r\n"
+        "TIMECYCLE DATA\\TIMECYC.DAT\r\n"
+        "FRONTEND DATA\\FRONTEND.DAT\r\n"
+        "P2DFX DATA\\P2DFX.DAT\r\n"
+        "CARCOLS DATA\\CARCOLS.DAT\r\n"
+        "VEHAUDIO DATA\\VEHAUDIO.DAT\r\n");
 
     const std::string mod_path = g_game_path + "mods\\default\\data\\default.dat";
     WriteText(mod_path,
         "IDE DATA/EXTRA.IDE\r\n"
         "TEXDICTION MODELS/EXTRA.TXD\r\n"
         "MODELFILE MODELS/EXTRA.DFF\r\n"
-        "COLFILE 1 MODELS/EXTRA.COL\r\n");
+        "COLFILE 1 MODELS/EXTRA.COL\r\n"
+        "PARTICLES MODS/PARTICLE.TXD\r\n"
+        "CARCOLS MODS/CARCOLS.DAT\r\n"
+        "VEHAUDIO MODS/VEHAUDIO.DAT\r\n");
 
     std::unordered_map<std::string, OverlayEntry> overlays;
     OverlayEntry mod;
@@ -475,7 +486,18 @@ void TestDefaultDatVcsDirectives() {
         "IDE data\\extra.ide\r\n"
         "COLFILE 0 models\\coll\\vehicles.col\r\n"
         "COLFILE 0 models\\coll\\weapons.col\r\n"
-        "COLFILE 1 models\\extra.col\r\n";
+        "COLFILE 1 models\\extra.col\r\n"
+        "PARTICLES models\\particle.txd\r\n"
+        "PARTICLES mods\\particle.txd\r\n"
+        "PEDGRP data\\pedgrp.dat\r\n"
+        "POPCYCLE data\\popcycle.dat\r\n"
+        "TIMECYCLE data\\timecyc.dat\r\n"
+        "FRONTEND data\\frontend.dat\r\n"
+        "P2DFX data\\p2dfx.dat\r\n"
+        "CARCOLS data\\carcols.dat\r\n"
+        "CARCOLS mods\\carcols.dat\r\n"
+        "VEHAUDIO data\\vehaudio.dat\r\n"
+        "VEHAUDIO mods\\vehaudio.dat\r\n";
     Require(merged == expected,
         "DEFAULT.DAT did not retain VCS directive sections, paths and COLFILE levels.");
 }

@@ -396,9 +396,8 @@ int Run(const char* worker_arg, const char* sample_arg) {
     DeleteFileA(game_root);
     if (!CreateDirectoryA(game_root, nullptr)) return 5;
 
-    const std::string module_directory = std::string(game_root) + "\\mods\\sample";
-    if (!CreateDirectoryA((std::string(game_root) + "\\mods").c_str(), nullptr) ||
-        !CreateDirectoryA(module_directory.c_str(), nullptr)) {
+    const std::string module_directory = std::string(game_root) + "\\scripts";
+    if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
         RemoveDirectoryA(game_root);
         return 15;
     }
@@ -410,7 +409,7 @@ int Run(const char* worker_arg, const char* sample_arg) {
         return 16;
     }
     const std::string module_probe_path = module_directory + "\\bridge_module_probe.txt";
-    const std::string shutdown_probe_path = module_directory + "\\bridge_shutdown_probe.txt";
+    const std::string shutdown_probe_path = std::string(game_root) + "\\bridge_shutdown_probe.txt";
     HANDLE module_probe = CreateFileA(module_probe_path.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (module_probe == INVALID_HANDLE_VALUE) return 17;
@@ -566,7 +565,6 @@ int Run(const char* worker_arg, const char* sample_arg) {
     DeleteFileA(write_probe_path.c_str());
     DeleteFileA(module_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
-    RemoveDirectoryA((std::string(game_root) + "\\mods").c_str());
     RemoveDirectoryA(game_root);
 
     if (wait != WAIT_OBJECT_0 || exit_code != 0) return 14;
@@ -575,7 +573,7 @@ int Run(const char* worker_arg, const char* sample_arg) {
         return 20;
     }
     if (!shutdown_marker_ok) {
-        std::fprintf(stderr, "Bridge module shutdown callback did not run in its module directory.\\n");
+        std::fprintf(stderr, "Bridge module shutdown callback did not use the translated scripts-folder root.\\n");
         return 19;
     }
     std::puts("VCS x86 bridge IPC smoke test passed.");

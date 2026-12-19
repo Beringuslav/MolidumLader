@@ -154,7 +154,7 @@ void TestImgV1Overlay() {
 }
 
 void TestImgV1WholeArchiveAndLooseOverlayMerge() {
-    Require(EnsureDirectoryA(g_game_path + "mods\\archive_override"),
+    Require(EnsureDirectoryA(g_game_path + "mods\\entry_mid"),
         "Could not create whole-archive replacement fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\entry_high"),
         "Could not create high-priority IMG entry fixture folder.");
@@ -173,9 +173,9 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
     std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
 
     const std::string replacement_directory =
-        g_game_path + "mods\\archive_override\\mainla.dir";
+        g_game_path + "mods\\entry_mid\\mainla.dir";
     const std::string replacement_image =
-        g_game_path + "mods\\archive_override\\mainla.img";
+        g_game_path + "mods\\entry_mid\\mainla.img";
     WriteBytes(replacement_directory, base_directory);
     std::vector<char> replacement_image_bytes(2048, 0);
     std::memcpy(replacement_image_bytes.data(), "OVERRIDEIMG", 11);
@@ -194,7 +194,7 @@ void TestImgV1WholeArchiveAndLooseOverlayMerge() {
 
     OverlayEntry pair_directory;
     pair_directory.full_path = replacement_directory;
-    pair_directory.mod_name = "archive_override";
+    pair_directory.mod_name = "entry_mid";
     pair_directory.mod_id = 81;
     pair_directory.priority = 80;
     OverlayEntry pair_image = pair_directory;

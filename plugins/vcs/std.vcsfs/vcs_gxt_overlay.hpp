@@ -241,11 +241,12 @@ inline bool WriteViceGxt(
     const std::uint32_t tabl_size = static_cast<std::uint32_t>(tabl_size_64);
 
     std::uint64_t current_offset = 8ull + tabl_size;
+    std::vector<std::uint32_t> table_offsets;
+    table_offsets.reserve(encoded.size());
     for (std::size_t i = 0; i < encoded.size(); ++i) {
         if (current_offset > std::numeric_limits<std::uint32_t>::max())
             return fail("VCS GXT table offset exceeds the 32-bit format limit.");
-        ViceGxtAppendName(output, encoded[i].name);
-        ViceGxtAppendU32(output, static_cast<std::uint32_t>(current_offset));
+        table_offsets.push_back(static_cast<std::uint32_t>(current_offset));
         current_offset += (i == 0 ? 0ull : 8ull) + 8ull +
             encoded[i].tkey.size() + 8ull + encoded[i].tdat.size();
     }
@@ -254,6 +255,10 @@ inline bool WriteViceGxt(
     result.reserve(static_cast<std::size_t>(current_offset));
     result.insert(result.end(), {'T', 'A', 'B', 'L'});
     ViceGxtAppendU32(result, tabl_size);
+    for (std::size_t i = 0; i < encoded.size(); ++i) {
+        ViceGxtAppendName(result, encoded[i].name);
+        ViceGxtAppendU32(result, table_offsets[i]);
+    }
 
     for (std::size_t i = 0; i < encoded.size(); ++i) {
         if (i != 0) ViceGxtAppendName(result, encoded[i].name);

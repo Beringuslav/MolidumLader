@@ -575,7 +575,7 @@ def main():
             "wrapper_signature_hits": entrypoint_signature_hits,
             "function": entrypoint_function, "expected_match": entrypoint_ok,
         },
-        "scm_signatures": signatures,
+        "scm_and_streaming_signatures": signatures,
         "file_api_iat_rvas": file_api_iat,
         "file_api_iat_match": file_api_iat_ok,
         "d3d9_iat_rvas": d3d9_iat,

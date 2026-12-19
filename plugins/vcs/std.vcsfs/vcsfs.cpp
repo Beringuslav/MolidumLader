@@ -167,15 +167,20 @@ const OverlayEntry* FindBestStreamResourceCandidate(
     }
     return best;
 }
+std::string NormalizeStreamResourceName(std::string filename) {
+    for (char& ch : filename)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return filename;
+}
 void AddStreamResourceCandidate(StreamResourceOverlayMap& overlays,
                                 const std::string& key,
                                 const OverlayEntry& entry) {
-    overlays[key][entry.full_path] = entry;
+    overlays[NormalizeStreamResourceName(key)][entry.full_path] = entry;
 }
 void RemoveStreamResourceCandidate(StreamResourceOverlayMap& overlays,
                                    const std::string& key,
                                    const std::string& full_path) {
-    const auto found = overlays.find(key);
+    const auto found = overlays.find(NormalizeStreamResourceName(key));
     if (found == overlays.end()) return;
     found->second.erase(full_path);
     if (found->second.empty()) overlays.erase(found);
@@ -199,7 +204,7 @@ const OverlayEntry* FindStreamResourceOverlay(
     const StreamResourceOverlayMap& overlays, const std::string& key) {
     std::string filename;
     if (!GetLooseStreamResourceName(key, filename)) return nullptr;
-    const auto found = overlays.find(filename);
+    const auto found = overlays.find(NormalizeStreamResourceName(filename));
     return found == overlays.end()
         ? nullptr : FindBestStreamResourceCandidate(found->second);
 }

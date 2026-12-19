@@ -4053,17 +4053,26 @@ bool EnsureArchiveCacheBuilt(
     }
 
     const auto archive = g_archive_overlays.find(spec.id);
-    if (archive == g_archive_overlays.end() || archive->second.empty()) {
+    const bool has_entry_overlays =
+        archive != g_archive_overlays.end() && !archive->second.empty();
+    const bool needs_v2_conversion = base_override.active &&
+        _stricmp(base_override.directory_path.c_str(),
+            base_override.image_path.c_str()) == 0 &&
+        IsImgV2ArchiveA(base_override.image_path);
+    if (!has_entry_overlays && !needs_v2_conversion) {
         state.ready = false;
         state.dirty = false;
         ReleaseSRWLockExclusive(&g_archive_lock);
         return false;
     }
 
+    const OverlayMap empty_overlays;
+    const OverlayMap& selected_overlays =
+        has_entry_overlays ? archive->second : empty_overlays;
     std::string cache_directory;
     std::string cache_image;
     const bool built = BuildArchiveCacheLocked(
-        spec, archive->second, base_override, cache_directory, cache_image);
+        spec, selected_overlays, base_override, cache_directory, cache_image);
     state.ready = built;
     state.dirty = false;
     if (built) {

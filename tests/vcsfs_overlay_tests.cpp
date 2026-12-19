@@ -1186,7 +1186,7 @@ void TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair() {
     RefreshDirectorylessImageOverlayIndex();
 
     const std::vector<std::string> lvz_targets =
-        GetDirectorylessArchiveTargetsForModPath("mods\\beach_mod\\beach.lvz");
+        GetDirectorylessArchiveTargetsForModPath("mods\\beach_mod\\BEACH.LVZ");
     Require(std::find(lvz_targets.begin(), lvz_targets.end(), "models\\beach.lvz") !=
             lvz_targets.end(),
         "A VCS V1A companion LVZ was not associated with its IMG archive.");

@@ -31,7 +31,7 @@ class VcsImgInspectorTests(unittest.TestCase):
         self.assertIn("actual .DIR payload", report["note"])
 
     def test_32_byte_layout_matches_executable_verified_offsets(self):
-        record = struct_pack = (
+        record = (
             (7).to_bytes(4, "little")
             + (3).to_bytes(4, "little")
             + b"vehicle.dff\0".ljust(24, b"\0")
@@ -40,8 +40,7 @@ class VcsImgInspectorTests(unittest.TestCase):
         report = MODULE.inspect_directory(path, 32, True)
         fields = report["records"][0]["candidate_fields"]
         self.assertEqual(fields["offset_blocks_u32_at_0"], 7)
-        self.assertEqual(fields["size_blocks_u16_at_4"], 3)
-        self.assertEqual(fields["compressed_size_blocks_u16_at_6"], 0)
+        self.assertEqual(fields["size_blocks_u32_at_4"], 3)
         self.assertEqual(fields["name_ascii_preview"], "vehicle.dff")
         self.assertEqual(report["record_count"], 1)
         self.assertIn("filename offset 0x08 are verified", report["note"])

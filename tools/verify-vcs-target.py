@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only verifier for the supplied VCS 20th Anniversary Edition executable.
 
-Checks PE identity and uniquely matching SCM signatures. It does not load,
-patch, or execute the game. No third-party Python packages are required.
+Checks PE identity, SCM signatures, and verified VCS DAT/streaming entry
+points. It does not load, patch, or execute the game. No third-party Python packages are required.
 """
 from __future__ import annotations
 
@@ -28,6 +28,11 @@ EXPECTED_FUNCTIONS = {
     "get_var_ptr_body": (0x50E133, 0x50E100, 0x50E3D1),
     "update_compare_body": (0x52470A, 0x5246E0, 0x524851),
     "start_new_script_body": (0x52415E, 0x524140, 0x5241DA),
+    "dat_directive_parser": (0x5E4E20, 0x5E4E20, 0x5E5251),
+    "streaming_setup": (0x62DB60, 0x62DB60, 0x62E113),
+    "gta3_img_pair_loader": (0x819320, 0x819320, 0x8193F2),
+    "txd_img_directory_loader": (0x8196C0, 0x8196C0, 0x8197E8),
+    "txd_img_archive_loader": (0x879D90, 0x879D90, 0x87A2D0),
 }
 
 SIGNATURES = {
@@ -37,6 +42,11 @@ SIGNATURES = {
     "get_var_ptr_body": "0F B6 45 04 3D E6 00 00 00 0F 8C",
     "update_compare_body": "0F B6 80 10 02 00 00 85 C0 74 2E 0F B6 85 F8 00 00 00",
     "start_new_script_body": "48 8B 05 ?? ?? ?? ?? 48 89 45 08 E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8B 4D 08 E8 ?? ?? ?? ?? 48 8B 45 08 8B 0D",
+    "dat_directive_parser": "48 89 4C 24 08 55 57 48 81 EC 38 02 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 56 00 00 00 B8 CC CC CC CC F3 AB 48 8B 8C 24 58 02 00 00 48 8B 05 95 96 6D 00 48 33 C5 48 89 85 00 02 00 00 48 8D 0D",
+    "streaming_setup": "48 89 4C 24 08 55 57 48 81 EC 48 01 00 00 48 8D 6C 24 20 48 8D 0D 6C 0A F7 01 E8 15 38 D8 FF E8 E4 9B D7 FF 48 8B 95 40 01 00 00 48 8D 0D 56 A9",
+    "gta3_img_pair_loader": "48 89 54 24 10 48 89 4C 24 08 55 57 48 81 EC 48 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 1A 00 00 00 B8 CC CC CC CC F3 AB 48 8B 8C 24 68 01 00 00 48 8B 05 90 51 4A 00 48 33 C5 48 89 85 18 01 00 00 48 8D 0D BE 88 D8 01 E8 26 80 B9 FF 48 8D",
+    "txd_img_directory_loader": "40 55 57 48 81 EC B8 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 36 00 00 00 B8 CC CC CC CC F3 AB 48 8D 0D 40 85 D8 01 E8 A8 7C B9 FF C6 85 B4 00",
+    "txd_img_archive_loader": "40 55 57 48 81 EC B8 04 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 C6 00 00 00 B8 CC CC CC CC F3 AB 48 8B 05 31 47 44 00 48 33 C5 48 89 85 80 04 00",
 }
 
 
@@ -574,7 +584,7 @@ def main():
         "rtti_vtables_match": rtti_vtables_ok,
         "scm_global_pointer_slot_rva": global_rva,
         "scm_global_slot_section": global_section,
-        "all_scm_signatures_match_reference": signatures_ok,
+        "all_scm_and_streaming_signatures_match_reference": signatures_ok,
         "warning": "Static PE/signature validation only; this does not prove runtime hook safety or mod compatibility.",
     }
     print(json.dumps(report, indent=2))

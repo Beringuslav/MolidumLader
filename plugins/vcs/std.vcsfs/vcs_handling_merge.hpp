@@ -5,6 +5,7 @@
 // complete VCS-specific column payload intact while applying the original
 // Mod Loader's section + case-insensitive model-name merge key.
 
+#include <array>
 #include <fstream>
 #include <list>
 #include <map>
@@ -41,6 +42,29 @@ struct Traits : gta3::data_traits {
 
 using Store = gta3::data_store<Traits,
     std::map<typename Traits::key_type, typename Traits::value_type>>;
+
+using Entry = typename Store::container_type::value_type;
+
+inline bool WriteGroupedRecords(const Store& store, std::ostream& output) {
+    std::map<std::size_t, std::array<const Entry*, 4>> groups;
+    for (const auto& item : store.container()) {
+        const int section = item.first.first;
+        if (section < 0 || section >= 4) return false;
+        auto inserted = groups.emplace(
+            item.first.second, std::array<const Entry*, 4>{});
+        inserted.first->second[static_cast<std::size_t>(section)] = &item;
+    }
+
+    std::string line;
+    for (const auto& group : groups) {
+        for (const Entry* entry : group.second) {
+            if (!entry) continue;
+            if (!Store::getline(entry->first, entry->second, line)) return false;
+            output << line << '\n';
+        }
+    }
+    return output.good();
+}
 
 inline bool IsValidLine(const std::string& line) {
     std::istringstream input(line);
@@ -82,11 +106,7 @@ inline bool MergeTexts(
     }
 
     std::ostringstream output;
-    std::string line;
-    for (const auto& item : merged.container()) {
-        if (!Store::getline(item.first, item.second, line)) return false;
-        output << line << '\n';
-    }
+    if (!WriteGroupedRecords(merged, output)) return false;
     output << ";the end\n";
 
     if (!output.good()) return false;
@@ -120,11 +140,7 @@ inline bool MergeFiles(
     std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
     if (!output) return false;
 
-    std::string line;
-    for (const auto& item : merged.container()) {
-        if (!Store::getline(item.first, item.second, line)) return false;
-        output << line << '\n';
-    }
+    if (!WriteGroupedRecords(merged, output)) return false;
     output << ";the end\n";
 
     output.flush();

@@ -1601,14 +1601,26 @@ void TestTrackStreamPakFilenameLookup() {
             selected_path == stream.full_path,
         "An extensionless STREAMS audio pack was not redirected by its filename.");
 
-    Require(GetStreamPakOverlayKey("AA", selected_path),
+    OverlayEntry custom_stream;
+    custom_stream.full_path = g_game_path + "modloader\\track_pack\\STREAMS\\custom_track";
+    custom_stream.mod_name = "track_pack";
+    custom_stream.mod_id = 702;
+    custom_stream.priority = 50;
+    AddStreamPakCandidate(g_stream_pak_overlays, "STREAMS\\custom_track", custom_stream);
+    Require(FindOverlayPathA("custom_track", selected_path) &&
+            selected_path == custom_stream.full_path,
+        "An extensionless STREAMS file was not found when the game requested only its basename.");
+
+    Require(GetStreamPakFileOverlayKey("AA", selected_path),
         "The original std.tracks stock stream-pack name AA was not recognized.");
-    Require(GetStreamPakOverlayKey("STREAMS\\custom_track", selected_path),
+    Require(GetStreamPakFileOverlayKey("STREAMS\\custom_track", selected_path),
         "An extensionless file in a STREAMS folder was not recognized.");
-    Require(!GetStreamPakOverlayKey("models\\custom_track", selected_path),
+    Require(!GetStreamPakFileOverlayKey("models\\custom_track", selected_path),
         "An unrelated extensionless file outside STREAMS was accepted.");
-    Require(!GetStreamPakOverlayKey("STREAMS\\custom_track.ogg", selected_path),
+    Require(!GetStreamPakFileOverlayKey("STREAMS\\custom_track.ogg", selected_path),
         "An OGG file was incorrectly treated as an extensionless stream pack.");
+    Require(GetStreamPakLookupKey("custom_track", selected_path),
+        "The std.tracks lookup did not resolve an extensionless stream by basename.");
 
     Require(GetNamedFileOverlayKey("data\\traklkup.dat", selected_path),
         "The original std.tracks traklkup.dat override was not recognized.");

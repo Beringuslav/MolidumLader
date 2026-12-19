@@ -1454,7 +1454,14 @@ int main() {
             WriteText(g_game_path + "models\\" + stem + ".dir", "VCS DIR");
             WriteText(g_game_path + "models\\" + stem + ".img", "VCS IMG");
         }
+        Require(EnsureDirectoryA(g_game_path + "data"),
+            "Could not create initial VCS DAT fixture folder.");
+        WriteText(g_game_path + "data\\gta_vcs.dat",
+            "CDIMAGE MODELS\\MAINLA.IMG\\r\\n"
+            "CDIMAGE MODELS\\MALL.IMG\\r\\n"
+            "CDIMAGE MODELS\\BEACH.IMG\\r\\n");
         DiscoverOnDiskArchivePairs();
+        DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
         TestImgV1Overlay();
         TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();

@@ -1611,9 +1611,9 @@ void TestTrackStreamPakFilenameLookup() {
     custom_stream.mod_id = 702;
     custom_stream.priority = 50;
     AddStreamPakCandidate(g_stream_pak_overlays, "STREAMS\\custom_track", custom_stream);
-    Require(FindOverlayPathA("custom_track", selected_path) &&
+    Require(FindOverlayPathA("AUDIO\\STREAMS\\custom_track", selected_path) &&
             selected_path == custom_stream.full_path,
-        "An extensionless STREAMS file was not found when the game requested only its basename.");
+        "An extensionless STREAMS file was not found through its game STREAMS path.");
 
     Require(GetStreamPakFileOverlayKey("AA", selected_path),
         "The original std.tracks stock stream-pack name AA was not recognized.");

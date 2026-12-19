@@ -11,6 +11,7 @@
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
+#include "vcs_ide_merge.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -861,6 +862,7 @@ const char* const* GetDataSectionOrder(std::size_t& count) {
 }
 
 SRWLOCK g_data_lock = SRWLOCK_INIT;
+SRWLOCK g_ide_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
 std::unordered_map<std::string, DataState> g_data_states;
 
@@ -1361,6 +1363,89 @@ bool FindDataCachePathA(const std::string& relative_key, std::string& cache_path
     return false;
 }
 
+
+bool IsIdeRelativePath(const std::string& key) {
+    return key.size() >= 4 &&
+        _stricmp(key.c_str() + key.size() - 4, ".ide") == 0;
+}
+
+bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path) {
+    if (!IsIdeRelativePath(relative_key) || g_game_path.empty()) return false;
+
+    AcquireSRWLockExclusive(&g_ide_cache_lock);
+
+    std::vector<OverlayEntry> overlays;
+    AcquireSRWLockShared(&g_overlay_lock);
+    const auto overlay = g_overlay.find(relative_key);
+    if (overlay != g_overlay.end()) {
+        overlays.reserve(overlay->second.size());
+        for (const auto& candidate : overlay->second)
+            overlays.push_back(candidate.second);
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (overlays.empty()) {
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return false;
+    }
+
+    std::sort(overlays.begin(), overlays.end(),
+        [](const OverlayEntry& left, const OverlayEntry& right) {
+            return OverlayOutranks(right, left);
+        });
+
+    const std::string base_path = g_game_path + relative_key;
+    const bool has_base = IsRegularFileA(base_path);
+    if (!has_base && overlays.size() == 1) {
+        cache_path = overlays.front().full_path;
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return true;
+    }
+
+    std::vector<std::string> source_paths;
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    for (const OverlayEntry& candidate : overlays)
+        source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-ide";
+    if (!EnsureDirectoryA(cache_directory)) {
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return false;
+    }
+
+    cache_path = cache_directory + "\\vcsml_" +
+        std::to_string(HashPath(relative_key)) + ".ide";
+    const std::string temporary_path = cache_path + ".tmp";
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+
+    if (!vcs_ide_merge::MergeFiles(
+            source_paths, ExtendedLengthPathA(temporary_path))) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return false;
+    }
+
+    if (!MoveFileExA(
+            ExtendedLengthPathA(temporary_path).c_str(),
+            ExtendedLengthPathA(cache_path).c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_ide_cache_lock);
+        return false;
+    }
+
+    const std::string message =
+        "std.vcsfs: merged VCS IDE file " + relative_key + ".";
+    LogVcsfs(message.c_str());
+    ReleaseSRWLockExclusive(&g_ide_cache_lock);
+    return true;
+}
 
 bool GetStreamArchiveForPath(
     const std::string& key, std::string& archive_id, std::string& filename) {
@@ -2092,6 +2177,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (!ResolveGamePathA(input, key)) return false;
 
     if (FindDataCachePathA(key, mod_path)) return true;
+    if (FindIdeCachePathA(key, mod_path)) return true;
     if (FindArchiveCachePathA(key, mod_path)) return true;
     if (FindExplicitArchivePathA(key, mod_path)) return true;
     if (FindDirectorylessArchiveOverlayPathA(key, mod_path)) return true;
@@ -2142,7 +2228,8 @@ HANDLE WINAPI HookFindFirstFileExA(
     std::string relative_key;
     const bool virtual_file_path =
         ResolveGamePathA(file_name, relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
+         IsIdeRelativePath(relative_key));
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
@@ -2296,7 +2383,8 @@ HANDLE WINAPI HookFindFirstFileA(LPCSTR file_name, LPWIN32_FIND_DATAA find_data)
     std::string relative_key;
     const bool virtual_file_path =
         ResolveGamePathA(file_name, relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
+         IsIdeRelativePath(relative_key));
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
@@ -2329,7 +2417,8 @@ HANDLE WINAPI HookFindFirstFileExW(
     std::string relative_key;
     const bool virtual_file_path =
         converted && ResolveGamePathA(ansi_path.c_str(), relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key));
+        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
+         IsIdeRelativePath(relative_key));
 
     if (converted && FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
         AnsiToWide(mod_path_a, mod_path_w)) {

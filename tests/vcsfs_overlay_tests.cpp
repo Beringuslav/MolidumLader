@@ -65,10 +65,8 @@ void TestImgV1Overlay() {
 
     ImgV1DirectoryEntry base_entry{};
     base_entry.offset_blocks = 0;
-    // The base archive stores a compressed resource: the logical size is
-    // eight sectors, but only one sector is physically present in the IMG.
-    base_entry.size_blocks = 8;
-    base_entry.compressed_size_blocks = 1;
+    // VCS IMG V1 stores a single 32-bit sector count.
+    base_entry.size_blocks = 1;
     std::memcpy(base_entry.filename, "base.dff", 8);
     std::vector<char> base_directory(sizeof(base_entry));
     std::memcpy(base_directory.data(), &base_entry, sizeof(base_entry));
@@ -105,17 +103,14 @@ void TestImgV1Overlay() {
     std::memcpy(entries, directory_bytes.data(), directory_bytes.size());
     Require(EntryFilenameLower(entries[0]) == "base.dff",
         "Base IMG V1 entry was not preserved.");
-    Require(entries[0].size_blocks == 8 &&
-            entries[0].compressed_size_blocks == 1,
-        "Compressed base IMG V1 size metadata was not preserved.");
+    Require(entries[0].size_blocks == 1,
+        "The original 32-bit VCS IMG V1 sector count was not preserved.");
     Require(EntryFilenameLower(entries[1]) == "custom.dff",
         "Added IMG V1 entry has the wrong filename.");
     Require(entries[1].offset_blocks == 1,
         "Added IMG V1 entry does not start on the next 2048-byte sector.");
     Require(entries[1].size_blocks == 2,
-        "Added IMG V1 entry has the wrong 16-bit sector count.");
-    Require(entries[1].compressed_size_blocks == 0,
-        "Uncompressed IMG V1 entry has a nonzero compressed-size field.");
+        "Added IMG V1 entry has the wrong 32-bit sector count.");
 
     Require(GetFileAttributesA((cache_image + ".tmp").c_str()) == INVALID_FILE_ATTRIBUTES,
         "A successful IMG cache build left its temporary image behind.");
@@ -144,6 +139,15 @@ void TestImgV1Overlay() {
         "Mod resource bytes were not appended at the directory offset.");
     for (std::size_t i = 2048 + mod_bytes.size(); i < image_bytes.size(); ++i)
         Require(image_bytes[i] == 0, "IMG sector padding is not zero-filled.");
+
+    ImgV1DirectoryEntry oversized_entry = base_entry;
+    oversized_entry.size_blocks = 0x00010000u;
+    std::vector<char> oversized_directory(sizeof(oversized_entry));
+    std::memcpy(oversized_directory.data(), &oversized_entry, sizeof(oversized_entry));
+    WriteBytes(g_game_path + "models\\mainla.dir", oversized_directory);
+    Require(!BuildArchiveCacheLocked(
+        kArchiveSpecs[0], overlays, {}, cache_directory, cache_image),
+        "The upper half of the 32-bit VCS IMG V1 sector count was misread as a compressed-size field.");
 
     std::vector<char> ver2_directory(32, 0);
     std::memcpy(ver2_directory.data(), "VER2", 4);

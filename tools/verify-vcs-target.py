@@ -35,6 +35,12 @@ EXPECTED_FUNCTIONS = {
     "txd_img_archive_loader": (0x879D90, 0x879D90, 0x87A2D0),
 }
 
+VCS_DAT_DIRECTIVES = (
+    "EXIT", "IMAGEPATH", "TEXDICTION", "COLFILE", "MODELFILE",
+    "HIERFILE", "IDE", "IPL", "SPLASH", "CDIMAGE",
+)
+VCS_DAT_UNSUPPORTED_DIRECTIVES = ("MAPZONE",)
+
 SIGNATURES = {
     "scm_space_global": "48 8B 85 00 01 00 00 8B 00 48 8B 0D ?? ?? ?? ?? 0F B6 04 01 88 45 04",
     "process_one_command_body": "81 7D 24 F2 04 00 00 75 17 8B 55 24 48 8B 8D E0 01 00 00",
@@ -495,6 +501,18 @@ def main():
         "fnv1a64": fnv,
     }
 
+    native_dat_directives = {
+        name: data.find(name.encode("ascii")) >= 0 for name in VCS_DAT_DIRECTIVES
+    }
+    unsupported_dat_directives = {
+        name: data.find(name.encode("ascii")) >= 0
+        for name in VCS_DAT_UNSUPPORTED_DIRECTIVES
+    }
+    native_dat_directives_ok = (
+        all(native_dat_directives.values()) and
+        not any(unsupported_dat_directives.values())
+    )
+
     matches = {name: scan(data, pe, sig) for name, sig in SIGNATURES.items()}
     signatures = {}
     checks = []
@@ -576,6 +594,9 @@ def main():
             "function": entrypoint_function, "expected_match": entrypoint_ok,
         },
         "scm_and_streaming_signatures": signatures,
+        "native_dat_directive_strings": native_dat_directives,
+        "unsupported_dat_directive_strings": unsupported_dat_directives,
+        "native_dat_directive_strings_match": native_dat_directives_ok,
         "file_api_iat_rvas": file_api_iat,
         "file_api_iat_match": file_api_iat_ok,
         "d3d9_iat_rvas": d3d9_iat,
@@ -588,7 +609,7 @@ def main():
         "warning": "Static PE/signature validation only; this does not prove runtime hook safety or mod compatibility.",
     }
     print(json.dumps(report, indent=2))
-    if not identity_ok or not signatures_ok or not entrypoint_ok or not file_api_iat_ok or not d3d9_iat_ok or not rtti_vtables_ok or global_rva != 0x1925190 or global_section != ".data":
+    if not identity_ok or not signatures_ok or not native_dat_directives_ok or not entrypoint_ok or not file_api_iat_ok or not d3d9_iat_ok or not rtti_vtables_ok or global_rva != 0x1925190 or global_section != ".data":
         raise SystemExit(2)
 
 

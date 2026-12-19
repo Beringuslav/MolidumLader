@@ -134,6 +134,8 @@ AudioFileOverlayMap g_audio_file_overlays;
 // std.tracks redirects extensionless files from STREAMS/ and the stock stream
 // pack names by basename, matching the original stream concatenation hook.
 StreamPakOverlayMap g_stream_pak_overlays;
+// std.bank redirects extensionless SFX packs by basename.
+StreamPakOverlayMap g_sfx_pak_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
@@ -242,7 +244,8 @@ const OverlayEntry* FindStreamResourceOverlay(
 // std.movies/std.fx, and the non-merging std.data files).
 bool IsStandardDataOverrideName(const std::string& filename) {
     static const char* names[] = {
-        "traklkup.dat", "strmpaks.dat", "timecyc.dat", "popcycle.dat",
+        "traklkup.dat", "strmpaks.dat", "banklkup.dat", "bankslot.dat",
+        "eventvol.dat", "pakfiles.dat", "timecyc.dat", "popcycle.dat",
         "cullzone.dat", "furnitur.dat", "clothes.dat", "roadblox.dat",
         "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat"
     };
@@ -470,6 +473,63 @@ const OverlayEntry* FindStreamPakOverlay(
     const StreamPakOverlayMap& overlays, const std::string& path) {
     std::string lookup_key;
     if (!GetStreamPakLookupKey(path, lookup_key)) return nullptr;
+    const auto found = overlays.find(lookup_key);
+    return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
+}
+
+bool IsStandardSfxPakName(const std::string& filename) {
+    static const char* names[] = {
+        "FEET", "GENRL", "PAIN_A", "SCRIPT",
+        "SPC_EA", "SPC_FA", "SPC_GA", "SPC_NA", "SPC_PA"
+    };
+    for (const char* name : names)
+        if (_stricmp(filename.c_str(), name) == 0) return true;
+    return false;
+}
+
+bool GetSfxPakFileOverlayKey(const std::string& path, std::string& lookup_key) {
+    const std::size_t slash = path.find_last_of("\\/");
+    const std::string filename = slash == std::string::npos
+        ? path : path.substr(slash + 1);
+    if (filename.empty() || filename.find('.') != std::string::npos) return false;
+
+    const std::string normalized = NormalizeStreamResourceName(path);
+    const bool inside_sfx =
+        normalized.compare(0, 4, "sfx\\") == 0 ||
+        normalized.find("\\sfx\\") != std::string::npos;
+    if (!inside_sfx && !IsStandardSfxPakName(filename)) return false;
+
+    lookup_key = NormalizeStreamResourceName("sfxpak\\" + filename);
+    return true;
+}
+
+bool GetSfxPakLookupKey(const std::string& path, std::string& lookup_key) {
+    const std::size_t slash = path.find_last_of("\\/");
+    const std::string filename = slash == std::string::npos
+        ? path : path.substr(slash + 1);
+    if (filename.empty() || filename.find('.') != std::string::npos) return false;
+    lookup_key = NormalizeStreamResourceName("sfxpak\\" + filename);
+    return true;
+}
+
+void AddSfxPakCandidate(
+    StreamPakOverlayMap& overlays, const std::string& path, const OverlayEntry& entry) {
+    std::string lookup_key;
+    if (GetSfxPakFileOverlayKey(path, lookup_key))
+        AddOverlayCandidate(overlays, lookup_key, entry);
+}
+
+void RemoveSfxPakCandidate(
+    StreamPakOverlayMap& overlays, const std::string& path, std::uint64_t mod_id) {
+    std::string lookup_key;
+    if (GetSfxPakFileOverlayKey(path, lookup_key))
+        RemoveOverlayCandidate(overlays, lookup_key, mod_id);
+}
+
+const OverlayEntry* FindSfxPakOverlay(
+    const StreamPakOverlayMap& overlays, const std::string& path) {
+    std::string lookup_key;
+    if (!GetSfxPakLookupKey(path, lookup_key)) return nullptr;
     const auto found = overlays.find(lookup_key);
     return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
 }
@@ -4288,6 +4348,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     const OverlayEntry* named = FindNamedFileOverlay(g_named_file_overlays, key);
     const OverlayEntry* audio = FindAudioFileOverlay(g_audio_file_overlays, key);
     const OverlayEntry* stream_pak = FindStreamPakOverlay(g_stream_pak_overlays, key);
+    const OverlayEntry* sfx_pak = FindSfxPakOverlay(g_sfx_pak_overlays, key);
     const OverlayEntry* selected = exact;
     if (streamed && (!selected || OverlayOutranks(*streamed, *selected)))
         selected = streamed;
@@ -4295,6 +4356,8 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
         selected = named;
     if (stream_pak && (!selected || OverlayOutranks(*stream_pak, *selected)))
         selected = stream_pak;
+    if (sfx_pak && (!selected || OverlayOutranks(*sfx_pak, *selected)))
+        selected = sfx_pak;
     // Audio samples use std.dmaudio's longest-common-path-suffix matching;
     // this lookup is more specific than the generic exact-path fallback.
     if (audio) selected = audio;
@@ -4647,7 +4710,7 @@ int OnStartup(modloader_plugin_t* data) {
     g_started = true;
     if (data->loader->Log) {
         const std::string message =
-            "std.vcsfs: VCS x64 loose-file, IMG V1, DAT, GXT/SCM, movie, FX, audio and track filename overlays initialized; " +
+            "std.vcsfs: VCS x64 loose-file, IMG V1, DAT, GXT/SCM, movie, FX, audio, track and SFX filename overlays initialized; " +
             std::to_string(5 + optional_hooks) +
             " game IAT hooks installed (including ReadFile verification and optional attributes).";
         data->loader->Log(message.c_str());
@@ -4701,6 +4764,7 @@ int OnShutdown(modloader_plugin_t* data) {
     g_named_file_overlays.clear();
     g_audio_file_overlays.clear();
     g_stream_pak_overlays.clear();
+    g_sfx_pak_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     ReleaseSRWLockExclusive(&g_overlay_lock);
@@ -4960,6 +5024,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AddNamedFileCandidate(g_named_file_overlays, key, entry);
         AddAudioFileCandidate(g_audio_file_overlays, key, entry);
         AddStreamPakCandidate(g_stream_pak_overlays, key, entry);
+        AddSfxPakCandidate(g_sfx_pak_overlays, key, entry);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
@@ -5127,6 +5192,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         RemoveNamedFileCandidate(g_named_file_overlays, key, mod_id);
         RemoveAudioFileCandidate(g_audio_file_overlays, key, mod_id, full_path);
         RemoveStreamPakCandidate(g_stream_pak_overlays, key, mod_id);
+        RemoveSfxPakCandidate(g_sfx_pak_overlays, key, mod_id);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
@@ -5360,7 +5426,7 @@ void Update(modloader_plugin_t*) {
 }
 
 const char* GetVersion(modloader_plugin_t*) {
-    return "0.8";
+    return "0.9";
 }
 
 const char* GetAuthor(modloader_plugin_t*) {

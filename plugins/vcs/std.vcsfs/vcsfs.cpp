@@ -462,8 +462,6 @@ void ScanArchivePairsInDirectory(
         const std::string image_relative = normalized_relative.substr(0, dot) + ".img";
         if (!IsRegularFileA(g_game_path + image_relative)) continue;
 
-        const std::string stem = normalized_relative.substr(0, dot);
-        const std::size_t slash = stem.find_last_of('\\');
         const std::string id = "custom_" + std::to_string(HashPath(image_relative));
         const bool duplicate = std::any_of(
             discovered.begin(), discovered.end(),

@@ -557,6 +557,83 @@ void TestGtaDatMerge() {
 }
 
 
+void TestReadmeDatDirectiveMerge() {
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
+    AcquireSRWLockExclusive(&g_readme_lock);
+    g_readme_overlays.clear();
+    ReleaseSRWLockExclusive(&g_readme_lock);
+
+    const std::string readme_path = g_game_path + "mods\\readme_mod\\README.txt";
+    Require(EnsureDirectoryA(g_game_path + "mods\\readme_mod"),
+        "Could not create readme DAT fixture folder.");
+    const std::string readme_content =
+        "IMG models\\readme_custom.img\r\n"
+        "IDE data\\readme.ide\r\n"
+        "COLFILE 3 data\\readme.col\r\n"
+        "IMG readme_custom.img\r\n"
+        "This is not a DAT directive.\r\n";
+    WriteText(readme_path, readme_content);
+
+    OverlayEntry readme_entry;
+    readme_entry.full_path = readme_path;
+    readme_entry.mod_name = "readme_mod";
+    readme_entry.mod_id = 90;
+    readme_entry.priority = 50;
+    ReadmeOverlay readme;
+    Require(ParseReadmeOverlay(readme_path, readme_entry, readme) &&
+            readme.dat_directives.size() == 3,
+        "The original Mod Loader DAT readme reader did not recognize only valid path directives.");
+
+    AcquireSRWLockExclusive(&g_readme_lock);
+    g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme;
+    ReleaseSRWLockExclusive(&g_readme_lock);
+
+    const std::string base_path = g_game_path + "data\\gta_vcs.dat";
+    WriteText(base_path, "CDIMAGE models\\mainla.img\r\n");
+    const std::string mod_dat_path = g_game_path + "mods\\readme_mod\\gta_vcs.dat";
+    WriteText(mod_dat_path, "CDIMAGE models\\modded.img\r\n");
+    OverlayEntry mod_dat;
+    mod_dat.full_path = mod_dat_path;
+    mod_dat.mod_name = "readme_mod";
+    mod_dat.mod_id = 90;
+    mod_dat.priority = 50;
+    std::unordered_map<std::string, OverlayEntry> overlays;
+    overlays.emplace("gta_vcs.dat#90", mod_dat);
+
+    std::string merged_path;
+    Require(BuildDataCacheLocked(kDataSpecs[0], overlays, merged_path),
+        "The VCS DAT merger failed while adding readme directives.");
+    const std::string merged = ReadText(merged_path);
+    const std::size_t stock = merged.find("CDIMAGE models\\mainla.img");
+    const std::size_t readme = merged.find("CDIMAGE models\\readme_custom.img");
+    const std::size_t ide = merged.find("IDE data\\readme.ide");
+    const std::size_t col = merged.find("COLFILE 3 data\\readme.col");
+    const std::size_t mod = merged.find("CDIMAGE models\\modded.img");
+    Require(stock != std::string::npos && readme != std::string::npos &&
+            ide != std::string::npos && col != std::string::npos &&
+            mod != std::string::npos && stock < readme && readme < mod &&
+            readme < ide && ide < col,
+        "VCS DAT readme directives were not merged after stock data and before mod DAT overlays.");
+
+    Require(RemoveReadmeOverlay(readme_path),
+        "Uninstalling a readme file did not remove its cached DAT directives.");
+    AcquireSRWLockExclusive(&g_readme_lock);
+    const bool readme_empty = g_readme_overlays.empty();
+    ReleaseSRWLockExclusive(&g_readme_lock);
+    Require(readme_empty, "A removed readme file remained in the VCS readme overlay index.");
+
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
+    g_data_overlays.clear();
+    g_data_states.clear();
+    ClearDataDiscoveredArchiveSpecsForTests();
+}
+
 void TestDefaultDatVcsDirectives() {
     Require(EnsureDirectoryA(g_game_path + "data"), "Could not create default data fixture folder.");
     Require(EnsureDirectoryA(g_game_path + "mods\\default\\data"),
@@ -2115,6 +2192,7 @@ int main() {
         TestImgV1Overlay();
         TestImgV1WholeArchiveAndLooseOverlayMerge();
         TestGtaDatMerge();
+        TestReadmeDatDirectiveMerge();
         TestDefaultDatVcsDirectives();
         TestVcsIdeOverlayMerge();
         TestVcsCarcolsOverlayMerge();

@@ -1389,6 +1389,7 @@ bool EnsureArchiveCacheBuilt(
 }
 
 bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_path) {
+    if (!IsArchiveRelativePath(relative_key)) return false;
     for (const ArchiveSpec& spec : GetArchiveSpecs()) {
         if (relative_key != spec.directory_relative && relative_key != spec.image_relative)
             continue;

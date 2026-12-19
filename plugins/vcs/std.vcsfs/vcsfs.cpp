@@ -850,11 +850,11 @@ bool GetArchivePairInfo(
     std::string& archive_id);
 bool IsStockArchiveId(const std::string& archive_id);
 std::vector<CustomArchiveRegistration> CollectCustomArchiveRegistrations();
-bool BuildLooseStreamArchiveRegistrations(
+bool BuildStreamResourceArchiveRegistrations(
     std::vector<CustomArchiveRegistration>& registrations);
 bool HasCustomArchiveRegistrations();
-bool HasLooseStreamResources();
-void MarkLooseStreamDataDirty();
+bool HasStreamResources();
+void MarkStreamResourceDataDirty();
 std::string ExtendedLengthPathA(const std::string& path);
 
 constexpr DataSpec kDataSpecs[] = {
@@ -1283,7 +1283,7 @@ bool BuildDataCacheLocked(
         std::vector<CustomArchiveRegistration> registrations =
             CollectCustomArchiveRegistrations();
         std::vector<CustomArchiveRegistration> loose_registrations;
-        if (!BuildLooseStreamArchiveRegistrations(loose_registrations)) {
+        if (!BuildStreamResourceArchiveRegistrations(loose_registrations)) {
             LogVcsfs("std.vcsfs: failed to build a loose streamed-resource IMG archive.");
             return false;
         }
@@ -1404,7 +1404,7 @@ bool EnsureDataCacheBuilt(const DataSpec& spec, std::string& cache_path) {
     const bool has_custom_archives =
         spec.id == std::string("gta_vcs") && HasCustomArchiveRegistrations();
     const bool has_loose_stream_resources =
-        spec.id == std::string("gta_vcs") && HasLooseStreamResources();
+        spec.id == std::string("gta_vcs") && HasStreamResources();
     if (!has_data_overlays && !has_custom_archives && !has_loose_stream_resources) {
         state.ready = false;
         state.dirty = false;
@@ -1746,7 +1746,7 @@ bool WriteArchivePadding(std::fstream& output, std::uint64_t& position) {
     return true;
 }
 
-bool BuildLooseStreamArchiveRegistrations(
+bool BuildStreamResourceArchiveRegistrations(
     std::vector<CustomArchiveRegistration>& registrations) {
     struct LooseArchiveGroup {
         OverlayEntry owner;
@@ -1755,7 +1755,10 @@ bool BuildLooseStreamArchiveRegistrations(
     std::vector<LooseArchiveGroup> groups;
 
     AcquireSRWLockShared(&g_overlay_lock);
-    for (const auto& item : g_loose_stream_resource_overlays) {
+    for (const auto& item : g_stream_resource_overlays) {
+        // ped.ifp is handled by the dedicated upstream non-streamed override,
+        // not by an IMG directory entry.
+        if (item.first == "ped.ifp") continue;
         const OverlayEntry* selected = FindBestStreamResourceCandidate(item.second);
         if (!selected || item.first.empty() ||
             item.first.size() >= kImgV1FilenameLength) continue;
@@ -1784,7 +1787,7 @@ bool BuildLooseStreamArchiveRegistrations(
             });
 
         const std::string stem =
-            "vcsml_loose_" + std::to_string(group.owner.mod_id);
+            "vcsml_stream_" + std::to_string(group.owner.mod_id);
         const std::string image_relative =
             "modloader\\.data\\cache\\vcs-stream\\" + stem + ".img";
         const std::string image_path = g_game_path + image_relative;
@@ -2379,9 +2382,15 @@ bool HasCustomArchiveRegistrations() {
     return !CollectCustomArchiveRegistrations().empty();
 }
 
-bool HasLooseStreamResources() {
+bool HasStreamResources() {
     AcquireSRWLockShared(&g_overlay_lock);
-    const bool has_resources = !g_loose_stream_resource_overlays.empty();
+    bool has_resources = false;
+    for (const auto& item : g_stream_resource_overlays) {
+        if (item.first != "ped.ifp" && !item.second.empty()) {
+            has_resources = true;
+            break;
+        }
+    }
     ReleaseSRWLockShared(&g_overlay_lock);
     return has_resources;
 }
@@ -3078,7 +3087,7 @@ void MarkCustomArchiveDataDirty(const std::string& archive_id) {
     ReleaseSRWLockExclusive(&g_data_lock);
 }
 
-void MarkLooseStreamDataDirty() {
+void MarkStreamResourceDataDirty() {
     AcquireSRWLockExclusive(&g_data_lock);
     DataState& state = g_data_states["gta_vcs"];
     state.dirty = true;
@@ -3168,6 +3177,9 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         if (GetLooseStreamResourceName(key, streamed_filename))
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
         ReleaseSRWLockExclusive(&g_overlay_lock);
+        if (GetLooseStreamResourceName(key, streamed_filename) &&
+            ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+            MarkStreamResourceDataDirty();
         InterlockedIncrement(&g_diag_img_entries_installed);
     } else if (IsArchiveRelativePath(key)) {
         std::string directory_relative;
@@ -3215,7 +3227,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_overlay_lock);
         if (GetLooseStreamResourceName(key, streamed_filename) &&
             ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
-            MarkLooseStreamDataDirty();
+            MarkStreamResourceDataDirty();
         InterlockedIncrement(&g_diag_loose_installed);
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
@@ -3307,6 +3319,9 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         if (GetLooseStreamResourceName(key, streamed_filename))
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);
         ReleaseSRWLockExclusive(&g_overlay_lock);
+        if (GetLooseStreamResourceName(key, streamed_filename) &&
+            ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
+            MarkStreamResourceDataDirty();
     } else if (IsArchiveRelativePath(key)) {
         std::string directory_relative;
         std::string image_relative;
@@ -3352,7 +3367,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReleaseSRWLockExclusive(&g_overlay_lock);
         if (GetLooseStreamResourceName(key, streamed_filename) &&
             ClassifyStreamResourcePath(key) != StreamResourceType::PedAnimation)
-            MarkLooseStreamDataDirty();
+            MarkStreamResourceDataDirty();
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
@@ -3466,7 +3481,6 @@ void ReclassifyInstalledStreamResources() {
     if (pending.empty()) return;
 
     std::vector<std::string> restart_messages;
-    bool loose_index_changed = false;
     auto mark_archive_dirty = [&](const std::string& archive_id) {
         ArchiveState& state = g_archive_states[archive_id];
         state.dirty = true;
@@ -3540,15 +3554,9 @@ void ReclassifyInstalledStreamResources() {
         if (resource.in_archive) {
             // Keep the global filename index: upstream std.stream resolves
             // resources by their hashed filename across every registered IMG.
-            // Only remove this candidate from the synthetic loose-archive set.
-            if (has_candidate(g_loose_stream_resource_overlays))
-                loose_index_changed = true;
             RemoveStreamResourceCandidate(
                 g_loose_stream_resource_overlays, resource.filename, resource.entry.full_path);
         } else {
-            if (!has_candidate(g_stream_resource_overlays) ||
-                !has_candidate(g_loose_stream_resource_overlays))
-                loose_index_changed = true;
             AddStreamResourceCandidate(
                 g_stream_resource_overlays, resource.filename, resource.entry);
             AddStreamResourceCandidate(
@@ -3556,8 +3564,6 @@ void ReclassifyInstalledStreamResources() {
         }
     }
     ReleaseSRWLockExclusive(&g_overlay_lock);
-
-    if (loose_index_changed) MarkLooseStreamDataDirty();
 
     for (const std::string& archive_id : restart_messages) {
         const std::string message =

@@ -12,6 +12,7 @@
 #include <modloader/vcs_x64/iat_hook.hpp>
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
 #include "vcs_ide_merge.hpp"
+#include "vcs_gxt_overlay.hpp"
 #include "vcs_carcols_merge.hpp"
 #include "vcs_pedstats_merge.hpp"
 #include "vcs_surface_merge.hpp"
@@ -284,6 +285,7 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
 
     const bool text_or_script =
         _stricmp(extension.c_str(), "gxt") == 0 ||
+        _stricmp(extension.c_str(), "fxt") == 0 ||
         _stricmp(extension.c_str(), "scm") == 0;
     // std.data's original IPL/ZON handlers override level files referenced by
     // gta.dat/default.dat. VCS uses the same filename-based lookup boundary;
@@ -1338,6 +1340,10 @@ SRWLOCK g_particle_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_particle_cache_paths;
 std::uint64_t g_particle_cache_generation = 0;
 bool g_particle_restart_log_sent = false;
+SRWLOCK g_text_cache_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::string> g_text_cache_paths;
+std::uint64_t g_text_cache_generation = 0;
+bool g_text_restart_log_sent = false;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
 std::unordered_map<std::string, DataState> g_data_states;
 
@@ -2223,6 +2229,20 @@ bool IsIdeRelativePath(const std::string& key) {
         _stricmp(key.c_str() + key.size() - 4, ".ide") == 0;
 }
 
+bool IsGxtRelativePath(const std::string& key) {
+    return key.size() >= 4 &&
+        _stricmp(key.c_str() + key.size() - 4, ".gxt") == 0;
+}
+
+bool IsFxtRelativePath(const std::string& key) {
+    return key.size() >= 4 &&
+        _stricmp(key.c_str() + key.size() - 4, ".fxt") == 0;
+}
+
+bool IsGxtOrFxtRelativePath(const std::string& key) {
+    return IsGxtRelativePath(key) || IsFxtRelativePath(key);
+}
+
 bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path) {
     if (!IsIdeRelativePath(relative_key) || g_game_path.empty()) return false;
 
@@ -2363,6 +2383,17 @@ void InvalidateIdeCachePaths() {
     ++g_ide_cache_generation;
     g_ide_cache_paths.clear();
     ReleaseSRWLockExclusive(&g_ide_cache_lock);
+}
+
+void InvalidateGxtCachePaths() {
+    AcquireSRWLockExclusive(&g_text_cache_lock);
+    if (!g_text_cache_paths.empty() && !g_text_restart_log_sent) {
+        LogVcsfs("std.vcsfs: GXT/FXT text overlay changed after the language table was opened; restart the game to apply it.");
+        g_text_restart_log_sent = true;
+    }
+    ++g_text_cache_generation;
+    g_text_cache_paths.clear();
+    ReleaseSRWLockExclusive(&g_text_cache_lock);
 }
 
 bool IsCarcolsRelativePath(const std::string& key) {

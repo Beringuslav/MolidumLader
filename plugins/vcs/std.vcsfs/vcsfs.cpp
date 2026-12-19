@@ -3991,7 +3991,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
     if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
     if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
-    if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
+    if (IsPedRelativePath(key)) InvalidatePedCachePaths();
     return 0;
 }
 
@@ -4147,6 +4147,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
     if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
     if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
+    if (IsPedRelativePath(key)) InvalidatePedCachePaths();
     return 0;
 }
 

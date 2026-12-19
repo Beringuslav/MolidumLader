@@ -45,4 +45,4 @@ Byte-count-returning file services return zero on failure; consequently, a zero-
 
 A normal 32-bit ASI that expects to run inside the game's address space is not made compatible merely by placing it in the Mod Loader folder. A module must be built or adapted to this bridge contract. It must use host services for supported operations instead of assuming that its pointers, callbacks, imports, hooks, or memory addresses refer to the x64 VCS process.
 
-The bridge does not emulate x86 game code inside the x64 process, translate arbitrary machine code, or automatically convert arbitrary WinAPI/CRT calls. Those capabilities require explicit module support and corresponding host services.
+The bridge does not emulate x86 game code inside the x64 process, translate arbitrary machine code, or automatically convert arbitrary WinAPI/CRT calls. An x86 worker also cannot directly call an x64 function pointer; cross-bitness calls require an explicit host RPC with a known signature and data-only parameters. Those capabilities require explicit module support and corresponding host services.

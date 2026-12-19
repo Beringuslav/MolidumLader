@@ -949,8 +949,9 @@ bool BuildArchiveCacheLocked(
         reinterpret_cast<char*>(entries.data()), static_cast<std::streamsize>(directory_size));
     if (!directory_input || entries.empty()) return false;
 
-    // The target's .dir files have not yet been inspected. This adapter accepts only
-    // the original VC-compatible, headerless 32-byte IMG V1 layout.
+    // The VCS x64 archive initializer reads fixed 0x20-byte directory records
+    // with the IMG V1 field layout. Keep generated caches headerless; actual
+    // game .dir/.img data remains pending the user's archive-upload window.
     if (std::memcmp(entries.data(), "VER2", 4) == 0 ||
         std::memcmp(entries.data(), "VER1", 4) == 0) return false;
 

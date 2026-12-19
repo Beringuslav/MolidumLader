@@ -1900,7 +1900,8 @@ bool FindCarcolsCachePathA(
     }
     ReleaseSRWLockShared(&g_overlay_lock);
 
-    if (overlays.empty()) {
+    const std::string readme_text = GetReadmeCarcolsText();
+    if (overlays.empty() && readme_text.empty()) {
         ReleaseSRWLockExclusive(&g_carcols_cache_lock);
         return false;
     }
@@ -1912,18 +1913,12 @@ bool FindCarcolsCachePathA(
 
     const std::string base_path = g_game_path + relative_key;
     const bool has_base = IsRegularFileA(base_path);
-    if (!has_base && overlays.size() == 1) {
+    if (!has_base && overlays.size() == 1 && readme_text.empty()) {
         cache_path = overlays.front().full_path;
         g_carcols_cache_paths[relative_key] = cache_path;
         ReleaseSRWLockExclusive(&g_carcols_cache_lock);
         return true;
     }
-
-    std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
-    for (const OverlayEntry& candidate : overlays)
-        source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
     const std::string cache_directory =
         g_game_path + "modloader\\.data\\cache\\vcs-carcols";
@@ -1931,6 +1926,40 @@ bool FindCarcolsCachePathA(
         ReleaseSRWLockExclusive(&g_carcols_cache_lock);
         return false;
     }
+
+    std::vector<std::string> source_paths;
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+        (readme_text.empty() ? 0u : 1u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+
+    std::string readme_source_path;
+    if (!readme_text.empty()) {
+        readme_source_path = cache_directory + "\\readme_" +
+            std::to_string(HashPath(relative_key)) + "_" +
+            std::to_string(g_carcols_cache_generation) + ".dat";
+        const std::string extended_readme_path = ExtendedLengthPathA(readme_source_path);
+        SetFileAttributesA(extended_readme_path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileA(extended_readme_path.c_str());
+        std::ofstream readme_output(extended_readme_path, std::ios::binary | std::ios::trunc);
+        if (!readme_output) {
+            ReleaseSRWLockExclusive(&g_carcols_cache_lock);
+            return false;
+        }
+        readme_output.write(readme_text.data(),
+            static_cast<std::streamsize>(readme_text.size()));
+        readme_output.flush();
+        const bool readme_written = static_cast<bool>(readme_output);
+        readme_output.close();
+        if (!readme_written || readme_output.fail()) {
+            DeleteFileA(extended_readme_path.c_str());
+            ReleaseSRWLockExclusive(&g_carcols_cache_lock);
+            return false;
+        }
+        source_paths.push_back(extended_readme_path);
+    }
+
+    for (const OverlayEntry& candidate : overlays)
+        source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
     cache_path = cache_directory + "\\vcsml_" +
         std::to_string(HashPath(relative_key)) + "_" +
@@ -1940,8 +1969,11 @@ bool FindCarcolsCachePathA(
     SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
-    if (!vcs_carcols_merge::MergeFiles(
-            source_paths, ExtendedLengthPathA(temporary_path))) {
+    const bool merged = vcs_carcols_merge::MergeFiles(
+        source_paths, ExtendedLengthPathA(temporary_path));
+    if (!readme_source_path.empty())
+        DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
+    if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
         ReleaseSRWLockExclusive(&g_carcols_cache_lock);

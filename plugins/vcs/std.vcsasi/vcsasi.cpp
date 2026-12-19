@@ -1697,7 +1697,9 @@ VOID CALLBACK OnModuleDllNotification(
     if (reason != 1 || !notification || !parameter) return;
     auto* context = static_cast<ModulePathContext*>(parameter);
     const PUNICODE_STRING full_name = notification->Loaded.FullDllName;
-    if (!vcsml_module_path::MatchesLoaderNotificationPath(
+    if (!full_name || !full_name->Buffer ||
+        (full_name->Length % sizeof(wchar_t)) != 0 ||
+        !vcsml_module_path::MatchesLoaderNotificationPath(
             full_name->Buffer, full_name->Length / sizeof(wchar_t),
             context->full_path_wide)) return;
 

@@ -682,8 +682,9 @@ void TestLooseStreamResourceFilenameLookup() {
     Require(GetLooseStreamResourceName("models\\custom\\fronten1.txd", filename) &&
         filename == "fronten1.txd",
         "A nested loose TXD did not use the upstream filename lookup key.");
-    Require(!GetLooseStreamResourceName("models\\gta3.img\\fronten1.txd", filename),
-        "An IMG directory entry was incorrectly indexed as a loose streamed resource.");
+    Require(GetLooseStreamResourceName("models\\gta3.img\\fronten1.txd", filename) &&
+        filename == "fronten1.txd",
+        "A streamed resource inside an IMG-named folder did not retain upstream filename lookup.");
 
     OverlayMap overlays;
     OverlayEntry low;

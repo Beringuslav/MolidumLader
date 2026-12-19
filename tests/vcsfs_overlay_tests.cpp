@@ -180,6 +180,7 @@ void TestGtaDatMerge() {
         "IDE DATA/CUSTOM.IDE\r\n"
         "COLFILE 2 models/map.col\r\n");
         "MAPZONE data\\mapzone.zon\r\n"
+        "MAPZONE data\\mapzone.zon\r\n"
 
     std::unordered_map<std::string, OverlayEntry> overlays;
     OverlayEntry low;

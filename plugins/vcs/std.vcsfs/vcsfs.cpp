@@ -3413,6 +3413,11 @@ void DiscoverModArchivePairsFromOverlay() {
     g_discovered_archive_specs.insert(
         g_discovered_archive_specs.end(), discovered.begin(), discovered.end());
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
+
+    // A newly installed or removed .DIR/.IMG pair changes whether files inside
+    // a matching directory-less archive folder are loose resources or archive
+    // entries. Rebuild that index before reclassifying the installed files.
+    RefreshDirectorylessImageOverlayIndex();
 }
 
 void ReclassifyInstalledStreamResources() {

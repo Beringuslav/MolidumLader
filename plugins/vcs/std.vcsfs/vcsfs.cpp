@@ -15,6 +15,7 @@
 #include "vcs_carcols_merge.hpp"
 #include "vcs_pedstats_merge.hpp"
 #include "vcs_surface_merge.hpp"
+#include "vcs_ped_merge.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -915,6 +916,10 @@ SRWLOCK g_surface_cache_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, std::string> g_surface_cache_paths;
 std::uint64_t g_surface_cache_generation = 0;
 bool g_surface_restart_log_sent = false;
+SRWLOCK g_ped_cache_lock = SRWLOCK_INIT;
+std::unordered_map<std::string, std::string> g_ped_cache_paths;
+std::uint64_t g_ped_cache_generation = 0;
+bool g_ped_restart_log_sent = false;
 std::unordered_map<std::string, std::unordered_map<std::string, OverlayEntry>> g_data_overlays;
 std::unordered_map<std::string, DataState> g_data_states;
 
@@ -2258,6 +2263,118 @@ void InvalidateSurfaceCachePaths() {
     ReleaseSRWLockExclusive(&g_surface_cache_lock);
 }
 
+bool IsPedRelativePath(const std::string& key) {
+    const std::size_t separator = key.find_last_of("\\\\/");
+    const std::string basename = separator == std::string::npos
+        ? key : key.substr(separator + 1);
+    return _stricmp(basename.c_str(), "ped.dat") == 0;
+}
+
+bool FindPedCachePathA(
+    const std::string& relative_key, std::string& cache_path) {
+    if (!IsPedRelativePath(relative_key) || g_game_path.empty()) return false;
+
+    AcquireSRWLockExclusive(&g_ped_cache_lock);
+
+    const auto cached = g_ped_cache_paths.find(relative_key);
+    if (cached != g_ped_cache_paths.end() && IsRegularFileA(cached->second)) {
+        cache_path = cached->second;
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return true;
+    }
+    if (cached != g_ped_cache_paths.end())
+        g_ped_cache_paths.erase(cached);
+
+    // Upstream std.data identifies ped by filename and merges records by
+    // their zero-based line index. Collect same-named overlays from any mod
+    // subdirectory rather than requiring the mod to mirror the stock path.
+    std::vector<OverlayEntry> overlays;
+    AcquireSRWLockShared(&g_overlay_lock);
+    for (const auto& item : g_overlay) {
+        if (!IsPedRelativePath(item.first)) continue;
+        for (const auto& candidate : item.second)
+            overlays.push_back(candidate.second);
+    }
+    ReleaseSRWLockShared(&g_overlay_lock);
+
+    if (overlays.empty()) {
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return false;
+    }
+
+    std::sort(overlays.begin(), overlays.end(),
+        [](const OverlayEntry& left, const OverlayEntry& right) {
+            return OverlayOutranks(right, left);
+        });
+
+    const std::string base_path = g_game_path + relative_key;
+    const bool has_base = IsRegularFileA(base_path);
+    if (!has_base && overlays.size() == 1) {
+        cache_path = overlays.front().full_path;
+        g_ped_cache_paths[relative_key] = cache_path;
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return true;
+    }
+
+    const std::string cache_directory =
+        g_game_path + "modloader\\.data\\cache\\vcs-ped";
+    if (!EnsureDirectoryA(cache_directory)) {
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return false;
+    }
+
+    std::vector<std::string> source_paths;
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    for (const OverlayEntry& candidate : overlays)
+        source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+
+    cache_path = cache_directory + "\\vcsml_" +
+        std::to_string(HashPath(relative_key)) + "_" +
+        std::to_string(g_ped_cache_generation) + ".dat";
+    const std::string temporary_path = cache_path + ".tmp";
+    SetFileAttributesA(ExtendedLengthPathA(cache_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
+    DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+
+    const bool merged = vcs_ped_merge::MergeFiles(
+        source_paths, ExtendedLengthPathA(temporary_path));
+    if (!merged) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return false;
+    }
+
+    if (!MoveFileExA(
+            ExtendedLengthPathA(temporary_path).c_str(),
+            ExtendedLengthPathA(cache_path).c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
+        cache_path.clear();
+        ReleaseSRWLockExclusive(&g_ped_cache_lock);
+        return false;
+    }
+
+    g_ped_cache_paths[relative_key] = cache_path;
+    const std::string message =
+        "std.vcsfs: merged VCS ped file " + relative_key + ".";
+    LogVcsfs(message.c_str());
+    ReleaseSRWLockExclusive(&g_ped_cache_lock);
+    return true;
+}
+
+void InvalidatePedCachePaths() {
+    AcquireSRWLockExclusive(&g_ped_cache_lock);
+    if (!g_ped_cache_paths.empty() && !g_ped_restart_log_sent) {
+        LogVcsfs("std.vcsfs: ped overlay changed after the file was opened; restart the game to apply it.");
+        g_ped_restart_log_sent = true;
+    }
+    ++g_ped_cache_generation;
+    g_ped_cache_paths.clear();
+    ReleaseSRWLockExclusive(&g_ped_cache_lock);
+}
+
 bool GetStreamArchiveForPath(
     const std::string& key, std::string& archive_id, std::string& filename) {
     const std::size_t slash = key.find_last_of('\\');
@@ -3192,6 +3309,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (FindCarcolsCachePathA(key, mod_path)) return true;
     if (FindPedstatsCachePathA(key, mod_path)) return true;
     if (FindSurfaceCachePathA(key, mod_path)) return true;
+    if (FindPedCachePathA(key, mod_path)) return true;
     if (FindArchiveCachePathA(key, mod_path)) return true;
     if (FindExplicitArchivePathA(key, mod_path)) return true;
     if (FindDirectorylessArchiveOverlayPathA(key, mod_path)) return true;
@@ -3244,7 +3362,8 @@ HANDLE WINAPI HookFindFirstFileExA(
         ResolveGamePathA(file_name, relative_key) &&
         (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
          IsIdeRelativePath(relative_key) || IsCarcolsRelativePath(relative_key) ||
-         IsPedstatsRelativePath(relative_key) || IsSurfaceRelativePath(relative_key));
+         IsPedstatsRelativePath(relative_key) || IsSurfaceRelativePath(relative_key) ||
+         IsPedRelativePath(relative_key));
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
@@ -3783,8 +3902,6 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             MarkDirectorylessArchiveTargetDirty(target);
         if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
         if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
-        if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
-    if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
         InterlockedIncrement(&g_diag_loose_installed);
         return 0;
     }
@@ -3872,6 +3989,8 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
+    if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
+    if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
     if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
     return 0;
 }
@@ -4026,6 +4145,8 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
     if (IsIdeRelativePath(key)) InvalidateIdeCachePaths();
     if (IsCarcolsRelativePath(key)) InvalidateCarcolsCachePaths();
+    if (IsPedstatsRelativePath(key)) InvalidatePedstatsCachePaths();
+    if (IsSurfaceRelativePath(key)) InvalidateSurfaceCachePaths();
     return 0;
 }
 

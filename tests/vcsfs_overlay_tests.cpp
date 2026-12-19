@@ -713,7 +713,8 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "CDIMAGE MODELS\\EXTRA.IMG\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
     WriteText(g_game_path + "data\\default.dat",
-        "CDIMAGE MODELS\\EXTRA3.IMG\r\n");
+        "IMAGEPATH MODELS\r\n"
+        "CDIMAGE EXTRA3.IMG\r\n");
 
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
     DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");

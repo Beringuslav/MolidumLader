@@ -153,6 +153,40 @@ void TestOriginalModuleExtensionFiltering() {
         "A custom mission was incorrectly treated as a native module.");
 }
 
+void TestOriginalIncompatibleAsiBinaryChecks() {
+    Require(IsIncompatibleModule("mods\\ragdoll.asi", 198656),
+        "The original std.asi ragdoll binary-size incompatibility was not preserved.");
+    Require(IsIncompatibleModule("mods\\normalmap.asi", 83456) &&
+        IsIncompatibleModule("mods\\outfit.asi", 88064) &&
+        IsIncompatibleModule("mods\\colormod.asi", 111104) &&
+        IsIncompatibleModule("mods\\dof.asi", 110592) &&
+        IsIncompatibleModule("mods\\bullet.asi", 97280) &&
+        IsIncompatibleModule("mods\\google.asi", 112128) &&
+        IsIncompatibleModule("mods\\airlimit.asi", 79872) &&
+        IsIncompatibleModule("mods\\killlog.asi", 98816) &&
+        IsIncompatibleModule("mods\\weaponlimit.asi", 99840) &&
+        IsIncompatibleModule("mods\\maplimit.asi", 50688) &&
+        IsIncompatibleModule("mods\\gta_iv_hud.asi", 50688) &&
+        IsIncompatibleModule("mods\\handlingadder.asi", 55296),
+        "One or more original std.asi incompatible binary signatures were lost.");
+    Require(!IsIncompatibleModule("mods\\ragdoll.asi", 198657) &&
+        !IsIncompatibleModule("mods\\other.asi", 198656),
+        "The original std.asi incompatibility rule became a broad filename or size ban.");
+
+    const std::string path = "modloader\\mods\\ragdoll.asi";
+    modloader_file_t file{};
+    file.buffer = path.c_str();
+    file.pos_eos = static_cast<std::uint8_t>(path.size());
+    file.pos_filedir = static_cast<std::uint8_t>(path.find("ragdoll.asi"));
+    file.hash = 0x12345678u;
+    file.size = 198656;
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_NO,
+        "An exact original std.asi incompatible module was not skipped by VCS std.vcsasi.");
+    file.size = 198657;
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
+        "A different binary revision was incorrectly blocked by the original std.asi exception.");
+}
+
 void TestOriginalBehaviourOverrideSemantics() {
     modloader_mod_t first_mod{};
     modloader_mod_t second_mod{};
@@ -263,6 +297,7 @@ int main() {
         TestOriginalBehaviourOverrideSemantics();
         TestCleoModuleBehaviour();
         TestOriginalModuleExtensionFiltering();
+        TestOriginalIncompatibleAsiBinaryChecks();
         TestGetModuleFileNameCompatibility();
         TestPathRedirectAssignmentsRemainConditional();
         TestRelativePathValidation();

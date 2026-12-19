@@ -13,6 +13,7 @@
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
 #include "vcs_ide_merge.hpp"
 #include "vcs_gxt_overlay.hpp"
+#include "vcs_extended_data_merge.hpp"
 #include "vcs_carcols_merge.hpp"
 #include "vcs_pedstats_merge.hpp"
 #include "vcs_surface_merge.hpp"

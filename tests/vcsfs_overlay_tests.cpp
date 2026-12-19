@@ -1888,6 +1888,12 @@ void TestSfxBankFilenameLookup() {
         "An original std.data surface audio file was not recognized.");
     Require(GetNamedFileOverlayKey("data\\tracks.dat", selected_path),
         "An original std.data tracks file was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\tracks2.dat", selected_path) &&
+            GetNamedFileOverlayKey("data\\tracks3.dat", selected_path) &&
+            GetNamedFileOverlayKey("data\\tracks4.dat", selected_path),
+        "The original std.data secondary tracks files were not recognized.");
+    Require(GetNamedFileOverlayKey("data\\cargrp.dat", selected_path),
+        "The original std.data cargrp.dat override was not recognized.");
     Require(GetNamedFileOverlayKey("data\\stream.ini", selected_path),
         "The original std.stream configuration file was not recognized.");
 

@@ -393,6 +393,12 @@ void TestCustomArchiveAutoRegistration() {
         "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
 
+    std::string custom_stream_archive;
+    std::string custom_stream_filename;
+    Require(GetStreamArchiveForPath(
+        "qaz\\custom.img\\vehicle.dff", custom_stream_archive, custom_stream_filename) &&
+        custom_stream_archive == "custom" && custom_stream_filename == "vehicle.dff",
+        "A custom IMG archive discovered from the merged DAT did not route its loose resources.");
     Require(!IsStockArchiveId("custom"),
         "A mod-owned archive discovered in the merged DAT was incorrectly reclassified as a base-game archive.");
     std::string rebuilt_cache_path;

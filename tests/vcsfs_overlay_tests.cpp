@@ -1692,7 +1692,7 @@ void TestVcsExtendedStandardDataMergers() {
 
     const std::vector<std::string> surface_info_sources = {
         "ASPHALT asphalt 1.0 2.0 a b 1 2 3 4 5 6 7 8 9 0 a b c d e f g h i j k l m n o p q r s c\n",
-        "ASPHALT concrete 3.0 4.0 x y s r q p o n m l k j i h g f e d c b a 0 9 8 7 6 5 4 z\n"
+        "ASPHALT concrete 3.0 4.0 x y z y x w v u t s r q p o n m l k j i h g f e d c b a 9 8 7 z\n"
     };
     Require(vcs_surfaceinfo_merge::MergeTexts(surface_info_sources, merged),
         "The VCS surface-info data merger rejected a valid record.");

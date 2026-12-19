@@ -273,6 +273,10 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
         (_stricmp(filename.c_str(), "logo.mpg") == 0 ||
          _stricmp(filename.c_str(), "gtatitles.mpg") == 0 ||
          _stricmp(filename.c_str(), "gtatitlesger.mpg") == 0);
+    // VCS PC builds may use Bink cutscenes instead of the original GTA MPG files.
+    const bool bink_movie =
+        _stricmp(extension.c_str(), "bik") == 0 ||
+        _stricmp(extension.c_str(), "bk2") == 0;
     const bool effect =
         _stricmp(extension.c_str(), "fxp") == 0 &&
         _stricmp(filename.c_str(), "effects.fxp") == 0;
@@ -288,7 +292,7 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool standard_data =
         _stricmp(extension.c_str(), "dat") == 0 &&
         IsStandardDataOverrideName(filename);
-    if (!text_or_script && !movie && !effect && !player_bitmap &&
+    if (!text_or_script && !movie && !bink_movie && !effect && !player_bitmap &&
         !sfx_raw && !sfx_sdt && !standard_data) return false;
 
     lookup_key = NormalizeStreamResourceName(extension + "\\" + filename);

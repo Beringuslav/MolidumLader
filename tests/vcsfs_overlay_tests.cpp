@@ -1678,8 +1678,9 @@ void TestVcsViceGxtCodecAndFxtInjection() {
 
     std::vector<std::uint8_t> encoded;
     std::string error;
-    Require(WriteViceGxt(original, encoded, &error),
-        "Could not write a synthetic VCS Vice-format GXT fixture.");
+    if (!WriteViceGxt(original, encoded, &error))
+        throw std::runtime_error(
+            "Could not write a synthetic VCS Vice-format GXT fixture: " + error);
 
     ViceGxtFile parsed;
     Require(ParseViceGxt(encoded, parsed, &error),

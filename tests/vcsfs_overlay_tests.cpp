@@ -704,6 +704,25 @@ void TestCreateFileOverlayHooks() {
         "CreateFileW/ReadFile returned the game-root file instead of the mod overlay.");
     CloseHandle(handle);
 
+    const std::string root_file = g_game_path + "models\\root_base.txd";
+    WriteText(root_file, "ROOT GAME FILE");
+    OverlayEntry stale_overlay;
+    stale_overlay.full_path = g_game_path + "mods\\missing\\root_base.txd";
+    stale_overlay.mod_id = 72;
+    stale_overlay.priority = 100;
+    AddOverlayCandidate(g_overlay, "models\\root_base.txd", stale_overlay);
+    handle = HookCreateFileA(
+        root_file.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(handle != INVALID_HANDLE_VALUE,
+        "CreateFileA did not fall back to the real game-root file after a stale mod path.");
+    std::memset(bytes, 0, sizeof(bytes));
+    bytes_read = 0;
+    Require(HookReadFile(handle, bytes, sizeof(bytes), &bytes_read, nullptr) != FALSE &&
+            std::string(bytes, bytes_read) == "ROOT GAME FILE",
+        "The game-root fallback did not return the original file bytes.");
+    CloseHandle(handle);
+
     g_create_file_a_hook.original = nullptr;
     g_create_file_w_hook.original = nullptr;
     g_read_file_hook.original = nullptr;

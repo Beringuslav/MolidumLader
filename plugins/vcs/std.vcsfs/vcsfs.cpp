@@ -88,6 +88,13 @@ struct ArchiveState {
     bool incomplete_override_log_sent = false;
 };
 
+struct ArchiveBaseOverride {
+    std::string directory_path;
+    std::string image_path;
+    std::uint32_t priority = 0;
+    bool active = false;
+};
+
 using OverlayCandidates = std::unordered_map<std::uint64_t, OverlayEntry>;
 using OverlayMap = std::unordered_map<std::string, OverlayCandidates>;
 using StreamResourceCandidates = std::unordered_map<std::string, OverlayEntry>;
@@ -1047,12 +1054,15 @@ bool WriteArchivePadding(std::fstream& output, std::uint64_t& position) {
 bool BuildArchiveCacheLocked(
     const ArchiveSpec& spec,
     const OverlayMap& overlays,
+    const ArchiveBaseOverride& base_override,
     std::string& cache_directory_path,
     std::string& cache_image_path) {
     if (overlays.empty() || g_game_path.empty()) return false;
 
-    const std::string base_directory_path = g_game_path + spec.directory_relative;
-    const std::string base_image_path = g_game_path + spec.image_relative;
+    const std::string base_directory_path = base_override.active
+        ? base_override.directory_path : g_game_path + spec.directory_relative;
+    const std::string base_image_path = base_override.active
+        ? base_override.image_path : g_game_path + spec.image_relative;
 
     std::ifstream directory_input(ExtendedLengthPathA(base_directory_path), std::ios::binary);
     if (!directory_input) return false;
@@ -1140,7 +1150,9 @@ bool BuildArchiveCacheLocked(
     ordered_overlays.reserve(overlays.size());
     for (const auto& item : overlays) {
         const OverlayEntry* selected = FindBestOverlay(item.second);
-        if (selected) ordered_overlays.emplace_back(item.first, *selected);
+        if (selected && (!base_override.active ||
+                         selected->priority > base_override.priority))
+            ordered_overlays.emplace_back(item.first, *selected);
     }
     std::sort(ordered_overlays.begin(), ordered_overlays.end(),
         [](const auto& left, const auto& right) { return left.first < right.first; });
@@ -1239,7 +1251,8 @@ bool BuildArchiveCacheLocked(
 }
 
 bool EnsureArchiveCacheBuilt(
-    const ArchiveSpec& spec, std::string& cache_directory_path, std::string& cache_image_path) {
+    const ArchiveSpec& spec, const ArchiveBaseOverride& base_override,
+    std::string& cache_directory_path, std::string& cache_image_path) {
     AcquireSRWLockExclusive(&g_archive_lock);
     ArchiveState& state = g_archive_states[spec.id];
     if (state.ready && (state.used || !state.dirty)) {
@@ -1263,7 +1276,7 @@ bool EnsureArchiveCacheBuilt(
     std::string cache_directory;
     std::string cache_image;
     const bool built = BuildArchiveCacheLocked(
-        spec, archive->second, cache_directory, cache_image);
+        spec, archive->second, base_override, cache_directory, cache_image);
     state.ready = built;
     state.dirty = false;
     if (built) {
@@ -1302,19 +1315,49 @@ bool FindArchiveCachePathA(const std::string& relative_key, std::string& cache_p
 
         if (explicit_pair_already_used) return false;
 
+        ArchiveBaseOverride base_override;
+        bool has_any_pair_override = false;
+        bool has_entry_overlays = false;
         if (!cache_already_active) {
             AcquireSRWLockShared(&g_overlay_lock);
             const auto directory_it = g_overlay.find(spec.directory_relative);
             const auto image_it = g_overlay.find(spec.image_relative);
-            const bool has_directory_override = directory_it != g_overlay.end();
-            const bool has_image_override = image_it != g_overlay.end();
+            has_any_pair_override =
+                directory_it != g_overlay.end() || image_it != g_overlay.end();
+
+            const OverlayEntry* selected_directory = nullptr;
+            const OverlayEntry* selected_image = nullptr;
+            if (FindMatchingArchivePair(
+                    directory_it == g_overlay.end() ? nullptr : &directory_it->second,
+                    image_it == g_overlay.end() ? nullptr : &image_it->second,
+                    selected_directory, selected_image)) {
+                base_override.directory_path = selected_directory->full_path;
+                base_override.image_path = selected_image->full_path;
+                base_override.priority = std::min(
+                    selected_directory->priority, selected_image->priority);
+                base_override.active = true;
+            }
             ReleaseSRWLockShared(&g_overlay_lock);
-            if (has_directory_override || has_image_override) return false;
+
+            // An incomplete whole-archive replacement is never mixed with the
+            // stock archive. The ordinary overlay path reports and ignores it.
+            if (has_any_pair_override && !base_override.active) return false;
+
+            AcquireSRWLockShared(&g_archive_lock);
+            const auto archive_it = g_archive_overlays.find(spec.id);
+            has_entry_overlays =
+                archive_it != g_archive_overlays.end() && !archive_it->second.empty();
+            ReleaseSRWLockShared(&g_archive_lock);
+
+            // A complete replacement pair is used directly unless there are
+            // per-entry resources to merge on top of it.
+            if (base_override.active && !has_entry_overlays) return false;
         }
 
         std::string cache_directory_path;
         std::string cache_image_path;
-        if (!EnsureArchiveCacheBuilt(spec, cache_directory_path, cache_image_path))
+        if (!EnsureArchiveCacheBuilt(
+                spec, base_override, cache_directory_path, cache_image_path))
             return false;
 
         cache_path = relative_key == spec.directory_relative

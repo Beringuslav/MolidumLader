@@ -1380,6 +1380,44 @@ bool BuildDataCacheLocked(
     const std::string base_path = g_game_path + spec.target_relative;
     if (!merge_file(base_path)) return false;
 
+    // Original std.data inserts parsed README directives after the stock DAT
+    // and before installed mod DAT files. Readme keys are unique, so preserve
+    // their entries instead of treating them as replacement keys.
+    if (spec.id == std::string("gta_vcs")) {
+        std::vector<ReadmeOverlay> readmes;
+        AcquireSRWLockShared(&g_readme_lock);
+        readmes.reserve(g_readme_overlays.size());
+        for (const auto& item : g_readme_overlays)
+            if (!item.second.dat_directives.empty())
+                readmes.push_back(item.second);
+        ReleaseSRWLockShared(&g_readme_lock);
+
+        std::sort(readmes.begin(), readmes.end(),
+            [](const ReadmeOverlay& left, const ReadmeOverlay& right) {
+                if (left.entry.priority != right.entry.priority)
+                    return left.entry.priority < right.entry.priority;
+                if (left.entry.mod_name.empty() != right.entry.mod_name.empty())
+                    return left.entry.mod_name.empty();
+                if (!left.entry.mod_name.empty() &&
+                    _stricmp(left.entry.mod_name.c_str(), right.entry.mod_name.c_str()) != 0)
+                    return _stricmp(left.entry.mod_name.c_str(), right.entry.mod_name.c_str()) < 0;
+                if (left.entry.mod_id != right.entry.mod_id)
+                    return left.entry.mod_id < right.entry.mod_id;
+                return _stricmp(
+                    left.entry.full_path.c_str(), right.entry.full_path.c_str()) < 0;
+            });
+
+        for (const ReadmeOverlay& readme : readmes) {
+            for (const DataDirective& directive : readme.dat_directives) {
+                std::size_t section_index = 0;
+                while (section_index < section_count &&
+                       directive.section != section_order[section_index]) ++section_index;
+                if (section_index < section_count)
+                    sections[section_index].push_back(directive);
+            }
+        }
+    }
+
     struct DataMergeEvent {
         bool is_archive = false;
         std::uint32_t priority = 0;

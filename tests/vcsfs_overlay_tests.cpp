@@ -1852,6 +1852,16 @@ void TestArchivePairGuard() {
     g_overlay.clear();
     g_archive_states.clear();
 
+    std::string root_directory;
+    std::string root_image;
+    std::string root_archive_id;
+    Require(GetArchivePairInfo(
+            "gta3.dir", root_directory, root_image, root_archive_id) &&
+            root_directory == "models\\gta3.dir" &&
+            root_image == "models\\gta3.img" &&
+            root_archive_id == "gta3",
+        "A root-level GTA3 IMG pair was not mapped to the stock VCS archive paths.");
+
     Require(!IsIncompleteArchiveOverride("models\\mainla.dir"),
         "An archive without overrides was incorrectly considered incomplete.");
 

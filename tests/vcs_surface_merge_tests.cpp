@@ -11,6 +11,7 @@ static std::vector<std::vector<float>> ReadRows(const std::string& text) {
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
+        if (line.empty() || line[0] == ';' || line[0] == '#') continue;
         std::istringstream row(line);
         std::string ignored_label;
         if (!(row >> ignored_label)) continue;

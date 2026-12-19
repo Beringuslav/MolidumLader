@@ -155,11 +155,10 @@ uint32_t __cdecl HostReadModuleFile(const char* relative_path, void* buffer,
 
 uint32_t __cdecl HostWriteModuleFile(const char* relative_path,
                                      const void* buffer, uint32_t data_size) {
-    if (!relative_path || (data_size && !buffer) || data_size > VCSML_BRIDGE_MAX_MESSAGE - 1024)
-        return 0;
+    if (!relative_path || (data_size && !buffer)) return 0;
     const size_t path_size = std::strlen(relative_path);
     if (path_size == 0 || path_size >= 1024 ||
-        path_size + 1 + data_size > VCSML_BRIDGE_MAX_MESSAGE)
+        data_size > VCSML_BRIDGE_MAX_MESSAGE - path_size - 1)
         return 0;
     std::vector<unsigned char> payload(path_size + 1 + data_size);
     std::memcpy(payload.data(), relative_path, path_size + 1);

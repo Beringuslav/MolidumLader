@@ -1608,6 +1608,47 @@ void TestVcsStreamResourceClassification() {
         "IPL was enabled without a verified VCS-specific upstream behaviour.");
 }
 
+void TestStandardMoviesFxAndSpritesRouting() {
+    std::string filename;
+    std::string key;
+
+    Require(GetLooseStreamResourceName("models\\txd\\scriptdict.txd", filename) &&
+        filename == "scriptdict.txd",
+        "std.sprites script dictionaries under models/txd were not routed through the TXD stream overlay.");
+    Require(GetLooseStreamResourceName("models/txd/short_01.txd", filename) &&
+        filename == "short_01.txd",
+        "std.sprites TXD lookup did not accept the original 1-8 character dictionary naming pattern.");
+
+    Require(GetNamedFileOverlayKey("movies\\logo.mpg", key) &&
+        key == "mpg\\logo.mpg",
+        "The original std.movies logo.mpg override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\gtatitles.mpg", key) &&
+        key == "mpg\\gtatitles.mpg",
+        "The original std.movies gtatitles.mpg override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\gtatitlesger.mpg", key) &&
+        key == "mpg\\gtatitlesger.mpg",
+        "The original std.movies German title movie override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\custom.bik", key) &&
+        key == "bik\\custom.bik",
+        "The VCS Bink movie extension was not routed through the movie overlay.");
+    Require(GetNamedFileOverlayKey("movies\\custom.bk2", key) &&
+        key == "bk2\\custom.bk2",
+        "The VCS BK2 movie extension was not routed through the movie overlay.");
+    Require(!GetNamedFileOverlayKey("movies\\unrelated.mpg", key),
+        "An unrelated MPG file was incorrectly claimed by std.movies.");
+
+    Require(GetNamedFileOverlayKey("models\\effects.fxp", key) &&
+        key == "fxp\\effects.fxp",
+        "The original std.fx effects.fxp override was not recognized.");
+    Require(GetNamedFileOverlayKey("models\\player.bmp", key) &&
+        key == "bmp\\player.bmp",
+        "The original std.fx player.bmp override was not recognized.");
+    Require(!GetNamedFileOverlayKey("models\\unrelated.fxp", key),
+        "An unrelated FXP file was incorrectly claimed by std.fx.");
+    Require(!GetNamedFileOverlayKey("models\\unrelated.bmp", key),
+        "An unrelated BMP file was incorrectly claimed by std.fx.");
+}
+
 void TestLooseStreamResourceFilenameLookup() {
     std::string filename;
     Require(GetLooseStreamResourceName("fronten1.txd", filename) &&
@@ -3096,6 +3137,7 @@ int main() {
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestDirectorylessIndexRebuiltAfterDatRefresh();
         TestStockArchiveDiscoveryFromVcsDat();
+        TestStandardMoviesFxAndSpritesRouting();
         TestLooseStreamResourceFilenameLookup();
         TestDiscoveredArchiveRefreshRemovesStaleSpecs();
         TestArchivePairGuard();

@@ -2714,6 +2714,9 @@ bool FindWeaponCachePathA(
     const std::size_t target_separator = relative_key.find_last_of("\\\\/");
     const std::string target_basename = target_separator == std::string::npos
         ? relative_key : relative_key.substr(target_separator + 1);
+    const std::string readme_text =
+        _stricmp(target_basename.c_str(), "weapon.dat") == 0
+            ? GetReadmeWeaponText() : std::string();
 
     AcquireSRWLockExclusive(&g_weapon_cache_lock);
 
@@ -2742,7 +2745,7 @@ bool FindWeaponCachePathA(
     }
     ReleaseSRWLockShared(&g_overlay_lock);
 
-    if (overlays.empty()) {
+    if (overlays.empty() && readme_text.empty()) {
         ReleaseSRWLockExclusive(&g_weapon_cache_lock);
         return false;
     }
@@ -2754,7 +2757,7 @@ bool FindWeaponCachePathA(
 
     const std::string base_path = g_game_path + relative_key;
     const bool has_base = IsRegularFileA(base_path);
-    if (!has_base && overlays.size() == 1) {
+    if (!has_base && overlays.size() == 1 && readme_text.empty()) {
         cache_path = overlays.front().full_path;
         g_weapon_cache_paths[relative_key] = cache_path;
         ReleaseSRWLockExclusive(&g_weapon_cache_lock);
@@ -2767,10 +2770,23 @@ bool FindWeaponCachePathA(
         ReleaseSRWLockExclusive(&g_weapon_cache_lock);
         return false;
     }
+    std::string readme_source_path;
+    if (!readme_text.empty()) {
+        readme_source_path = cache_directory + "\\readme_" +
+            std::to_string(HashPath(relative_key)) + "_" +
+            std::to_string(g_weapon_cache_generation) + ".dat";
+        if (!WriteTextFileA(readme_source_path, readme_text)) {
+            ReleaseSRWLockExclusive(&g_weapon_cache_lock);
+            return false;
+        }
+    }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+        (readme_source_path.empty() ? 0u : 1u));
     if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    if (!readme_source_path.empty())
+        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 

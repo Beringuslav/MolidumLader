@@ -206,11 +206,12 @@ bool FindMatchingArchivePair(const OverlayCandidates* directories,
 // base archive. The statically observed TXD pair remains disabled until its on-disk
 // files and directory format are checked.
 const ArchiveSpec kArchiveSpecs[] = {
-    {"gta3", "models\\gta3.dir", "models\\gta3.img"},
+    // These are the stock archives declared by the supplied VCS gta_vcs.dat.
+    // GTA III/VC names such as gta3.img and cuts.img are not VCS stock archives;
+    // a mod providing those pairs must register them as custom CDIMAGE entries.
     {"mainla", "models\\mainla.dir", "models\\mainla.img"},
     {"mall", "models\\mall.dir", "models\\mall.img"},
     {"beach", "models\\beach.dir", "models\\beach.img"},
-    {"cuts", "anim\\cuts.dir", "anim\\cuts.img"},
 };
 
 SRWLOCK g_discovered_archive_lock = SRWLOCK_INIT;

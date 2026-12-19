@@ -1258,7 +1258,8 @@ bool BuildArchiveCacheLocked(
 
         ImgV1DirectoryEntry replacement{};
         replacement.offset_blocks = static_cast<std::uint32_t>(offset_blocks);
-        replacement.size_blocks = size_blocks;
+        if (blocks > std::numeric_limits<std::uint32_t>::max()) return false;
+        replacement.size_blocks = static_cast<std::uint32_t>(blocks);
         std::memcpy(replacement.filename, filename.data(), filename.size());
 
         const auto existing = std::find_if(entries.begin(), entries.end(),

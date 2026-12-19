@@ -111,6 +111,8 @@ using OverlayCandidates = std::unordered_map<std::uint64_t, OverlayEntry>;
 using OverlayMap = std::unordered_map<std::string, OverlayCandidates>;
 using StreamResourceCandidates = std::unordered_map<std::string, OverlayEntry>;
 using StreamResourceOverlayMap = std::unordered_map<std::string, StreamResourceCandidates>;
+using AudioFileCandidates = std::vector<OverlayEntry>;
+using AudioFileOverlayMap = std::unordered_map<std::string, AudioFileCandidates>;
 SRWLOCK g_overlay_lock = SRWLOCK_INIT;
 OverlayMap g_overlay;
 OverlayMap g_directoryless_img_overlays;
@@ -122,9 +124,12 @@ StreamResourceOverlayMap g_stream_resource_overlays;
 // directory entry. Keep them separate from per-archive overlays so they can be
 // packed into priority-ordered synthetic archives just like upstream std.stream.
 StreamResourceOverlayMap g_loose_stream_resource_overlays;
-// VCS text and script files use the original std.text/std.scm filename lookup
+// VCS text, script, movie and FX files use the original filename lookup
 // semantics. Keep these separate from streamed DFF/TXD/IFP resources.
 OverlayMap g_named_file_overlays;
+// std.dmaudio matches duplicate sample names by their longest common path
+// suffix. Preserve insertion order for equal scores, as the original multimap did.
+AudioFileOverlayMap g_audio_file_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
@@ -283,6 +288,105 @@ const OverlayEntry* FindNamedFileOverlay(
     if (!GetNamedFileOverlayKey(path, lookup_key)) return nullptr;
     const auto found = overlays.find(lookup_key);
     return found == overlays.end() ? nullptr : FindBestOverlay(found->second);
+}
+
+std::string NormalizeAudioPath(const std::string& path) {
+    std::string normalized(path);
+    for (char& ch : normalized) {
+        if (ch == '/') ch = '\\\\';
+        else ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return normalized;
+}
+
+bool GetAudioFileOverlayKey(const std::string& path, std::string& lookup_key) {
+    const std::size_t slash = path.find_last_of("\\\\/");
+    const std::size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+        return false;
+    const std::string extension = path.substr(dot + 1);
+    if (_stricmp(extension.c_str(), "wav") != 0 &&
+        _stricmp(extension.c_str(), "mp3") != 0 &&
+        _stricmp(extension.c_str(), "adf") != 0 &&
+        _stricmp(extension.c_str(), "vb") != 0) return false;
+    const std::string filename = slash == std::string::npos
+        ? path : path.substr(slash + 1);
+    if (filename.empty()) return false;
+    lookup_key = NormalizeAudioPath(extension + "\\\\" + filename);
+    return true;
+}
+
+std::size_t CountCommonAudioPathSuffixComponents(
+    const std::string& source_path, const std::string& candidate_path) {
+    const std::string source = NormalizeAudioPath(source_path);
+    const std::string candidate = NormalizeAudioPath(candidate_path);
+    std::size_t source_end = source.size();
+    std::size_t candidate_end = candidate.size();
+    std::size_t score = 0;
+    while (source_end && candidate_end) {
+        const std::size_t source_separator = source.find_last_of('\\\\', source_end - 1);
+        const std::size_t candidate_separator = candidate.find_last_of('\\\\', candidate_end - 1);
+        const std::size_t source_start = source_separator == std::string::npos
+            ? 0 : source_separator + 1;
+        const std::size_t candidate_start = candidate_separator == std::string::npos
+            ? 0 : candidate_separator + 1;
+        const std::size_t source_length = source_end - source_start;
+        const std::size_t candidate_length = candidate_end - candidate_start;
+        if (source_length != candidate_length ||
+            source.compare(source_start, source_length,
+                candidate, candidate_start, candidate_length) != 0) break;
+        ++score;
+        if (source_start == 0 || candidate_start == 0) break;
+        source_end = source_start - 1;
+        candidate_end = candidate_start - 1;
+    }
+    return score;
+}
+
+void AddAudioFileCandidate(
+    AudioFileOverlayMap& overlays, const std::string& path, const OverlayEntry& entry) {
+    std::string lookup_key;
+    if (!GetAudioFileOverlayKey(path, lookup_key)) return;
+    AudioFileCandidates& candidates = overlays[lookup_key];
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+        [&entry](const OverlayEntry& existing) {
+            return existing.mod_id == entry.mod_id && existing.full_path == entry.full_path;
+        }), candidates.end());
+    candidates.push_back(entry);
+}
+
+void RemoveAudioFileCandidate(
+    AudioFileOverlayMap& overlays, const std::string& path,
+    std::uint64_t mod_id, const std::string& full_path) {
+    std::string lookup_key;
+    if (!GetAudioFileOverlayKey(path, lookup_key)) return;
+    const auto found = overlays.find(lookup_key);
+    if (found == overlays.end()) return;
+    AudioFileCandidates& candidates = found->second;
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+        [mod_id, &full_path](const OverlayEntry& existing) {
+            return existing.mod_id == mod_id && existing.full_path == full_path;
+        }), candidates.end());
+    if (candidates.empty()) overlays.erase(found);
+}
+
+const OverlayEntry* FindAudioFileOverlay(
+    const AudioFileOverlayMap& overlays, const std::string& path) {
+    std::string lookup_key;
+    if (!GetAudioFileOverlayKey(path, lookup_key)) return nullptr;
+    const auto found = overlays.find(lookup_key);
+    if (found == overlays.end() || found->second.empty()) return nullptr;
+    const OverlayEntry* best = nullptr;
+    std::size_t best_score = 0;
+    for (const OverlayEntry& candidate : found->second) {
+        const std::size_t score = CountCommonAudioPathSuffixComponents(
+            path, candidate.full_path);
+        if (!best || score > best_score) {
+            best = &candidate;
+            best_score = score;
+        }
+    }
+    return best;
 }
 
 bool FindMatchingArchivePair(const OverlayCandidates* directories,
@@ -4097,11 +4201,15 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     const OverlayEntry* streamed =
         FindStreamResourceOverlay(g_stream_resource_overlays, key);
     const OverlayEntry* named = FindNamedFileOverlay(g_named_file_overlays, key);
+    const OverlayEntry* audio = FindAudioFileOverlay(g_audio_file_overlays, key);
     const OverlayEntry* selected = exact;
     if (streamed && (!selected || OverlayOutranks(*streamed, *selected)))
         selected = streamed;
     if (named && (!selected || OverlayOutranks(*named, *selected)))
         selected = named;
+    // Audio samples use std.dmaudio's longest-common-path-suffix matching;
+    // this lookup is more specific than the generic exact-path fallback.
+    if (audio) selected = audio;
     if (selected) mod_path = selected->full_path;
     ReleaseSRWLockShared(&g_overlay_lock);
 
@@ -4503,6 +4611,7 @@ int OnShutdown(modloader_plugin_t* data) {
     g_stream_resource_overlays.clear();
     g_loose_stream_resource_overlays.clear();
     g_named_file_overlays.clear();
+    g_audio_file_overlays.clear();
     g_directoryless_img_overlays.clear();
     g_directoryless_img_file_targets.clear();
     ReleaseSRWLockExclusive(&g_overlay_lock);
@@ -4760,6 +4869,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         AddOverlayCandidate(g_overlay, key, entry);
         AddNamedFileCandidate(g_named_file_overlays, key, entry);
+        AddAudioFileCandidate(g_audio_file_overlays, key, entry);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             AddStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, entry);
@@ -4925,6 +5035,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);
         RemoveNamedFileCandidate(g_named_file_overlays, key, mod_id);
+        RemoveAudioFileCandidate(g_audio_file_overlays, key, mod_id, full_path);
         std::string streamed_filename;
         if (GetLooseStreamResourceName(key, streamed_filename)) {
             RemoveStreamResourceCandidate(g_stream_resource_overlays, streamed_filename, full_path);

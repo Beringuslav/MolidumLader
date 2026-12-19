@@ -125,10 +125,17 @@ void __cdecl VCSML_BridgeShutdown(void) {
     char current_directory[MAX_PATH] = {};
     const DWORD current_length = GetCurrentDirectoryA(
         static_cast<DWORD>(sizeof(current_directory)), current_directory);
-    const bool translated_directory_active = g_host &&
+    bool translated_directory_active = g_host &&
         g_host->get_game_root(game_root, sizeof(game_root)) &&
-        current_length != 0 && current_length < sizeof(current_directory) &&
-        _stricmp(current_directory, game_root) == 0;
+        current_length != 0 && current_length < sizeof(current_directory);
+    if (translated_directory_active) {
+        size_t root_length = std::strlen(game_root);
+        while (root_length > 3 &&
+            (game_root[root_length - 1] == '\\' || game_root[root_length - 1] == '/'))
+            game_root[--root_length] = '\0';
+        translated_directory_active =
+            _stricmp(current_directory, game_root) == 0;
+    }
 
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

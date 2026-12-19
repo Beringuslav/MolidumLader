@@ -1955,6 +1955,7 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     if (FindDataCachePathA(key, mod_path)) return true;
     if (FindArchiveCachePathA(key, mod_path)) return true;
     if (FindExplicitArchivePathA(key, mod_path)) return true;
+    if (FindDirectorylessImageOverlayPathA(key, mod_path)) return true;
     if (IsIncompleteArchiveOverride(key)) return false;
 
     AcquireSRWLockShared(&g_overlay_lock);

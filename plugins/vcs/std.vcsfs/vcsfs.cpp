@@ -126,16 +126,10 @@ bool GetLooseStreamResourceName(const std::string& key, std::string& filename) {
         type != StreamResourceType::Animation &&
         type != StreamResourceType::PedAnimation) return false;
 
+    // Upstream std.stream accepts streamed resources inside arbitrary *.img
+    // folders as loose abstract resources too; the folder name does not make
+    // the DFF/TXD/COL/IFP part of the archive file itself.
     const std::size_t slash = key.find_last_of('\\');
-    if (slash != std::string::npos) {
-        const std::size_t parent_start = key.find_last_of('\\', slash == 0 ? 0 : slash - 1);
-        const std::size_t component_start = parent_start == std::string::npos ? 0 : parent_start + 1;
-        const std::string parent = key.substr(component_start, slash - component_start);
-        const std::size_t dot = parent.find_last_of('.');
-        if (dot != std::string::npos && _stricmp(parent.c_str() + dot + 1, "img") == 0)
-            return false;
-    }
-
     filename = slash == std::string::npos ? key : key.substr(slash + 1);
     return !filename.empty();
 }
@@ -2070,6 +2064,11 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             state.ready = false;
         }
         ReleaseSRWLockExclusive(&g_archive_lock);
+        AcquireSRWLockExclusive(&g_overlay_lock);
+        std::string streamed_filename;
+        if (GetLooseStreamResourceName(key, streamed_filename))
+            AddOverlayCandidate(g_stream_resource_overlays, streamed_filename, entry);
+        ReleaseSRWLockExclusive(&g_overlay_lock);
         InterlockedIncrement(&g_diag_img_entries_installed);
     } else if (IsArchiveRelativePath(key)) {
         std::string directory_relative;
@@ -2175,6 +2174,9 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 
         AcquireSRWLockExclusive(&g_overlay_lock);
         RemoveOverlayCandidate(g_overlay, key, mod_id);
+        std::string streamed_filename;
+        if (GetLooseStreamResourceName(key, streamed_filename))
+            RemoveOverlayCandidate(g_stream_resource_overlays, streamed_filename, mod_id);
         ReleaseSRWLockExclusive(&g_overlay_lock);
     } else if (IsArchiveRelativePath(key)) {
         std::string directory_relative;

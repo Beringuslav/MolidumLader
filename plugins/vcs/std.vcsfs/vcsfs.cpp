@@ -44,6 +44,10 @@ struct ImgV1DirectoryEntry {
 };
 #pragma pack(pop)
 static_assert(sizeof(ImgV1DirectoryEntry) == 32, "VCS IMG V1 directory entry must be 32 bytes");
+static_assert(offsetof(ImgV1DirectoryEntry, compressed_size_blocks) == 6,
+    "VCS IMG V1 compressed-size field must be at byte offset 6");
+static_assert(offsetof(ImgV1DirectoryEntry, filename) == 8,
+    "VCS IMG V1 filename must begin at byte offset 8");
 constexpr std::size_t kImgV1FilenameLength = 24;
 
 struct RedirectedHandleInfo {

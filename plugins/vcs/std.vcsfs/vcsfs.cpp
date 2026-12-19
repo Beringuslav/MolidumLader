@@ -66,6 +66,7 @@ struct ArchiveSpec {
     // True only when the archive belongs to the base game's DAT files.
     // Custom archives added by a merged DAT remain mod-owned across rebuilds.
     bool stock;
+    bool directoryless = false;
 
     ArchiveSpec() : stock(true) {}
     ArchiveSpec(std::string archive_id, std::string directory_path,
@@ -101,12 +102,15 @@ using StreamResourceCandidates = std::unordered_map<std::string, OverlayEntry>;
 using StreamResourceOverlayMap = std::unordered_map<std::string, StreamResourceCandidates>;
 SRWLOCK g_overlay_lock = SRWLOCK_INIT;
 OverlayMap g_overlay;
+OverlayMap g_directoryless_img_overlays;
+std::unordered_map<std::string, std::vector<std::string>> g_directoryless_img_file_targets;
 // Upstream std.stream resolves loose streamed resources by filename hash,
 // independently of the mod folder name. Keep the equivalent filename index.
 StreamResourceOverlayMap g_stream_resource_overlays;
 SRWLOCK g_archive_lock = SRWLOCK_INIT;
 std::unordered_map<std::string, OverlayMap> g_archive_overlays;
 std::unordered_map<std::string, ArchiveState> g_archive_states;
+std::unordered_map<std::string, std::string> g_directoryless_img_pinned_paths;
 
 // The original core sorts mods by ascending priority and then ascending mod name;
 // later installations win equal-priority conflicts. Keep that ordering here too.

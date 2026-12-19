@@ -2374,11 +2374,14 @@ int OnShutdown(modloader_plugin_t* data) {
     AcquireSRWLockExclusive(&g_overlay_lock);
     g_overlay.clear();
     g_stream_resource_overlays.clear();
+    g_directoryless_img_overlays.clear();
+    g_directoryless_img_file_targets.clear();
     ReleaseSRWLockExclusive(&g_overlay_lock);
 
     AcquireSRWLockExclusive(&g_archive_lock);
     g_archive_overlays.clear();
     g_archive_states.clear();
+    g_directoryless_img_pinned_paths.clear();
     ReleaseSRWLockExclusive(&g_archive_lock);
 
     AcquireSRWLockExclusive(&g_data_lock);

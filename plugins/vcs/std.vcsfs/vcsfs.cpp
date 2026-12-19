@@ -3188,6 +3188,10 @@ int OnShutdown(modloader_plugin_t* data) {
     g_directoryless_img_pinned_paths.clear();
     ReleaseSRWLockExclusive(&g_archive_lock);
 
+    AcquireSRWLockExclusive(&g_readme_lock);
+    g_readme_overlays.clear();
+    ReleaseSRWLockExclusive(&g_readme_lock);
+
     AcquireSRWLockExclusive(&g_data_lock);
     g_data_overlays.clear();
     g_data_states.clear();

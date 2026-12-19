@@ -372,6 +372,13 @@ void TestCustomArchiveAutoRegistration() {
         "IDE data\\default.ide\r\n",
         "The custom IMG pair was not appended as a VCS CDIMAGE directive.");
 
+    Require(!IsStockArchiveId("custom"),
+        "A mod-owned archive discovered in the merged DAT was incorrectly reclassified as a base-game archive.");
+    std::string rebuilt_cache_path;
+    Require(BuildDataCacheLocked(kDataSpecs[0], {}, rebuilt_cache_path),
+        "The VCS DAT could not be rebuilt after registering a custom archive.");
+    Require(ReadText(rebuilt_cache_path).find(StringRawPlaceholder) != std::string::npos,
+        "A second DAT build dropped the custom archive after it was discovered from the first merged DAT.");
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.dir", 51);
     RemoveOverlayCandidate(g_overlay, "qaz\\custom.img", 51);
     MarkCustomArchiveDataDirty("qaz\\custom");

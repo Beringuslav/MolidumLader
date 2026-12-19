@@ -759,6 +759,9 @@ void TestStockArchiveDiscoveryFromVcsDat() {
         "Could not create the VCS DAT archive-discovery fixture folder.");
     WriteText(g_game_path + "data\\gta_vcs.dat",
         "# Base VCS archive declarations\r\n"
+        "CDIMAGE MODELS\\BEACH.IMG\r\n"
+        "CDIMAGE MODELS\\MAINLA.IMG\r\n"
+        "CDIMAGE MODELS\\MALL.IMG\r\n"
         "CDIMAGE MODELS\\EXTRA.IMG\r\n"
         "IMG ANIM\\EXTRA2.IMG\r\n");
     WriteText(g_game_path + "data\\default.dat",
@@ -788,6 +791,18 @@ void TestStockArchiveDiscoveryFromVcsDat() {
     std::string directory;
     std::string image;
     std::string archive_id;
+    Require(GetArchivePairInfo("mods\\beach.dir", directory, image, archive_id) &&
+        directory == "models\\beach.dir" && image == "models\\beach.img" &&
+        archive_id == "beach" && IsStockArchiveId("beach"),
+        "The VCS base BEACH archive from gta_vcs.dat was not recognized.");
+    Require(GetArchivePairInfo("mods\\mainla.dir", directory, image, archive_id) &&
+        directory == "models\\mainla.dir" && image == "models\\mainla.img" &&
+        archive_id == "mainla" && IsStockArchiveId("mainla"),
+        "The VCS base MAINLA archive from gta_vcs.dat was not recognized.");
+    Require(GetArchivePairInfo("mods\\mall.dir", directory, image, archive_id) &&
+        directory == "models\\mall.dir" && image == "models\\mall.img" &&
+        archive_id == "mall" && IsStockArchiveId("mall"),
+        "The VCS base MALL archive from gta_vcs.dat was not recognized.");
     Require(GetArchivePairInfo(
         "mods\\extra.dir", directory, image, archive_id) &&
         directory == "models\\extra.dir" &&

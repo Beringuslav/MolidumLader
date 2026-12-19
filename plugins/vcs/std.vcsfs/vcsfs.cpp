@@ -3403,18 +3403,28 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         ReadmeOverlay readme;
         const std::string readme_key = NormalizeAbsolutePathKey(entry.full_path);
         const bool parsed = ParseReadmeOverlay(entry.full_path, entry, readme);
-        bool changed = false;
+        bool dat_changed = false;
+        bool ide_changed = false;
+        bool carcols_changed = false;
         AcquireSRWLockExclusive(&g_readme_lock);
         const auto existing = g_readme_overlays.find(readme_key);
+        if (existing != g_readme_overlays.end()) {
+            dat_changed = !existing->second.dat_directives.empty();
+            ide_changed = !existing->second.ide_text.empty();
+            carcols_changed = !existing->second.carcols_text.empty();
+        }
         if (parsed) {
+            dat_changed = dat_changed || !readme.dat_directives.empty();
+            ide_changed = ide_changed || !readme.ide_text.empty();
+            carcols_changed = carcols_changed || !readme.carcols_text.empty();
             g_readme_overlays[readme_key] = std::move(readme);
-            changed = true;
         } else if (existing != g_readme_overlays.end()) {
             g_readme_overlays.erase(existing);
-            changed = true;
         }
         ReleaseSRWLockExclusive(&g_readme_lock);
-        if (changed) MarkReadmeDataDirty();
+        if (dat_changed) MarkReadmeDataDirty();
+        if (ide_changed) InvalidateIdeCachePaths();
+        if (carcols_changed) InvalidateCarcolsCachePaths();
         return 0;
     }
 
@@ -3552,7 +3562,12 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (!GetRelativeKeyFromFile(file, key) || !BuildModFilePath(file, full_path)) return 1;
 
     if (IsReadmeTextPath(key)) {
-        if (RemoveReadmeOverlay(full_path)) MarkReadmeDataDirty();
+        ReadmeOverlay removed_readme;
+        if (RemoveReadmeOverlay(full_path, &removed_readme)) {
+            if (!removed_readme.dat_directives.empty()) MarkReadmeDataDirty();
+            if (!removed_readme.ide_text.empty()) InvalidateIdeCachePaths();
+            if (!removed_readme.carcols_text.empty()) InvalidateCarcolsCachePaths();
+        }
         InterlockedIncrement(&g_diag_uninstalled);
         return 0;
     }

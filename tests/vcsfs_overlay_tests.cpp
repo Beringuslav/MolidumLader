@@ -574,6 +574,9 @@ void TestReadmeDatDirectiveMerge() {
         "IMG models\\readme_custom.img\r\n"
         "IDE data\\readme.ide\r\n"
         "COLFILE 3 data\\readme.col\r\n"
+        "170 6atv, 6atv, car, HANDLING, 6WEELAT, null, ignore, 1, 7, 1f10, 325, 0.7, 0.7, 0.15\r\n"
+        "180 readme_ped generic PLAYER1, STAT_PLAYER, player, 0, null, 9, 9\r\n"
+        "autogyro 1 2\r\n"
         "IMG readme_custom.img\r\n"
         "This is not a DAT directive.\r\n";
     WriteText(readme_path, readme_content);
@@ -585,8 +588,10 @@ void TestReadmeDatDirectiveMerge() {
     readme_entry.priority = 50;
     ReadmeOverlay readme_overlay;
     Require(ParseReadmeOverlay(readme_path, readme_entry, readme_overlay) &&
-            readme_overlay.dat_directives.size() == 3,
-        "The original Mod Loader DAT readme reader did not recognize only valid path directives.");
+            readme_overlay.dat_directives.size() == 3 &&
+            !readme_overlay.ide_text.empty() &&
+            !readme_overlay.carcols_text.empty(),
+        "The original Mod Loader readme readers did not recognize valid DAT, IDE and carcols entries.");
 
     AcquireSRWLockExclusive(&g_readme_lock);
     g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme_overlay;
@@ -618,6 +623,26 @@ void TestReadmeDatDirectiveMerge() {
             mod != std::string::npos && stock < readme_pos && readme_pos < mod &&
             readme_pos < ide && ide < col,
         "VCS DAT readme directives were not merged after stock data and before mod DAT overlays.");
+
+    InvalidateIdeCachePaths();
+    InvalidateCarcolsCachePaths();
+    WriteText(g_game_path + "data\\default.ide", "cars\nend\npeds\nend\n");
+    std::string ide_cache;
+    Require(FindIdeCachePathA("data\\default.ide", ide_cache),
+        "The VCS IDE merger did not build a cache from readme-only entries.");
+    const std::string merged_ide = ReadText(ide_cache);
+    Require(merged_ide.find("6atv") != std::string::npos &&
+            merged_ide.find("readme_ped") != std::string::npos,
+        "VCS IDE readme entries were not merged into default.ide.");
+
+    WriteText(g_game_path + "data\\carcols.dat",
+        "col\n0, 0, 0, 0\nend\ncar\nend\n");
+    std::string carcols_cache;
+    Require(FindCarcolsCachePathA("data\\carcols.dat", carcols_cache),
+        "The VCS carcols merger did not build a cache from readme-only entries.");
+    const std::string merged_carcols = ReadText(carcols_cache);
+    Require(merged_carcols.find("autogyro") != std::string::npos,
+        "VCS carcols readme entries were not merged into carcols.dat.");
 
     Require(RemoveReadmeOverlay(readme_path),
         "Uninstalling a readme file did not remove its cached DAT directives.");

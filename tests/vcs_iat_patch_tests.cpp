@@ -15,6 +15,42 @@ void Require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
 
+
+void TestModuleScopedRestore() {
+    auto* slots = static_cast<ULONG_PTR*>(VirtualAlloc(
+        nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    Require(slots != nullptr, "Could not allocate module-scoped IAT test slots.");
+    try {
+        HMODULE first_module =
+            reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x1000));
+        HMODULE second_module =
+            reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x2000));
+        slots[0] = 0x2222;
+        slots[1] = 0x4444;
+        std::vector<vcsml_iat::Patch> patches;
+        patches.push_back(vcsml_iat::Patch{
+            first_module, &slots[0], 0x1111, 0x2222, "CreateFileA"});
+        patches.push_back(vcsml_iat::Patch{
+            second_module, &slots[1], 0x3333, 0x4444, "CreateFileA"});
+
+        vcsml_iat::RestoreModule(first_module, patches);
+        Require(slots[0] == 0x1111,
+            "Restoring one module did not restore its own IAT slot.");
+        Require(slots[1] == 0x4444,
+            "Restoring one module incorrectly changed another module's IAT slot.");
+        Require(patches.size() == 1 && patches[0].module == second_module,
+            "Module-scoped restoration removed another module's patch records.");
+
+        vcsml_iat::RestoreModule(second_module, patches);
+        Require(slots[1] == 0x3333 && patches.empty(),
+            "The remaining module's IAT patch was not restored independently.");
+    } catch (...) {
+        VirtualFree(slots, 0, MEM_RELEASE);
+        throw;
+    }
+    VirtualFree(slots, 0, MEM_RELEASE);
+}
+
 void TestBoundImportWithoutOriginalThunk() {
     constexpr std::size_t image_size = 0x2000;
     auto* image = static_cast<std::uint8_t*>(VirtualAlloc(
@@ -91,6 +127,7 @@ void TestBoundImportWithoutOriginalThunk() {
 int main() {
     try {
         TestBoundImportWithoutOriginalThunk();
+        TestModuleScopedRestore();
 
         std::cout << "VCS x64 IAT patch tests passed.\n";
         return 0;

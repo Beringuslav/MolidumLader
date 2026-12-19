@@ -251,6 +251,31 @@ void TestGetModuleFileNameCompatibility() {
         "The workaround must not substitute a module before its handle is known.");
 }
 
+
+void TestDependencyModuleTrackingAndImportOwnership() {
+    ModulePathContext context{};
+    HMODULE primary = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x1000));
+    HMODULE dependency = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(0x2000));
+    context.module = primary;
+    Require(RecordDependentModule(&context, dependency),
+        "A loaded dependency could not be registered with its path context.");
+    Require(RecordDependentModule(&context, dependency),
+        "Registering the same dependency twice was not idempotent.");
+    Require(ContextOwnsModule(&context, primary) &&
+        ContextOwnsModule(&context, dependency),
+        "The module context did not recognize both its primary module and dependency.");
+
+    const char* symbol = "D3DXCreateTextureFromFileA";
+    context.patches.push_back(vcsml_iat::Patch{
+        primary, nullptr, 0x1111, 0x2222, symbol});
+    context.patches.push_back(vcsml_iat::Patch{
+        dependency, nullptr, 0x3333, 0x4444, symbol});
+    Require(FindOriginalImport(&context, primary, symbol) == 0x1111,
+        "The primary module did not retain its own original import target.");
+    Require(FindOriginalImport(&context, dependency, symbol) == 0x3333,
+        "A dependency resolved another module's original import target.");
+}
+
 void TestPathRedirectAssignmentsRemainConditional() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
@@ -303,6 +328,7 @@ int main() {
         TestOriginalModuleExtensionFiltering();
         TestOriginalIncompatibleAsiBinaryChecks();
         TestGetModuleFileNameCompatibility();
+        TestDependencyModuleTrackingAndImportOwnership();
         TestPathRedirectAssignmentsRemainConditional();
         TestRelativePathValidation();
         std::cout << "VCS native module tests passed.\n";

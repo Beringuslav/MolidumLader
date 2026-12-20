@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
+#include <share.h>
 
 extern "C" __declspec(dllimport)
 BOOL WINAPI VcsasiWriteRuntimeMarker(void);
@@ -172,4 +173,58 @@ BOOL WINAPI VcsasiParentDynamicCrtRmdirProbe(void) {
     auto remove_directory = reinterpret_cast<RmdirFn>(
         crt ? GetProcAddress(crt, "_rmdir") : nullptr);
     return remove_directory && remove_directory("dynamic-crt-dir") == 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtSopenProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    using OpenFn = int (__cdecl*)(const char*, int, int, ...);
+    using CloseFn = int (__cdecl*)(int);
+    auto open_file = reinterpret_cast<OpenFn>(
+        crt ? GetProcAddress(crt, "_sopen") : nullptr);
+    auto close_file = reinterpret_cast<CloseFn>(
+        crt ? GetProcAddress(crt, "_close") : nullptr);
+    if (!open_file || !close_file) return FALSE;
+    const int fd = open_file("dynamic-crt-sopen.marker",
+        _O_CREAT | _O_WRONLY | _O_TRUNC, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    return fd >= 0 && close_file(fd) == 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtWsopenProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    using OpenFn = int (__cdecl*)(const wchar_t*, int, int, ...);
+    using CloseFn = int (__cdecl*)(int);
+    auto open_file = reinterpret_cast<OpenFn>(
+        crt ? GetProcAddress(crt, "_wsopen") : nullptr);
+    auto close_file = reinterpret_cast<CloseFn>(
+        crt ? GetProcAddress(crt, "_close") : nullptr);
+    if (!open_file || !close_file) return FALSE;
+    const int fd = open_file(L"dynamic-crt-wsopen.marker",
+        _O_CREAT | _O_WRONLY | _O_TRUNC, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    return fd >= 0 && close_file(fd) == 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtStatProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    using StatFn = int (__cdecl*)(const char*, struct _stat64*);
+    auto stat_file = reinterpret_cast<StatFn>(
+        crt ? GetProcAddress(crt, "_stat64") : nullptr);
+    struct _stat64 info = {};
+    return stat_file && stat_file("dynamic-crt-wide-open.marker", &info) == 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtWstatProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    using StatFn = int (__cdecl*)(const wchar_t*, struct _stat64*);
+    auto stat_file = reinterpret_cast<StatFn>(
+        crt ? GetProcAddress(crt, "_wstat64") : nullptr);
+    struct _stat64 info = {};
+    return stat_file && stat_file(L"dynamic-crt-wide-open.marker", &info) == 0;
 }

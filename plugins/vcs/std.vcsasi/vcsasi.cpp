@@ -2865,11 +2865,18 @@ void StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return;
 
     if (worker->pipe != INVALID_HANDLE_VALUE) {
+        // Shutdown is best-effort: never let a full or disconnected pipe block
+        // the loader's uninstall path. The worker is terminated below if it
+        // cannot consume this command promptly.
+        DWORD nonblocking_mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        SetNamedPipeHandleState(worker->pipe, &nonblocking_mode, nullptr, nullptr);
+
         MessageHeader shutdown{};
         shutdown.magic = kMagic;
         shutdown.version = kVersion;
         shutdown.type = vcsml_bridge::Shutdown;
-        WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
+        if (!WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown)))
+            Log("could not queue x86 bridge shutdown command; forcing bounded worker termination.");
     }
 
     bool process_stopped = !worker->process ||

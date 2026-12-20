@@ -217,7 +217,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             if (path_size == 0) return false;
             const std::string requested_path(
                 reinterpret_cast<const char*>(payload.data()), path_size);
-            if (requested_path != "bridge_write_probe.txt") {
+            if (requested_path != "bridge_write_probe.txt" &&
+                requested_path != "bridge_resolve_path_probe.txt") {
                 const uint32_t rejected = 0;
                 response.resize(sizeof(rejected));
                 std::memcpy(response.data(), &rejected, sizeof(rejected));
@@ -226,10 +227,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             const size_t slash = module_path.find_last_of("\\\\/");
             if (slash == std::string::npos) return false;
             const std::string output_path = module_path.substr(0, slash + 1) +
-                "bridge_write_probe.txt";
-            HANDLE output = CreateFileA(output_path.c_str(), GENERIC_WRITE, 0, nullptr,
-                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (output == INVALID_HANDLE_VALUE) return false;
+                requested_path;
             const size_t data_size = payload.size() - path_size - 1;
             DWORD written = 0;
             const BOOL okay = data_size == 0 || WriteFile(output,
@@ -261,6 +259,21 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 response.assign(data, data + read);
             }
             break;
+
+        case ResolveGameFilePath: {
+            if (payload.empty()) return false;
+            payload.back() = 0;
+            if (std::strcmp(
+                    reinterpret_cast<const char*>(payload.data()),
+                    "bridge_resolve_probe.txt") != 0)
+                return false;
+            const std::string resolved_path =
+                FullPath((game_root + "\\\\bridge_resolve_probe.txt").c_str());
+            if (resolved_path.empty()) return false;
+            response.assign(resolved_path.begin(), resolved_path.end());
+            response.push_back(0);
+            break;
+        }
 
         case GetMainModuleInfo: {
             MainModuleInfo info{};
@@ -525,6 +538,25 @@ int Run(const char* worker_arg, const char* sample_arg) {
         return 7;
     }
 
+    const std::string resolve_probe_path =
+        std::string(game_root) + "\\\\bridge_resolve_probe.txt";
+    HANDLE resolve_probe = CreateFileA(resolve_probe_path.c_str(), GENERIC_WRITE, 0,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (resolve_probe == INVALID_HANDLE_VALUE) return 22;
+    const char resolve_probe_data[] = "resolve-path-ok";
+    DWORD resolve_probe_written = 0;
+    const BOOL resolve_probe_ok = WriteFile(resolve_probe, resolve_probe_data,
+        static_cast<DWORD>(sizeof(resolve_probe_data) - 1),
+        &resolve_probe_written, nullptr);
+    CloseHandle(resolve_probe);
+    if (!resolve_probe_ok ||
+        resolve_probe_written != sizeof(resolve_probe_data) - 1) {
+        DeleteFileA(resolve_probe_path.c_str());
+        DeleteFileA(probe_path.c_str());
+        RemoveDirectoryA(game_root);
+        return 23;
+    }
+
     const std::string pipe_name = std::string(VCSML_BRIDGE_PIPE_PREFIX) +
         "_test_" + std::to_string(GetCurrentProcessId());
     HANDLE pipe = CreateNamedPipeA(pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
@@ -634,6 +666,24 @@ int Run(const char* worker_arg, const char* sample_arg) {
 
     DeleteFileA(shutdown_probe_path.c_str());
     DeleteFileA(module_probe_path.c_str());
+    const std::string resolved_path_probe_path =
+        module_directory + "\\\\bridge_resolve_path_probe.txt";
+    HANDLE resolved_path_probe = CreateFileA(resolved_path_probe_path.c_str(),
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool resolved_path_ok = false;
+    if (resolved_path_probe != INVALID_HANDLE_VALUE) {
+        char resolved_data[MAX_PATH] = {};
+        DWORD resolved_size = 0;
+        const BOOL resolved_read = ReadFile(resolved_path_probe, resolved_data,
+            static_cast<DWORD>(sizeof(resolved_data)), &resolved_size, nullptr);
+        const std::string expected_resolved_path = FullPath(resolve_probe_path.c_str());
+        resolved_path_ok = resolved_read && expected_resolved_path.size() == resolved_size &&
+            std::memcmp(resolved_data, expected_resolved_path.data(), resolved_size) == 0;
+        CloseHandle(resolved_path_probe);
+    }
+    DeleteFileA(resolved_path_probe_path.c_str());
+    DeleteFileA(resolve_probe_path.c_str());
     const std::string write_probe_path = module_directory + "\\bridge_write_probe.txt";
     HANDLE write_probe = CreateFileA(write_probe_path.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -661,6 +711,10 @@ int Run(const char* worker_arg, const char* sample_arg) {
     if (!shutdown_marker_ok) {
         std::fprintf(stderr, "Bridge module shutdown callback did not use the translated scripts-folder root.\\n");
         return 19;
+    }
+    if (!resolved_path_ok) {
+        std::fprintf(stderr, "Bridge module could not resolve the VCSFS-selected game path through RPC.\\n");
+        return 24;
     }
     std::puts("VCS x86 bridge IPC smoke test passed.");
     return 0;

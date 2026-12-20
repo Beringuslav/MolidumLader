@@ -3141,8 +3141,16 @@ BridgeWorker* FindBridgeWorker(const std::string& identity) {
     return found == g_bridge_workers.end() ? nullptr : *found;
 }
 
-bool IsModuleNameAlreadyLoaded(const std::string& module_name) {
+bool ShouldRejectDuplicateModuleName(const std::string& module_name) {
     if (module_name.empty()) return false;
+    // LINK/2012 std.asi deliberately exempts the Direct3D 9 proxy from its
+    // same-filename guard: a modloader copy may coexist with the game's
+    // already loaded root d3d9.dll proxy.
+    return _stricmp(module_name.c_str(), "d3d9.dll") != 0;
+}
+
+bool IsModuleNameAlreadyLoaded(const std::string& module_name) {
+    if (!ShouldRejectDuplicateModuleName(module_name)) return false;
     const std::string normalized = LowerAscii(module_name);
     if (GetModuleHandleA(module_name.c_str())) return true;
 

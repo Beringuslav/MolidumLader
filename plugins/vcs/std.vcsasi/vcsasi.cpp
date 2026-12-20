@@ -2872,16 +2872,41 @@ void StopBridgeWorker(BridgeWorker* worker) {
         WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
     }
 
-    if (worker->process &&
-        WaitForSingleObject(worker->process, 3000) == WAIT_TIMEOUT) {
-        if (worker->host_thread) CancelSynchronousIo(worker->host_thread);
-        if (worker->pipe != INVALID_HANDLE_VALUE) {
-            DisconnectNamedPipe(worker->pipe);
-            CloseHandle(worker->pipe);
-            worker->pipe = INVALID_HANDLE_VALUE;
+    bool process_stopped = !worker->process ||
+        WaitForSingleObject(worker->process, 3000) == WAIT_OBJECT_0;
+    if (!process_stopped) {
+        // A worker can be waiting for an RPC reply while the host is shutting
+        // it down. Break the host-side synchronous pipe operation before
+        // terminating the worker; never wait forever for either side.
+        if (worker->host_thread)
+            CancelSynchronousIo(worker->host_thread);
+        if (worker->process)
+            TerminateProcess(worker->process, ERROR_CANCELLED);
+        process_stopped = !worker->process ||
+            WaitForSingleObject(worker->process, 1000) == WAIT_OBJECT_0;
+    }
+
+    if (worker->host_thread) {
+        DWORD thread_wait = WaitForSingleObject(worker->host_thread, 3000);
+        if (thread_wait == WAIT_TIMEOUT) {
+            CancelSynchronousIo(worker->host_thread);
+            if (worker->pipe != INVALID_HANDLE_VALUE) {
+                DisconnectNamedPipe(worker->pipe);
+                CloseHandle(worker->pipe);
+                worker->pipe = INVALID_HANDLE_VALUE;
+            }
+            thread_wait = WaitForSingleObject(worker->host_thread, 3000);
         }
-        TerminateProcess(worker->process, ERROR_CANCELLED);
-        WaitForSingleObject(worker->process, 1000);
+        if (thread_wait != WAIT_OBJECT_0) {
+            // BridgeHostThread still owns worker. Retain its state and handles
+            // rather than freeing memory underneath a live thread.
+            Log("x86 bridge host thread did not stop cleanly (wait result 0x%08lX); "
+                "retaining its state to avoid a use-after-free.",
+                static_cast<unsigned long>(thread_wait));
+            return;
+        }
+        CloseHandle(worker->host_thread);
+        worker->host_thread = nullptr;
     }
 
     if (worker->pipe != INVALID_HANDLE_VALUE) {
@@ -2889,14 +2914,12 @@ void StopBridgeWorker(BridgeWorker* worker) {
         CloseHandle(worker->pipe);
         worker->pipe = INVALID_HANDLE_VALUE;
     }
-    if (worker->host_thread) {
-        // The thread owns a pointer to BridgeWorker; do not free that state
-        // until its synchronous pipe read has definitely returned.
-        WaitForSingleObject(worker->host_thread, INFINITE);
-        CloseHandle(worker->host_thread);
-    }
     if (worker->ready_event) CloseHandle(worker->ready_event);
-    if (worker->process) CloseHandle(worker->process);
+    if (worker->process) {
+        if (!process_stopped)
+            Log("x86 bridge worker process did not signal exit after termination.");
+        CloseHandle(worker->process);
+    }
     delete worker;
 }
 

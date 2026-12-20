@@ -1166,12 +1166,11 @@ bool RecordDynamicImport(
 ULONG_PTR FindOriginalImport(
     const ModulePathContext* context, HMODULE module, const char* symbol) {
     if (!context || !module || !symbol) return 0;
-    for (auto it = context->patches.rbegin(); it != context->patches.rend(); ++it) {
-        if (it->module == module && it->symbol &&
-            std::strcmp(it->symbol, symbol) == 0)
-            return it->original;
-    }
 
+    // A GetProcAddress result belongs to the exact module handle supplied by
+    // the plugin. Prefer that address over the module's static IAT entry:
+    // API-set forwarding can make the dynamically resolved export differ
+    // from the implementation imported by the static linker.
     ModulePathContext* mutable_context =
         const_cast<ModulePathContext*>(context);
     AcquireSRWLockShared(&mutable_context->dynamic_imports_lock);
@@ -1184,7 +1183,14 @@ ULONG_PTR FindOriginalImport(
         }
     }
     ReleaseSRWLockShared(&mutable_context->dynamic_imports_lock);
-    return original;
+    if (original) return original;
+
+    for (auto it = context->patches.rbegin(); it != context->patches.rend(); ++it) {
+        if (it->module == module && it->symbol &&
+            std::strcmp(it->symbol, symbol) == 0)
+            return it->original;
+    }
+    return 0;
 }
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(

@@ -308,7 +308,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     host->log("bridge sample: invoking static CRT _stat alias");
     struct _stat static_stat{};
     if (_stat("bridge_module_probe.txt", &static_stat) != 0 ||
-        static_stat.st_size != std::strlen("module-local-ok"))
+        static_stat.st_size != static_cast<decltype(static_stat.st_size)>(std::strlen("module-local-ok")))
         return 104;
 
     host->log("bridge sample: resolving dynamic CRT _stat64i32");
@@ -318,13 +318,13 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!dynamic_stat64i32) return 105;
     struct _stat64i32 dynamic_stat64i32_data{};
     if (dynamic_stat64i32("bridge_module_probe.txt", &dynamic_stat64i32_data) != 0 ||
-        dynamic_stat64i32_data.st_size != std::strlen("module-local-ok"))
+        dynamic_stat64i32_data.st_size != static_cast<decltype(dynamic_stat64i32_data.st_size)>(std::strlen("module-local-ok")))
         return 106;
 
     host->log("bridge sample: invoking static CRT _wstat64i32");
     struct _stat64i32 static_wstat_data{};
     if (_wstat64i32(L"bridge_module_probe.txt", &static_wstat_data) != 0 ||
-        static_wstat_data.st_size != std::strlen("module-local-ok"))
+        static_wstat_data.st_size != static_cast<decltype(static_wstat_data.st_size)>(std::strlen("module-local-ok")))
         return 107;
 
     host->log("bridge sample: resolving dynamic CRT _wstat64i32");
@@ -336,7 +336,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     struct _stat64i32 dynamic_wstat64i32_data{};
     if (dynamic_wstat64i32(L"bridge_module_probe.txt",
             &dynamic_wstat64i32_data) != 0 ||
-        dynamic_wstat64i32_data.st_size != std::strlen("module-local-ok"))
+        dynamic_wstat64i32_data.st_size != static_cast<decltype(dynamic_wstat64i32_data.st_size)>(std::strlen("module-local-ok")))
         return 109;
 
     // The UCRT's public _findfirst alias is exported as _findfirst64i32.

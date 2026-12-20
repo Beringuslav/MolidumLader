@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fcntl.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1844,6 +1845,129 @@ __declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
     return original(path);
 }
 
+
+DWORD GetWorkerCrtOpenDisposition(int flags) {
+    if (flags & _O_CREAT) {
+        if (flags & _O_EXCL) return CREATE_NEW;
+        return (flags & _O_TRUNC) ? CREATE_ALWAYS : OPEN_ALWAYS;
+    }
+    return (flags & _O_TRUNC) ? TRUNCATE_EXISTING : OPEN_EXISTING;
+}
+
+__declspec(noinline) int __cdecl RedirectOpen(LPCSTR path, int flags, ...) {
+    HMODULE caller_module = nullptr; std::string directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1;
+    using Fn = int (__cdecl *)(LPCSTR, int, ...);
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, "_open"));
+    if (!original) return -1;
+    std::string resolved;
+    const bool create = (flags & _O_CREAT) != 0;
+    const bool map = (flags & (_O_CREAT | _O_TRUNC)) ?
+        ResolveWorkerCreatePathA(directory, path, GetWorkerCrtOpenDisposition(flags), resolved) :
+        ResolveWorkerGamePathA(directory, path, resolved);
+    if (map) { resolved = vcsml_module_path::ExtendedLengthPathA(resolved); path = resolved.c_str(); }
+    if (create) { va_list args; va_start(args, flags); int mode = va_arg(args, int); va_end(args); return original(path, flags, mode); }
+    return original(path, flags);
+}
+__declspec(noinline) int __cdecl RedirectWopen(LPCWSTR path, int flags, ...) {
+    HMODULE caller_module = nullptr; std::string directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1;
+    using Fn = int (__cdecl *)(LPCWSTR, int, ...);
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, "_wopen"));
+    if (!original) return -1;
+    std::wstring resolved;
+    const bool create = (flags & _O_CREAT) != 0;
+    const bool map = (flags & (_O_CREAT | _O_TRUNC)) ?
+        ResolveWorkerCreatePathW(directory, path, GetWorkerCrtOpenDisposition(flags), resolved) :
+        ResolveWorkerGamePathW(directory, path, resolved);
+    if (map) { resolved = vcsml_module_path::ExtendedLengthPathW(resolved); path = resolved.c_str(); }
+    if (create) { va_list args; va_start(args, flags); int mode = va_arg(args, int); va_end(args); return original(path, flags, mode); }
+    return original(path, flags);
+}
+__declspec(noinline) int __cdecl RedirectSopen(LPCSTR path, int flags, int share, ...) {
+    HMODULE caller_module = nullptr; std::string directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1;
+    using Fn = int (__cdecl *)(LPCSTR, int, int, ...);
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, "_sopen"));
+    if (!original) return -1;
+    std::string resolved; const bool create = (flags & _O_CREAT) != 0;
+    const bool map = (flags & (_O_CREAT | _O_TRUNC)) ?
+        ResolveWorkerCreatePathA(directory, path, GetWorkerCrtOpenDisposition(flags), resolved) :
+        ResolveWorkerGamePathA(directory, path, resolved);
+    if (map) { resolved = vcsml_module_path::ExtendedLengthPathA(resolved); path = resolved.c_str(); }
+    if (create) { va_list args; va_start(args, share); int mode = va_arg(args, int); va_end(args); return original(path, flags, share, mode); }
+    return original(path, flags, share);
+}
+__declspec(noinline) int __cdecl RedirectWsopen(LPCWSTR path, int flags, int share, ...) {
+    HMODULE caller_module = nullptr; std::string directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1;
+    using Fn = int (__cdecl *)(LPCWSTR, int, int, ...);
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, "_wsopen"));
+    if (!original) return -1;
+    std::wstring resolved; const bool create = (flags & _O_CREAT) != 0;
+    const bool map = (flags & (_O_CREAT | _O_TRUNC)) ?
+        ResolveWorkerCreatePathW(directory, path, GetWorkerCrtOpenDisposition(flags), resolved) :
+        ResolveWorkerGamePathW(directory, path, resolved);
+    if (map) { resolved = vcsml_module_path::ExtendedLengthPathW(resolved); path = resolved.c_str(); }
+    if (create) { va_list args; va_start(args, share); int mode = va_arg(args, int); va_end(args); return original(path, flags, share, mode); }
+    return original(path, flags, share);
+}
+
+#define VCSML_CRT_STAT_REDIRECT(name, symbol, path_type, string_type, resolve_fn, extend_fn) \
+__declspec(noinline) int __cdecl name(path_type path, void* buffer) { \
+    HMODULE caller_module = nullptr; std::string directory; \
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1; \
+    using Fn = int (__cdecl *)(path_type, void*); \
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, symbol)); \
+    if (!original) return -1; string_type resolved; \
+    if (resolve_fn(directory, path, resolved)) { resolved = extend_fn(resolved); path = resolved.c_str(); } \
+    return original(path, buffer); \
+}
+VCSML_CRT_STAT_REDIRECT(RedirectStat, "_stat", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstat, "_wstat", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_STAT_REDIRECT(RedirectStat64, "_stat64", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstat64, "_wstat64", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+#undef VCSML_CRT_STAT_REDIRECT
+
+#define VCSML_CRT_FIND_REDIRECT(name, symbol, path_type, string_type, candidate_fn, extend_fn) \
+__declspec(noinline) intptr_t __cdecl name(path_type path, void* data) { \
+    HMODULE caller_module = nullptr; std::string directory; \
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return static_cast<intptr_t>(-1); \
+    using Fn = intptr_t (__cdecl *)(path_type, void*); \
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, symbol)); \
+    if (!original) return static_cast<intptr_t>(-1); string_type candidate; \
+    if (candidate_fn(directory, path, candidate)) { \
+        candidate = extend_fn(candidate); intptr_t result = original(candidate.c_str(), data); \
+        if (result != static_cast<intptr_t>(-1)) return result; \
+    } \
+    return original(path, data); \
+}
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirst, "_findfirst", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst, "_wfindfirst", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirst64, "_findfirst64", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst64, "_wfindfirst64", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirstI64, "_findfirsti64", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirstI64, "_wfindfirsti64", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+#undef VCSML_CRT_FIND_REDIRECT
+
+#define VCSML_CRT_UNARY_REDIRECT(name, symbol, path_type, string_type, resolve_fn, extend_fn) \
+__declspec(noinline) int __cdecl name(path_type path) { \
+    HMODULE caller_module = nullptr; std::string directory; \
+    if (!GetCallerModule(_ReturnAddress(), caller_module, directory)) return -1; \
+    using Fn = int (__cdecl *)(path_type); \
+    Fn original = reinterpret_cast<Fn>(FindOriginalImport(caller_module, symbol)); \
+    if (!original) return -1; string_type resolved; \
+    if (resolve_fn(directory, path, resolved)) { resolved = extend_fn(resolved); path = resolved.c_str(); } \
+    return original(path); \
+}
+VCSML_CRT_UNARY_REDIRECT(RedirectUnlink, "_unlink", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_UNARY_REDIRECT(RedirectWunlink, "_wunlink", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_UNARY_REDIRECT(RedirectMkdir, "_mkdir", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_UNARY_REDIRECT(RedirectWmkdir, "_wmkdir", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_UNARY_REDIRECT(RedirectRmdir, "_rmdir", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_UNARY_REDIRECT(RedirectWrmdir, "_wrmdir", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+#undef VCSML_CRT_UNARY_REDIRECT
+
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
     void* device, LPCSTR path, void* texture) {
     HMODULE caller_module = nullptr;
@@ -2707,6 +2831,26 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectWrename), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wremove",
         reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_open", reinterpret_cast<ULONG_PTR>(&RedirectOpen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wopen", reinterpret_cast<ULONG_PTR>(&RedirectWopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_sopen", reinterpret_cast<ULONG_PTR>(&RedirectSopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wsopen", reinterpret_cast<ULONG_PTR>(&RedirectWsopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stat", reinterpret_cast<ULONG_PTR>(&RedirectStat), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wmkdir", reinterpret_cast<ULONG_PTR>(&RedirectWmkdir), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_rmdir", reinterpret_cast<ULONG_PTR>(&RedirectRmdir), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wrmdir", reinterpret_cast<ULONG_PTR>(&RedirectWrmdir), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DCompileFromFile",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DCompileFromFile@36",

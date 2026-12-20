@@ -2235,6 +2235,34 @@ void TestOriginalPathRedirectSymbolCoverage() {
             std::string("The original path redirect symbol is missing: ") + symbol;
         Require(redirects.find(quoted) != std::string::npos, error.c_str());
     }
+    std::ifstream worker_source("bridge/vcs-x86-worker.cpp");
+    Require(worker_source.good(),
+        "Could not open x86 worker source for CRT path API coverage checks.");
+    const std::string worker_contents(
+        (std::istreambuf_iterator<char>(worker_source)),
+        std::istreambuf_iterator<char>());
+    const std::size_t worker_begin =
+        worker_contents.find("bool PatchModulePathImports(HMODULE module) {");
+    const std::size_t worker_end =
+        worker_contents.find("void RestoreModuleImportPatches(HMODULE module)", worker_begin);
+    Require(worker_begin != std::string::npos &&
+            worker_end != std::string::npos && worker_end > worker_begin,
+        "Could not locate the x86 worker import redirect table.");
+    const std::string worker_redirects =
+        worker_contents.substr(worker_begin, worker_end - worker_begin);
+    const char* x86_crt_symbols[] = {
+        "_open", "_wopen", "_sopen", "_wsopen", "_stat", "_wstat",
+        "_stat64", "_wstat64", "_findfirst", "_wfindfirst",
+        "_findfirst64", "_wfindfirst64", "_findfirsti64", "_wfindfirsti64",
+        "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir"
+    };
+    for (const char* symbol : x86_crt_symbols) {
+        const std::string quoted = std::string("\\\"") + symbol + "\\\"";
+        const std::string error =
+            std::string("The x86 worker CRT path redirect is missing: ") + symbol;
+        Require(worker_redirects.find(quoted) != std::string::npos, error.c_str());
+    }
+
 }
 
 void TestUserProcessMemoryRangeValidation() {

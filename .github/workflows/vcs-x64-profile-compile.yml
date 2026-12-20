@@ -50,6 +50,7 @@ permissions:
 jobs:
   compile-x64-helpers:
     runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -174,8 +175,16 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Native module validation test compilation failed." }
-          build\vcsasi_module_tests.exe build\vcsasi_parent_fixture.dll build\vcsasi_dependency_fixture.dll build\vcs-bridge-sample-x86.dll
-          if ($LASTEXITCODE -ne 0) { throw "Native module validation tests failed." }
+          $testProcess = Start-Process -FilePath "build\vcsasi_module_tests.exe" -ArgumentList @("build\vcsasi_parent_fixture.dll", "build\vcsasi_dependency_fixture.dll", "build\vcs-bridge-sample-x86.dll") -NoNewWindow -PassThru -RedirectStandardOutput "build\vcsasi_module_tests.stdout.log" -RedirectStandardError "build\vcsasi_module_tests.stderr.log"
+          if (-not $testProcess.WaitForExit(90000)) {
+            & taskkill.exe /PID $testProcess.Id /T /F | Out-Null
+            if (Test-Path "build\vcsasi_module_tests.stdout.log") { Get-Content "build\vcsasi_module_tests.stdout.log" }
+            if (Test-Path "build\vcsasi_module_tests.stderr.log") { Get-Content "build\vcsasi_module_tests.stderr.log" }
+            throw "Native module validation tests timed out after 90 seconds."
+          }
+          if (Test-Path "build\vcsasi_module_tests.stdout.log") { Get-Content "build\vcsasi_module_tests.stdout.log" }
+          if (Test-Path "build\vcsasi_module_tests.stderr.log") { Get-Content "build\vcsasi_module_tests.stderr.log" }
+          if ($testProcess.ExitCode -ne 0) { throw "Native module validation tests failed with exit code $($testProcess.ExitCode)." }
       - name: Build and run VCS overlay unit tests
         shell: pwsh
         run: |

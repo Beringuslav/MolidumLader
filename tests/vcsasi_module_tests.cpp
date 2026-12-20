@@ -685,6 +685,30 @@ void TestVcsPluginApiInitialization(
     g_game_root = previous_game_root;
 }
 
+void TestWorkerExecutablePathSupportsLongModulePaths() {
+    std::string long_module_path = "C:\\";
+    for (int i = 0; i < 4; ++i) {
+        long_module_path += std::string(90, static_cast<char>('a' + i));
+        long_module_path += "\\";
+    }
+    long_module_path += "std.vcsasi.dll";
+    Require(long_module_path.size() > MAX_PATH,
+        "The synthetic module path did not exceed MAX_PATH.");
+
+    std::string worker_path;
+    Require(BuildWorkerExecutablePath(long_module_path, worker_path),
+        "The x86 worker path could not be derived from a long module path.");
+    Require(worker_path.size() > MAX_PATH &&
+        worker_path.substr(worker_path.find_last_of("\\/") + 1) ==
+            "vcs-x86-worker.exe",
+        "The x86 worker path was truncated or had an incorrect executable name.");
+
+    std::string current_module_path;
+    Require(GetModuleFileNameDynamicA(GetModuleHandleA(nullptr), current_module_path) &&
+        !current_module_path.empty(),
+        "The dynamic module-path reader could not retrieve the test executable path.");
+}
+
 void TestOriginalModuleExtensionFiltering() {
     Require(IsModuleExtension("mods\\plugins\\visual.asi"),
         "An ASI plugin extension was rejected.");
@@ -2248,6 +2272,7 @@ int main(int argc, char** argv) {
         std::cout << "[native module tests] TestOriginalD3D9ProxyDuplicateSemantics();" << std::endl;
         TestOriginalD3D9ProxyDuplicateSemantics();
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;
+        TestWorkerExecutablePathSupportsLongModulePaths();
         TestOriginalModuleExtensionFiltering();
         std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);" << std::endl;
         TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);

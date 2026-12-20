@@ -4777,6 +4777,35 @@ bool StopBridgeByIdentity(const std::string& identity) {
     return true;
 }
 
+bool GetModuleFileNameDynamicA(HMODULE module, std::string& module_path) {
+    if (!module) return false;
+    std::size_t capacity = MAX_PATH;
+    constexpr std::size_t kMaximumPathCapacity = 32768;
+    while (capacity <= kMaximumPathCapacity) {
+        std::vector<char> buffer(capacity, '\0');
+        const DWORD length = GetModuleFileNameA(
+            module, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (!length) return false;
+        if (length < buffer.size()) {
+            module_path.assign(buffer.data(), length);
+            return true;
+        }
+        if (capacity == kMaximumPathCapacity) break;
+        capacity = (std::min)(capacity * 2, kMaximumPathCapacity);
+    }
+    return false;
+}
+
+bool BuildWorkerExecutablePath(
+    const std::string& module_path, std::string& worker_path) {
+    const std::size_t slash = module_path.find_last_of("\\/");
+    if (slash == std::string::npos || slash + 1 >= module_path.size())
+        return false;
+    worker_path = module_path.substr(0, slash + 1);
+    worker_path += "vcs-x86-worker.exe";
+    return true;
+}
+
 int OnStartup(modloader_plugin_t* data) {
 
     if (!data || !data->loader || !data->loader->gamepath) return 1;
@@ -4792,15 +4821,9 @@ int OnStartup(modloader_plugin_t* data) {
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
             reinterpret_cast<LPCSTR>(&OnStartup), &self)) {
-        char module_path[MAX_PATH] = {};
-        const DWORD length = GetModuleFileNameA(self, module_path, MAX_PATH);
-        if (length && length < MAX_PATH) {
-            g_worker_path.assign(module_path, length);
-            const std::size_t slash = g_worker_path.find_last_of("\\/");
-            if (slash != std::string::npos)
-                g_worker_path.resize(slash + 1);
-            g_worker_path += "vcs-x86-worker.exe";
-        }
+        std::string module_path;
+        if (GetModuleFileNameDynamicA(self, module_path))
+            BuildWorkerExecutablePath(module_path, g_worker_path);
     }
 
     HMODULE main_module = GetModuleHandleA(nullptr);

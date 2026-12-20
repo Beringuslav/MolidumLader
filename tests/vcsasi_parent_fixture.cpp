@@ -238,7 +238,7 @@ DWORD WINAPI VcsasiParentDynamicCrtFindFirstResult(void) {
     if (!crt) return 1;
     using FindFirstFn = intptr_t (__cdecl*)(const char*, _finddata_t*);
     using FindCloseFn = int (__cdecl*)(intptr_t);
-    auto find_first = reinterpret_cast<FindFirstFn>(GetProcAddress(crt, "_findfirst"));
+    auto find_first = reinterpret_cast<FindFirstFn>(GetProcAddress(crt, "_findfirst64"));
     auto find_close = reinterpret_cast<FindCloseFn>(GetProcAddress(crt, "_findclose"));
     if (!find_first) return 2;
     if (!find_close) return 3;
@@ -264,7 +264,7 @@ BOOL WINAPI VcsasiParentDynamicCrtWFindFirstProbe(void) {
     using FindFirstFn = intptr_t (__cdecl*)(const wchar_t*, _wfinddata_t*);
     using FindCloseFn = int (__cdecl*)(intptr_t);
     auto find_first = reinterpret_cast<FindFirstFn>(
-        crt ? GetProcAddress(crt, "_wfindfirst") : nullptr);
+        crt ? GetProcAddress(crt, "_wfindfirst64") : nullptr);
     auto find_close = reinterpret_cast<FindCloseFn>(
         crt ? GetProcAddress(crt, "_findclose") : nullptr);
     if (!find_first || !find_close) return FALSE;

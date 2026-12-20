@@ -2003,8 +2003,30 @@ bool BuildDataCacheLocked(
         return input.eof() || input.good();
     };
 
-    const std::string base_path = g_game_path + spec.target_relative;
-    if (!merge_file(base_path)) return false;
+    std::string base_path;
+    if (spec.id == std::string("gta_vcs")) {
+        // gta_vc.dat is the legacy filename for the same logical VCS data set.
+        // Select one canonical stock base independent of which alias the game
+        // happens to open first; prefer the modern name when both are present.
+        const std::string modern_path = g_game_path + "data\\gta_vcs.dat";
+        const std::string legacy_path = g_game_path + "data\\gta_vc.dat";
+        if (IsRegularFileA(modern_path))
+            base_path = modern_path;
+        else if (IsRegularFileA(legacy_path))
+            base_path = legacy_path;
+    } else {
+        base_path = g_game_path + spec.target_relative;
+    }
+
+    if (!base_path.empty()) {
+        if (!merge_file(base_path)) return false;
+    } else if (spec.id != std::string("gta_vcs") ||
+        (overlays.empty() && !HasCustomArchiveRegistrations() &&
+            !HasStreamResources())) {
+        // A VCS DAT overlay or generated archive can supply the logical data
+        // file when neither stock filename exists in the installation.
+        return false;
+    }
 
     // Original std.data inserts parsed README directives after the stock DAT
     // and before installed mod DAT files. Readme keys are unique, so preserve
@@ -5375,9 +5397,15 @@ int OnStartup(modloader_plugin_t* data) {
     g_discovered_archive_specs.clear();
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
     DiscoverOnDiskArchivePairs();
-    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vcs.dat");
-    DiscoverStockArchivesFromDataFile(g_game_path + "data\\gta_vc.dat");
-    DiscoverStockArchivesFromDataFile(g_game_path + "data\\default.dat");
+    const std::string gta_vcs_data_path = g_game_path + "data\\gta_vcs.dat";
+    const std::string gta_vc_data_path = g_game_path + "data\\gta_vc.dat";
+    const std::string default_data_path = g_game_path + "data\\default.dat";
+    if (IsRegularFileA(gta_vcs_data_path))
+        DiscoverStockArchivesFromDataFile(gta_vcs_data_path);
+    if (IsRegularFileA(gta_vc_data_path))
+        DiscoverStockArchivesFromDataFile(gta_vc_data_path);
+    if (IsRegularFileA(default_data_path))
+        DiscoverStockArchivesFromDataFile(default_data_path);
     RefreshDirectorylessImageOverlayIndex();
 
     if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {

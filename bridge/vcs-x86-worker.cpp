@@ -213,7 +213,7 @@ uint32_t __cdecl HostQueryProcessMemory(
     uint64_t address, VCSML_BridgeMemoryInfo* info) {
     if (!info) return 0;
     std::vector<unsigned char> response;
-    if (!SendMessage(QueryProcessMemory, &address, sizeof(address), response) ||
+    if (!SendMessage(vcsml_bridge::QueryProcessMemory, &address, sizeof(address), response) ||
         response.size() != sizeof(*info))
         return 0;
     std::memcpy(info, response.data(), sizeof(*info));
@@ -225,7 +225,7 @@ uint32_t __cdecl HostReadProcessMemory(
     if (!buffer || size == 0 || size > VCSML_BRIDGE_MAX_MESSAGE) return 0;
     MemoryRequest request{address, size};
     std::vector<unsigned char> response;
-    if (!SendMessage(ReadProcessMemory, &request, sizeof(request), response) ||
+    if (!SendMessage(vcsml_bridge::ReadProcessMemory, &request, sizeof(request), response) ||
         response.size() != size)
         return 0;
     std::memcpy(buffer, response.data(), size);
@@ -242,7 +242,7 @@ uint32_t __cdecl HostWriteProcessMemory(
     std::memcpy(payload.data(), &request, sizeof(request));
     std::memcpy(payload.data() + sizeof(request), buffer, size);
     std::vector<unsigned char> response;
-    if (!SendMessage(WriteProcessMemory, payload.data(),
+    if (!SendMessage(vcsml_bridge::WriteProcessMemory, payload.data(),
             static_cast<uint32_t>(payload.size()), response) ||
         response.size() != sizeof(uint32_t))
         return 0;

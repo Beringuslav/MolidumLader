@@ -2460,7 +2460,7 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                             memory_request.size, false)) {
                         response_payload.resize(memory_request.size);
                         SIZE_T bytes_read = 0;
-                        if (!ReadProcessMemory(GetCurrentProcess(),
+                        if (!::ReadProcessMemory(GetCurrentProcess(),
                                 reinterpret_cast<const void*>(
                                     static_cast<std::uintptr_t>(memory_request.address)),
                                 response_payload.data(), memory_request.size, &bytes_read) ||
@@ -2583,7 +2583,7 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                     IsCommittedMemoryRange(memory_request.address, memory_request.size, false)) {
                     response_payload.resize(memory_request.size);
                     SIZE_T bytes_read = 0;
-                    if (!ReadProcessMemory(GetCurrentProcess(),
+                    if (!::ReadProcessMemory(GetCurrentProcess(),
                             reinterpret_cast<const void*>(
                                 static_cast<std::uintptr_t>(memory_request.address)),
                             response_payload.data(), memory_request.size, &bytes_read) ||

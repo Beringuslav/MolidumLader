@@ -35,15 +35,6 @@ typedef uint32_t (__cdecl *VCSML_BridgeGetModuleInfoFn)(
     const char* module_name, uint64_t* base_address, uint64_t* image_size);
 typedef uint32_t (__cdecl *VCSML_BridgeReadModuleMemoryFn)(
     uint64_t module_base, uint64_t address, void* buffer, uint32_t size);
-typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleMemoryFn)(
-    uint64_t module_base, uint64_t address, const void* buffer, uint32_t size);
-typedef uint32_t (__cdecl *VCSML_BridgeQueryProcessMemoryFn)(
-    uint64_t address, VCSML_BridgeMemoryInfo* info);
-typedef uint32_t (__cdecl *VCSML_BridgeReadProcessMemoryFn)(
-    uint64_t address, void* buffer, uint32_t size);
-typedef uint32_t (__cdecl *VCSML_BridgeWriteProcessMemoryFn)(
-    uint64_t address, const void* buffer, uint32_t size);
-
 #pragma pack(push, 1)
 typedef struct VCSML_BridgeMemoryInfo {
     uint64_t base_address;
@@ -54,6 +45,15 @@ typedef struct VCSML_BridgeMemoryInfo {
     uint32_t reserved;
 } VCSML_BridgeMemoryInfo;
 #pragma pack(pop)
+
+typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleMemoryFn)(
+    uint64_t module_base, uint64_t address, const void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeQueryProcessMemoryFn)(
+    uint64_t address, VCSML_BridgeMemoryInfo* info);
+typedef uint32_t (__cdecl *VCSML_BridgeReadProcessMemoryFn)(
+    uint64_t address, void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeWriteProcessMemoryFn)(
+    uint64_t address, const void* buffer, uint32_t size);
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;

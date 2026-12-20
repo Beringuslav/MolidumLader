@@ -530,7 +530,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         return 26;
     }
     const std::string module_probe_path = module_directory + "\\bridge_module_probe.txt";
-    const std::string shutdown_probe_path = std::string(game_root) + "\\bridge_shutdown_probe.txt";
+    const std::string shutdown_probe_path =
+        module_directory + "\\bridge_shutdown_probe.txt";
     HANDLE module_probe = CreateFileA(module_probe_path.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (module_probe == INVALID_HANDLE_VALUE) return 17;
@@ -820,7 +821,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         return 20;
     }
     if (!shutdown_marker_ok) {
-        std::fprintf(stderr, "Bridge module shutdown callback did not use the translated scripts-folder root.\\n");
+        std::fprintf(stderr, "Bridge module shutdown callback did not use its translated module directory.\\n");
         return 19;
     }
     if (!resolved_path_ok) {

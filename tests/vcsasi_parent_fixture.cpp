@@ -42,9 +42,8 @@ BOOL WINAPI VcsasiParentDynamicCrtProbe(void) {
         crt ? GetProcAddress(crt, "fopen") : nullptr);
     if (!open_file) return FALSE;
 
-    FILE* stream = open_file("dynamic-crt.marker", "wb");
-    if (!stream) return FALSE;
-    const int written = std::fputs("dynamic CRT path probe", stream);
-    const int closed = std::fclose(stream);
-    return written >= 0 && closed == 0;
+    // The test only needs to verify the dynamically resolved fopen target and
+    // its translated destination. Do not pass a FILE object across CRT entry
+    // points in this fixture; that would test CRT ownership, not path routing.
+    return open_file("dynamic-crt.marker", "wb") != nullptr;
 }

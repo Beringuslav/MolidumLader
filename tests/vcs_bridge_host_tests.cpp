@@ -168,25 +168,28 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         case Log:
             if (!payload.empty()) {
                 payload.back() = 0;
-                std::printf("bridge log: %s\n",
-                    reinterpret_cast<const char*>(payload.data()));
+                const char* message =
+                    reinterpret_cast<const char*>(payload.data());
+                std::printf("bridge log: %s\\n", message);
+                if (!shutdown_injected &&
+                    std::strcmp(message,
+                        "bridge ABI sample read game files and accessed the x64 main image") == 0) {
+                    // Queue shutdown while the plugin's final initialization
+                    // RPC is awaiting its response; Ready must still complete.
+                    MessageHeader shutdown{};
+                    shutdown.magic = kMagic;
+                    shutdown.version = kVersion;
+                    shutdown.type = Shutdown;
+                    if (!WriteExact(pipe, &shutdown, sizeof(shutdown)))
+                        return false;
+                    shutdown_injected = true;
+                }
             }
             break;
 
         case GetGameRoot:
             response.assign(game_root.begin(), game_root.end());
             response.push_back(0);
-            if (!shutdown_injected) {
-                // Exercise the race where StopBridgeWorker queues Shutdown
-                // while the x86 worker is blocked waiting for this RPC reply.
-                MessageHeader shutdown{};
-                shutdown.magic = kMagic;
-                shutdown.version = kVersion;
-                shutdown.type = Shutdown;
-                if (!WriteExact(pipe, &shutdown, sizeof(shutdown)))
-                    return false;
-                shutdown_injected = true;
-            }
             break;
 
         case GetModulePath:

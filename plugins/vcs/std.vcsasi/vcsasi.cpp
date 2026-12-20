@@ -3032,13 +3032,11 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
         return false;
     }
 
-    DWORD pipe_mode = PIPE_READMODE_BYTE | PIPE_WAIT;
-    if (!SetNamedPipeHandleState(worker->pipe, &pipe_mode, nullptr, nullptr)) {
-        Log("failed to switch x86 bridge pipe to blocking mode.");
-        StopBridgeWorker(worker);
-        return false;
-    }
-
+    // Keep the server endpoint in PIPE_NOWAIT mode established by CreateNamedPipe.
+    // ReadPipeExact explicitly polls ERROR_NO_DATA/ERROR_PIPE_LISTENING; changing
+    // this server handle to PIPE_WAIT makes synchronous shutdown writes capable
+    // of blocking behind an idle or stalled peer.
+    
     MessageHeader hello{};
     if (!ReadPipeExact(worker->pipe, &hello, sizeof(hello)) ||
         hello.magic != kMagic || hello.version != kVersion ||

@@ -618,8 +618,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryA(
     HMODULE caller_module = nullptr;
     std::string translation_directory, candidate;
     if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
-        vcsml_module_path::BuildCandidateA(
-            g_game_root, translation_directory, path, candidate)) {
+        BuildWorkerModuleCandidateA(translation_directory, path, candidate)) {
         const std::string extended =
             vcsml_module_path::ExtendedLengthPathA(candidate);
         return g_original_create_directory_a(extended.c_str(), security);
@@ -634,8 +633,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryW(
     std::string translation_directory;
     std::wstring candidate;
     if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
-        vcsml_module_path::BuildCandidateW(
-            g_game_root, translation_directory, path, candidate)) {
+        BuildWorkerModuleCandidateW(translation_directory, path, candidate)) {
         const std::wstring extended =
             vcsml_module_path::ExtendedLengthPathW(candidate);
         return g_original_create_directory_w(extended.c_str(), security);
@@ -654,8 +652,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExA(
         if (ResolveWorkerGamePathA(
                 translation_directory, template_path, resolved_template))
             actual_template = resolved_template.c_str();
-        if (vcsml_module_path::BuildCandidateA(
-                g_game_root, translation_directory, new_path, resolved_new))
+        if (BuildWorkerModuleCandidateA(translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
     const std::string extended_template = actual_template
@@ -679,8 +676,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExW(
         if (ResolveWorkerGamePathW(
                 translation_directory, template_path, resolved_template))
             actual_template = resolved_template.c_str();
-        if (vcsml_module_path::BuildCandidateW(
-                g_game_root, translation_directory, new_path, resolved_new))
+        if (BuildWorkerModuleCandidateW(translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
     const std::wstring extended_template = actual_template
@@ -698,8 +694,7 @@ __declspec(noinline) HANDLE WINAPI RedirectFindFirstFileA(
     HMODULE caller_module = nullptr;
     std::string translation_directory, candidate;
     if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
-        vcsml_module_path::BuildSearchPatternA(
-            g_game_root, translation_directory, path, candidate)) {
+        BuildWorkerModuleCandidateA(translation_directory, path, candidate)) {
         const std::string extended =
             vcsml_module_path::ExtendedLengthPathA(candidate);
         HANDLE redirected = g_original_find_first_file_a(extended.c_str(), find_data);
@@ -715,8 +710,7 @@ __declspec(noinline) HANDLE WINAPI RedirectFindFirstFileW(
     std::string translation_directory;
     std::wstring candidate;
     if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
-        vcsml_module_path::BuildSearchPatternW(
-            g_game_root, translation_directory, path, candidate)) {
+        BuildWorkerModuleCandidateW(translation_directory, path, candidate)) {
         const std::wstring extended =
             vcsml_module_path::ExtendedLengthPathW(candidate);
         HANDLE redirected = g_original_find_first_file_w(extended.c_str(), find_data);

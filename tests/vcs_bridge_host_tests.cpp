@@ -528,8 +528,40 @@ int Run(const char* worker_arg, const char* sample_arg) {
     // that translation separately from the module-file RPC service.
     const std::string root_module_probe_path =
         std::string(game_root) + "\\bridge_module_probe.txt";
-    if (!CopyFileA(module_probe_path.c_str(), root_module_probe_path.c_str(), FALSE))
+    HANDLE root_module_probe = CreateFileA(root_module_probe_path.c_str(),
+        GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (root_module_probe == INVALID_HANDLE_VALUE) return 25;
+    const char root_module_probe_data[] = "root-translation-ok";
+    DWORD root_module_probe_written = 0;
+    const BOOL root_module_probe_ok = WriteFile(root_module_probe,
+        root_module_probe_data,
+        static_cast<DWORD>(sizeof(root_module_probe_data) - 1),
+        &root_module_probe_written, nullptr);
+    CloseHandle(root_module_probe);
+    if (!root_module_probe_ok ||
+        root_module_probe_written != sizeof(root_module_probe_data) - 1)
         return 25;
+
+    const std::string module_profile_path =
+        module_directory + "\\bridge_profile.ini";
+    const std::string root_profile_path =
+        std::string(game_root) + "\\bridge_profile.ini";
+    const char module_profile_data[] = "[bridge]\\r\\npath=module-profile\\r\\n";
+    const char root_profile_data[] = "[bridge]\\r\\npath=root-profile\\r\\n";
+    const auto write_profile = [](const std::string& path, const char* data, DWORD size) {
+        HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (output == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const BOOL okay = WriteFile(output, data, size, &written, nullptr);
+        CloseHandle(output);
+        return okay != FALSE && written == size;
+    };
+    if (!write_profile(module_profile_path, module_profile_data,
+            static_cast<DWORD>(sizeof(module_profile_data) - 1)) ||
+        !write_profile(root_profile_path, root_profile_data,
+            static_cast<DWORD>(sizeof(root_profile_data) - 1)))
+        return 26;
 
     const std::string probe_path = std::string(game_root) + "\\bridge_probe.txt";
     HANDLE probe = CreateFileA(probe_path.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -678,6 +710,8 @@ int Run(const char* worker_arg, const char* sample_arg) {
     DeleteFileA(shutdown_probe_path.c_str());
     DeleteFileA(module_probe_path.c_str());
     DeleteFileA(root_module_probe_path.c_str());
+    DeleteFileA(module_profile_path.c_str());
+    DeleteFileA(root_profile_path.c_str());
     const std::string resolved_path_probe_path =
         module_directory + "\\\\bridge_resolve_path_probe.txt";
     HANDLE resolved_path_probe = CreateFileA(resolved_path_probe_path.c_str(),

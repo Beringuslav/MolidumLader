@@ -1,6 +1,8 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 
 static const VCSML_BridgeHostAPI* g_host = nullptr;
@@ -8,6 +10,25 @@ static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
+
+struct ScopedCurrentDirectory {
+    char previous[MAX_PATH] = {};
+    bool valid = false;
+
+    ScopedCurrentDirectory() {
+        const DWORD length = GetCurrentDirectoryA(
+            static_cast<DWORD>(sizeof(previous)), previous);
+        valid = length != 0 && length < sizeof(previous);
+    }
+
+    bool Set(const char* path) {
+        return valid && path && SetCurrentDirectoryA(path) != FALSE;
+    }
+
+    ~ScopedCurrentDirectory() {
+        if (valid) SetCurrentDirectoryA(previous);
+    }
+};
 
 bool IsCurrentDirectoryPath(const char* expected_path) {
     char current_directory[MAX_PATH] = {};
@@ -145,6 +166,76 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     g_init_translation_directory_active =
         IsCurrentDirectoryTranslationDirectory(g_module_path);
     if (!g_init_translation_directory_active) return 12;
+
+    // Leave the plugin's translation directory as the process CWD. Every
+    // path test below must still resolve against this module's own directory.
+    ScopedCurrentDirectory restore_directory;
+    if (!restore_directory.Set(g_game_root)) return 31;
+
+    if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)
+        return 32;
+
+    HANDLE module_path_file = CreateFileA("bridge_module_probe.txt",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (module_path_file == INVALID_HANDLE_VALUE) return 33;
+    char module_path_first_byte = 0;
+    DWORD module_path_bytes = 0;
+    const BOOL module_path_read = ReadFile(module_path_file,
+        &module_path_first_byte, 1, &module_path_bytes, nullptr);
+    CloseHandle(module_path_file);
+    if (!module_path_read || module_path_bytes != 1 ||
+        module_path_first_byte != 'm')
+        return 34;
+
+    HANDLE module_path_file_w = CreateFileW(L"bridge_module_probe.txt",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (module_path_file_w == INVALID_HANDLE_VALUE) return 35;
+    char module_path_first_byte_w = 0;
+    DWORD module_path_bytes_w = 0;
+    const BOOL module_path_read_w = ReadFile(module_path_file_w,
+        &module_path_first_byte_w, 1, &module_path_bytes_w, nullptr);
+    CloseHandle(module_path_file_w);
+    if (!module_path_read_w || module_path_bytes_w != 1 ||
+        module_path_first_byte_w != 'm')
+        return 36;
+
+    char profile_a[64] = {};
+    if (!GetPrivateProfileStringA("bridge", "path", "", profile_a,
+            static_cast<DWORD>(sizeof(profile_a)), "bridge_profile.ini") ||
+        std::strcmp(profile_a, "module-profile") != 0)
+        return 37;
+    wchar_t profile_w[64] = {};
+    if (!GetPrivateProfileStringW(L"bridge", L"path", L"", profile_w,
+            static_cast<DWORD>(sizeof(profile_w) / sizeof(profile_w[0])),
+            L"bridge_profile.ini") ||
+        std::wcscmp(profile_w, L"module-profile") != 0)
+        return 38;
+
+    FILE* ansi_crt_file = std::fopen("bridge_module_probe.txt", "rb");
+    if (!ansi_crt_file) return 39;
+    char ansi_crt_byte = 0;
+    const size_t ansi_crt_read = std::fread(&ansi_crt_byte, 1, 1, ansi_crt_file);
+    std::fclose(ansi_crt_file);
+    if (ansi_crt_read != 1 || ansi_crt_byte != 'm') return 40;
+
+    FILE* wide_crt_file = _wfopen(L"bridge_module_probe.txt", L"rb");
+    if (!wide_crt_file) return 41;
+    char wide_crt_byte = 0;
+    const size_t wide_crt_read = std::fread(&wide_crt_byte, 1, 1, wide_crt_file);
+    std::fclose(wide_crt_file);
+    if (wide_crt_read != 1 || wide_crt_byte != 'm') return 42;
+
+    WIN32_FIND_DATAA find_data_a{};
+    HANDLE find_a = FindFirstFileA("bridge_module_probe.txt", &find_data_a);
+    if (find_a == INVALID_HANDLE_VALUE) return 43;
+    FindClose(find_a);
+    WIN32_FIND_DATAW find_data_w{};
+    HANDLE find_w = FindFirstFileW(L"bridge_module_probe.txt", &find_data_w);
+    if (find_w == INVALID_HANDLE_VALUE) return 44;
+    FindClose(find_w);
 
     char module_data[64] = {};
     const uint32_t module_size = g_host->read_module_file(

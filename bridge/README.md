@@ -42,14 +42,15 @@ Available services:
 ## Native x64 path translation
 ## x86 worker path translation
 
-For modules and dependencies loaded from the game root, the x86 worker currently patches these imported Win32 path APIs:
+For game-root modules and their loaded dependencies, the x86 worker applies the original `std.asi` path-translation surface to imported APIs:
 
-- `GetFileAttributesA/W`
-- `CreateFileA/W`
-- `LoadLibraryA/W` and `LoadLibraryExA/W`
-- `FreeLibrary`
+- File and directory APIs: `CreateDirectoryA/W`, `CreateDirectoryExA/W`, `CreateFileA/W`, `GetFileAttributesA/W`, `GetFileAttributesExA/W`, `FindFirstFileA/W`, `FindNextFileA/W`, `FindClose`.
+- Module and working-directory APIs: `LoadLibraryA/W`, `LoadLibraryExA/W`, `GetModuleFileNameA/W`, `SetCurrentDirectoryA/W`, `FreeLibrary`.
+- INI profile APIs: all A/W `GetPrivateProfileInt`, `GetPrivateProfileSection`, `GetPrivateProfileSectionNames`, `GetPrivateProfileString`, `GetPrivateProfileStruct`, `WritePrivateProfileSection`, `WritePrivateProfileString`, and `WritePrivateProfileStruct` variants.
+- CRT APIs: `fopen`, `freopen`, `fopen_s`, `freopen_s`, `rename`, `remove`, and the corresponding `_w...` variants.
+- Graphics/audio path APIs: original `std.asi` D3DX file loaders, shader/effect/mesh functions, surface save functions, and `BASS_MusicLoad`, `BASS_SampleLoad`, `BASS_StreamCreateFile`.
 
-Resolution checks the module's translation directory first, then asks the host's `resolve_game_file_path` service for the VCSFS-selected game path. This is the initial x86 Win32 path-translation surface; the remaining original `std.asi` WinAPI and CRT translators are still being ported and are not claimed as complete.
+The worker resolves paths using the calling module's translation directory first, then asks the host's `resolve_game_file_path` service for the VCSFS-selected game path. This covers the original translator registrations currently ported; the separate CLEO-specific `FindNextFileA/W` and `FindClose` hooks remain deferred with CLEO integration.
 
 
 The native x64 loader applies caller-scoped import redirects to the module and its tracked in-game dependencies. The implemented path-aware API set includes Win32 file and directory operations (`CreateFile`, `DeleteFile`, `CopyFile`, `MoveFile`, `FindFirstFile`, `CreateDirectory`, file attributes, `SetCurrentDirectory` (retaining the original process-relative behavior), `GetModuleFileName`, and `LoadLibrary`, with ANSI and Unicode variants where provided), INI profile reads and writes, Direct3D/D3DX file APIs, BASS file loaders, and the original Mod Loader CRT path functions: `fopen`, `freopen`, `fopen_s`, `freopen_s`, their wide-character counterparts, `rename`, `remove`, `_wrename`, `_wremove`, `_access`, and `_waccess`.

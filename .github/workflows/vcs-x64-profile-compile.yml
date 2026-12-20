@@ -118,7 +118,7 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT bridge\vcs-x86-worker.cpp /I include /I include\modloader\vcs_bridge /link /SUBSYSTEM:CONSOLE shell32.lib /OUT:build\vcs-x86-worker.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge worker compilation failed." }
-          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_sample_x86.cpp /I include /link /OUT:build\vcs-bridge-sample-x86.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MD /LD tests\vcs_bridge_sample_x86.cpp /I include /link /OUT:build\vcs-bridge-sample-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge sample compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_legacy_x86.cpp /link /OUT:build\vcs-bridge-legacy-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "legacy x86 bridge rejection fixture compilation failed." }

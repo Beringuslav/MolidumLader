@@ -12,6 +12,7 @@
 #include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
+#include <modloader/vcs_x64/vcs_plugin_api.hpp>
 
 #include <intrin.h>
 
@@ -45,6 +46,7 @@ struct ModulePathContext {
     volatile LONG loading = 1;
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
+    VCSPLUGIN_Context vcs_plugin_context{};
 };
 HMODULE LoadLibraryAWithModuleContext(ModulePathContext* context, LPCSTR path);
 HMODULE LoadLibraryWWithModuleContext(ModulePathContext* context, LPCWSTR path);
@@ -58,6 +60,8 @@ struct LoadedModule {
     std::string identity;
     HMODULE handle = nullptr;
     ModulePathContext* path_context = nullptr;
+    bool pinned_until_process_exit = false;
+    bool initialization_succeeded = true;
 };
 
 struct BridgeWorker {
@@ -79,6 +83,7 @@ std::vector<ModulePathContext*> g_module_path_contexts;
 SRWLOCK g_module_path_context_lock = SRWLOCK_INIT;
 std::vector<BridgeWorker*> g_bridge_workers;
 volatile LONG g_bridge_counter = 0;
+volatile LONG g_vcs_plugin_loaded_count = 0;
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
 
@@ -232,15 +237,18 @@ bool IsModuleExtension(const std::string& key) {
     if (extension == "asi" || extension == "cleo")
         return true;
 
-    // Match LINK/2012 std.asi: DLL entries are accepted only for the
-    // Direct3D 9 proxy. Arbitrary DLL files are not Mod Loader plugins.
-    if (extension == "dll") {
-        const std::string filename = key.substr(
-            slash == std::string::npos ? 0 : slash + 1);
-        return filename == "d3d9.dll";
-    }
+    // DLL candidates are filtered by PE architecture and named exports in
+    // GetBehaviour/InstallFile. This keeps ordinary dependency DLLs inert.
+    if (extension == "dll") return true;
 
     return false;
+}
+
+bool IsD3D9Proxy(const std::string& key) {
+    const std::size_t slash = key.find_last_of('\\\\');
+    const std::string filename = key.substr(
+        slash == std::string::npos ? 0 : slash + 1);
+    return filename == "d3d9.dll";
 }
 
 bool IsCleoModule(const std::string& key) {
@@ -2165,6 +2173,19 @@ bool IsAmd64PeImage(const std::string& path, WORD& machine) {
     return valid;
 }
 
+bool HasVcsPluginInitExport(const std::string& path) {
+    // DONT_RESOLVE_DLL_REFERENCES maps the PE image without running DllMain
+    // or resolving dependencies. GetProcAddress can therefore inspect the
+    // export table without executing an untrusted plugin during discovery.
+    HMODULE image = LoadLibraryExA(
+        vcsml_module_path::ExtendedLengthPathA(path).c_str(),
+        nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (!image) return false;
+    const bool found = GetProcAddress(image, "VCSPLUGIN_Init") != nullptr;
+    FreeLibrary(image);
+    return found;
+}
+
 bool IsX86PeImage(const std::string& path, WORD& machine) {
     machine = 0;
     HANDLE file = CreateFileA(vcsml_module_path::ExtendedLengthPathA(path).c_str(), GENERIC_READ,
@@ -2557,6 +2578,159 @@ bool GetImageInfo(HMODULE module, MainModuleInfo& info) {
 bool GetMainImageInfo(MainModuleInfo& info) {
     return GetImageInfo(GetModuleHandleA(nullptr), info);
 }
+
+bool HashFileFnv1a64(const std::string& path, std::uint64_t& hash) {
+    hash = 14695981039346656037ull;
+    HANDLE file = CreateFileA(vcsml_module_path::ExtendedLengthPathA(path).c_str(),
+        GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    unsigned char buffer[64 * 1024];
+    bool okay = true;
+    for (;;) {
+        DWORD bytes_read = 0;
+        if (!ReadFile(file, buffer, sizeof(buffer), &bytes_read, nullptr)) {
+            okay = false;
+            break;
+        }
+        if (bytes_read == 0) break;
+        for (DWORD i = 0; i < bytes_read; ++i) {
+            hash ^= buffer[i];
+            hash *= 1099511628211ull;
+        }
+    }
+    CloseHandle(file);
+    if (!okay) hash = 0;
+    return okay;
+}
+
+bool BuildVcsPluginContext(ModulePathContext* path_context) {
+    if (!path_context) return false;
+    HMODULE game_module = GetModuleHandleA(nullptr);
+    MainModuleInfo image{};
+    if (!game_module || !GetImageInfo(game_module, image)) return false;
+
+    std::vector<char> executable_path(32768, '\\0');
+    const DWORD path_length = GetModuleFileNameA(
+        game_module, executable_path.data(),
+        static_cast<DWORD>(executable_path.size()));
+    if (!path_length || path_length >= executable_path.size()) return false;
+    std::uint64_t binary_hash = 0;
+    if (!HashFileFnv1a64(std::string(executable_path.data(), path_length), binary_hash))
+        return false;
+
+    VCSPLUGIN_Context& context = path_context->vcs_plugin_context;
+    context = {};
+    context.struct_size = static_cast<std::uint32_t>(sizeof(context));
+    context.base = static_cast<std::uintptr_t>(image.base_address);
+    context.image_size = static_cast<std::size_t>(image.image_size);
+    context.module = game_module;
+    // The VCS 20th AE executable currently has no PE version resource.
+    context.file_version_ms = 0;
+    context.file_version_ls = 0;
+    context.binary_hash = binary_hash;
+    context.mods_loaded = static_cast<std::uint32_t>(
+        InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0));
+    // The Mod Loader's active-profile file enumeration is not exposed here.
+    // Zero means "not supplied", rather than inventing a misleading total.
+    context.mods_total = 0;
+    return true;
+}
+
+std::uint32_t GetVcsPluginApiVersion(HMODULE module, const std::string& module_path) {
+    using QueryVersionFn = std::uint32_t (__cdecl*)();
+    auto query = reinterpret_cast<QueryVersionFn>(
+        GetProcAddress(module, "VCSPLUGIN_GetApiVersion"));
+    if (query) return query();
+
+    // Legacy VCSPLUGIN_Init exports do not encode their return type in PE
+    // metadata. A sidecar makes the ABI choice explicit for plugins such as
+    // SkyGfx-VCS (API v2, void return) while current plugins default to v3.
+    const std::string sidecar = module_path + ".vcsplugin.ini";
+    return static_cast<std::uint32_t>(
+        GetPrivateProfileIntA("VCSPLUGIN", "ApiVersion", 3, sidecar.c_str()));
+}
+
+bool InvokeVcsPluginInitV2(
+    FARPROC entry, const VCSPLUGIN_Context* context, DWORD& exception_code) {
+    exception_code = ERROR_SUCCESS;
+    using InitFn = VCSPLUGIN_InitV2;
+    __try {
+        reinterpret_cast<InitFn>(entry)(context);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = GetExceptionCode();
+        return false;
+    }
+}
+
+bool InvokeVcsPluginInitV3(
+    FARPROC entry, const VCSPLUGIN_Context* context,
+    int& result, DWORD& exception_code) {
+    exception_code = ERROR_SUCCESS;
+    result = 0;
+    using InitFn = VCSPLUGIN_InitV3;
+    __try {
+        result = reinterpret_cast<InitFn>(entry)(context);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = GetExceptionCode();
+        return false;
+    }
+}
+
+bool InitializeVcsPlugin(
+    HMODULE module, ModulePathContext* path_context,
+    const std::string& module_path, bool& succeeded) {
+    succeeded = false;
+    FARPROC entry = GetProcAddress(module, "VCSPLUGIN_Init");
+    if (!entry || !BuildVcsPluginContext(path_context)) {
+        Log("VCSPLUGIN module has no usable init export or game context: %s",
+            module_path.c_str());
+        return false;
+    }
+
+    const std::uint32_t api_version =
+        GetVcsPluginApiVersion(module, module_path);
+    VCSPLUGIN_Context& context = path_context->vcs_plugin_context;
+    context.api_version = api_version;
+
+    DWORD exception_code = ERROR_SUCCESS;
+    if (api_version == VCSPLUGIN_API_V2) {
+        if (!InvokeVcsPluginInitV2(entry, &context, exception_code)) {
+            Log("VCSPLUGIN API v2 initialization raised SEH 0x%08lX: %s",
+                static_cast<unsigned long>(exception_code), module_path.c_str());
+            return true; // Keep the module resident: it may have installed hooks.
+        }
+        succeeded = true; // API v2 has a void return by contract.
+    } else if (api_version == VCSPLUGIN_API_V3) {
+        int result = 0;
+        if (!InvokeVcsPluginInitV3(entry, &context, result, exception_code)) {
+            Log("VCSPLUGIN API v3 initialization raised SEH 0x%08lX: %s",
+                static_cast<unsigned long>(exception_code), module_path.c_str());
+            return true; // Do not unload code that may have left hooks behind.
+        }
+        succeeded = result == 1;
+        if (!succeeded) {
+            Log("VCSPLUGIN API v3 initialization returned %d (expected 1): %s",
+                result, module_path.c_str());
+            return true; // API has no standardized shutdown callback.
+        }
+    } else {
+        Log("unsupported VCSPLUGIN API version %lu (expected 2 or 3): %s",
+            static_cast<unsigned long>(api_version), module_path.c_str());
+        return false;
+    }
+
+    if (succeeded) {
+        InterlockedIncrement(&g_vcs_plugin_loaded_count);
+        Log("initialized VCSPLUGIN API v%lu: %s",
+            static_cast<unsigned long>(api_version), module_path.c_str());
+    }
+    return true;
+}
+
 
 bool GetLoadedModuleInfo(const char* module_name, MainModuleInfo& info) {
     if (!module_name || !module_name[0]) return false;
@@ -3322,6 +3496,10 @@ int OnShutdown(modloader_plugin_t*) {
         StopBridgeWorker(worker);
     }
     for (auto it = g_loaded_modules.rbegin(); it != g_loaded_modules.rend(); ++it) {
+        if (it->pinned_until_process_exit) {
+            Log("leaving VCSPLUGIN module and path redirects resident until process exit.");
+            continue;
+        }
         if (!ReleaseLoadedModule(*it) && it->path_context) {
             RestoreModulePathImports(it->path_context);
             UnregisterModulePathContext(it->path_context);
@@ -3339,9 +3517,11 @@ int OnShutdown(modloader_plugin_t*) {
 
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     std::string key;
+    std::string module_path;
     if (!GetRelativeKey(file, key) ||
         !IsModuleExtension(key) ||
-        IsReservedLoaderModule(key)) {
+        IsReservedLoaderModule(key) ||
+        !BuildAbsoluteModPath(file, module_path)) {
         return MODLOADER_BEHAVIOUR_NO;
     }
     if (IsIncompatibleModule(key, file->size)) {
@@ -3350,22 +3530,27 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
         return MODLOADER_BEHAVIOUR_NO;
     }
 
-    std::string module_path;
-    if (BuildAbsoluteModPath(file, module_path)) {
-        WORD machine = 0;
-        if (!IsAmd64PeImage(module_path, machine) &&
-            machine == IMAGE_FILE_MACHINE_I386) {
-            if (!IsX86PeImage(module_path, machine)) {
-                Log("malformed x86 PE module skipped: %s", key.c_str());
-                return MODLOADER_BEHAVIOUR_NO;
-            }
-            if (!HasX86BridgeExports(module_path)) {
-                Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
-                    "a VCS x64 adapter or native x64 port is required: %s",
-                    key.c_str());
-                return MODLOADER_BEHAVIOUR_NO;
-            }
+    WORD machine = 0;
+    if (IsAmd64PeImage(module_path, machine)) {
+        if (module_path.size() >= 4 &&
+            LowerAscii(module_path.substr(module_path.find_last_of('.') + 1)) == "dll" &&
+            !IsD3D9Proxy(key) && !HasVcsPluginInitExport(module_path)) {
+            return MODLOADER_BEHAVIOUR_NO;
         }
+    } else if (machine == IMAGE_FILE_MACHINE_I386) {
+        if (!IsX86PeImage(module_path, machine)) {
+            Log("malformed x86 PE module skipped: %s", key.c_str());
+            return MODLOADER_BEHAVIOUR_NO;
+        }
+        if (!HasX86BridgeExports(module_path)) {
+            Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
+                "a VCS x64 adapter or native x64 port is required: %s",
+                key.c_str());
+            return MODLOADER_BEHAVIOUR_NO;
+        }
+    } else {
+        Log("invalid or unsupported PE module skipped: %s", key.c_str());
+        return MODLOADER_BEHAVIOUR_NO;
     }
 
     // Match LINK/2012 std.asi semantics: modules with the same filename
@@ -3399,10 +3584,15 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
 
     WORD machine = 0;
-    if (!IsAmd64PeImage(full_path, machine)) {
+    const bool native_x64 = IsAmd64PeImage(full_path, machine);
+    if (!native_x64) {
         if (machine == IMAGE_FILE_MACHINE_I386) {
             if (!IsX86PeImage(full_path, machine)) {
                 Log("skipping malformed or non-PE32 x86 module: %s", full_path.c_str());
+                return 1;
+            }
+            if (!HasX86BridgeExports(full_path)) {
+                Log("skipping x86 module without the explicit bridge ABI: %s", full_path.c_str());
                 return 1;
             }
             if (!StartX86Bridge(identity, full_path)) {
@@ -3412,6 +3602,16 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             return 0;
         }
         Log("skipping invalid or unsupported PE module: %s", full_path.c_str());
+        return 1;
+    }
+
+    const bool is_vcs_plugin_api = !IsD3D9Proxy(key) &&
+        LowerAscii(full_path.substr(full_path.find_last_of('.') + 1)) == "dll" &&
+        HasVcsPluginInitExport(full_path);
+    if (LowerAscii(full_path.substr(full_path.find_last_of('.') + 1)) == "dll" &&
+        !IsD3D9Proxy(key) && !is_vcs_plugin_api) {
+        Log("skipping ordinary dependency DLL without VCSPLUGIN_Init export: %s",
+            full_path.c_str());
         return 1;
     }
 
@@ -3482,7 +3682,32 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         Log("native module loaded without complete Win32 path redirects: %s",
             full_path.c_str());
 
-    g_loaded_modules.push_back(LoadedModule{identity, module, path_context});
+    bool initialization_succeeded = true;
+    bool pin_until_process_exit = false;
+    if (is_vcs_plugin_api) {
+        // VCSPLUGIN API v2/v3 has no standard shutdown export. Keep the module
+        // and its path context resident even when init reports failure or SEH,
+        // because it may already have installed hooks into the game.
+        pin_until_process_exit = InitializeVcsPlugin(
+            module, path_context, full_path, initialization_succeeded);
+        if (!pin_until_process_exit) {
+            RestoreModulePathImports(path_context);
+            UnregisterModulePathContext(path_context);
+            FreeLibrary(module);
+            delete path_context;
+            return 1;
+        }
+    }
+
+    g_loaded_modules.push_back(LoadedModule{
+        identity, module, path_context,
+        pin_until_process_exit, initialization_succeeded});
+    if (is_vcs_plugin_api) {
+        Log("retained VCSPLUGIN module until process exit (API init %s): %s",
+            initialization_succeeded ? "succeeded" : "failed",
+            full_path.c_str());
+        return initialization_succeeded ? 0 : 1;
+    }
     Log("loaded native x64 module with module-local path redirects: %s",
         full_path.c_str());
     return 0;
@@ -3516,6 +3741,11 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         g_loaded_modules.begin(), g_loaded_modules.end(),
         [&identity](const LoadedModule& entry) { return entry.identity == identity; });
     if (found == g_loaded_modules.end()) return 0;
+    if (found->pinned_until_process_exit) {
+        Log("VCSPLUGIN module remains resident until game exit; API has no safe shutdown callback: %s",
+            key.c_str());
+        return found->initialization_succeeded ? 0 : 1;
+    }
 
     if (!ReleaseLoadedModule(*found)) {
         Log("module unload was deferred because Windows rejected FreeLibrary: %s",

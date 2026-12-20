@@ -19,6 +19,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cstdarg>
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -1530,6 +1534,180 @@ __declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
     return original(path, mode);
 }
 
+DWORD GetCrtOpenDisposition(int flags) {
+    if (flags & _O_CREAT) {
+        if (flags & _O_EXCL) return CREATE_NEW;
+        return (flags & _O_TRUNC) ? CREATE_ALWAYS : OPEN_ALWAYS;
+    }
+    return (flags & _O_TRUNC) ? TRUNCATE_EXISTING : OPEN_EXISTING;
+}
+
+__declspec(noinline) int __cdecl RedirectOpen(LPCSTR path, int flags, ...) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCSTR, int, ...);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_open"));
+    if (!original) return -1;
+
+    std::string resolved;
+    if (CanTranslatePathA(context, path)) {
+        const DWORD disposition = GetCrtOpenDisposition(flags);
+        const bool creates_or_replaces = (flags & (_O_CREAT | _O_TRUNC)) != 0;
+        const bool mapped = creates_or_replaces
+            ? vcsml_module_path::ResolveCreatePathA(
+                context->game_root, context->translation_directory,
+                path, disposition, resolved)
+            : vcsml_module_path::ResolveExistingA(
+                context->game_root, context->translation_directory, path, resolved);
+        if (mapped) {
+            resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+            path = resolved.c_str();
+        }
+    }
+
+    if (flags & _O_CREAT) {
+        va_list args;
+        va_start(args, flags);
+        const int permission = va_arg(args, int);
+        va_end(args);
+        return original(path, flags, permission);
+    }
+    return original(path, flags);
+}
+
+__declspec(noinline) int __cdecl RedirectWopen(LPCWSTR path, int flags, ...) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCWSTR, int, ...);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wopen"));
+    if (!original) return -1;
+
+    std::wstring resolved;
+    if (CanTranslatePathW(context, path)) {
+        const DWORD disposition = GetCrtOpenDisposition(flags);
+        const bool creates_or_replaces = (flags & (_O_CREAT | _O_TRUNC)) != 0;
+        const bool mapped = creates_or_replaces
+            ? vcsml_module_path::ResolveCreatePathW(
+                context->game_root, context->translation_directory,
+                path, disposition, resolved)
+            : vcsml_module_path::ResolveExistingW(
+                context->game_root, context->translation_directory, path, resolved);
+        if (mapped) {
+            resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+            path = resolved.c_str();
+        }
+    }
+
+    if (flags & _O_CREAT) {
+        va_list args;
+        va_start(args, flags);
+        const int permission = va_arg(args, int);
+        va_end(args);
+        return original(path, flags, permission);
+    }
+    return original(path, flags);
+}
+
+__declspec(noinline) int __cdecl RedirectUnlink(LPCSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_unlink"));
+    if (!original) return -1;
+    std::string resolved;
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) int __cdecl RedirectWunlink(LPCWSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wunlink"));
+    if (!original) return -1;
+    std::wstring resolved;
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) int __cdecl RedirectMkdir(LPCSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_mkdir"));
+    if (!original) return -1;
+    std::string resolved;
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveCreatePathA(
+            context->game_root, context->translation_directory, path,
+            CREATE_ALWAYS, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) int __cdecl RedirectWmkdir(LPCWSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wmkdir"));
+    if (!original) return -1;
+    std::wstring resolved;
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveCreatePathW(
+            context->game_root, context->translation_directory, path,
+            CREATE_ALWAYS, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) int __cdecl RedirectRmdir(LPCSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_rmdir"));
+    if (!original) return -1;
+    std::string resolved;
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) int __cdecl RedirectWrmdir(LPCWSTR path) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    using Function = int (__cdecl *)(LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wrmdir"));
+    if (!original) return -1;
+    std::wstring resolved;
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
 __declspec(noinline) FILE* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
@@ -1964,6 +2142,22 @@ ULONG_PTR FindDynamicPathRedirect(
     if (crt_owner) {
         const ImportRedirect redirects[] = {
             {"_access", reinterpret_cast<ULONG_PTR>(&RedirectAccess)},
+        {"_open", reinterpret_cast<ULONG_PTR>(&RedirectOpen)},
+        {"_wopen", reinterpret_cast<ULONG_PTR>(&RedirectWopen)},
+        {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
+        {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
+        {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
+        {"_wmkdir", reinterpret_cast<ULONG_PTR>(&RedirectWmkdir)},
+        {"_rmdir", reinterpret_cast<ULONG_PTR>(&RedirectRmdir)},
+        {"_wrmdir", reinterpret_cast<ULONG_PTR>(&RedirectWrmdir)},
+            {"_open", reinterpret_cast<ULONG_PTR>(&RedirectOpen)},
+            {"_wopen", reinterpret_cast<ULONG_PTR>(&RedirectWopen)},
+            {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
+            {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
+            {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
+            {"_wmkdir", reinterpret_cast<ULONG_PTR>(&RedirectWmkdir)},
+            {"_rmdir", reinterpret_cast<ULONG_PTR>(&RedirectRmdir)},
+            {"_wrmdir", reinterpret_cast<ULONG_PTR>(&RedirectWrmdir)},
             {"_waccess", reinterpret_cast<ULONG_PTR>(&RedirectWaccess)},
             {"fopen", reinterpret_cast<ULONG_PTR>(&RedirectFopen)},
             {"freopen", reinterpret_cast<ULONG_PTR>(&RedirectFreopen)},

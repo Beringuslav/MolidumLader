@@ -324,7 +324,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
 
-        case QueryProcessMemory: {
+        case vcsml_bridge::QueryProcessMemory: {
             if (payload.size() == sizeof(uint64_t)) {
                 uint64_t address = 0;
                 std::memcpy(&address, payload.data(), sizeof(address));
@@ -347,7 +347,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
-        case ReadProcessMemory: {
+        case vcsml_bridge::ReadProcessMemory: {
             if (payload.size() != sizeof(MemoryRequest)) return false;
             MemoryRequest memory_request{};
             std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
@@ -366,7 +366,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
-        case WriteProcessMemory: {
+        case vcsml_bridge::WriteProcessMemory: {
             if (payload.size() < sizeof(MemoryRequest)) return false;
             MemoryRequest memory_request{};
             std::memcpy(&memory_request, payload.data(), sizeof(memory_request));

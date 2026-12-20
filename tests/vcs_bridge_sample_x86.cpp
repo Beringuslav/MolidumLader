@@ -16,6 +16,13 @@ extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileA(
     LPCSTR path, DWORD format, void* surface, const void* palette, const void* rect);
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileW(
     LPCWSTR path, DWORD format, void* surface, const void* palette, const void* rect);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DCompileFromFile(
+    LPCWSTR path, const void* defines, void* include, LPCSTR entry_point,
+    LPCSTR target, UINT flags1, UINT flags2, void* code, void* errors);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DReadFileToBlob(
+    LPCWSTR path, void* blob);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DWriteBlobToFile(
+    void* blob, LPCWSTR path, BOOL overwrite);
 extern "C" __declspec(dllimport) DWORD WINAPI BASS_MusicLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD flags, DWORD frequency);
@@ -315,6 +322,22 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (GetFileAttributesW(L"bridge_d3dx_save_probe_w.bin") ==
                 INVALID_FILE_ATTRIBUTES)
             return 54;
+        const HRESULT d3d_compile_result = D3DCompileFromFile(
+            L"bridge_module_probe.txt", nullptr, nullptr, "main", "ps_5_0",
+            0, 0, nullptr, nullptr);
+        if (static_cast<unsigned>(d3d_compile_result) !=
+            static_cast<unsigned char>(expected_probe_byte))
+            return 65;
+        const HRESULT d3d_read_result =
+            D3DReadFileToBlob(L"bridge_module_probe.txt", nullptr);
+        if (static_cast<unsigned>(d3d_read_result) !=
+            static_cast<unsigned char>(expected_probe_byte))
+            return 66;
+        if (D3DWriteBlobToFile(nullptr, L"bridge_d3d_write_probe.bin", TRUE) != S_OK)
+            return 67;
+        if (GetFileAttributesW(L"bridge_d3d_write_probe.bin") ==
+                INVALID_FILE_ATTRIBUTES)
+            return 68;
 
         if (_access("bridge_module_probe.txt", 0) != 0) return 55;
         if (_waccess(L"bridge_module_probe.txt", 0) != 0) return 56;

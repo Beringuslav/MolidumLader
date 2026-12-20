@@ -4,6 +4,9 @@ EXPORTS
     D3DXCompileShaderFromFileA=_D3DXCompileShaderFromFileA@36
     D3DXSaveSurfaceToFileA=_D3DXSaveSurfaceToFileA@20
     D3DXSaveSurfaceToFileW=_D3DXSaveSurfaceToFileW@20
+    D3DCompileFromFile=_D3DCompileFromFile@36
+    D3DReadFileToBlob=_D3DReadFileToBlob@8
+    D3DWriteBlobToFile=_D3DWriteBlobToFile@12
     BASS_MusicLoad=_BASS_MusicLoad@28
     BASS_SampleLoad=_BASS_SampleLoad@28
     BASS_StreamCreateFile=_BASS_StreamCreateFile@28

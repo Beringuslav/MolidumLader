@@ -94,6 +94,11 @@ using LoadLibraryWFn = HMODULE (WINAPI*)(LPCWSTR);
 using LoadLibraryExAFn = HMODULE (WINAPI*)(LPCSTR, HANDLE, DWORD);
 using LoadLibraryExWFn = HMODULE (WINAPI*)(LPCWSTR, HANDLE, DWORD);
 using FreeLibraryFn = BOOL (WINAPI*)(HMODULE);
+using D3DCompileFromFileFn = HRESULT (WINAPI*)(
+    LPCWSTR, const void*, void*, LPCSTR, LPCSTR, UINT, UINT, void*, void*);
+using D3DReadFileToBlobFn = HRESULT (WINAPI*)(LPCWSTR, void*);
+using D3DWriteBlobToFileFn = HRESULT (WINAPI*)(void*, LPCWSTR, BOOL);
+
 
 GetFileAttributesAFn g_original_get_file_attributes_a = nullptr;
 GetFileAttributesWFn g_original_get_file_attributes_w = nullptr;
@@ -2112,6 +2117,63 @@ void InitializeOriginalPathFunctions() {
         GetProcAddress(kernel32, "FreeLibrary"));
 }
 
+__declspec(noinline) HRESULT WINAPI RedirectD3DCompileFromFile(
+    LPCWSTR path, const void* defines, void* include, LPCSTR entry_point,
+    LPCSTR target, UINT flags1, UINT flags2, void* code, void* errors) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(LPCWSTR, const void*, void*, LPCSTR,
+        LPCSTR, UINT, UINT, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DCompileFromFile"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path, defines, include, entry_point, target,
+        flags1, flags2, code, errors);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DReadFileToBlob(
+    LPCWSTR path, void* blob) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(LPCWSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DReadFileToBlob"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path, blob);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
+    void* blob, LPCWSTR path, BOOL overwrite) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCWSTR, BOOL);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DWriteBlobToFile"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (BuildWorkerModuleCandidateW(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(blob, path, overwrite);
+}
+
 bool PatchModulePathImports(HMODULE module) {
     if (!module) return false;
     AcquireSRWLockExclusive(&g_import_patches_lock);
@@ -2345,6 +2407,12 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectWrename), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wremove",
         reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DCompileFromFile",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DReadFileToBlob",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DWriteBlobToFile",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA@12",

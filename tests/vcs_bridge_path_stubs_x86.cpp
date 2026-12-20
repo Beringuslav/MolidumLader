@@ -14,6 +14,18 @@ DWORD ReadFirstByte(LPCSTR path) {
     return okay && bytes_read == 1 ? value : 0;
 }
 
+DWORD ReadFirstByteW(LPCWSTR path) {
+    if (!path || !path[0]) return 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    unsigned char value = 0;
+    DWORD bytes_read = 0;
+    const BOOL okay = ReadFile(file, &value, 1, &bytes_read, nullptr);
+    CloseHandle(file);
+    return okay && bytes_read == 1 ? value : 0;
+}
+
 } // namespace
 
 extern "C" __declspec(dllexport) HRESULT WINAPI D3DXCreateTextureFromFileA(
@@ -96,6 +108,33 @@ extern "C" __declspec(dllexport) HRESULT WINAPI D3DXSaveSurfaceToFileW(
     (void)surface;
     (void)palette;
     (void)rect;
+    return WriteMarkerW(path) ? S_OK : E_FAIL;
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DCompileFromFile(
+    LPCWSTR path, const void* defines, void* include, LPCSTR entry_point,
+    LPCSTR target, UINT flags1, UINT flags2, void* code, void* errors) {
+    (void)defines;
+    (void)include;
+    (void)entry_point;
+    (void)target;
+    (void)flags1;
+    (void)flags2;
+    (void)code;
+    (void)errors;
+    return static_cast<HRESULT>(ReadFirstByteW(path));
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DReadFileToBlob(
+    LPCWSTR path, void* blob) {
+    (void)blob;
+    return static_cast<HRESULT>(ReadFirstByteW(path));
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DWriteBlobToFile(
+    void* blob, LPCWSTR path, BOOL overwrite) {
+    (void)blob;
+    (void)overwrite;
     return WriteMarkerW(path) ? S_OK : E_FAIL;
 }
 

@@ -280,22 +280,31 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                  duplicate = normalized_requested.find("\\\\")) {
                 normalized_requested.replace(duplicate, 2, "\\");
             }
-            std::string requested_game_path;
-            if (_stricmp(normalized_requested.c_str(), "bridge_resolve_probe.txt") == 0) {
-                requested_game_path = game_root + "\\bridge_resolve_probe.txt";
-            } else if (_stricmp(normalized_requested.c_str(), "bridge_root_only_cwd") == 0) {
-                requested_game_path = game_root + "\\bridge_root_only_cwd";
-            } else if (_stricmp(normalized_requested.c_str(),
-                    "bridge_root_only_cwd\\bridge_root_only_probe.txt") == 0) {
-                requested_game_path =
-                    game_root + "\\bridge_root_only_cwd\\bridge_root_only_probe.txt";
-            } else {
-                std::fprintf(stderr, "Unhandled bridge game-path request: [%s] (length=%zu).\\n",
-                    requested, std::strlen(requested));
+            // Model the production host resolver: plugins may resolve any
+            // file or directory relative to the game root, not just test fixtures.
+            if (normalized_requested.empty() ||
+                normalized_requested[0] == '\\' ||
+                normalized_requested.find(':') != std::string::npos)
                 return false;
-            }
+
+            const std::string game_root_full = FullPath(game_root.c_str());
+            if (game_root_full.empty()) return false;
+            const std::string requested_game_path =
+                game_root_full + "\\" + normalized_requested;
             const std::string resolved_path = FullPath(requested_game_path.c_str());
             if (resolved_path.empty()) return false;
+
+            // Canonicalize before checking containment, rejecting traversal and
+            // sibling-prefix paths while allowing in-root directories such as
+            // the plugin's own "bridge_test" working directory.
+            if (_stricmp(resolved_path.c_str(), game_root_full.c_str()) != 0) {
+                const size_t root_length = game_root_full.size();
+                if (resolved_path.size() <= root_length ||
+                    _strnicmp(resolved_path.c_str(), game_root_full.c_str(),
+                        root_length) != 0 ||
+                    resolved_path[root_length] != '\\')
+                    return false;
+            }
             response.assign(resolved_path.begin(), resolved_path.end());
             response.push_back(0);
             break;

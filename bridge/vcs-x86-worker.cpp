@@ -639,44 +639,17 @@ bool ResolveWorkerGamePathA(
     if (ResolveAlreadyTranslatedPathA(
             translation_directory, requested, resolved))
         return true;
-    const bool trace_module_probe = requested &&
-        (std::strstr(requested, "bridge_module_probe.txt") != nullptr ||
-         std::strstr(requested, "bridge_d3dx_save_probe") != nullptr);
-    if (trace_module_probe) {
-        char trace[2048] = {};
-        sprintf_s(trace, sizeof(trace),
-            "bridge path trace: request=[%s] translation=[%s]",
-            requested, translation_directory.c_str());
-        HostLog(trace);
-    }
     std::string module_candidate;
-    const bool built_module_candidate = BuildWorkerModuleCandidateA(
-        translation_directory, requested, module_candidate);
-    const DWORD module_candidate_attributes = built_module_candidate
-        ? vcsml_module_path::GetPathAttributesA(module_candidate)
-        : INVALID_FILE_ATTRIBUTES;
-    if (trace_module_probe) {
-        char trace[2048] = {};
-        sprintf_s(trace, sizeof(trace),
-            "bridge path trace: candidate=[%s] built=%u attributes=0x%08lX",
-            module_candidate.c_str(), built_module_candidate ? 1u : 0u,
-            static_cast<unsigned long>(module_candidate_attributes));
-        HostLog(trace);
-    }
-    if (built_module_candidate &&
-        module_candidate_attributes != INVALID_FILE_ATTRIBUTES) {
+    if (BuildWorkerModuleCandidateA(
+            translation_directory, requested, module_candidate) &&
+        vcsml_module_path::GetPathAttributesA(module_candidate) !=
+            INVALID_FILE_ATTRIBUTES) {
         resolved = std::move(module_candidate);
         return true;
     }
 
     std::string relative;
     if (!GetGameRelativePathA(requested, relative)) return false;
-    if (trace_module_probe) {
-        char trace[2048] = {};
-        sprintf_s(trace, sizeof(trace),
-            "bridge path trace: host fallback relative=[%s]", relative.c_str());
-        HostLog(trace);
-    }
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))
@@ -1927,20 +1900,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
         FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
-    if (path && std::strstr(path, "bridge_d3dx_save_probe")) {
-        char trace[2048] = {};
-        sprintf_s(trace, sizeof(trace),
-            "bridge D3DX save input=[%s] translation=[%s]",
-            path, translation_directory.c_str());
-        HostLog(trace);
-    }
     if (BuildWorkerModuleCandidateA(translation_directory, path, resolved)) {
-        if (path && std::strstr(path, "bridge_d3dx_save_probe")) {
-            char trace[2048] = {};
-            sprintf_s(trace, sizeof(trace), "bridge D3DX save output=[%s]",
-                resolved.c_str());
-            HostLog(trace);
-        }
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
     }

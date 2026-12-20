@@ -2686,8 +2686,9 @@ std::uint32_t GetVcsPluginApiVersion(
     if (QueryVcsPluginApiVersion(module, version, exception_code))
         return version;
     if (exception_code != ERROR_SUCCESS) {
-        Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX; using sidecar/default ABI.",
+        Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX; refusing ambiguous ABI selection.",
             static_cast<unsigned long>(exception_code));
+        return 0;
     }
 
     // Legacy VCSPLUGIN_Init exports do not encode their return type in PE
@@ -2738,7 +2739,7 @@ bool PinStdVcsasiUntilProcessExit() {
     return true;
 }
 
-bool InitializeVcsPlugin(
+void InitializeVcsPlugin(
     HMODULE module, ModulePathContext* path_context,
     const std::string& module_path, bool& succeeded) {
     succeeded = false;
@@ -2746,7 +2747,7 @@ bool InitializeVcsPlugin(
     if (!entry || !BuildVcsPluginContext(path_context)) {
         Log("VCSPLUGIN module has no usable init export or game context: %s",
             module_path.c_str());
-        return false;
+        return;
     }
 
     const std::uint32_t api_version =
@@ -2754,11 +2755,7 @@ bool InitializeVcsPlugin(
     if (api_version != VCSPLUGIN_API_V2 && api_version != VCSPLUGIN_API_V3) {
         Log("unsupported VCSPLUGIN API version %lu (expected 2 or 3): %s",
             static_cast<unsigned long>(api_version), module_path.c_str());
-        return false;
-    }
-    if (!PinStdVcsasiUntilProcessExit()) {
-        Log("could not pin std.vcsasi while a VCSPLUGIN module is resident.");
-        return false;
+        return;
     }
 
     VCSPLUGIN_Context& context = path_context->vcs_plugin_context;
@@ -2769,30 +2766,27 @@ bool InitializeVcsPlugin(
         if (!InvokeVcsPluginInitV2(entry, &context, exception_code)) {
             Log("VCSPLUGIN API v2 initialization raised SEH 0x%08lX: %s",
                 static_cast<unsigned long>(exception_code), module_path.c_str());
-            return true; // Keep the module resident: it may have installed hooks.
+            return;
         }
         succeeded = true; // API v2 has a void return by contract.
-    } else if (api_version == VCSPLUGIN_API_V3) {
+    } else {
         int result = 0;
         if (!InvokeVcsPluginInitV3(entry, &context, result, exception_code)) {
             Log("VCSPLUGIN API v3 initialization raised SEH 0x%08lX: %s",
                 static_cast<unsigned long>(exception_code), module_path.c_str());
-            return true; // Do not unload code that may have left hooks behind.
+            return;
         }
         succeeded = result == 1;
         if (!succeeded) {
             Log("VCSPLUGIN API v3 initialization returned %d (expected 1): %s",
                 result, module_path.c_str());
-            return true; // API has no standardized shutdown callback.
+            return;
         }
     }
 
-    if (succeeded) {
-        InterlockedIncrement(&g_vcs_plugin_loaded_count);
-        Log("initialized VCSPLUGIN API v%lu: %s",
-            static_cast<unsigned long>(api_version), module_path.c_str());
-    }
-    return true;
+    InterlockedIncrement(&g_vcs_plugin_loaded_count);
+    Log("initialized VCSPLUGIN API v%lu: %s",
+        static_cast<unsigned long>(api_version), module_path.c_str());
 }
 
 
@@ -3686,6 +3680,11 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             full_path.c_str());
         return 1;
     }
+    if (is_vcs_plugin_api && !PinStdVcsasiUntilProcessExit()) {
+        Log("could not pin std.vcsasi before loading a VCSPLUGIN module: %s",
+            full_path.c_str());
+        return 1;
+    }
 
     const std::string module_directory = GetParentDirectory(full_path);
     auto* path_context = new ModulePathContext();
@@ -3754,21 +3753,14 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         Log("native module loaded without complete Win32 path redirects: %s",
             full_path.c_str());
 
-    bool initialization_succeeded = true;
-    bool pin_until_process_exit = false;
+    bool initialization_succeeded = !is_vcs_plugin_api;
+    const bool pin_until_process_exit = is_vcs_plugin_api;
     if (is_vcs_plugin_api) {
-        // VCSPLUGIN API v2/v3 has no standard shutdown export. Keep the module
-        // and its path context resident even when init reports failure or SEH,
-        // because it may already have installed hooks into the game.
-        pin_until_process_exit = InitializeVcsPlugin(
-            module, path_context, full_path, initialization_succeeded);
-        if (!pin_until_process_exit) {
-            RestoreModulePathImports(path_context);
-            UnregisterModulePathContext(path_context);
-            FreeLibrary(module);
-            delete path_context;
-            return 1;
-        }
+        // Pin both the API module and its host before invoking DllMain/init:
+        // neither the public API nor arbitrary DllMain code has a safe unload
+        // contract, and either may already have installed process-wide hooks.
+        InitializeVcsPlugin(module, path_context, full_path,
+            initialization_succeeded);
     }
 
     g_loaded_modules.push_back(LoadedModule{

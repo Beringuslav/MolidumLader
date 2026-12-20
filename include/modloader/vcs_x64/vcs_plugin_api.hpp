@@ -1,0 +1,43 @@
+#pragma once
+
+#include <Windows.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace vcsml_vcs_plugin {
+
+constexpr std::uint32_t kApiVersion2 = 2;
+constexpr std::uint32_t kApiVersion3 = 3;
+
+struct Context {
+    std::uint32_t api_version;
+    std::uint32_t struct_size;
+    std::uintptr_t base;
+    std::size_t image_size;
+    HMODULE module;
+    std::uint32_t file_version_ms;
+    std::uint32_t file_version_ls;
+    std::uint64_t binary_hash;
+    std::uint32_t mods_loaded;
+    std::uint32_t mods_total;
+};
+
+using InitV2 = void (__cdecl*)(const Context*);
+using InitV3 = int (__cdecl*)(const Context*);
+using GetApiVersion = std::uint32_t (__cdecl*)();
+
+static_assert(sizeof(void*) == 8,
+    "The VCS plugin context is only used by the native x64 runtime.");
+static_assert(sizeof(Context) == 56,
+    "VCSPLUGIN_Context must retain the public API v2/v3 x64 layout.");
+static_assert(offsetof(Context, binary_hash) == 40,
+    "VCSPLUGIN_Context binary_hash ABI offset changed.");
+
+} // namespace vcsml_vcs_plugin
+
+using VCSPLUGIN_Context = vcsml_vcs_plugin::Context;
+using VCSPLUGIN_InitV2 = vcsml_vcs_plugin::InitV2;
+using VCSPLUGIN_InitV3 = vcsml_vcs_plugin::InitV3;
+
+constexpr std::uint32_t VCSPLUGIN_API_V2 = vcsml_vcs_plugin::kApiVersion2;
+constexpr std::uint32_t VCSPLUGIN_API_V3 = vcsml_vcs_plugin::kApiVersion3;

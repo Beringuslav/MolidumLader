@@ -2093,6 +2093,171 @@ bool IsX86PeImage(const std::string& path, WORD& machine) {
     return valid;
 }
 
+bool ReadPeFileRange(HANDLE file, ULONGLONG file_size,
+                     ULONGLONG offset, void* destination, DWORD size) {
+    if (!file || !destination || offset > file_size ||
+        static_cast<ULONGLONG>(size) > file_size - offset)
+        return false;
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    return SetFilePointerEx(file, position, nullptr, FILE_BEGIN) != FALSE &&
+        ReadExact(file, destination, size);
+}
+
+bool PeRvaToFileOffset(
+    const IMAGE_SECTION_HEADER* sections, WORD section_count,
+    DWORD size_of_headers, DWORD rva, DWORD size,
+    ULONGLONG file_size, ULONGLONG& offset) {
+    if (rva < size_of_headers) {
+        if (size > size_of_headers - rva ||
+            static_cast<ULONGLONG>(rva) + size > file_size)
+            return false;
+        offset = rva;
+        return true;
+    }
+
+    for (WORD i = 0; i < section_count; ++i) {
+        const IMAGE_SECTION_HEADER& section = sections[i];
+        const DWORD extent = (std::max)(section.Misc.VirtualSize, section.SizeOfRawData);
+        if (rva < section.VirtualAddress ||
+            rva - section.VirtualAddress >= extent)
+            continue;
+
+        const DWORD delta = rva - section.VirtualAddress;
+        if (delta > section.SizeOfRawData ||
+            size > section.SizeOfRawData - delta)
+            return false;
+        const ULONGLONG raw_offset =
+            static_cast<ULONGLONG>(section.PointerToRawData) + delta;
+        if (raw_offset > file_size ||
+            static_cast<ULONGLONG>(size) > file_size - raw_offset)
+            return false;
+        offset = raw_offset;
+        return true;
+    }
+    return false;
+}
+
+bool HasX86BridgeExports(const std::string& path) {
+    HANDLE file = CreateFileA(vcsml_module_path::ExtendedLengthPathA(path).c_str(),
+        GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER size{};
+    bool valid = GetFileSizeEx(file, &size) != FALSE && size.QuadPart > 0;
+    IMAGE_DOS_HEADER dos{};
+    if (valid) {
+        valid = ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+            0, &dos, sizeof(dos)) &&
+            dos.e_magic == IMAGE_DOS_SIGNATURE &&
+            dos.e_lfanew >= static_cast<LONG>(sizeof(IMAGE_DOS_HEADER));
+    }
+
+    DWORD signature = 0;
+    IMAGE_FILE_HEADER header{};
+    IMAGE_OPTIONAL_HEADER32 optional{};
+    if (valid) {
+        const ULONGLONG nt_offset = static_cast<ULONGLONG>(dos.e_lfanew);
+        valid = ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+            nt_offset, &signature, sizeof(signature)) &&
+            signature == IMAGE_NT_SIGNATURE &&
+            ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+                nt_offset + sizeof(signature), &header, sizeof(header)) &&
+            header.Machine == IMAGE_FILE_MACHINE_I386 &&
+            header.NumberOfSections > 0 && header.NumberOfSections <= 96 &&
+            header.SizeOfOptionalHeader >=
+                offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory) +
+                (IMAGE_DIRECTORY_ENTRY_EXPORT + 1) * sizeof(IMAGE_DATA_DIRECTORY) &&
+            ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+                nt_offset + sizeof(signature) + sizeof(header),
+                &optional, sizeof(optional)) &&
+            optional.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+    }
+
+    std::vector<IMAGE_SECTION_HEADER> sections;
+    if (valid) {
+        sections.resize(header.NumberOfSections);
+        const ULONGLONG section_offset =
+            static_cast<ULONGLONG>(dos.e_lfanew) + sizeof(signature) +
+            sizeof(header) + header.SizeOfOptionalHeader;
+        valid = ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+            section_offset, sections.data(),
+            static_cast<DWORD>(sections.size() * sizeof(IMAGE_SECTION_HEADER)));
+    }
+
+    bool has_initialize = false;
+    bool has_tick = false;
+    bool has_shutdown = false;
+    if (valid) {
+        const IMAGE_DATA_DIRECTORY exports =
+            optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        IMAGE_EXPORT_DIRECTORY directory{};
+        ULONGLONG directory_offset = 0;
+        valid = exports.VirtualAddress != 0 &&
+            exports.Size >= sizeof(directory) &&
+            PeRvaToFileOffset(sections.data(), header.NumberOfSections,
+                optional.SizeOfHeaders, exports.VirtualAddress,
+                sizeof(directory), static_cast<ULONGLONG>(size.QuadPart),
+                directory_offset) &&
+            ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+                directory_offset, &directory, sizeof(directory)) &&
+            directory.NumberOfNames > 0 && directory.NumberOfNames <= 65536 &&
+            directory.AddressOfNames != 0;
+    }
+
+    if (valid) {
+        for (DWORD i = 0; i < directory.NumberOfNames; ++i) {
+            DWORD name_rva = 0;
+            ULONGLONG name_offset = 0;
+            const ULONGLONG names_rva =
+                static_cast<ULONGLONG>(directory.AddressOfNames) +
+                static_cast<ULONGLONG>(i) * sizeof(DWORD);
+            if (names_rva > UINT32_MAX ||
+                !PeRvaToFileOffset(sections.data(), header.NumberOfSections,
+                    optional.SizeOfHeaders, static_cast<DWORD>(names_rva),
+                    sizeof(name_rva), static_cast<ULONGLONG>(size.QuadPart),
+                    name_offset) ||
+                !ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+                    name_offset, &name_rva, sizeof(name_rva)))
+                break;
+
+            ULONGLONG string_offset = 0;
+            if (!PeRvaToFileOffset(sections.data(), header.NumberOfSections,
+                    optional.SizeOfHeaders, name_rva, 1,
+                    static_cast<ULONGLONG>(size.QuadPart), string_offset))
+                continue;
+
+            char name[96] = {};
+            bool terminated = false;
+            for (DWORD character = 0; character < sizeof(name); ++character) {
+                if (!ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
+                        string_offset + character, &name[character], 1))
+                    break;
+                if (name[character] == '\0') {
+                    terminated = true;
+                    break;
+                }
+            }
+            if (!terminated) continue;
+
+            const char* export_name = name;
+            if (export_name[0] == '_') ++export_name;
+            if (std::strcmp(export_name, VCSML_BRIDGE_EXPORT_INITIALIZE) == 0)
+                has_initialize = true;
+            else if (std::strcmp(export_name, VCSML_BRIDGE_EXPORT_TICK) == 0)
+                has_tick = true;
+            else if (std::strcmp(export_name, VCSML_BRIDGE_EXPORT_SHUTDOWN) == 0)
+                has_shutdown = true;
+
+            if (has_initialize && has_tick && has_shutdown) break;
+        }
+    }
+
+    CloseHandle(file);
+    return valid && has_initialize && has_tick && has_shutdown;
+}
+
 std::string MakeIdentity(const modloader_file_t* file, const std::string& key) {
     const std::uint64_t mod_id = file && file->parent ? file->parent->id : 0;
     return std::to_string(mod_id) + ":" + key;
@@ -2978,6 +3143,25 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
         Log("incompatible legacy ASI binary skipped by the original std.asi compatibility rule: %s",
             key.c_str());
         return MODLOADER_BEHAVIOUR_NO;
+    }
+
+    std::string module_path;
+    if (!BuildAbsoluteModPath(file, module_path))
+        return MODLOADER_BEHAVIOUR_NO;
+
+    WORD machine = 0;
+    if (!IsAmd64PeImage(module_path, machine) &&
+        machine == IMAGE_FILE_MACHINE_I386) {
+        if (!IsX86PeImage(module_path, machine)) {
+            Log("malformed x86 PE module skipped: %s", key.c_str());
+            return MODLOADER_BEHAVIOUR_NO;
+        }
+        if (!HasX86BridgeExports(module_path)) {
+            Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
+                "a VCS x64 adapter or native x64 port is required: %s",
+                key.c_str());
+            return MODLOADER_BEHAVIOUR_NO;
+        }
     }
 
     // Match LINK/2012 std.asi semantics: modules with the same filename

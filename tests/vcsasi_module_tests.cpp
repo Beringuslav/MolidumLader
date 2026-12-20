@@ -2257,7 +2257,7 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir"
     };
     for (const char* symbol : x86_crt_symbols) {
-        const std::string quoted = std::string("\"") + symbol + "\\\"";
+        const std::string quoted = std::string("\"") + symbol + "\"";
         const std::string error =
             std::string("The x86 worker CRT path redirect is missing: ") + symbol;
         Require(worker_redirects.find(quoted) != std::string::npos, error.c_str());

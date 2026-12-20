@@ -6,6 +6,19 @@
 static const VCSML_BridgeHostAPI* g_host = nullptr;
 static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
+static bool g_init_translation_directory_active = false;
+
+bool IsCurrentDirectoryGameRoot() {
+    char current_directory[MAX_PATH] = {};
+    const DWORD current_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    if (!current_length || current_length >= sizeof(current_directory)) return false;
+    size_t root_length = std::strlen(g_game_root);
+    while (root_length > 3 &&
+        (g_game_root[root_length - 1] == '\\' || g_game_root[root_length - 1] == '/'))
+        g_game_root[--root_length] = '\0';
+    return _stricmp(current_directory, g_game_root) == 0;
+}
 
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
@@ -41,21 +54,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         !std::strstr(module_path, "bridge_sample_x86.dll"))
         return 8;
 
-    char expected_directory[MAX_PATH] = {};
-    const char* separator = std::strrchr(module_path, '\\');
-    if (!separator) separator = std::strrchr(module_path, '/');
-    if (!separator) return 11;
-    const size_t directory_length = static_cast<size_t>(separator - module_path);
-    if (directory_length == 0 || directory_length >= sizeof(expected_directory))
-        return 11;
-    std::memcpy(expected_directory, module_path, directory_length);
-    expected_directory[directory_length] = '\0';
-    char current_directory[MAX_PATH] = {};
-    const DWORD current_length = GetCurrentDirectoryA(
-        static_cast<DWORD>(sizeof(current_directory)), current_directory);
-    if (!current_length || current_length >= sizeof(current_directory) ||
-        _stricmp(current_directory, expected_directory) != 0)
-        return 12;
+    g_init_translation_directory_active = IsCurrentDirectoryGameRoot();
+    if (!g_init_translation_directory_active) return 12;
 
     char module_data[64] = {};
     const uint32_t module_size = g_host->read_module_file(
@@ -126,16 +126,8 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
-    char current_directory[MAX_PATH] = {};
-    const DWORD current_length = GetCurrentDirectoryA(
-        static_cast<DWORD>(sizeof(current_directory)), current_directory);
-    size_t root_length = std::strlen(g_game_root);
-    while (root_length > 3 &&
-        (g_game_root[root_length - 1] == '\\' || g_game_root[root_length - 1] == '/'))
-        g_game_root[--root_length] = '\0';
-    const bool translated_directory_active = current_length != 0 &&
-        current_length < sizeof(current_directory) &&
-        _stricmp(current_directory, g_game_root) == 0;
+    const bool translated_directory_active =
+        g_init_translation_directory_active && IsCurrentDirectoryGameRoot();
 
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

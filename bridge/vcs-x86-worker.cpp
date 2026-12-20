@@ -356,15 +356,19 @@ int Run(const char* pipe_name, const char* module_path) {
     host.read_module_memory = &HostReadModuleMemory;
     host.write_module_memory = &HostWriteModuleMemory;
 
-    int init_result = initialize(&host);
-    if (init_result == 0 && !SetCurrentDirectoryA(translation_directory.c_str())) {
+    bool initialize_called = false;
+    int init_result = 0;
+    if (!SetCurrentDirectoryA(translation_directory.c_str())) {
         const DWORD error = GetLastError();
         init_result = static_cast<int>(error ? error : ERROR_PATH_NOT_FOUND);
+    } else {
+        initialize_called = true;
+        init_result = initialize(&host);
     }
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
-        if (g_shutdown) g_shutdown();
+        if (initialize_called && g_shutdown) g_shutdown();
         FreeLibrary(g_module);
         g_module = nullptr;
         CloseHandle(g_pipe);

@@ -35,7 +35,7 @@ Available services:
 | `read_module_memory` | Read bytes from within a specified loaded x64 module image. |
 | `write_module_memory` | Write up to 4096 bytes within a specified loaded x64 module image. |
 
-The worker sets its current directory to the module directory while loading and initializing the DLL, then switches to the original Mod Loader translation directory for `Tick` and `Shutdown`. Modules in `scripts`, `plugins`, or `mss` therefore use the game root for ordinary relative file access, while the explicit module-file services continue to address the DLL's own directory. CLEO plugin modules retain their containing directory, matching the original special case.
+The worker sets its current directory to the module directory while Windows loads the DLL and runs `DllMain`. Before calling `VCSML_BridgeInitialize`, it switches to the original Mod Loader translation directory; `Tick` and `Shutdown` continue in that directory. Modules in `scripts`, `plugins`, or `mss` therefore use the game root for ordinary relative file access during bridge initialization and runtime, while the explicit module-file services continue to address the DLL's own directory. CLEO plugin modules retain their containing directory, matching the original special case.
 
 The module-file write service is an optional ABI v1 tail field. It does not change the ABI version. The host validates relative paths, rejects traversal outside the module directory, and does not create missing parent directories. The service replaces an existing target file.
 

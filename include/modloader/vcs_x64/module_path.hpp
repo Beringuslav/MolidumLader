@@ -488,6 +488,27 @@ inline bool ResolveExistingA(const std::string& game_root,
     return true;
 }
 
+// Search an ordered set of loaded ASI translation directories. The caller
+// is responsible for attempting the original game-root path first, matching
+// LINK/2012 std.asi's main-executable lookup contract. Directories must be
+// supplied in Mod Loader installation/priority order; the first existing
+// match wins.
+inline bool ResolveExistingInSearchOrderA(
+    const std::string& game_root,
+    const std::vector<std::string>& translation_directories,
+    const char* requested, std::string& resolved) {
+    if (!requested || !requested[0]) return false;
+    for (const std::string& directory : translation_directories) {
+        std::string candidate;
+        if (directory.empty() ||
+            !ResolveExistingA(game_root, directory, requested, candidate))
+            continue;
+        resolved = std::move(candidate);
+        return true;
+    }
+    return false;
+}
+
 inline bool ToWide(const std::string& input, std::wstring& output) {
     const int required = MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, nullptr, 0);
     if (required <= 1) return false;
@@ -643,6 +664,24 @@ inline bool ResolveExistingW(const std::string& game_root,
         return false;
     resolved = std::move(candidate);
     return true;
+}
+
+// UTF-16 counterpart of ResolveExistingInSearchOrderA. Keep the directory
+// order identical so ANSI and wide WinAPI callers resolve the same mod.
+inline bool ResolveExistingInSearchOrderW(
+    const std::string& game_root,
+    const std::vector<std::string>& translation_directories,
+    const wchar_t* requested, std::wstring& resolved) {
+    if (!requested || !requested[0]) return false;
+    for (const std::string& directory : translation_directories) {
+        std::wstring candidate;
+        if (directory.empty() ||
+            !ResolveExistingW(game_root, directory, requested, candidate))
+            continue;
+        resolved = std::move(candidate);
+        return true;
+    }
+    return false;
 }
 
 } // namespace vcsml_module_path

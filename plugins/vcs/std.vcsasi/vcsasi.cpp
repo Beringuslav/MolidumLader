@@ -108,6 +108,7 @@ struct BridgeWorker {
     DWORD ready_status = ERROR_GEN_FAILURE;
     std::string game_root;
     std::string module_path;
+    bool initialized = false;
 };
 
 modloader_plugin_t* g_plugin = nullptr;
@@ -4216,8 +4217,15 @@ std::string QuoteCommandLineArgument(const std::string& value) {
     return result;
 }
 
-void StopBridgeWorker(BridgeWorker* worker) {
+void RetainBridgeWorker(BridgeWorker* worker) {
     if (!worker) return;
+    if (std::find(g_bridge_workers.begin(), g_bridge_workers.end(), worker) ==
+        g_bridge_workers.end())
+        g_bridge_workers.push_back(worker);
+}
+
+bool StopBridgeWorker(BridgeWorker* worker) {
+    if (!worker) return true;
 
     std::fprintf(stderr, "[vcsasi shutdown] enter\\n");
     std::fflush(stderr);
@@ -4260,6 +4268,11 @@ void StopBridgeWorker(BridgeWorker* worker) {
         TerminateProcess(worker->process, ERROR_CANCELLED);
         process_stopped = WaitForSingleObject(worker->process, 2000) == WAIT_OBJECT_0;
     }
+    if (!process_stopped) {
+        Log("x86 bridge worker process did not stop; retaining process, pipe and worker state.");
+        RetainBridgeWorker(worker);
+        return false;
+    }
 
     // Closing the server endpoint wakes a host thread polling a nonblocking
     // pipe after the worker has exited or has been forcibly terminated.
@@ -4288,7 +4301,8 @@ void StopBridgeWorker(BridgeWorker* worker) {
             Log("x86 bridge host thread did not stop (wait=0x%08lX); "
                 "retaining state to avoid use-after-free.",
                 static_cast<unsigned long>(thread_wait));
-            return;
+            RetainBridgeWorker(worker);
+            return false;
         }
         CloseHandle(worker->host_thread);
         worker->host_thread = nullptr;
@@ -4299,15 +4313,12 @@ void StopBridgeWorker(BridgeWorker* worker) {
         worker->pipe = INVALID_HANDLE_VALUE;
     }
     if (worker->ready_event) CloseHandle(worker->ready_event);
-    if (worker->process) {
-        if (!process_stopped)
-            Log("x86 bridge worker did not signal exit after termination.");
-        CloseHandle(worker->process);
-    }
+    if (worker->process) CloseHandle(worker->process);
     Log("x86 bridge shutdown: complete.");
     std::fprintf(stderr, "[vcsasi shutdown] cleanup complete\\n");
     std::fflush(stderr);
     delete worker;
+    return true;
 }
 
 bool StartX86Bridge(const std::string& identity, const std::string& module_path) {
@@ -4436,6 +4447,7 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
         return false;
     }
 
+    worker->initialized = true;
     g_bridge_workers.push_back(worker);
     if (!RegisterAsiSearchDirectory(identity,
             vcsml_module_path::TranslationDirectory(module_path, true)))
@@ -4490,9 +4502,9 @@ bool StopBridgeByIdentity(const std::string& identity) {
     if (found == g_bridge_workers.end()) return true;
 
     BridgeWorker* worker = *found;
+    if (!StopBridgeWorker(worker)) return false;
     g_bridge_workers.erase(found);
     UnregisterAsiSearchDirectory(identity);
-    StopBridgeWorker(worker);
     return true;
 }
 
@@ -4579,13 +4591,28 @@ int OnStartup(modloader_plugin_t* data) {
 
 int OnShutdown(modloader_plugin_t*) {
 
+    bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
     while (!g_bridge_workers.empty()) {
         BridgeWorker* worker = g_bridge_workers.back();
+        if (!worker) {
+            g_bridge_workers.pop_back();
+            continue;
+        }
+        const std::string identity = worker->identity;
+        if (!StopBridgeWorker(worker)) {
+            keep_process_resident = true;
+            Log("x86 bridge worker remains tracked because shutdown is incomplete: %s",
+                identity.c_str());
+            break;
+        }
         g_bridge_workers.pop_back();
-        if (worker) UnregisterAsiSearchDirectory(worker->identity);
-        StopBridgeWorker(worker);
+        UnregisterAsiSearchDirectory(identity);
     }
-    bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
+    if (!g_bridge_workers.empty()) {
+        if (!PinStdVcsasiUntilProcessExit())
+            Log("critical: could not pin std.vcsasi while an x86 bridge host thread remains active.");
+        keep_process_resident = true;
+    }
     for (auto it = g_loaded_modules.rbegin(); it != g_loaded_modules.rend(); ++it) {
         if (it->pinned_until_process_exit) {
             keep_process_resident = true;
@@ -4755,7 +4782,8 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     }
 
     const std::string identity = MakeIdentity(file, key);
-    if (FindBridgeWorker(identity)) return 0;
+    if (BridgeWorker* existing_bridge = FindBridgeWorker(identity))
+        return existing_bridge->initialized ? 0 : 1;
     const auto already_loaded = std::find_if(
         g_loaded_modules.begin(), g_loaded_modules.end(),
         [&identity](const LoadedModule& entry) { return entry.identity == identity; });

@@ -1373,6 +1373,31 @@ void TestInstallAndUninstallX86BridgeModule(
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
 }
 
+void TestBridgeWorkerStopRetainsTimedOutState() {
+    HANDLE process_signal = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    Require(process_signal != nullptr,
+        "Could not create the synthetic bridge-process wait handle.");
+
+    auto* worker = new BridgeWorker();
+    worker->identity = "bridge-stop-timeout-regression";
+    worker->process = process_signal;
+    worker->pipe = INVALID_HANDLE_VALUE;
+    g_bridge_workers.push_back(worker);
+
+    const std::string identity = worker->identity;
+    Require(!StopBridgeByIdentity(identity),
+        "A worker whose process handle did not signal was reported as stopped.");
+    Require(g_bridge_workers.size() == 1 && g_bridge_workers.front() == worker,
+        "A worker with an incomplete shutdown was removed from the tracked worker list.");
+
+    Require(SetEvent(process_signal) != FALSE,
+        "Could not signal the synthetic bridge process handle.");
+    Require(StopBridgeByIdentity(identity),
+        "A retained worker could not be cleaned up after its process stopped.");
+    Require(g_bridge_workers.empty(),
+        "A fully stopped bridge worker remained in the tracked worker list.");
+}
+
 void TestBridgeGameFilePathUsesVcsfsResolver() {
     modloader_plugin_t* previous_plugin = g_plugin;
     const std::string previous_game_root = g_game_root;
@@ -1754,6 +1779,8 @@ int main(int argc, char** argv) {
         TestDynamicDependencyDllPathContext(argv[1], argv[2]);
         std::cout << "[native module tests] TestInstallAndUninstallNativeModule(argv[1], argv[2]);" << std::endl;
         TestInstallAndUninstallNativeModule(argv[1], argv[2]);
+        std::cout << "[native module tests] TestBridgeWorkerStopRetainsTimedOutState();" << std::endl;
+        TestBridgeWorkerStopRetainsTimedOutState();
         std::cout << "[native module tests] TestBridgeGameFilePathUsesVcsfsResolver();" << std::endl;
         TestBridgeGameFilePathUsesVcsfsResolver();
         std::cout << "[native module tests] TestCrtPathRedirectsUseModuleTranslationDirectory();" << std::endl;

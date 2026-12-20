@@ -420,6 +420,26 @@ __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameW(
     return ::GetModuleFileNameW(module, filename, size);
 }
 
+__declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryA(LPCSTR path) {
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    std::string resolved;
+    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
+            context->game_root, context->translation_directory, path, resolved))
+        return ::SetCurrentDirectoryA(
+            vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
+    return ::SetCurrentDirectoryA(path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
+    std::wstring resolved;
+    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
+            context->game_root, context->translation_directory, path, resolved))
+        return ::SetCurrentDirectoryW(
+            vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+    return ::SetCurrentDirectoryW(path);
+}
+
 __declspec(noinline) HANDLE WINAPI RedirectCreateFileA(
     LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
     DWORD creation, DWORD flags, HANDLE template_file) {
@@ -1621,6 +1641,8 @@ bool PatchModulePathImports(ModulePathContext* context, HMODULE module, bool inc
     const ImportRedirect redirects[] = {
         {"GetModuleFileNameA", reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameA)},
         {"GetModuleFileNameW", reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameW)},
+        {"SetCurrentDirectoryA", reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryA)},
+        {"SetCurrentDirectoryW", reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryW)},
         {"CreateFileA", reinterpret_cast<ULONG_PTR>(&RedirectCreateFileA)},
         {"CreateFileW", reinterpret_cast<ULONG_PTR>(&RedirectCreateFileW)},
         {"DeleteFileA", reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileA)},

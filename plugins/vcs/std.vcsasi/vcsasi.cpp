@@ -3613,8 +3613,9 @@ std::uint32_t GetVcsPluginApiVersion(
     // VCSPLUGIN_Init has the same export name for both ABIs; PE metadata
     // cannot reveal whether it returns void (API v2) or int (API v3).
     // Follow the documented public contract: unmarked modules default to v3.
-    // Legacy API v2 modules must export VCSPLUGIN_GetApiVersion or provide an
-    // explicit <module>.vcsplugin.ini [VCSPLUGIN] ApiVersion=2 declaration.
+    // API v2 modules normally declare their ABI through the query export
+    // or sidecar. The official SkyGfx-VCS 0.10.0 filename profile is handled
+    // below because that upstream release has neither marker.
     const std::string sidecar = module_path + ".vcsplugin.ini";
     const DWORD sidecar_attributes = GetFileAttributesA(sidecar.c_str());
     const bool has_sidecar = sidecar_attributes != INVALID_FILE_ATTRIBUTES &&

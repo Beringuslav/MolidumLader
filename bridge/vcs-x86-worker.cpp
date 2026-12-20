@@ -370,7 +370,7 @@ bool IsWindowsSystemDll(const VCSML_UNICODE_STRING* full_name) {
     const int ansi_length = WideCharToMultiByte(CP_ACP, 0,
         full_name->Buffer, wide_length, nullptr, 0, nullptr, nullptr);
     if (ansi_length <= 0) return false;
-    std::string path(static_cast<std::size_t>(ansi_length), '\\0');
+    std::string path(static_cast<std::size_t>(ansi_length), '\0');
     if (!WideCharToMultiByte(CP_ACP, 0, full_name->Buffer, wide_length,
             &path[0], ansi_length, nullptr, nullptr))
         return false;

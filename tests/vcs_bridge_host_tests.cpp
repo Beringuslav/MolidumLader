@@ -504,7 +504,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(game_root);
     if (!CreateDirectoryA(game_root, nullptr)) return 5;
 
-    const std::string module_directory = std::string(game_root) + "\\bridge_test";
+    const std::string module_directory = std::string(game_root) + "\\scripts";
     if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
         RemoveDirectoryA(game_root);
         return 15;
@@ -569,8 +569,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         CloseHandle(output);
         return okay != FALSE && written == 1;
     };
-    if (!write_probe_byte(module_dependency_probe_path, 'm') ||
-        !write_probe_byte(root_dependency_probe_path, 'r'))
+    if (!write_probe_byte(module_dependency_probe_path, 'r') ||
+        !write_probe_byte(root_dependency_probe_path, 'm'))
         return 27;
 
     char dependency_directory[MAX_PATH] = {};

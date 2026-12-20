@@ -510,70 +510,6 @@ bool GetGameRelativePathA(const char* requested, std::string& relative) {
     return !relative.empty();
 }
 
-bool ResolveExplicitModulePathA(
-    const std::string& translation_directory,
-    const char* requested, std::string& resolved) {
-    resolved.clear();
-    if (!requested || !vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(requested)))
-        return false;
-    std::string full, root;
-    if (!vcsml_module_path::FullPathA(requested, full) ||
-        !vcsml_module_path::FullPathA(translation_directory, root) ||
-        !vcsml_module_path::IsWithinRoot(full, root))
-        return false;
-    resolved = std::move(full);
-    return true;
-}
-
-bool WorkerCurrentDirectoryRelativeA(
-    const std::string& translation_directory, std::string& relative) {
-    relative.clear();
-    if (!vcsml_module_path::CurrentDirectoryRelativeA(g_game_root, relative))
-        return false;
-
-    std::string translation_relative;
-    if (!GetGameRelativePathA(translation_directory.c_str(), translation_relative))
-        return false;
-    if (translation_relative.empty() || relative.empty()) return true;
-
-    if (_stricmp(relative.c_str(), translation_relative.c_str()) == 0) {
-        relative.clear();
-        return true;
-    }
-    const std::string prefix = translation_relative + "\\";
-    if (relative.size() > prefix.size() &&
-        _strnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
-        relative.erase(0, prefix.size());
-    return true;
-}
-
-bool WorkerCurrentDirectoryRelativeW(
-    const std::string& translation_directory, std::wstring& relative) {
-    relative.clear();
-    if (!vcsml_module_path::CurrentDirectoryRelativeW(g_game_root, relative))
-        return false;
-
-    std::string translation_relative_ansi;
-    if (!GetGameRelativePathA(translation_directory.c_str(),
-            translation_relative_ansi))
-        return false;
-    std::wstring translation_relative;
-    if (!vcsml_module_path::ToWide(translation_relative_ansi, translation_relative))
-        return false;
-    if (translation_relative.empty() || relative.empty()) return true;
-
-    if (_wcsicmp(relative.c_str(), translation_relative.c_str()) == 0) {
-        relative.clear();
-        return true;
-    }
-    const std::wstring prefix = translation_relative + L"\\";
-    if (relative.size() > prefix.size() &&
-        _wcsnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
-        relative.erase(0, prefix.size());
-    return true;
-}
-
 bool BuildWorkerModuleCandidateA(
     const std::string& translation_directory,
     const char* requested, std::string& candidate) {
@@ -581,19 +517,12 @@ bool BuildWorkerModuleCandidateA(
     if (!requested || !requested[0]) return false;
     const std::string normalized =
         vcsml_module_path::NormalizeSeparators(requested);
-    if (vcsml_module_path::IsAbsolute(normalized)) {
-        if (ResolveExplicitModulePathA(
-                translation_directory, requested, candidate))
-            return true;
+    if (vcsml_module_path::IsAbsolute(normalized))
         return vcsml_module_path::BuildAbsoluteCandidateA(
             g_game_root, translation_directory, requested, candidate);
-    }
 
     std::string current_relative;
-    // The bridge keeps its worker CWD at the module translation directory.
-    // Strip that directory from the game-root-relative CWD before joining it
-    // to the translation directory, so it is not duplicated.
-    if (!WorkerCurrentDirectoryRelativeA(
+    if (!vcsml_module_path::CurrentDirectoryRelativeA(
             translation_directory, current_relative))
         return false;
 
@@ -624,22 +553,6 @@ bool IsAbsoluteWidePath(const std::wstring& path) {
         (!path.empty() && (path[0] == L'\\' || path[0] == L'/'));
 }
 
-bool ResolveExplicitModulePathW(
-    const std::string& translation_directory,
-    const wchar_t* requested, std::wstring& resolved) {
-    resolved.clear();
-    if (!requested || !IsAbsoluteWidePath(std::wstring(requested)))
-        return false;
-    std::wstring translation_wide, full, root;
-    if (!vcsml_module_path::ToWide(translation_directory, translation_wide) ||
-        !vcsml_module_path::FullPathW(std::wstring(requested), full) ||
-        !vcsml_module_path::FullPathW(translation_wide, root) ||
-        !vcsml_module_path::IsWithinRoot(full, root))
-        return false;
-    resolved = std::move(full);
-    return true;
-}
-
 bool BuildWorkerModuleCandidateW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& candidate) {
@@ -647,16 +560,12 @@ bool BuildWorkerModuleCandidateW(
     if (!requested || !requested[0]) return false;
     std::wstring normalized(requested);
     std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
-    if (IsAbsoluteWidePath(normalized)) {
-        if (ResolveExplicitModulePathW(
-                translation_directory, requested, candidate))
-            return true;
+    if (IsAbsoluteWidePath(normalized))
         return vcsml_module_path::BuildAbsoluteCandidateW(
             g_game_root, translation_directory, requested, candidate);
-    }
 
     std::wstring current_relative;
-    if (!WorkerCurrentDirectoryRelativeW(
+    if (!vcsml_module_path::CurrentDirectoryRelativeW(
             translation_directory, current_relative))
         return false;
     std::wstring translation_wide, root_wide, full;
@@ -681,8 +590,6 @@ bool ResolveWorkerGamePathA(
     const std::string& translation_directory,
     const char* requested, std::string& resolved) {
     resolved.clear();
-    if (ResolveExplicitModulePathA(translation_directory, requested, resolved))
-        return true;
     std::string module_candidate;
     if (BuildWorkerModuleCandidateA(
             translation_directory, requested, module_candidate) &&
@@ -706,8 +613,6 @@ bool ResolveWorkerGamePathW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& resolved) {
     resolved.clear();
-    if (ResolveExplicitModulePathW(translation_directory, requested, resolved))
-        return true;
     std::wstring candidate;
     if (BuildWorkerModuleCandidateW(
             translation_directory, requested, candidate) &&

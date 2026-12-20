@@ -579,6 +579,31 @@ bool WorkerCurrentDirectoryRelativeW(
     return true;
 }
 
+bool BuildWorkerGameRelativePathA(
+    const std::string& translation_directory,
+    const char* requested, std::string& relative) {
+    relative.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested);
+    if (vcsml_module_path::IsAbsolute(normalized))
+        return GetGameRelativePathA(requested, relative);
+    if (normalized.find(':') != std::string::npos) return false;
+
+    std::string current_relative;
+    if (!WorkerCurrentDirectoryRelativeA(
+            translation_directory, current_relative))
+        return false;
+    std::string joined = g_game_root + "\\";
+    if (!current_relative.empty())
+        joined += current_relative + "\\";
+    joined += normalized;
+    std::string full_path;
+    if (!vcsml_module_path::FullPathA(joined, full_path))
+        return false;
+    return GetGameRelativePathA(full_path.c_str(), relative);
+}
+
 bool BuildWorkerModuleCandidateA(
     const std::string& translation_directory,
     const char* requested, std::string& candidate) {
@@ -680,8 +705,8 @@ bool ResolveWorkerGamePathA(
     }
 
     std::string relative;
-    if (!vcsml_module_path::BuildGameRootRelativePathA(
-            g_game_root, requested, relative)) return false;
+    if (!BuildWorkerGameRelativePathA(
+            translation_directory, requested, relative)) return false;
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))
@@ -709,8 +734,8 @@ bool ResolveWorkerGamePathW(
     std::string ansi_requested;
     if (!WideToAnsi(requested, ansi_requested)) return false;
     std::string relative;
-    if (!vcsml_module_path::BuildGameRootRelativePathA(
-            g_game_root, ansi_requested.c_str(), relative)) return false;
+    if (!BuildWorkerGameRelativePathA(
+            translation_directory, ansi_requested.c_str(), relative)) return false;
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))

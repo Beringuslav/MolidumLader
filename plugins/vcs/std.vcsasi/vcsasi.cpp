@@ -31,6 +31,12 @@
 
 namespace {
 
+struct DynamicImport {
+    HMODULE caller_module = nullptr;
+    std::string symbol;
+    ULONG_PTR original = 0;
+};
+
 struct ModulePathContext {
     HMODULE module = nullptr;
     std::string game_root;
@@ -46,6 +52,8 @@ struct ModulePathContext {
     volatile LONG loading = 1;
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
+    std::vector<DynamicImport> dynamic_imports;
+    SRWLOCK dynamic_imports_lock = SRWLOCK_INIT;
     VCSPLUGIN_Context vcs_plugin_context{};
 };
 HMODULE LoadLibraryAWithModuleContext(ModulePathContext* context, LPCSTR path);
@@ -1130,6 +1138,31 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructW(
 }
 
 
+bool RecordDynamicImport(
+    ModulePathContext* context, HMODULE caller_module,
+    const char* symbol, ULONG_PTR original) {
+    if (!context || !caller_module || !symbol || !original) return false;
+    AcquireSRWLockExclusive(&context->dynamic_imports_lock);
+    for (auto it = context->dynamic_imports.rbegin();
+        it != context->dynamic_imports.rend(); ++it) {
+        if (it->caller_module == caller_module && it->symbol == symbol) {
+            it->original = original;
+            ReleaseSRWLockExclusive(&context->dynamic_imports_lock);
+            return true;
+        }
+    }
+    bool stored = false;
+    try {
+        context->dynamic_imports.push_back(
+            DynamicImport{caller_module, symbol, original});
+        stored = true;
+    } catch (...) {
+        // Do not return a redirect wrapper unless its original is retained.
+    }
+    ReleaseSRWLockExclusive(&context->dynamic_imports_lock);
+    return stored;
+}
+
 ULONG_PTR FindOriginalImport(
     const ModulePathContext* context, HMODULE module, const char* symbol) {
     if (!context || !module || !symbol) return 0;
@@ -1138,7 +1171,20 @@ ULONG_PTR FindOriginalImport(
             std::strcmp(it->symbol, symbol) == 0)
             return it->original;
     }
-    return 0;
+
+    ModulePathContext* mutable_context =
+        const_cast<ModulePathContext*>(context);
+    AcquireSRWLockShared(&mutable_context->dynamic_imports_lock);
+    ULONG_PTR original = 0;
+    for (auto it = context->dynamic_imports.rbegin();
+        it != context->dynamic_imports.rend(); ++it) {
+        if (it->caller_module == module && it->symbol == symbol) {
+            original = it->original;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&mutable_context->dynamic_imports_lock);
+    return original;
 }
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(

@@ -236,6 +236,25 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     ScopedCurrentDirectory restore_directory;
     if (!restore_directory.Set(g_game_root)) return 31;
 
+    char dependency_path[MAX_PATH] = {};
+    const DWORD dependency_path_length = GetEnvironmentVariableA(
+        "VCSML_BRIDGE_TEST_DEPENDENCY", dependency_path,
+        static_cast<DWORD>(sizeof(dependency_path)));
+    if (!dependency_path_length || dependency_path_length >= sizeof(dependency_path))
+        return 71;
+    HMODULE dependency = LoadLibraryA(dependency_path);
+    if (!dependency) return 72;
+    using DependencyProbe = unsigned char (__cdecl *)();
+    auto dependency_probe = reinterpret_cast<DependencyProbe>(
+        GetProcAddress(dependency, "VCSML_BridgeDependencyProbe"));
+    if (!dependency_probe) {
+        FreeLibrary(dependency);
+        return 73;
+    }
+    const unsigned char dependency_probe_byte = dependency_probe();
+    FreeLibrary(dependency);
+    if (dependency_probe_byte != 'm') return 74;
+
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)
         return 32;

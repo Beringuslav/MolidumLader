@@ -90,6 +90,50 @@ void TestX86PeRejected() {
         "The rejected x86 machine type was not reported.");
 }
 
+void TestX86BridgeExportDetection(const char* bridge_sample_path) {
+    Require(bridge_sample_path && bridge_sample_path[0],
+        "The x86 bridge sample path was not supplied by the test runner.");
+    const std::string plain_x86 = CreatePeFixture(
+        IMAGE_FILE_MACHINE_I386,
+        sizeof(IMAGE_OPTIONAL_HEADER32),
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+    Require(!HasX86BridgeExports(plain_x86),
+        "A plain x86 PE fixture without bridge exports was incorrectly accepted.");
+    DeleteFileA(plain_x86.c_str());
+
+    Require(HasX86BridgeExports(bridge_sample_path),
+        "The bridge-aware x86 sample DLL was not recognized by the PE export preflight.");
+}
+
+void TestGetBehaviourRejectsLegacyX86WithoutBridge() {
+    char temp_path[MAX_PATH] = {};
+    char temp_file[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_file) != 0,
+        "Could not create a temporary legacy x86 module path.");
+    const std::string path = temp_file;
+    const std::string previous_root = g_game_root;
+    g_game_root = temp_path;
+
+    const std::string legacy_path = CreatePeFixture(
+        IMAGE_FILE_MACHINE_I386,
+        sizeof(IMAGE_OPTIONAL_HEADER32),
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+    modloader_file_t file{};
+    file.buffer = legacy_path.c_str();
+    file.pos_eos = static_cast<std::uint8_t>(legacy_path.size());
+    file.pos_filedir = static_cast<std::uint8_t>(
+        legacy_path.find_last_of("\\/") + 1);
+    file.hash = 0xA51A51A5u;
+    file.size = 512;
+
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_NO,
+        "A legacy x86 ASI without VCS bridge exports was incorrectly claimed by std.vcsasi.");
+    g_game_root = previous_root;
+    DeleteFileA(legacy_path.c_str());
+    DeleteFileA(path.c_str());
+}
+
 void TestX86PeAcceptedByBridgeClassifier() {
     const std::string path = CreatePeFixture(
         IMAGE_FILE_MACHINE_I386,
@@ -863,10 +907,12 @@ void TestRelativePathValidation() {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc == 3, "Expected parent and dependency DLL fixture paths.");
+        Require(argc == 4, "Expected parent, dependency and x86 bridge sample DLL fixture paths.");
         TestAmd64PeAccepted();
         TestX86PeRejected();
         TestX86PeAcceptedByBridgeClassifier();
+        TestX86BridgeExportDetection(argv[3]);
+        TestGetBehaviourRejectsLegacyX86WithoutBridge();
         TestMalformedOptionalHeaderRejected();
         TestOriginalBehaviourOverrideSemantics();
         TestCleoModuleBehaviour();

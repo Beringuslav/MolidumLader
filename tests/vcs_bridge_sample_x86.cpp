@@ -241,29 +241,31 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     const DWORD dependency_path_length = GetEnvironmentVariableA(
         "VCSML_BRIDGE_TEST_DEPENDENCY", dependency_path,
         static_cast<DWORD>(sizeof(dependency_path)));
-    if (!dependency_path_length || dependency_path_length >= sizeof(dependency_path))
+    if (dependency_path_length >= sizeof(dependency_path))
         return 71;
-    std::string dependency_directory(dependency_path);
-    const std::size_t dependency_separator =
-        dependency_directory.find_last_of("\\\\/");
-    if (dependency_separator == std::string::npos) return 71;
-    dependency_directory.resize(dependency_separator);
-    {
-        ScopedCurrentDirectory dependency_working_directory;
-        if (!dependency_working_directory.Set(dependency_directory.c_str()))
-            return 71;
-        HMODULE dependency = LoadLibraryA(dependency_path);
-        if (!dependency) return 72;
-        using DependencyProbe = unsigned char (__cdecl *)();
-        auto dependency_probe = reinterpret_cast<DependencyProbe>(
-            GetProcAddress(dependency, "VCSML_BridgeDependencyProbe"));
-        if (!dependency_probe) {
+    if (dependency_path_length) {
+        std::string dependency_directory(dependency_path);
+        const std::size_t dependency_separator =
+            dependency_directory.find_last_of("\\\\/");
+        if (dependency_separator == std::string::npos) return 71;
+        dependency_directory.resize(dependency_separator);
+        {
+            ScopedCurrentDirectory dependency_working_directory;
+            if (!dependency_working_directory.Set(dependency_directory.c_str()))
+                return 71;
+            HMODULE dependency = LoadLibraryA(dependency_path);
+            if (!dependency) return 72;
+            using DependencyProbe = unsigned char (__cdecl *)();
+            auto dependency_probe = reinterpret_cast<DependencyProbe>(
+                GetProcAddress(dependency, "VCSML_BridgeDependencyProbe"));
+            if (!dependency_probe) {
+                FreeLibrary(dependency);
+                return 73;
+            }
+            const unsigned char dependency_probe_byte = dependency_probe();
             FreeLibrary(dependency);
-            return 73;
+            if (dependency_probe_byte != 'm') return 74;
         }
-        const unsigned char dependency_probe_byte = dependency_probe();
-        FreeLibrary(dependency);
-        if (dependency_probe_byte != 'm') return 74;
     }
 
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||

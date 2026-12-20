@@ -22,15 +22,16 @@ bool IsCurrentDirectoryGameRoot() {
 
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
-    if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_module_memory) +
-            sizeof(host->write_module_memory) ||
+    if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
+            sizeof(host->write_process_memory) ||
         host->abi_version != VCSML_BRIDGE_ABI_VERSION ||
         !host->log || !host->get_game_root || !host->read_game_file ||
         !host->get_main_module_info || !host->read_main_memory ||
         !host->write_main_memory || !host->get_module_path ||
         !host->read_module_file || !host->write_module_file ||
         !host->get_module_info || !host->read_module_memory ||
-        !host->write_module_memory)
+        !host->write_module_memory || !host->query_process_memory ||
+        !host->read_process_memory || !host->write_process_memory)
         return 1;
 
     g_host = host;
@@ -90,6 +91,20 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     if (g_host->write_main_memory(image_base, signature, sizeof(signature)) != sizeof(signature))
         return 6;
+
+    VCSML_BridgeMemoryInfo process_memory_info{};
+    if (!g_host->query_process_memory(image_base, &process_memory_info) ||
+        process_memory_info.state != MEM_COMMIT ||
+        process_memory_info.type != MEM_IMAGE)
+        return 19;
+    unsigned char process_signature[2] = {};
+    if (g_host->read_process_memory(image_base, process_signature,
+            sizeof(process_signature)) != sizeof(process_signature) ||
+        process_signature[0] != 'M' || process_signature[1] != 'Z')
+        return 20;
+    if (g_host->write_process_memory(image_base, process_signature,
+            sizeof(process_signature)) != sizeof(process_signature))
+        return 21;
 
     uint64_t kernel_base = 0;
     uint64_t kernel_size = 0;

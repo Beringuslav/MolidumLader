@@ -2260,6 +2260,38 @@ bool AcquireLoadedModuleRange(std::uint64_t module_base, std::uint64_t address,
     return true;
 }
 
+
+bool IsUserProcessAddressRange(std::uint64_t address, std::uint32_t size) {
+    if (size == 0 || address > static_cast<std::uint64_t>(
+            (std::numeric_limits<std::uintptr_t>::max)()) ||
+        address > UINT64_MAX - (static_cast<std::uint64_t>(size) - 1))
+        return false;
+    SYSTEM_INFO system_info{};
+    GetSystemInfo(&system_info);
+    const std::uint64_t minimum = static_cast<std::uint64_t>(
+        reinterpret_cast<std::uintptr_t>(system_info.lpMinimumApplicationAddress));
+    const std::uint64_t maximum = static_cast<std::uint64_t>(
+        reinterpret_cast<std::uintptr_t>(system_info.lpMaximumApplicationAddress));
+    const std::uint64_t last = address + size - 1;
+    return address >= minimum && last <= maximum;
+}
+
+bool GetProcessMemoryInfo(std::uint64_t address, VCSML_BridgeMemoryInfo& info) {
+    info = {};
+    if (!IsUserProcessAddressRange(address, 1)) return false;
+    MEMORY_BASIC_INFORMATION memory{};
+    if (VirtualQuery(reinterpret_cast<const void*>(
+            static_cast<std::uintptr_t>(address)), &memory, sizeof(memory)) != sizeof(memory))
+        return false;
+    info.base_address = static_cast<std::uint64_t>(
+        reinterpret_cast<std::uintptr_t>(memory.BaseAddress));
+    info.region_size = static_cast<std::uint64_t>(memory.RegionSize);
+    info.state = memory.State;
+    info.protect = memory.Protect;
+    info.type = memory.Type;
+    return true;
+}
+
 bool IsCommittedMemoryRange(std::uint64_t address, std::uint32_t size,
                             bool require_single_region) {
     if (size == 0 || address > UINT64_MAX - size) return false;
@@ -2469,6 +2501,70 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                         }
                     }
                     FreeLibrary(pinned_module);
+                }
+                response_payload.resize(sizeof(status));
+                std::memcpy(response_payload.data(), &status, sizeof(status));
+            }
+            break;
+        }
+
+
+        case vcsml_bridge::QueryProcessMemory: {
+            if (payload.size() == sizeof(std::uint64_t)) {
+                std::uint64_t address = 0;
+                std::memcpy(&address, payload.data(), sizeof(address));
+                VCSML_BridgeMemoryInfo info{};
+                if (GetProcessMemoryInfo(address, info)) {
+                    response_payload.resize(sizeof(info));
+                    std::memcpy(response_payload.data(), &info, sizeof(info));
+                }
+            }
+            break;
+        }
+
+        case vcsml_bridge::ReadProcessMemory: {
+            if (payload.size() == sizeof(MemoryRequest)) {
+                MemoryRequest memory_request{};
+                std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
+                if (memory_request.size <= VCSML_BRIDGE_MAX_MESSAGE &&
+                    IsUserProcessAddressRange(memory_request.address, memory_request.size) &&
+                    IsCommittedMemoryRange(memory_request.address, memory_request.size, false)) {
+                    response_payload.resize(memory_request.size);
+                    SIZE_T bytes_read = 0;
+                    if (!::ReadProcessMemory(GetCurrentProcess(),
+                            reinterpret_cast<const void*>(
+                                static_cast<std::uintptr_t>(memory_request.address)),
+                            response_payload.data(), memory_request.size, &bytes_read) ||
+                        bytes_read != memory_request.size)
+                        response_payload.clear();
+                }
+            }
+            break;
+        }
+
+        case vcsml_bridge::WriteProcessMemory: {
+            if (payload.size() >= sizeof(MemoryRequest)) {
+                MemoryRequest memory_request{};
+                std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
+                const std::size_t data_size = payload.size() - sizeof(memory_request);
+                std::uint32_t status = 0;
+                if (memory_request.size != 0 && memory_request.size <= 4096 &&
+                    memory_request.size == data_size &&
+                    IsUserProcessAddressRange(memory_request.address, memory_request.size) &&
+                    IsCommittedMemoryRange(memory_request.address, memory_request.size, true)) {
+                    void* destination = reinterpret_cast<void*>(
+                        static_cast<std::uintptr_t>(memory_request.address));
+                    DWORD old_protection = 0;
+                    if (VirtualProtect(destination, memory_request.size,
+                            PAGE_EXECUTE_READWRITE, &old_protection)) {
+                        std::memcpy(destination,
+                            payload.data() + sizeof(memory_request), memory_request.size);
+                        FlushInstructionCache(GetCurrentProcess(), destination, memory_request.size);
+                        DWORD ignored_protection = 0;
+                        if (VirtualProtect(destination, memory_request.size,
+                                old_protection, &ignored_protection))
+                            status = 1;
+                    }
                 }
                 response_payload.resize(sizeof(status));
                 std::memcpy(response_payload.data(), &status, sizeof(status));

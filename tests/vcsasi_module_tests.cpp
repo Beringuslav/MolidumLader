@@ -304,6 +304,24 @@ void TestPathRedirectAssignmentsRemainConditional() {
         "The expected Win32, CRT, D3DX and BASS path redirect coverage was not found.");
 }
 
+
+void TestUserProcessMemoryRangeValidation() {
+    auto* memory = static_cast<unsigned char*>(VirtualAlloc(
+        nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    Require(memory != nullptr, "Could not allocate process-memory range test buffer.");
+    const std::uint64_t address = static_cast<std::uint64_t>(
+        reinterpret_cast<std::uintptr_t>(memory));
+    Require(IsUserProcessAddressRange(address, 4096),
+        "A committed user-mode memory range was rejected.");
+    Require(!IsUserProcessAddressRange(0, 1),
+        "A null process-memory address was accepted.");
+    Require(!IsUserProcessAddressRange(UINT64_MAX, 2),
+        "An overflowing process-memory range was accepted.");
+    Require(IsCommittedMemoryRange(address, 4096, true),
+        "A committed single-region process-memory range was rejected.");
+    VirtualFree(memory, 0, MEM_RELEASE);
+}
+
 void TestRelativePathValidation() {
     std::string normalized;
     Require(NormalizeRelative("mods\\Visuals\\Sky.asi", sizeof("mods\\Visuals\\Sky.asi") - 1, normalized),
@@ -330,6 +348,7 @@ int main() {
         TestGetModuleFileNameCompatibility();
         TestDependencyModuleTrackingAndImportOwnership();
         TestPathRedirectAssignmentsRemainConditional();
+        TestUserProcessMemoryRangeValidation();
         TestRelativePathValidation();
         std::cout << "VCS native module tests passed.\n";
         return 0;

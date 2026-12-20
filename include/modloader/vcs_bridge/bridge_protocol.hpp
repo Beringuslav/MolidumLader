@@ -37,6 +37,23 @@ typedef uint32_t (__cdecl *VCSML_BridgeReadModuleMemoryFn)(
     uint64_t module_base, uint64_t address, void* buffer, uint32_t size);
 typedef uint32_t (__cdecl *VCSML_BridgeWriteModuleMemoryFn)(
     uint64_t module_base, uint64_t address, const void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeQueryProcessMemoryFn)(
+    uint64_t address, VCSML_BridgeMemoryInfo* info);
+typedef uint32_t (__cdecl *VCSML_BridgeReadProcessMemoryFn)(
+    uint64_t address, void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeWriteProcessMemoryFn)(
+    uint64_t address, const void* buffer, uint32_t size);
+
+#pragma pack(push, 1)
+typedef struct VCSML_BridgeMemoryInfo {
+    uint64_t base_address;
+    uint64_t region_size;
+    uint32_t state;
+    uint32_t protect;
+    uint32_t type;
+    uint32_t reserved;
+} VCSML_BridgeMemoryInfo;
+#pragma pack(pop)
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
@@ -56,6 +73,10 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeGetModuleInfoFn get_module_info;
     VCSML_BridgeReadModuleMemoryFn read_module_memory;
     VCSML_BridgeWriteModuleMemoryFn write_module_memory;
+    // Optional ABI v1 tail services for committed user-mode process memory.
+    VCSML_BridgeQueryProcessMemoryFn query_process_memory;
+    VCSML_BridgeReadProcessMemoryFn read_process_memory;
+    VCSML_BridgeWriteProcessMemoryFn write_process_memory;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
@@ -87,7 +108,10 @@ enum MessageType : uint32_t {
     WriteModuleFile = 12,
     GetModuleInfo = 13,
     ReadModuleMemory = 14,
-    WriteModuleMemory = 15
+    WriteModuleMemory = 15,
+    QueryProcessMemory = 16,
+    ReadProcessMemory = 17,
+    WriteProcessMemory = 18
 };
 
 #pragma pack(push, 1)
@@ -111,6 +135,7 @@ struct ModuleMemoryRequest {
 static_assert(sizeof(MainModuleInfo) == 16, "Bridge module-info ABI mismatch");
 static_assert(sizeof(MemoryRequest) == 12, "Bridge memory-request ABI mismatch");
 static_assert(sizeof(ModuleMemoryRequest) == 20, "Bridge module-memory ABI mismatch");
+static_assert(sizeof(VCSML_BridgeMemoryInfo) == 32, "Bridge process-memory-info ABI mismatch");
 
 #pragma pack(push, 1)
 struct MessageHeader {

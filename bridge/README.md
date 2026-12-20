@@ -34,12 +34,15 @@ Available services:
 | `get_module_info` | Retrieve the base and image size of another loaded x64 module by filename. |
 | `read_module_memory` | Read bytes from within a specified loaded x64 module image. |
 | `write_module_memory` | Write up to 4096 bytes within a specified loaded x64 module image. |
+| `query_process_memory` | Query the memory region containing a user-mode process address. |
+| `read_process_memory` | Read committed user-mode process memory (up to 64 KiB per request). |
+| `write_process_memory` | Write up to 4096 bytes to a committed user-mode memory region. |
 
 The worker sets its current directory to the module directory while Windows loads the DLL and runs `DllMain`. Before calling `VCSML_BridgeInitialize`, it switches to the original Mod Loader translation directory; `Tick` and `Shutdown` continue in that directory. Modules in `scripts`, `plugins`, or `mss` therefore use the game root for ordinary relative file access during bridge initialization and runtime, while the explicit module-file services continue to address the DLL's own directory. CLEO plugin modules retain their containing directory, matching the original special case.
 
 The module-file write service is an optional ABI v1 tail field. It does not change the ABI version. The host validates relative paths, rejects traversal outside the module directory, and does not create missing parent directories. The service replaces an existing target file.
 
-The module-info and module-memory services are also optional ABI v1 tail fields. Memory access is constrained to the image range of a currently loaded x64 module identified by its base address. Writes are limited to 4096 bytes, require a committed single memory region, temporarily adjust page protection, and restore the original protection. These services do not grant unrestricted process-memory access.
+The module-info and module-memory services are optional ABI v1 tail fields. Module-memory access is constrained to the image range of a currently loaded x64 module identified by its base address. The process-memory services are also optional ABI v1 tail fields; they can query, read, and write user-mode process memory outside module images, including committed heap regions. Reads are limited to 64 KiB, writes to 4096 bytes in one committed region, and writes temporarily adjust page protection and restore the original protection. Kernel addresses, uncommitted regions, guard pages, and no-access pages are rejected. The bridge does not expose a cross-bitness function-call mechanism.
 
 Byte-count-returning file services return zero on failure; consequently, a zero-length read or write is indistinguishable from failure. Callers should use non-empty payloads when they need an unambiguous success result.
 

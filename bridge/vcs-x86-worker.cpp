@@ -208,6 +208,49 @@ uint32_t __cdecl HostReadModuleMemory(uint64_t module_base, uint64_t address,
     return size;
 }
 
+
+uint32_t __cdecl HostQueryProcessMemory(
+    uint64_t address, VCSML_BridgeMemoryInfo* info) {
+    if (!info) return 0;
+    std::vector<unsigned char> response;
+    if (!SendMessage(QueryProcessMemory, &address, sizeof(address), response) ||
+        response.size() != sizeof(*info))
+        return 0;
+    std::memcpy(info, response.data(), sizeof(*info));
+    return 1;
+}
+
+uint32_t __cdecl HostReadProcessMemory(
+    uint64_t address, void* buffer, uint32_t size) {
+    if (!buffer || size == 0 || size > VCSML_BRIDGE_MAX_MESSAGE) return 0;
+    MemoryRequest request{address, size};
+    std::vector<unsigned char> response;
+    if (!SendMessage(ReadProcessMemory, &request, sizeof(request), response) ||
+        response.size() != size)
+        return 0;
+    std::memcpy(buffer, response.data(), size);
+    return size;
+}
+
+uint32_t __cdecl HostWriteProcessMemory(
+    uint64_t address, const void* buffer, uint32_t size) {
+    if (!buffer || size == 0 || size > 4096 ||
+        size > VCSML_BRIDGE_MAX_MESSAGE - sizeof(MemoryRequest))
+        return 0;
+    MemoryRequest request{address, size};
+    std::vector<unsigned char> payload(sizeof(request) + size);
+    std::memcpy(payload.data(), &request, sizeof(request));
+    std::memcpy(payload.data() + sizeof(request), buffer, size);
+    std::vector<unsigned char> response;
+    if (!SendMessage(WriteProcessMemory, payload.data(),
+            static_cast<uint32_t>(payload.size()), response) ||
+        response.size() != sizeof(uint32_t))
+        return 0;
+    uint32_t status = 0;
+    std::memcpy(&status, response.data(), sizeof(status));
+    return status ? size : 0;
+}
+
 uint32_t __cdecl HostWriteModuleMemory(uint64_t module_base, uint64_t address,
                                        const void* buffer, uint32_t size) {
     if (!buffer || size == 0 || size > 4096 ||
@@ -355,6 +398,9 @@ int Run(const char* pipe_name, const char* module_path) {
     host.get_module_info = &HostGetModuleInfo;
     host.read_module_memory = &HostReadModuleMemory;
     host.write_module_memory = &HostWriteModuleMemory;
+    host.query_process_memory = &HostQueryProcessMemory;
+    host.read_process_memory = &HostReadProcessMemory;
+    host.write_process_memory = &HostWriteProcessMemory;
 
     bool initialize_called = false;
     int init_result = 0;

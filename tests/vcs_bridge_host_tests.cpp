@@ -530,6 +530,14 @@ int Run(const char* worker_arg, const char* sample_arg) {
     if (!module_probe_ok || module_probe_written != sizeof(module_probe_data) - 1)
         return 18;
 
+    // std.asi translates resources for scripts/plugins/mss modules one level
+    // above the module directory. Keep a same-name game-root fixture to test
+    // that translation separately from the module-file RPC service.
+    const std::string root_module_probe_path =
+        std::string(game_root) + "\\bridge_module_probe.txt";
+    if (!CopyFileA(module_probe_path.c_str(), root_module_probe_path.c_str(), FALSE))
+        return 25;
+
     const std::string probe_path = std::string(game_root) + "\\bridge_probe.txt";
     HANDLE probe = CreateFileA(probe_path.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -676,6 +684,7 @@ int Run(const char* worker_arg, const char* sample_arg) {
 
     DeleteFileA(shutdown_probe_path.c_str());
     DeleteFileA(module_probe_path.c_str());
+    DeleteFileA(root_module_probe_path.c_str());
     const std::string resolved_path_probe_path =
         module_directory + "\\\\bridge_resolve_path_probe.txt";
     HANDLE resolved_path_probe = CreateFileA(resolved_path_probe_path.c_str(),

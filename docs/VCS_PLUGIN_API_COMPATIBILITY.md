@@ -1,0 +1,54 @@
+# VCS native plugin API compatibility
+
+`std.vcsasi` recognizes a native x64 DLL as a VCS plugin only when its PE export table contains the exact named export `VCSPLUGIN_Init`. It does not promote arbitrary dependency DLLs to top-level plugins. The original `d3d9.dll` proxy exception remains separate.
+
+The DLL is discovered through the original Mod Loader file/behaviour pipeline. The existing module loader then supplies the module-local path context, loads dependencies, applies the path redirects, and invokes the plugin initializer after `LoadLibraryEx` has returned. Profiles, priorities, and the original module filename behaviour remain owned by the original Mod Loader core.
+
+## Supported public ABI layouts
+
+The public `VCSPLUGIN_Context` layout is defined in `include/modloader/vcs_x64/vcs_plugin_api.hpp` and statically checked for x64 size and offsets.
+
+| API | Initializer type | Result contract |
+| --- | --- | --- |
+| v2 | `void (__cdecl *)(const VCSPLUGIN_Context*)` | Returning normally completes the v2 call; v2 has no return value. |
+| v3 | `int (__cdecl *)(const VCSPLUGIN_Context*)` | `1` means success; every other result means failure. |
+
+The context contains the actual main executable module handle, its loaded image base and `SizeOfImage`, the FNV-1a 64-bit hash of the executable file on disk, version-resource fields, and Mod Loader plugin counters. The current VCS executable has no version resource, so both version fields are zero. `mods_total` is based on the VCS API DLL candidates discovered by the Mod Loader scan; `mods_loaded` counts successful API initializations.
+
+The hash is calculated from the actual executable file returned by `GetModuleFileNameA(GetModuleHandle(nullptr), ...)`, not from a guessed build identifier.
+
+## Selecting the initializer ABI
+
+The PE export name does not encode the initializer's return type. Calling a v2 `void` initializer as if it were the v3 `int` initializer (or the reverse) is not a valid way to detect the ABI.
+
+Selection therefore follows this order:
+
+1. If the DLL exports the optional Molidum extension `VCSPLUGIN_GetApiVersion()` returning `2` or `3`, that value is used.
+2. Otherwise, `std.vcsasi` reads the sidecar file `<plugin-dll-path>.vcsplugin.ini`, section `[VCSPLUGIN]`, key `ApiVersion`.
+3. If neither is present, the default is API v3.
+
+For a v2 plugin such as SkyGfx-VCS, place this sidecar next to the DLL. For example, for `SkyGfx.dll`:
+
+```ini
+[VCSPLUGIN]
+ApiVersion=2
+```
+
+Name the file `SkyGfx.dll.vcsplugin.ini`. Do not edit the plugin DLL or its source just to change the selected calling convention.
+
+## Lifetime and unload safety
+
+The public VCS plugin API does not define a standard shutdown callback. A plugin may install engine hooks whose targets point into its own code. Consequently, API v2/v3 modules are pinned until game-process exit. Mod removal, profile changes, or a Mod Loader reinstall do not call `FreeLibrary` on these modules and do not initialize them a second time. A restart is required to apply removal or replacement.
+
+Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path. DLLs loaded as dependencies of a plugin remain associated with the owning module's path context and are tracked by the existing dependency notification mechanism.
+
+## x86 boundary
+
+This API integration is native x64 only. It does not make an arbitrary x86 ASI/DLL executable inside the VCS process. The separate x86 bridge still requires its explicit bridge ABI; legacy x86 modules that directly call GTA III/VC/SA engine addresses need a matching x86 runtime adapter or a native x64 port.
+
+## Compatibility references and credits
+
+- [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader) by **cds4r** — public VCS plugin context and API v3 reference. The upstream project declares the MIT License. MolidumLader implements compatibility with the public ABI; it does not bundle the competing loader or its proxy DLL.
+- [SkyGfx-VCS](https://github.com/gta191977649/SkyGfx-VCS) by **gta191977649 (Nurupo)** — API v2 compatibility target and reference for the VCS graphics plugin. Its repository does not declare a license; no SkyGfx source code is copied into MolidumLader.
+
+Passing the ABI tests proves the structure and calling conventions of the test fixtures. It does not prove that every third-party plugin supports the current executable build, that its game hooks are valid, or that its in-game features work. Those still require live-game testing with the actual plugin binaries.

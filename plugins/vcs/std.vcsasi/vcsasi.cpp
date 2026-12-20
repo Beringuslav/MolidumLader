@@ -96,7 +96,7 @@ struct LoadedModule {
     HMODULE handle = nullptr;
     ModulePathContext* path_context = nullptr;
     bool pinned_until_process_exit = false;
-    bool initialization_succeeded = true;
+    bool initialization_completed = true;
 };
 
 struct BridgeWorker {
@@ -3672,8 +3672,8 @@ bool PinStdVcsasiUntilProcessExit() {
 
 void InitializeVcsPlugin(
     HMODULE module, ModulePathContext* path_context,
-    const std::string& module_path, bool& succeeded) {
-    succeeded = false;
+    const std::string& module_path, bool& initialization_completed) {
+    initialization_completed = false;
     FARPROC entry = GetProcAddress(module, "VCSPLUGIN_Init");
     if (!entry || !BuildVcsPluginContext(path_context)) {
         Log("VCSPLUGIN module has no usable init export or game context: %s",
@@ -3699,7 +3699,7 @@ void InitializeVcsPlugin(
                 static_cast<unsigned long>(exception_code), module_path.c_str());
             return;
         }
-        succeeded = true; // API v2 has a void return by contract.
+        initialization_completed = true; // API v2 reports completion only, not plugin acceptance.
     } else {
         int result = 0;
         if (!InvokeVcsPluginInitV3(entry, &context, result, exception_code)) {
@@ -3707,8 +3707,8 @@ void InitializeVcsPlugin(
                 static_cast<unsigned long>(exception_code), module_path.c_str());
             return;
         }
-        succeeded = result == 1;
-        if (!succeeded) {
+        initialization_completed = result == 1;
+        if (!initialization_completed) {
             Log("VCSPLUGIN API v3 initialization returned %d (expected 1): %s",
                 result, module_path.c_str());
             return;
@@ -3731,8 +3731,13 @@ void InitializeVcsPlugin(
             continue;
         vcsml_vcs_plugin::UpdateLoadedCount(previous, loaded_count);
     }
-    Log("initialized VCSPLUGIN API v%lu: %s",
-        static_cast<unsigned long>(api_version), module_path.c_str());
+    if (api_version == VCSPLUGIN_API_V2) {
+        Log("VCSPLUGIN API v2 initializer returned normally; its void ABI does not report plugin acceptance: %s",
+            module_path.c_str());
+    } else {
+        Log("initialized VCSPLUGIN API v3 (initializer returned 1): %s",
+            module_path.c_str());
+    }
 }
 
 
@@ -4659,7 +4664,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         g_loaded_modules.begin(), g_loaded_modules.end(),
         [&identity](const LoadedModule& entry) { return entry.identity == identity; });
     if (already_loaded != g_loaded_modules.end())
-        return already_loaded->initialization_succeeded ? 0 : 1;
+        return already_loaded->initialization_completed ? 0 : 1;
 
     const std::string module_name = GetFileName(full_path);
     if (IsModuleNameAlreadyLoaded(module_name)) {
@@ -4771,26 +4776,33 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         Log("native module loaded without complete Win32 path redirects: %s",
             full_path.c_str());
 
-    bool initialization_succeeded = !is_vcs_plugin_api;
+    bool initialization_completed = !is_vcs_plugin_api;
     const bool pin_until_process_exit = is_vcs_plugin_api;
     if (is_vcs_plugin_api) {
         // Pin both the API module and its host before invoking DllMain/init:
         // neither the public API nor arbitrary DllMain code has a safe unload
         // contract, and either may already have installed process-wide hooks.
         InitializeVcsPlugin(module, path_context, full_path,
-            initialization_succeeded);
+            initialization_completed);
     }
 
     g_loaded_modules.push_back(LoadedModule{
         identity, module, path_context,
-        pin_until_process_exit, initialization_succeeded});
+        pin_until_process_exit, initialization_completed});
     if (!RegisterAsiSearchDirectory(identity, path_context->translation_directory))
         Log("could not register native ASI resource-search directory: %s", full_path.c_str());
     if (is_vcs_plugin_api) {
-        Log("retained VCSPLUGIN module until process exit (API init %s): %s",
-            initialization_succeeded ? "succeeded" : "failed",
-            full_path.c_str());
-        return initialization_succeeded ? 0 : 1;
+        if (!initialization_completed) {
+            Log("retained VCSPLUGIN module until process exit (API initialization failed): %s",
+                full_path.c_str());
+        } else if (path_context->vcs_plugin_context.api_version == VCSPLUGIN_API_V2) {
+            Log("retained VCSPLUGIN module until process exit (API v2 initializer returned normally; plugin acceptance is not reported): %s",
+                full_path.c_str());
+        } else {
+            Log("retained VCSPLUGIN module until process exit (API v3 initializer returned 1): %s",
+                full_path.c_str());
+        }
+        return initialization_completed ? 0 : 1;
     }
     Log("loaded native x64 module with module-local path redirects: %s",
         full_path.c_str());
@@ -4828,7 +4840,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (found->pinned_until_process_exit) {
         Log("VCSPLUGIN module remains resident until game exit; API has no safe shutdown callback: %s",
             key.c_str());
-        return found->initialization_succeeded ? 0 : 1;
+        return found->initialization_completed ? 0 : 1;
     }
 
     if (!ReleaseLoadedModule(*found)) {

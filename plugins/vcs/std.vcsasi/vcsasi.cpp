@@ -3541,8 +3541,7 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     std::string module_path;
     if (!GetRelativeKey(file, key) ||
         !IsModuleExtension(key) ||
-        IsReservedLoaderModule(key) ||
-        !BuildAbsoluteModPath(file, module_path)) {
+        IsReservedLoaderModule(key)) {
         return MODLOADER_BEHAVIOUR_NO;
     }
     if (IsIncompatibleModule(key, file->size)) {
@@ -3551,26 +3550,34 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
         return MODLOADER_BEHAVIOUR_NO;
     }
 
-    WORD machine = 0;
-    if (IsAmd64PeImage(module_path, machine)) {
-        if (module_path.size() >= 4 &&
-            LowerAscii(module_path.substr(module_path.find_last_of('.') + 1)) == "dll" &&
-            !IsD3D9Proxy(key) && !HasVcsPluginInitExport(module_path)) {
+    if (BuildAbsoluteModPath(file, module_path)) {
+        WORD machine = 0;
+        if (IsAmd64PeImage(module_path, machine)) {
+            const std::size_t dot = module_path.find_last_of('.');
+            const bool is_dll = dot != std::string::npos &&
+                LowerAscii(module_path.substr(dot + 1)) == "dll";
+            if (is_dll && !IsD3D9Proxy(key) &&
+                !HasVcsPluginInitExport(module_path)) {
+                return MODLOADER_BEHAVIOUR_NO;
+            }
+        } else if (machine == IMAGE_FILE_MACHINE_I386) {
+            if (!IsX86PeImage(module_path, machine)) {
+                Log("malformed x86 PE module skipped: %s", key.c_str());
+                return MODLOADER_BEHAVIOUR_NO;
+            }
+            if (!HasX86BridgeExports(module_path)) {
+                Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
+                    "a VCS x64 adapter or native x64 port is required: %s",
+                    key.c_str());
+                return MODLOADER_BEHAVIOUR_NO;
+            }
+        } else {
+            Log("invalid or unsupported PE module skipped: %s", key.c_str());
             return MODLOADER_BEHAVIOUR_NO;
         }
-    } else if (machine == IMAGE_FILE_MACHINE_I386) {
-        if (!IsX86PeImage(module_path, machine)) {
-            Log("malformed x86 PE module skipped: %s", key.c_str());
-            return MODLOADER_BEHAVIOUR_NO;
-        }
-        if (!HasX86BridgeExports(module_path)) {
-            Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
-                "a VCS x64 adapter or native x64 port is required: %s",
-                key.c_str());
-            return MODLOADER_BEHAVIOUR_NO;
-        }
-    } else {
-        Log("invalid or unsupported PE module skipped: %s", key.c_str());
+    } else if (LowerAscii(key.substr(key.find_last_of('.') + 1)) == "dll") {
+        // DLLs are opt-in by export and cannot be accepted without inspecting
+        // their PE architecture and VCSPLUGIN/bridge entry points.
         return MODLOADER_BEHAVIOUR_NO;
     }
 

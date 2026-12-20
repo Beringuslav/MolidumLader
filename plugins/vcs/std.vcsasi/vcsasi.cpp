@@ -2624,7 +2624,8 @@ ULONG_PTR FindDynamicPathRedirect(
     const bool win32_owner =
         owner_name == "kernel32.dll" || owner_name == "kernelbase.dll";
     const bool crt_owner =
-        owner_name == "ucrtbase.dll" || owner_name == "msvcrt.dll";
+        owner_name == "ucrtbase.dll" || owner_name == "msvcrt.dll" ||
+        owner_name.compare(0, 15, "api-ms-win-crt-") == 0;
     const bool d3dx_owner = owner_name.compare(0, 6, "d3dx9_") == 0;
     const bool d3dcompiler_owner =
         owner_name.compare(0, 12, "d3dcompiler_") == 0;

@@ -1399,6 +1399,19 @@ void TestInstallAndUninstallNativeModule(
     Require(dynamic_crt_wfindfirst_probe && dynamic_crt_wfindfirst_probe() != FALSE,
         "Dynamically resolved CRT _wfindfirst64 did not enumerate the module-local match.");
 
+    const auto dynamic_crt_wfindfirst64i32_probe =
+        reinterpret_cast<ParentDynamicProbeFn>(
+            GetProcAddress(parent, "VcsasiParentDynamicCrtWFindFirst64I32Probe"));
+    Require(dynamic_crt_wfindfirst64i32_probe &&
+            dynamic_crt_wfindfirst64i32_probe() != FALSE,
+        "Dynamically resolved CRT _wfindfirst64i32 did not enumerate the module-local match.");
+    const auto static_crt_wfindfirst64i32_probe =
+        reinterpret_cast<ParentDynamicProbeFn>(
+            GetProcAddress(parent, "VcsasiParentStaticCrtWFindFirst64I32Probe"));
+    Require(static_crt_wfindfirst64i32_probe &&
+            static_crt_wfindfirst64i32_probe() != FALSE,
+        "Statically imported CRT _wfindfirst64i32 did not enumerate the module-local match.");
+
     const auto dynamic_crt_stat_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtStatProbe"));
     Require(dynamic_crt_stat_probe && dynamic_crt_stat_probe() != FALSE,

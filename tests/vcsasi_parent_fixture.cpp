@@ -340,6 +340,39 @@ BOOL WINAPI VcsasiParentStaticCrtFindFirst64I32Probe(void) {
 }
 
 extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtWFindFirst64I32Probe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return FALSE;
+    using FindFirstFn =
+        intptr_t (__cdecl *)(const wchar_t*, struct _wfinddata64i32_t*);
+    using FindCloseFn = int (__cdecl *)(intptr_t);
+    auto find_first = reinterpret_cast<FindFirstFn>(
+        GetProcAddress(crt, "_wfindfirst64i32"));
+    auto find_close = reinterpret_cast<FindCloseFn>(
+        GetProcAddress(crt, "_findclose"));
+    if (!find_first || !find_close) return FALSE;
+    struct _wfinddata64i32_t data = {};
+    const intptr_t handle =
+        find_first(L"dynamic-crt-wide-enum-*.marker", &data);
+    if (handle == static_cast<intptr_t>(-1)) return FALSE;
+    const bool found =
+        std::wcscmp(data.name, L"dynamic-crt-wide-enum-module.marker") == 0;
+    return find_close(handle) == 0 && found;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentStaticCrtWFindFirst64I32Probe(void) {
+    struct _wfinddata64i32_t data = {};
+    const intptr_t handle =
+        _wfindfirst64i32(L"dynamic-crt-wide-enum-*.marker", &data);
+    if (handle == static_cast<intptr_t>(-1)) return FALSE;
+    const bool found =
+        std::wcscmp(data.name, L"dynamic-crt-wide-enum-module.marker") == 0;
+    return _findclose(handle) == 0 && found;
+}
+
+extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentDynamicCrtWFindFirstProbe(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");

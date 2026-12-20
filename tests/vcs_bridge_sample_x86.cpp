@@ -368,6 +368,32 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         dynamic_find_data.size != std::strlen("module-local-ok"))
         return 103;
 
+    host->log("bridge sample: invoking static CRT _wfindfirst64i32");
+    struct _wfinddata64i32_t static_wfind_data{};
+    const intptr_t static_wfind_handle =
+        _wfindfirst64i32(L"bridge_module_probe.txt", &static_wfind_data);
+    if (static_wfind_handle == static_cast<intptr_t>(-1)) return 110;
+    _findclose(static_wfind_handle);
+    if (std::wcscmp(static_wfind_data.name, L"bridge_module_probe.txt") != 0 ||
+        static_wfind_data.size != std::strlen("module-local-ok"))
+        return 111;
+
+    host->log("bridge sample: resolving dynamic CRT _wfindfirst64i32");
+    using DynamicWFindFirst64I32Fn =
+        intptr_t (__cdecl *)(LPCWSTR, struct _wfinddata64i32_t*);
+    auto dynamic_wfind_first64i32 = reinterpret_cast<DynamicWFindFirst64I32Fn>(
+        GetProcAddress(crt_module, "_wfindfirst64i32"));
+    if (!dynamic_wfind_first64i32) return 112;
+    host->log("bridge sample: invoking dynamic CRT _wfindfirst64i32");
+    struct _wfinddata64i32_t dynamic_wfind_data{};
+    const intptr_t dynamic_wfind_handle =
+        dynamic_wfind_first64i32(L"bridge_module_probe.txt", &dynamic_wfind_data);
+    if (dynamic_wfind_handle == static_cast<intptr_t>(-1)) return 113;
+    _findclose(dynamic_wfind_handle);
+    if (std::wcscmp(dynamic_wfind_data.name, L"bridge_module_probe.txt") != 0 ||
+        dynamic_wfind_data.size != std::strlen("module-local-ok"))
+        return 114;
+
     const char* expected_profile =
         special_translation_parent ? "root-profile" : "module-profile";
     const wchar_t* expected_profile_w =

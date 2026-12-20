@@ -1846,14 +1846,25 @@ __declspec(noinline) DWORD WINAPI RedirectBassSampleLoad(
 
 std::string GetModuleBaseNameA(HMODULE module) {
     if (!module) return {};
-    std::string full_path(MAX_PATH, static_cast<char>(0));
-    const DWORD length = ::GetModuleFileNameA(
-        module, &full_path[0], static_cast<DWORD>(full_path.size()));
-    if (!length || length >= full_path.size()) return {};
-    full_path.resize(length);
-    const std::size_t slash = full_path.find_last_of("\\\\/");
-    return LowerAscii(full_path.substr(
-        slash == std::string::npos ? 0 : slash + 1));
+
+    // A module loaded from an extended-length mod path may exceed MAX_PATH.
+    // Retry with a growing buffer instead of silently disabling dynamic API
+    // redirection for that module.
+    DWORD capacity = MAX_PATH;
+    for (;;) {
+        std::vector<char> buffer(capacity, '\\0');
+        const DWORD length = ::GetModuleFileNameA(
+            module, buffer.data(), capacity);
+        if (!length) return {};
+        if (length < capacity) {
+            std::string full_path(buffer.data(), length);
+            const std::size_t slash = full_path.find_last_of("\\\\/");
+            return LowerAscii(full_path.substr(
+                slash == std::string::npos ? 0 : slash + 1));
+        }
+        if (capacity >= 32768) return {};
+        capacity = (std::min)(capacity * 2u, 32768u);
+    }
 }
 
 __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(

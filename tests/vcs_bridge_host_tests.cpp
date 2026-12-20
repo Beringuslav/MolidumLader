@@ -270,10 +270,22 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 reinterpret_cast<const char*>(payload.data());
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
-            if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)
+
+            std::string requested_game_path;
+            if (std::strcmp(requested, "bridge_resolve_probe.txt") == 0) {
+                requested_game_path = game_root + "\\\\bridge_resolve_probe.txt";
+            } else if (std::strcmp(requested, "bridge_root_only_cwd") == 0) {
+                requested_game_path = game_root + "\\\\bridge_root_only_cwd";
+            } else if (std::strcmp(requested,
+                    "bridge_root_only_cwd\\\\bridge_root_only_probe.txt") == 0) {
+                requested_game_path =
+                    game_root + "\\\\bridge_root_only_cwd\\\\bridge_root_only_probe.txt";
+            } else {
+                std::fprintf(stderr, "Unhandled bridge game-path request: [%s].\\n",
+                    requested);
                 return false;
-            const std::string resolved_path =
-                FullPath((game_root + "\\\\bridge_resolve_probe.txt").c_str());
+            }
+            const std::string resolved_path = FullPath(requested_game_path.c_str());
             if (resolved_path.empty()) return false;
             response.assign(resolved_path.begin(), resolved_path.end());
             response.push_back(0);

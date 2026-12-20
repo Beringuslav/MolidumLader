@@ -420,23 +420,14 @@ __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameW(
     return ::GetModuleFileNameW(module, filename, size);
 }
 
+// Match the original std.asi behavior: module-owned SetCurrentDirectory
+// calls remain process-relative. Later file-path redirects incorporate the
+// resulting current directory below the module's translation directory.
 __declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryA(LPCSTR path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
-    std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
-        return ::SetCurrentDirectoryA(
-            vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::SetCurrentDirectoryA(path);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
-    ModulePathContext* context = FindModulePathContext(_ReturnAddress());
-    std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
-        return ::SetCurrentDirectoryW(
-            vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
     return ::SetCurrentDirectoryW(path);
 }
 

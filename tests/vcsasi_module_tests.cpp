@@ -554,30 +554,68 @@ void TestCrtPathRedirectsUseModuleTranslationDirectory() {
     Require(RedirectAccess("fallback.txt", 0) == 0,
         "_access did not preserve the game-root fallback when no module-local file exists.");
 
-    const std::string subdirectory = module_directory + "\\subdir";
-    Require(CreateDirectoryA(subdirectory.c_str(), nullptr) != FALSE,
-        "Could not create the module-relative current-directory fixture.");
+    const std::string game_subdirectory = root + "subdir";
+    const std::string module_subdirectory = module_directory + "\\subdir";
+    Require(CreateDirectoryA(game_subdirectory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_subdirectory.c_str(), nullptr) != FALSE,
+        "Could not create the game and module current-directory fixtures.");
+    const std::string ansi_cwd_path = module_subdirectory + "\\after_chdir.txt";
+    const std::string wide_cwd_path = module_subdirectory + "\\wide_after_chdir.txt";
+    {
+        std::ofstream output(ansi_cwd_path, std::ios::binary);
+        output << "ansi-cwd";
+        Require(output.good(), "Could not write the ANSI current-directory fixture.");
+    }
+    {
+        std::ofstream output(wide_cwd_path, std::ios::binary);
+        output << "wide-cwd";
+        Require(output.good(), "Could not write the wide current-directory fixture.");
+    }
+
     Require(RedirectSetCurrentDirectoryA("subdir") != FALSE,
-        "SetCurrentDirectoryA did not resolve a path against the module translation directory.");
+        "SetCurrentDirectoryA did not preserve the original process-relative behavior.");
     char current_ansi[MAX_PATH] = {};
     DWORD current_ansi_length = GetCurrentDirectoryA(
         static_cast<DWORD>(sizeof(current_ansi)), current_ansi);
     Require(current_ansi_length != 0 && current_ansi_length < sizeof(current_ansi) &&
-        _stricmp(current_ansi, subdirectory.c_str()) == 0,
-        "SetCurrentDirectoryA selected a directory outside the module translation folder.");
+        _stricmp(current_ansi, game_subdirectory.c_str()) == 0,
+        "SetCurrentDirectoryA was incorrectly redirected into the module directory.");
+
+    FILE* ansi_cwd = static_cast<FILE*>(RedirectFopen("after_chdir.txt", "rb"));
+    okay = false;
+    if (ansi_cwd) {
+        char bytes[32] = {};
+        const size_t count = std::fread(bytes, 1, sizeof(bytes), ansi_cwd);
+        std::fclose(ansi_cwd);
+        okay = std::string(bytes, count) == "ansi-cwd";
+    }
+    Require(okay,
+        "ANSI CRT path translation did not combine the module directory with the process CWD.");
 
     Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
         "Could not restore the game root before the wide current-directory test.");
     Require(RedirectSetCurrentDirectoryW(L"subdir") != FALSE,
-        "SetCurrentDirectoryW did not resolve a path against the module translation directory.");
+        "SetCurrentDirectoryW did not preserve the original process-relative behavior.");
     wchar_t current_wide[MAX_PATH] = {};
     DWORD current_wide_length = GetCurrentDirectoryW(
         static_cast<DWORD>(_countof(current_wide)), current_wide);
     std::wstring expected_wide;
     Require(current_wide_length != 0 && current_wide_length < _countof(current_wide) &&
-        vcsml_module_path::ToWide(subdirectory, expected_wide) &&
+        vcsml_module_path::ToWide(game_subdirectory, expected_wide) &&
         _wcsicmp(current_wide, expected_wide.c_str()) == 0,
-        "SetCurrentDirectoryW selected a directory outside the module translation folder.");
+        "SetCurrentDirectoryW was incorrectly redirected into the module directory.");
+
+    FILE* wide_cwd = static_cast<FILE*>(RedirectWfopen(L"wide_after_chdir.txt", L"rb"));
+    okay = false;
+    if (wide_cwd) {
+        char bytes[32] = {};
+        const size_t count = std::fread(bytes, 1, sizeof(bytes), wide_cwd);
+        std::fclose(wide_cwd);
+        okay = std::string(bytes, count) == "wide-cwd";
+    }
+    Require(okay,
+        "Wide CRT path translation did not combine the module directory with the process CWD.");
+
     Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
         "Could not restore the game root after current-directory tests.");
 
@@ -588,7 +626,10 @@ void TestCrtPathRedirectsUseModuleTranslationDirectory() {
     DeleteFileA(ansi_path.c_str());
     DeleteFileA(wide_path.c_str());
     DeleteFileA(fallback_path.c_str());
-    RemoveDirectoryA(subdirectory.c_str());
+    DeleteFileA(ansi_cwd_path.c_str());
+    DeleteFileA(wide_cwd_path.c_str());
+    RemoveDirectoryA(module_subdirectory.c_str());
+    RemoveDirectoryA(game_subdirectory.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA((root + "mods").c_str());
     RemoveDirectoryA(root.c_str());

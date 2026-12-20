@@ -944,7 +944,9 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-runtime.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-runtime-wide.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-wide.marker").c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());

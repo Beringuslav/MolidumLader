@@ -23,7 +23,7 @@ Available services:
 | Service | Purpose |
 | --- | --- |
 | `log` | Send a diagnostic message to the Mod Loader log. |
-| `read_game_file` | Read a file relative to the VCS game root. |
+| `read_game_file` | Read a file relative to the game root, preferring the file path selected by `std.vcsfs` overlays and falling back to the physical game-root file. |
 | `get_game_root` | Retrieve the game installation directory. |
 | `get_main_module_info` | Retrieve the x64 executable image base and size. |
 | `read_main_memory` | Read bytes only from within the main executable image. |
@@ -38,6 +38,13 @@ Available services:
 | `read_process_memory` | Read committed user-mode process memory (up to 64 KiB per request). |
 | `write_process_memory` | Write up to 4096 bytes to a committed user-mode memory region. |
 
+## Native x64 path translation
+
+The native x64 loader applies caller-scoped import redirects to the module and its tracked in-game dependencies. The implemented path-aware API set includes Win32 file and directory operations (`CreateFile`, `DeleteFile`, `CopyFile`, `MoveFile`, `FindFirstFile`, `CreateDirectory`, file attributes, `SetCurrentDirectory`, `GetModuleFileName`, and `LoadLibrary`, with ANSI and Unicode variants where provided), INI profile reads and writes, Direct3D/D3DX file APIs, BASS file loaders, and the original Mod Loader CRT path functions: `fopen`, `freopen`, `fopen_s`, `freopen_s`, their wide-character counterparts, `rename`, `remove`, `_wrename`, `_wremove`, `_access`, and `_waccess`.
+
+Relative paths are resolved using the calling module's translation directory and the game's current directory context; existing-file lookups preserve the game-root fallback when no module-local file exists. The CRT wrappers call the original import belonging to the calling module rather than substituting a `FILE*` from the loader's CRT runtime.
+
+For `read_game_file`, the x86 worker's host request asks `std.vcsfs` for its selected loose/overlay path through the Mod Loader shared-data interface. This uses the same VCSFS selection and priority logic as the game's file redirection. If no VCSFS overlay matches, the host safely falls back to the physical game-root path. The service is for file paths; it does not expose a generic API for reading arbitrary entries from inside IMG archives.
 The worker sets its current directory to the module directory while Windows loads the DLL and runs `DllMain`. Before calling `VCSML_BridgeInitialize`, it switches to the original Mod Loader translation directory; `Tick` and `Shutdown` continue in that directory. Modules in `scripts`, `plugins`, or `mss` therefore use the game root for ordinary relative file access during bridge initialization and runtime, while the explicit module-file services continue to address the DLL's own directory. CLEO plugin modules retain their containing directory, matching the original special case.
 
 The module-file write service is an optional ABI v1 tail field. It does not change the ABI version. The host validates relative paths, rejects traversal outside the module directory, and does not create missing parent directories. The service replaces an existing target file.

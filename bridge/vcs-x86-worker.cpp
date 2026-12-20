@@ -3090,7 +3090,10 @@ uint32_t __cdecl HostWriteMainMemory(uint64_t address, const void* buffer, uint3
 }
 
 bool ProbeBridgeExports(const char* path) {
-    HMODULE probe = LoadLibraryExA(path, nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    const std::string extended_path =
+        vcsml_module_path::ExtendedLengthPathA(path ? path : "");
+    HMODULE probe = LoadLibraryExA(
+        extended_path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
     if (!probe) return false;
 
     const bool valid =
@@ -3112,8 +3115,12 @@ int Run(const char* pipe_name, const char* module_path) {
     const std::string translation_directory =
         vcsml_module_path::TranslationDirectory(
             g_module_path, !IsCleoModulePath(g_module_path));
+    const std::string module_directory_path =
+        vcsml_module_path::ExtendedLengthPathA(module_directory);
+    const std::string translation_directory_path =
+        vcsml_module_path::ExtendedLengthPathA(translation_directory);
     if (module_directory.empty() || translation_directory.empty() ||
-        !SetCurrentDirectoryA(module_directory.c_str()))
+        !SetCurrentDirectoryA(module_directory_path.c_str()))
         return 16;
 
     g_pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
@@ -3166,8 +3173,11 @@ int Run(const char* pipe_name, const char* module_path) {
         return 18;
     }
     {
+        const std::string module_load_path =
+            vcsml_module_path::ExtendedLengthPathA(g_module_path);
         ScopedPendingTranslationDirectory pending(&g_translation_directory);
-        g_module = LoadLibraryExA(module_path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        g_module = LoadLibraryExA(
+            module_load_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     }
     if (!g_module) {
         UnregisterDllNotifications();
@@ -3211,7 +3221,7 @@ int Run(const char* pipe_name, const char* module_path) {
 
     bool initialize_called = false;
     int init_result = 0;
-    if (!SetCurrentDirectoryA(translation_directory.c_str())) {
+    if (!SetCurrentDirectoryA(translation_directory_path.c_str())) {
         const DWORD error = GetLastError();
         init_result = static_cast<int>(error ? error : ERROR_PATH_NOT_FOUND);
     } else {

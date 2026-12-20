@@ -703,6 +703,16 @@ void TestWorkerExecutablePathSupportsLongModulePaths() {
             "vcs-x86-worker.exe",
         "The x86 worker path was truncated or had an incorrect executable name.");
 
+    const std::string extended_module_path =
+        vcsml_module_path::ExtendedLengthPathA(long_module_path);
+    const std::string extended_worker_path =
+        vcsml_module_path::ExtendedLengthPathA(worker_path);
+    Require(extended_module_path.compare(0, 4, "\\\\?\\") == 0 &&
+        extended_module_path.substr(4) == long_module_path &&
+        extended_worker_path.compare(0, 4, "\\\\?\\") == 0 &&
+        extended_worker_path.substr(4) == worker_path,
+        "Long x86 bridge paths were not converted to extended-length Win32 paths.");
+
     std::string current_module_path;
     Require(GetModuleFileNameDynamicA(GetModuleHandleA(nullptr), current_module_path) &&
         !current_module_path.empty(),

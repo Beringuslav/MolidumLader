@@ -4612,7 +4612,11 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
         return false;
     }
 
-    std::string command = QuoteCommandLineArgument(g_worker_path) +
+    const std::string worker_executable_path =
+        vcsml_module_path::ExtendedLengthPathA(g_worker_path);
+    const std::string game_root_path =
+        vcsml_module_path::ExtendedLengthPathA(g_game_root);
+    std::string command = QuoteCommandLineArgument(worker_executable_path) +
         " --pipe " + QuoteCommandLineArgument(pipe_name) +
         " --module " + QuoteCommandLineArgument(module_path);
     std::vector<char> command_buffer(command.begin(), command.end());
@@ -4621,8 +4625,8 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     STARTUPINFOA startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(vcsml_module_path::ExtendedLengthPathA(g_worker_path).c_str(), command_buffer.data(), nullptr, nullptr,
-        FALSE, CREATE_NO_WINDOW, nullptr, g_game_root.c_str(), &startup, &process)) {
+    if (!CreateProcessA(worker_executable_path.c_str(), command_buffer.data(), nullptr, nullptr,
+        FALSE, CREATE_NO_WINDOW, nullptr, game_root_path.c_str(), &startup, &process)) {
         Log("failed to start x86 bridge worker (Win32 error 0x%08lX).",
             static_cast<unsigned long>(GetLastError()));
         StopBridgeWorker(worker);

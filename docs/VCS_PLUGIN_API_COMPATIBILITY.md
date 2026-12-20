@@ -38,7 +38,7 @@ Name the file `SkyGfx.dll.vcsplugin.ini`. Do not edit the plugin DLL or its sour
 
 ## Lifetime and unload safety
 
-The public VCS plugin API does not define a standard shutdown callback. A plugin may install engine hooks whose targets point into its own code. Consequently, API v2/v3 modules are pinned until game-process exit. Mod removal, profile changes, or a Mod Loader reinstall do not call `FreeLibrary` on these modules and do not initialize them a second time. A restart is required to apply removal or replacement.
+The public VCS plugin API does not define a standard shutdown callback. A plugin may install engine hooks whose targets point into its own code. Consequently, API v2/v3 modules are pinned until game-process exit. The `std.vcsasi` host module is pinned as well, so dependency notifications and path-redirect callbacks cannot point into an unloaded host. Mod removal, profile changes, or a Mod Loader reinstall do not call `FreeLibrary` on these modules and do not initialize them a second time. A restart is required to apply removal or replacement.
 
 Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path. DLLs loaded as dependencies of a plugin remain associated with the owning module's path context and are tracked by the existing dependency notification mechanism.
 

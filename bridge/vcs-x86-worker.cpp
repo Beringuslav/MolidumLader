@@ -40,6 +40,7 @@ VCSML_BridgeShutdownFn g_shutdown = nullptr;
 std::string g_game_root;
 std::string g_translation_directory;
 std::vector<vcsml_iat::Patch> g_import_patches;
+SRWLOCK g_import_patches_lock = SRWLOCK_INIT;
 
 using GetFileAttributesAFn = DWORD (WINAPI*)(LPCSTR);
 using GetFileAttributesWFn = DWORD (WINAPI*)(LPCWSTR);
@@ -280,12 +281,30 @@ bool GetCallerModule(
 
 ULONG_PTR FindOriginalImport(HMODULE module, const char* symbol) {
     if (!module || !symbol) return 0;
+    ULONG_PTR original = 0;
+    AcquireSRWLockShared(&g_import_patches_lock);
     for (auto it = g_import_patches.rbegin(); it != g_import_patches.rend(); ++it) {
         if (it->module == module && it->symbol &&
-            std::strcmp(it->symbol, symbol) == 0)
-            return it->original;
+            std::strcmp(it->symbol, symbol) == 0) {
+            original = it->original;
+            break;
+        }
     }
-    return 0;
+    ReleaseSRWLockShared(&g_import_patches_lock);
+    return original;
+}
+
+void RestoreModuleImportPatches(HMODULE module) {
+    if (!module) return;
+    AcquireSRWLockExclusive(&g_import_patches_lock);
+    vcsml_iat::RestoreModule(module, g_import_patches);
+    ReleaseSRWLockExclusive(&g_import_patches_lock);
+}
+
+void RestoreAllImportPatches() {
+    AcquireSRWLockExclusive(&g_import_patches_lock);
+    vcsml_iat::Restore(g_import_patches);
+    ReleaseSRWLockExclusive(&g_import_patches_lock);
 }
 
 bool GetGameRelativePathA(const char* requested, std::string& relative) {
@@ -1718,7 +1737,7 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
 __declspec(noinline) BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
     if (!g_original_free_library) return FALSE;
     if (module && module != g_module)
-        vcsml_iat::RestoreModule(module, g_import_patches);
+        RestoreModuleImportPatches(module);
     const BOOL result = g_original_free_library(module);
     if (module && module != g_module) PatchLoadedGameModules();
     return result;
@@ -1811,6 +1830,7 @@ void InitializeOriginalPathFunctions() {
 
 bool PatchModulePathImports(HMODULE module) {
     if (!module) return false;
+    AcquireSRWLockExclusive(&g_import_patches_lock);
     bool ok = true;
     if (g_original_get_file_attributes_a)
         ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesA",
@@ -2035,6 +2055,7 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_StreamCreateFile",
         reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile), g_import_patches) && ok;
+    ReleaseSRWLockExclusive(&g_import_patches_lock);
     return ok;
 }
 
@@ -2386,7 +2407,7 @@ int Run(const char* pipe_name, const char* module_path) {
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
         if (initialize_called && g_shutdown) g_shutdown();
-        vcsml_iat::Restore(g_import_patches);
+        RestoreAllImportPatches();
         FreeLibrary(g_module);
         g_module = nullptr;
         CloseHandle(g_pipe);
@@ -2412,7 +2433,7 @@ int Run(const char* pipe_name, const char* module_path) {
     }
 
     if (g_shutdown) g_shutdown();
-    vcsml_iat::Restore(g_import_patches);
+    RestoreAllImportPatches();
     if (g_module) FreeLibrary(g_module);
     g_module = nullptr;
     CloseHandle(g_pipe);

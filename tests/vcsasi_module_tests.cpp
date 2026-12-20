@@ -959,6 +959,37 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-crt-wide-open.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CRT _wopen wrote into the game root.");
 
+    const auto dynamic_crt_stat_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtStatProbe"));
+    Require(dynamic_crt_stat_probe && dynamic_crt_stat_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _stat64 dynamically.");
+    const auto dynamic_crt_wstat_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWstatProbe"));
+    Require(dynamic_crt_wstat_probe && dynamic_crt_wstat_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _wstat64 dynamically.");
+
+    const auto dynamic_crt_sopen_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtSopenProbe"));
+    Require(dynamic_crt_sopen_probe && dynamic_crt_sopen_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _sopen dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-sopen.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _sopen was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-sopen.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _sopen wrote into the game root.");
+
+    const auto dynamic_crt_wsopen_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWsopenProbe"));
+    Require(dynamic_crt_wsopen_probe && dynamic_crt_wsopen_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _wsopen dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-wsopen.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _wsopen was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-wsopen.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _wsopen wrote into the game root.");
+
     const auto dynamic_crt_mkdir_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtMkdirProbe"));
     Require(dynamic_crt_mkdir_probe && dynamic_crt_mkdir_probe() != FALSE,
@@ -1016,6 +1047,8 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((module_directory + "\\dynamic-crt-wide.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-open.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-wide-open.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-sopen.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-wsopen.marker").c_str());
     RemoveDirectoryA((module_directory + "\\dynamic-crt-dir").c_str());
     DeleteFileA(shader_path.c_str());
     DeleteFileA(parent_path.c_str());

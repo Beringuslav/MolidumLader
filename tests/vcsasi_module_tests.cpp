@@ -979,8 +979,12 @@ void TestInstallAndUninstallNativeModule(
         GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstResult"));
     const DWORD dynamic_crt_findfirst_code = dynamic_crt_findfirst_result
         ? dynamic_crt_findfirst_result() : 0xFFFFFFFFu;
+    const auto dynamic_crt_findfirst_name = reinterpret_cast<LPCSTR (WINAPI *)(void)>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstName"));
     std::cout << "[native module tests] dynamic CRT _findfirst result="
-        << dynamic_crt_findfirst_code << std::endl;
+        << dynamic_crt_findfirst_code << " name="
+        << (dynamic_crt_findfirst_name ? dynamic_crt_findfirst_name() : "<unavailable>")
+        << std::endl;
     const auto dynamic_crt_findfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstProbe"));
     Require(dynamic_crt_findfirst_probe && dynamic_crt_findfirst_probe() != FALSE,

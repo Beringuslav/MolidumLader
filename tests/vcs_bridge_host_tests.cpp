@@ -546,8 +546,8 @@ int Run(const char* worker_arg, const char* sample_arg) {
         module_directory + "\\bridge_profile.ini";
     const std::string root_profile_path =
         std::string(game_root) + "\\bridge_profile.ini";
-    const char module_profile_data[] = "[bridge]\\r\\npath=module-profile\\r\\n";
-    const char root_profile_data[] = "[bridge]\\r\\npath=root-profile\\r\\n";
+    const char module_profile_data[] = "[bridge]\r\npath=module-profile\r\n";
+    const char root_profile_data[] = "[bridge]\r\npath=root-profile\r\n";
     const auto write_profile = [](const std::string& path, const char* data, DWORD size) {
         HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

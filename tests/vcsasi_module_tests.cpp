@@ -797,9 +797,9 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     write_text(root + "bridge_resolve_probe.txt", "resolve-path-ok");
     write_text(root + "bridge_module_probe.txt", "root-translation-ok");
     write_text(module_directory + "\\bridge_module_probe.txt", "module-local-ok");
-    write_text(root + "bridge_profile.ini", "[bridge]\\r\\npath=root-profile\\r\\n");
+    write_text(root + "bridge_profile.ini", "[bridge]\r\npath=root-profile\r\n");
     write_text(module_directory + "\\bridge_profile.ini",
-        "[bridge]\\r\\npath=module-profile\\r\\n");
+        "[bridge]\r\npath=module-profile\r\n");
 
     char previous_directory[MAX_PATH] = {};
     const DWORD previous_length = GetCurrentDirectoryA(

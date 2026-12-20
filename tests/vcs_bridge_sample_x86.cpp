@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 
 static const VCSML_BridgeHostAPI* g_host = nullptr;
 static unsigned g_ticks = 0;

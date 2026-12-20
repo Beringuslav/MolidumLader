@@ -109,6 +109,24 @@ struct BridgeWorker {
     std::string game_root;
     std::string module_path;
     bool initialized = false;
+    SRWLOCK pipe_write_lock = SRWLOCK_INIT;
+};
+
+class ScopedBridgePipeWriteLock {
+public:
+    explicit ScopedBridgePipeWriteLock(SRWLOCK& lock) : lock_(lock) {
+        AcquireSRWLockExclusive(&lock_);
+    }
+
+    ~ScopedBridgePipeWriteLock() {
+        ReleaseSRWLockExclusive(&lock_);
+    }
+
+    ScopedBridgePipeWriteLock(const ScopedBridgePipeWriteLock&) = delete;
+    ScopedBridgePipeWriteLock& operator=(const ScopedBridgePipeWriteLock&) = delete;
+
+private:
+    SRWLOCK& lock_;
 };
 
 modloader_plugin_t* g_plugin = nullptr;
@@ -3392,6 +3410,12 @@ bool WritePipeExact(HANDLE pipe, const void* data, DWORD size,
 
 bool SendBridgeResponse(BridgeWorker* worker, const MessageHeader& request,
                         const void* payload, DWORD payload_size) {
+    if (!worker || worker->pipe == INVALID_HANDLE_VALUE ||
+        payload_size > VCSML_BRIDGE_MAX_MESSAGE)
+        return false;
+
+    // Keep each response frame contiguous with respect to the shutdown writer.
+    ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
     MessageHeader response{};
     response.magic = kMagic;
     response.version = kVersion;
@@ -4267,8 +4291,12 @@ bool StopBridgeWorker(BridgeWorker* worker) {
         shutdown.type = vcsml_bridge::Shutdown;
         std::fprintf(stderr, "[vcsasi shutdown] before shutdown pipe write\\n");
         std::fflush(stderr);
-        const bool shutdown_queued =
-            WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
+        bool shutdown_queued = false;
+        {
+            ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
+            shutdown_queued =
+                WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
+        }
         std::fprintf(stderr, "[vcsasi shutdown] after shutdown pipe write queued=%u\\n",
             shutdown_queued ? 1u : 0u);
         std::fflush(stderr);
@@ -4442,7 +4470,13 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     hello_response.version = kVersion;
     hello_response.type = vcsml_bridge::Hello | kResponseBit;
     hello_response.request_id = hello.request_id;
-    if (!WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response))) {
+    bool hello_response_sent = false;
+    {
+        ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
+        hello_response_sent =
+            WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response));
+    }
+    if (!hello_response_sent) {
         Log("failed to complete the x86 bridge handshake: %s", module_path.c_str());
         StopBridgeWorker(worker);
         return false;

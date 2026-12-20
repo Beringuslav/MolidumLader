@@ -5,6 +5,8 @@
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
+#include <cstring>
+#include <cwchar>
 #include <sys/stat.h>
 #include <share.h>
 
@@ -233,14 +235,14 @@ extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentDynamicCrtFindFirstProbe(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");
-    using FindFirstFn = intptr_t (__cdecl*)(const char*, struct _finddata64_t*);
+    using FindFirstFn = intptr_t (__cdecl*)(const char*, _finddata64_t*);
     using FindCloseFn = int (__cdecl*)(intptr_t);
     auto find_first = reinterpret_cast<FindFirstFn>(
         crt ? GetProcAddress(crt, "_findfirst64") : nullptr);
     auto find_close = reinterpret_cast<FindCloseFn>(
         crt ? GetProcAddress(crt, "_findclose") : nullptr);
     if (!find_first || !find_close) return FALSE;
-    struct _finddata64_t data = {};
+    _finddata64_t data = {};
     const intptr_t handle = find_first("dynamic-crt-enum-*.marker", &data);
     if (handle == static_cast<intptr_t>(-1)) return FALSE;
     const bool found = std::strcmp(data.name, "dynamic-crt-enum-module.marker") == 0;
@@ -251,14 +253,14 @@ extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentDynamicCrtWFindFirstProbe(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");
-    using FindFirstFn = intptr_t (__cdecl*)(const wchar_t*, struct _wfinddata64_t*);
+    using FindFirstFn = intptr_t (__cdecl*)(const wchar_t*, _wfinddata64_t*);
     using FindCloseFn = int (__cdecl*)(intptr_t);
     auto find_first = reinterpret_cast<FindFirstFn>(
         crt ? GetProcAddress(crt, "_wfindfirst64") : nullptr);
     auto find_close = reinterpret_cast<FindCloseFn>(
         crt ? GetProcAddress(crt, "_findclose") : nullptr);
     if (!find_first || !find_close) return FALSE;
-    struct _wfinddata64_t data = {};
+    _wfinddata64_t data = {};
     const intptr_t handle = find_first(L"dynamic-crt-wide-enum-*.marker", &data);
     if (handle == static_cast<intptr_t>(-1)) return FALSE;
     const bool found = std::wcscmp(data.name, L"dynamic-crt-wide-enum-module.marker") == 0;

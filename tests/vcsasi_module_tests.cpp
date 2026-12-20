@@ -389,13 +389,16 @@ void TestCrtPathRedirectsUseModuleTranslationDirectory() {
     context.game_root = root;
     context.translation_directory = module_directory;
     InterlockedExchange(&context.loading, 0);
+#pragma warning(push)
+#pragma warning(disable: 4996)
+    const ULONG_PTR fopen_address = reinterpret_cast<ULONG_PTR>(&::fopen);
+    const ULONG_PTR wfopen_address = reinterpret_cast<ULONG_PTR>(&::_wfopen);
+#pragma warning(pop)
     context.patches.push_back(vcsml_iat::Patch{
-        context.module, nullptr,
-        reinterpret_cast<ULONG_PTR>(&::fopen),
+        context.module, nullptr, fopen_address,
         reinterpret_cast<ULONG_PTR>(&RedirectFopen), "fopen"});
     context.patches.push_back(vcsml_iat::Patch{
-        context.module, nullptr,
-        reinterpret_cast<ULONG_PTR>(&::_wfopen),
+        context.module, nullptr, wfopen_address,
         reinterpret_cast<ULONG_PTR>(&RedirectWfopen), "_wfopen"});
     context.patches.push_back(vcsml_iat::Patch{
         context.module, nullptr,

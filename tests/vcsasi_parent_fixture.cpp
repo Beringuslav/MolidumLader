@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <cstdio>
+#include <d3dcompiler.h>
 
 extern "C" __declspec(dllimport)
 BOOL WINAPI VcsasiWriteRuntimeMarker(void);
@@ -82,3 +83,27 @@ BOOL WINAPI VcsasiParentDynamicCrtWideProbe(void) {
     return stream && close_file(stream) == 0;
 }
 
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicD3DCompilerProbe(void) {
+    HMODULE compiler = LoadLibraryA("d3dcompiler_47.dll");
+    if (!compiler) return FALSE;
+    using CompileFn = HRESULT (WINAPI *)(
+        LPCWSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
+        UINT, UINT, ID3DBlob**, ID3DBlob**);
+    auto compile = reinterpret_cast<CompileFn>(
+        GetProcAddress(compiler, "D3DCompileFromFile"));
+    if (!compile) {
+        FreeLibrary(compiler);
+        return FALSE;
+    }
+
+    ID3DBlob* code = nullptr;
+    ID3DBlob* errors = nullptr;
+    const HRESULT result = compile(L"dynamic-shader.hlsl", nullptr, nullptr,
+        "main", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
+    if (errors) errors->Release();
+    if (code) code->Release();
+    FreeLibrary(compiler);
+    return SUCCEEDED(result);
+}

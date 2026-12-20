@@ -184,51 +184,14 @@ void RestoreModuleImportPatches(HMODULE module);
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
 
-    DWORD required_bytes = 0;
-    if (!EnumProcessModules(GetCurrentProcess(), nullptr, 0, &required_bytes) ||
-        required_bytes < sizeof(HMODULE))
-        return false;
-
-    std::vector<HMODULE> modules(
-        (static_cast<std::size_t>(required_bytes) + sizeof(HMODULE) - 1) /
-        sizeof(HMODULE));
-    DWORD returned_bytes = 0;
-    if (!EnumProcessModules(GetCurrentProcess(), modules.data(),
-            static_cast<DWORD>(modules.size() * sizeof(HMODULE)),
-            &returned_bytes))
-        return false;
-
-    const std::size_t count = std::min<std::size_t>(
-        modules.size(), returned_bytes / sizeof(HMODULE));
-    char module_path[MAX_PATH * 4] = {};
-    HMODULE main_module = GetModuleHandleA(nullptr);
-    for (std::size_t i = 0; i < count; ++i) {
-        HMODULE module = modules[i];
-        if (!module || module == main_module) continue;
-
-        std::string translation_directory;
-        if (!FindModulePathContext(module, translation_directory)) {
-            module_path[0] = '\0';
-            const DWORD length = GetModuleFileNameExA(
-                GetCurrentProcess(), module, module_path,
-                static_cast<DWORD>(sizeof(module_path)));
-            if (!length || length >= sizeof(module_path) ||
-                !vcsml_module_path::IsWithinRoot(module_path, g_game_root))
-                continue;
-            translation_directory = vcsml_module_path::TranslationDirectory(
-                module_path, !IsCleoModulePath(module_path));
-            if (translation_directory.empty()) continue;
-            RegisterModulePathContext(module, translation_directory);
-        }
-
-        if (!PatchModulePathImports(module))
-            HostLog("x86 bridge: one game or dependent module had an invalid or unpatchable import table.");
+    auto* cursor = static_cast<unsigned char*>(data);
+    DWORD total = 0;
+    while (total < size) {
+        DWORD read = 0;
+        if (!ReadFile(handle, cursor + total, size - total, &read, nullptr) || read == 0)
+            return false;
+        total += read;
     }
-    const LONG notification_failures =
-        InterlockedExchange(&g_dll_notification_failures, 0);
-    if (notification_failures > 0)
-        HostLog("x86 bridge: %ld DLL notification path-context or import-patch operations failed.",
-            notification_failures);
     return true;
 }
 
@@ -2650,6 +2613,7 @@ bool PatchModulePathImports(HMODULE module) {
 }
 
 bool PatchLoadedGameModules() {
+
     DWORD required_bytes = 0;
     if (!EnumProcessModules(GetCurrentProcess(), nullptr, 0, &required_bytes) ||
         required_bytes < sizeof(HMODULE))
@@ -2690,6 +2654,11 @@ bool PatchLoadedGameModules() {
         if (!PatchModulePathImports(module))
             HostLog("x86 bridge: one game or dependent module had an invalid or unpatchable import table.");
     }
+    const LONG notification_failures =
+        InterlockedExchange(&g_dll_notification_failures, 0);
+    if (notification_failures > 0)
+        HostLog("x86 bridge: %ld DLL notification path-context or import-patch operations failed.",
+            notification_failures);
     return true;
 }
 

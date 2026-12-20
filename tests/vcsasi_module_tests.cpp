@@ -1373,33 +1373,86 @@ void TestInstallAndUninstallX86BridgeModule(
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
 }
 
+bool ReadBridgeBackpressureExact(HANDLE pipe, void* data, DWORD size) {
+    auto* cursor = static_cast<unsigned char*>(data);
+    DWORD total = 0;
+    while (total < size) {
+        DWORD read = 0;
+        if (!ReadFile(pipe, cursor + total, size - total, &read, nullptr) ||
+            read == 0)
+            return false;
+        total += read;
+    }
+    return true;
+}
+
 struct BridgeBackpressureReadRequest {
     HANDLE pipe = INVALID_HANDLE_VALUE;
-    DWORD expected_size = 0;
-    std::vector<unsigned char> data;
+    HANDLE start_event = nullptr;
+    const std::vector<unsigned char>* payload_a = nullptr;
+    const std::vector<unsigned char>* payload_b = nullptr;
+    std::uint32_t request_id_a = 0;
+    std::uint32_t request_id_b = 0;
     bool success = false;
 };
 
-DWORD WINAPI ReadBridgeBackpressureResponse(void* parameter) {
+struct BridgeBackpressureWriteRequest {
+    BridgeWorker* worker = nullptr;
+    HANDLE start_event = nullptr;
+    MessageHeader request{};
+    const std::vector<unsigned char>* payload = nullptr;
+    bool success = false;
+    DWORD error = ERROR_SUCCESS;
+};
+
+DWORD WINAPI ReadBridgeBackpressureResponses(void* parameter) {
     auto* request = static_cast<BridgeBackpressureReadRequest*>(parameter);
     if (!request || request->pipe == INVALID_HANDLE_VALUE) return 1;
 
-    // Let the server-side nonblocking pipe fill before the client starts draining it.
+    // Force both writers to encounter backpressure before the client drains.
     Sleep(50);
-    request->data.resize(request->expected_size);
-    DWORD total = 0;
-    while (total < request->expected_size) {
-        DWORD read = 0;
-        if (!ReadFile(request->pipe, request->data.data() + total,
-                request->expected_size - total, &read, nullptr) || read == 0)
+    for (unsigned int frame = 0; frame < 2; ++frame) {
+        MessageHeader response{};
+        if (!ReadBridgeBackpressureExact(
+                request->pipe, &response, sizeof(response)) ||
+            response.magic != kMagic || response.version != kVersion ||
+            response.type != (vcsml_bridge::ReadModuleFile | kResponseBit) ||
+            response.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
             return 1;
-        total += read;
+
+        const std::vector<unsigned char>* expected = nullptr;
+        if (response.request_id == request->request_id_a)
+            expected = request->payload_a;
+        else if (response.request_id == request->request_id_b)
+            expected = request->payload_b;
+        if (!expected || response.payload_size != expected->size())
+            return 1;
+
+        std::vector<unsigned char> actual(response.payload_size);
+        if (!actual.empty() &&
+            !ReadBridgeBackpressureExact(request->pipe, actual.data(),
+                static_cast<DWORD>(actual.size())))
+            return 1;
+        if (actual != *expected) return 1;
     }
+
     request->success = true;
     return 0;
 }
 
-void TestBridgeResponseRetriesPipeBackpressure() {
+DWORD WINAPI WriteBridgeBackpressureResponse(void* parameter) {
+    auto* request = static_cast<BridgeBackpressureWriteRequest*>(parameter);
+    if (!request || !request->worker || !request->payload ||
+        WaitForSingleObject(request->start_event, 5000) != WAIT_OBJECT_0)
+        return 1;
+
+    request->success = SendBridgeResponse(request->worker, request->request,
+        request->payload->data(), static_cast<DWORD>(request->payload->size()));
+    request->error = request->success ? ERROR_SUCCESS : GetLastError();
+    return request->success ? 0 : 1;
+}
+
+void TestBridgeResponseWritesSerializeAndRetryBackpressure() {
     const std::string pipe_name =
         std::string(VCSML_BRIDGE_PIPE_PREFIX) + "_backpressure_" +
         std::to_string(GetCurrentProcessId()) + "_" +
@@ -1425,64 +1478,90 @@ void TestBridgeResponseRetriesPipeBackpressure() {
     Require(connected || connect_error == ERROR_PIPE_CONNECTED,
         "The bridge backpressure test pipe did not accept its client.");
 
-    constexpr DWORD payload_size = VCSML_BRIDGE_MAX_MESSAGE;
-    std::vector<unsigned char> payload(payload_size);
-    for (std::size_t i = 0; i < payload.size(); ++i)
-        payload[i] = static_cast<unsigned char>((i * 37u + 11u) & 0xFFu);
+    std::vector<unsigned char> payload_a(VCSML_BRIDGE_MAX_MESSAGE);
+    std::vector<unsigned char> payload_b(VCSML_BRIDGE_MAX_MESSAGE / 2);
+    for (std::size_t i = 0; i < payload_a.size(); ++i)
+        payload_a[i] = static_cast<unsigned char>((i * 37u + 11u) & 0xFFu);
+    for (std::size_t i = 0; i < payload_b.size(); ++i)
+        payload_b[i] = static_cast<unsigned char>((i * 19u + 73u) & 0xFFu);
 
-    MessageHeader request{};
-    request.magic = kMagic;
-    request.version = kVersion;
-    request.type = vcsml_bridge::ReadModuleFile;
-    request.request_id = 0xBACC1234u;
+    MessageHeader request_a{};
+    request_a.magic = kMagic;
+    request_a.version = kVersion;
+    request_a.type = vcsml_bridge::ReadModuleFile;
+    request_a.request_id = 0xBACC1234u;
+    MessageHeader request_b{};
+    request_b.magic = kMagic;
+    request_b.version = kVersion;
+    request_b.type = vcsml_bridge::ReadModuleFile;
+    request_b.request_id = 0xBACC5678u;
 
-    MessageHeader expected_header{};
-    expected_header.magic = kMagic;
-    expected_header.version = kVersion;
-    expected_header.type = request.type | kResponseBit;
-    expected_header.payload_size = payload_size;
-    expected_header.request_id = request.request_id;
-
-    std::vector<unsigned char> expected(
-        sizeof(expected_header) + payload.size());
-    std::memcpy(expected.data(), &expected_header, sizeof(expected_header));
-    std::memcpy(expected.data() + sizeof(expected_header),
-        payload.data(), payload.size());
-
-    BridgeBackpressureReadRequest read_request{};
-    read_request.pipe = client;
-    read_request.expected_size = static_cast<DWORD>(expected.size());
-    HANDLE reader = CreateThread(nullptr, 0,
-        &ReadBridgeBackpressureResponse, &read_request, 0, nullptr);
-    Require(reader != nullptr,
-        "Could not start the bridge backpressure test reader.");
+    HANDLE start_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    Require(start_event != nullptr,
+        "Could not create the bridge response writer start event.");
 
     BridgeWorker worker{};
     worker.pipe = server;
-    const bool sent = SendBridgeResponse(
-        &worker, request, payload.data(), payload_size);
-    const DWORD send_error = sent ? ERROR_SUCCESS : GetLastError();
-    std::cout << "[bridge backpressure] sent=" << (sent ? 1 : 0)
-        << " error=0x" << std::hex << send_error << std::dec << std::endl;
-    if (!sent) DisconnectNamedPipe(server);
+    BridgeBackpressureReadRequest read_request{};
+    read_request.pipe = client;
+    read_request.start_event = start_event;
+    read_request.payload_a = &payload_a;
+    read_request.payload_b = &payload_b;
+    read_request.request_id_a = request_a.request_id;
+    read_request.request_id_b = request_b.request_id;
 
-    DWORD reader_wait = WaitForSingleObject(reader, 5000);
-    if (reader_wait != WAIT_OBJECT_0) {
-        CancelSynchronousIo(reader);
+    BridgeBackpressureWriteRequest write_a{};
+    write_a.worker = &worker;
+    write_a.start_event = start_event;
+    write_a.request = request_a;
+    write_a.payload = &payload_a;
+    BridgeBackpressureWriteRequest write_b{};
+    write_b.worker = &worker;
+    write_b.start_event = start_event;
+    write_b.request = request_b;
+    write_b.payload = &payload_b;
+
+    HANDLE reader = CreateThread(nullptr, 0,
+        &ReadBridgeBackpressureResponses, &read_request, 0, nullptr);
+    HANDLE writer_a = CreateThread(nullptr, 0,
+        &WriteBridgeBackpressureResponse, &write_a, 0, nullptr);
+    HANDLE writer_b = CreateThread(nullptr, 0,
+        &WriteBridgeBackpressureResponse, &write_b, 0, nullptr);
+    Require(reader != nullptr && writer_a != nullptr && writer_b != nullptr,
+        "Could not start the concurrent bridge backpressure test threads.");
+    SetEvent(start_event);
+
+    HANDLE writers[] = { writer_a, writer_b };
+    DWORD writers_wait = WaitForMultipleObjects(2, writers, TRUE, 12000);
+    if (writers_wait != WAIT_OBJECT_0) {
+        DisconnectNamedPipe(server);
         CloseHandle(client);
         client = INVALID_HANDLE_VALUE;
+        WaitForMultipleObjects(2, writers, TRUE, 1000);
+    }
+    DWORD reader_wait = WaitForSingleObject(reader, 5000);
+    if (reader_wait != WAIT_OBJECT_0) {
+        DisconnectNamedPipe(server);
+        if (client != INVALID_HANDLE_VALUE) {
+            CloseHandle(client);
+            client = INVALID_HANDLE_VALUE;
+        }
+        CancelSynchronousIo(reader);
         reader_wait = WaitForSingleObject(reader, 1000);
     }
+
     CloseHandle(reader);
+    CloseHandle(writer_a);
+    CloseHandle(writer_b);
+    CloseHandle(start_event);
     DisconnectNamedPipe(server);
     CloseHandle(server);
     if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
 
-    Require(sent,
-        "The bridge host failed to retry a nonblocking pipe write after outbound backpressure.");
-    Require(reader_wait == WAIT_OBJECT_0 && read_request.success &&
-        read_request.data == expected,
-        "The bridge backpressure response was truncated or corrupted.");
+    Require(writers_wait == WAIT_OBJECT_0 && write_a.success && write_b.success,
+        "Concurrent bridge responses failed under nonblocking pipe backpressure.");
+    Require(reader_wait == WAIT_OBJECT_0 && read_request.success,
+        "Concurrent bridge response frames were interleaved, truncated or corrupted.");
 }
 
 void TestBridgeWorkerStopRetainsTimedOutState() {
@@ -1926,8 +2005,8 @@ int main(int argc, char** argv) {
         TestDynamicDependencyDllPathContext(argv[1], argv[2]);
         std::cout << "[native module tests] TestInstallAndUninstallNativeModule(argv[1], argv[2]);" << std::endl;
         TestInstallAndUninstallNativeModule(argv[1], argv[2]);
-        std::cout << "[native module tests] TestBridgeResponseRetriesPipeBackpressure();" << std::endl;
-        TestBridgeResponseRetriesPipeBackpressure();
+        std::cout << "[native module tests] TestBridgeResponseWritesSerializeAndRetryBackpressure();" << std::endl;
+        TestBridgeResponseWritesSerializeAndRetryBackpressure();
         std::cout << "[native module tests] TestBridgeWorkerStopRetainsTimedOutState();" << std::endl;
         TestBridgeWorkerStopRetainsTimedOutState();
         std::cout << "[native module tests] TestBridgeGameFilePathUsesVcsfsResolver();" << std::endl;

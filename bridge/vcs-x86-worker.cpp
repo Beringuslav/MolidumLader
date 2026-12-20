@@ -1280,6 +1280,402 @@ __declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
     return original(path);
 }
 
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
+    void* device, LPCSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateTextureFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+        return original(device, path, texture);
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileA(
+    LPCSTR path, const void* defines, void* include, LPCSTR entry,
+    LPCSTR target, DWORD flags, void* shader, void* errors, void* constants) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCSTR, const void*, void*, LPCSTR, LPCSTR, DWORD,
+        void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCompileShaderFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(path, defines, include, entry, target, flags,
+        shader, errors, constants);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileA(
+    LPCSTR path, const void* defines, void* include, DWORD flags,
+    void* shader, void* errors) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCSTR, const void*, void*, DWORD, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXAssembleShaderFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(path, defines, include, flags, shader, errors);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileA(
+    void* device, LPCSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateVolumeTextureFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileA(
+    void* device, LPCSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateCubeTextureFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
+    LPCSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* material_count, void* mesh) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCSTR, DWORD, void*, void*, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXLoadMeshFromXA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(path, options, device, adjacency,
+        materials, material_count, mesh);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileA(
+    void* device, LPCSTR path, const void* defines, void* include,
+    DWORD flags, void* pool, void* effect, void* errors) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        void*, LPCSTR, const void*, void*, DWORD, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateEffectFromFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, defines, include, flags, pool, effect, errors);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
+    LPCSTR path, DWORD format, void* surface, void* palette, void* rect) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileA"));
+    if (!original) return E_FAIL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(path, format, surface, palette, rect);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileW(
+    void* device, LPCWSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateTextureFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCompileShaderFromFileW(
+    LPCWSTR path, const void* defines, void* include, LPCWSTR entry,
+    LPCWSTR target, DWORD flags, void* shader, void* errors, void* constants) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCWSTR, const void*, void*, LPCWSTR, LPCWSTR, DWORD,
+        void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCompileShaderFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, defines, include, entry, target, flags,
+        shader, errors, constants);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXAssembleShaderFromFileW(
+    LPCWSTR path, const void* defines, void* include, DWORD flags,
+    void* shader, void* errors) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCWSTR, const void*, void*, DWORD, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXAssembleShaderFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, defines, include, flags, shader, errors);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateVolumeTextureFromFileW(
+    void* device, LPCWSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateVolumeTextureFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileW(
+    void* device, LPCWSTR path, void* texture) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateCubeTextureFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, texture);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
+    LPCWSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* material_count, void* mesh) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        LPCWSTR, DWORD, void*, void*, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXLoadMeshFromXW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, options, device, adjacency,
+        materials, material_count, mesh);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileW(
+    void* device, LPCWSTR path, const void* defines, void* include,
+    DWORD flags, void* pool, void* effect, void* errors) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(
+        void*, LPCWSTR, const void*, void*, DWORD, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXCreateEffectFromFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(device, path, defines, include, flags, pool, effect, errors);
+}
+
+__declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
+    LPCWSTR path, DWORD format, void* surface, void* palette, void* rect) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return E_FAIL;
+    using Function = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, void*, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileW"));
+    if (!original) return E_FAIL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, format, surface, palette, rect);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectBassMusicLoad(
+    BOOL memory, const void* file, ULONGLONG offset, DWORD length,
+    DWORD flags, DWORD frequency) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return 0;
+    using Function = DWORD (WINAPI *)(
+        BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "BASS_MusicLoad"));
+    if (!original) return 0;
+    std::string resolved;
+    if (!memory && file &&
+        ResolveWorkerGamePathA(translation_directory,
+            static_cast<LPCSTR>(file), resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        file = extended.c_str();
+    }
+    return original(memory, file, offset, length, flags, frequency);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectBassSampleLoad(
+    BOOL memory, const void* file, ULONGLONG offset, DWORD length,
+    DWORD max, DWORD flags) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return 0;
+    using Function = DWORD (WINAPI *)(
+        BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "BASS_SampleLoad"));
+    if (!original) return 0;
+    std::string resolved;
+    if (!memory && file &&
+        ResolveWorkerGamePathA(translation_directory,
+            static_cast<LPCSTR>(file), resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        file = extended.c_str();
+    }
+    return original(memory, file, offset, length, max, flags);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
+    BOOL memory, const void* file, ULONGLONG offset,
+    ULONGLONG length, DWORD flags) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return 0;
+    using Function = DWORD (WINAPI *)(
+        BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "BASS_StreamCreateFile"));
+    if (!original) return 0;
+    std::string resolved;
+    if (!memory && file &&
+        ResolveWorkerGamePathA(translation_directory,
+            static_cast<LPCSTR>(file), resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        file = extended.c_str();
+    }
+    return original(memory, file, offset, length, flags);
+}
+
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     if (!g_original_load_library_a) return nullptr;
     HMODULE caller_module = nullptr;
@@ -1634,6 +2030,44 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectWrename), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wremove",
         reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_MusicLoad",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_SampleLoad",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_StreamCreateFile",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile), g_import_patches) && ok;
     return ok;
 }
 

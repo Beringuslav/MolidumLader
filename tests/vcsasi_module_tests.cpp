@@ -777,8 +777,6 @@ void TestDynamicDependencyDllPathContext(
 
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
-    DeleteFileA((module_directory + "\\dynamic-runtime.marker").c_str());
-    DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
@@ -873,16 +871,25 @@ void TestInstallAndUninstallNativeModule(
         "The installed dependency wrote its runtime file into the game root instead of the mod directory.");
 
     using ParentDynamicProbeFn = BOOL (WINAPI *)(void);
-    const auto dynamic_probe = reinterpret_cast<ParentDynamicProbeFn>(
-        GetProcAddress(parent, "VcsasiParentDynamicProbe"));
-    Require(dynamic_probe && dynamic_probe() != FALSE,
-        "The native ASI could not resolve and call its WinAPI/CRT path functions dynamically.");
+    std::cout << "[native module tests] dynamic WinAPI probe start" << std::endl;
+    const auto dynamic_winapi_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicWinApiProbe"));
+    Require(dynamic_winapi_probe && dynamic_winapi_probe() != FALSE,
+        "The native ASI could not resolve and call CreateFileA dynamically.");
+    std::cout << "[native module tests] dynamic WinAPI probe complete" << std::endl;
     Require(GetFileAttributesA(
         (module_directory + "\\dynamic-runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CreateFileA was not redirected to the mod directory.");
     Require(GetFileAttributesA(
         (root + "dynamic-runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CreateFileA wrote into the game root.");
+
+    std::cout << "[native module tests] dynamic CRT probe start" << std::endl;
+    const auto dynamic_crt_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtProbe"));
+    Require(dynamic_crt_probe && dynamic_crt_probe() != FALSE,
+        "The native ASI could not resolve and call CRT fopen dynamically.");
+    std::cout << "[native module tests] dynamic CRT probe complete" << std::endl;
     Require(GetFileAttributesA(
         (module_directory + "\\dynamic-crt.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CRT fopen was not redirected to the mod directory.");
@@ -904,6 +911,8 @@ void TestInstallAndUninstallNativeModule(
 
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-runtime.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());

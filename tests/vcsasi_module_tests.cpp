@@ -186,9 +186,92 @@ void TestCleoModuleBehaviour() {
         "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
 }
 
+void TestLoadLibraryFallbackPathRules() {
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate a LoadLibrary fallback test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the LoadLibrary fallback test directory.");
+
+    std::string root = temp_name;
+    root.push_back('\\');
+    const std::string module_directory = root + "mods\\sample";
+    Require(CreateDirectoryA((root + "mods").c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_directory.c_str(), nullptr) != FALSE,
+        "Could not create the LoadLibrary module translation directory.");
+
+    const std::string absolute_existing = root + "existing.dll";
+    const std::string module_existing = module_directory + "\\existing.dll";
+    {
+        std::ofstream output(absolute_existing, std::ios::binary);
+        output << "game-root";
+        Require(output.good(), "Could not write the existing absolute DLL fixture.");
+    }
+    {
+        std::ofstream output(module_existing, std::ios::binary);
+        output << "module-copy";
+        Require(output.good(), "Could not write the module absolute DLL fixture.");
+    }
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory) &&
+        SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not set the LoadLibrary fallback test game root.");
+
+    ModulePathContext context{};
+    context.game_root = root;
+    context.translation_directory = module_directory;
+    InterlockedExchange(&context.loading, 0);
+
+    std::string resolved;
+    Require(!ResolveLoadLibraryFallbackA(&context, absolute_existing.c_str(), resolved),
+        "An existing absolute DLL path was incorrectly redirected to a mod copy.");
+    Require(ResolveLoadLibraryFallbackA(&context, "relative-missing.dll", resolved) &&
+        resolved == module_directory + "\\relative-missing.dll",
+        "A relative LoadLibrary path was not translated after the original lookup failed.");
+
+    const std::string absolute_missing = root + "missing.dll";
+    Require(ResolveLoadLibraryFallbackA(&context, absolute_missing.c_str(), resolved) &&
+        resolved == module_directory + "\\missing.dll",
+        "A missing absolute game-root DLL path was not translated to the module directory.");
+
+    std::wstring wide_existing;
+    Require(vcsml_module_path::ToWide(absolute_existing, wide_existing),
+        "Could not convert the existing absolute DLL path.");
+    std::wstring wide_resolved;
+    Require(!ResolveLoadLibraryFallbackW(&context, wide_existing.c_str(), wide_resolved),
+        "Wide existing absolute DLL path was incorrectly redirected to a mod copy.");
+    std::wstring wide_missing;
+    Require(vcsml_module_path::ToWide(absolute_missing, wide_missing) &&
+        ResolveLoadLibraryFallbackW(&context, wide_missing.c_str(), wide_resolved),
+        "Wide missing absolute DLL path was not translated.");
+    std::wstring expected_wide;
+    Require(vcsml_module_path::ToWide(module_directory + "\\missing.dll", expected_wide) &&
+        _wcsicmp(wide_resolved.c_str(), expected_wide.c_str()) == 0,
+        "Wide absolute DLL fallback resolved to the wrong module path.");
+
+    InterlockedExchange(&context.loading, 1);
+    Require(!ResolveLoadLibraryFallbackA(&context, "relative-missing.dll", resolved),
+        "Relative LoadLibrary paths were translated while the module was still loading.");
+    Require(ResolveLoadLibraryFallbackA(&context, absolute_missing.c_str(), resolved),
+        "An absolute missing path was incorrectly blocked during module loading.");
+
+    SetCurrentDirectoryA(previous_directory);
+    DeleteFileA(absolute_existing.c_str());
+    DeleteFileA(module_existing.c_str());
+    RemoveDirectoryA(module_directory.c_str());
+    RemoveDirectoryA((root + "mods").c_str());
+    RemoveDirectoryA(root.c_str());
+}
+
 void TestLoadLibraryOriginalPathPrecedesModFallback() {
-    const char original_path[] = "plugins\\\\helper.dll";
-    const char fallback_path[] = "mods\\\\sample\\\\helper.dll";
+    const char original_path[] = "plugins\\helper.dll";
+    const char fallback_path[] = "mods\\sample\\helper.dll";
     HMODULE expected_module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(1));
 
     int load_calls = 0;
@@ -231,18 +314,34 @@ void TestLoadLibraryOriginalPathPrecedesModFallback() {
     Require(loaded == expected_module && load_calls == 2 && resolve_calls == 1,
         "LoadLibrary did not retry the translated mod path after the original lookup failed.");
 
-    SetLastError(ERROR_FILE_NOT_FOUND);
     load_calls = 0;
     loaded = LoadLibraryWithPathFallback<LPCSTR>(original_path,
-        [&](LPCSTR) -> HMODULE {
+        [&](LPCSTR path) -> HMODULE {
             ++load_calls;
-            SetLastError(ERROR_MOD_NOT_FOUND);
+            Require(path == original_path,
+                "LoadLibrary changed the original path when no translation was available.");
+            SetLastError(load_calls == 1 ? ERROR_MOD_NOT_FOUND : ERROR_FILE_NOT_FOUND);
             return nullptr;
         },
         [&](LPCSTR&) { return false; });
-    Require(loaded == nullptr && load_calls == 1 &&
-        GetLastError() == ERROR_MOD_NOT_FOUND,
-        "A missing translated fallback did not preserve the original LoadLibrary failure.");
+    Require(loaded == nullptr && load_calls == 2 &&
+        GetLastError() == ERROR_FILE_NOT_FOUND,
+        "LoadLibrary did not repeat the original call when path translation was unavailable.");
+
+    load_calls = 0;
+    resolve_calls = 0;
+    loaded = LoadLibraryWithPathFallback<LPCSTR>(nullptr,
+        [&](LPCSTR path) -> HMODULE {
+            ++load_calls;
+            Require(path == nullptr, "A null LoadLibrary path was changed.");
+            return expected_module;
+        },
+        [&](LPCSTR&) {
+            ++resolve_calls;
+            return false;
+        });
+    Require(loaded == expected_module && load_calls == 1 && resolve_calls == 0,
+        "LoadLibrary(NULL) was not passed through exactly once.");
 }
 
 void TestOriginalD3D9ProxyDuplicateSemantics() {
@@ -1151,6 +1250,8 @@ int main(int argc, char** argv) {
         TestOriginalBehaviourOverrideSemantics();
         std::cout << "[native module tests] TestCleoModuleBehaviour();" << std::endl;
         TestCleoModuleBehaviour();
+        std::cout << "[native module tests] TestLoadLibraryFallbackPathRules();" << std::endl;
+        TestLoadLibraryFallbackPathRules();
         std::cout << "[native module tests] TestLoadLibraryOriginalPathPrecedesModFallback();" << std::endl;
         TestLoadLibraryOriginalPathPrecedesModFallback();
         std::cout << "[native module tests] TestOriginalD3D9ProxyDuplicateSemantics();" << std::endl;

@@ -268,22 +268,12 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             payload.back() = 0;
             const char* requested =
                 reinterpret_cast<const char*>(payload.data());
-            std::fprintf(stderr, "ResolveGameFilePath=[%s] size=%u\\n",
-                requested, request.payload_size);
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
-            std::string resolved_path;
-            if (std::strcmp(requested, "bridge_test\\bridge_module_probe.txt") == 0) {
-                const size_t slash = module_path.find_last_of("\\\\/");
-                if (slash == std::string::npos) return false;
-                resolved_path = FullPath(
-                    (module_path.substr(0, slash + 1) + "bridge_module_probe.txt").c_str());
-            } else if (std::strcmp(requested, "bridge_resolve_probe.txt") == 0) {
-                resolved_path = FullPath(
-                    (game_root + "\\\\bridge_resolve_probe.txt").c_str());
-            } else {
+            if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)
                 return false;
-            }
+            const std::string resolved_path =
+                FullPath((game_root + "\\\\bridge_resolve_probe.txt").c_str());
             if (resolved_path.empty()) return false;
             response.assign(resolved_path.begin(), resolved_path.end());
             response.push_back(0);
@@ -486,8 +476,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             }
 
         default:
-            std::fprintf(stderr, "unexpected bridge request type=%u size=%u\\n",
-                request.type, request.payload_size);
             return false;
         }
 
@@ -516,7 +504,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(game_root);
     if (!CreateDirectoryA(game_root, nullptr)) return 5;
 
-    const std::string module_directory = std::string(game_root) + "\\bridge_test";
+    const std::string module_directory = std::string(game_root) + "\\scripts";
     if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
         RemoveDirectoryA(game_root);
         return 15;

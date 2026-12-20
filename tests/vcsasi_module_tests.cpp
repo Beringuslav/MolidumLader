@@ -1461,6 +1461,9 @@ void TestBridgeResponseRetriesPipeBackpressure() {
     worker.pipe = server;
     const bool sent = SendBridgeResponse(
         &worker, request, payload.data(), payload_size);
+    const DWORD send_error = sent ? ERROR_SUCCESS : GetLastError();
+    std::cout << "[bridge backpressure] sent=" << (sent ? 1 : 0)
+        << " error=0x" << std::hex << send_error << std::dec << std::endl;
     if (!sent) DisconnectNamedPipe(server);
 
     DWORD reader_wait = WaitForSingleObject(reader, 5000);

@@ -310,7 +310,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         _findfirst64i32("bridge_module_probe.txt", &static_find_data);
     if (static_find_handle == static_cast<intptr_t>(-1)) return 99;
     _findclose(static_find_handle);
-    if (std::strcmp(static_find_data.name, "bridge_module_probe.txt") != 0)
+    if (std::strcmp(static_find_data.name, "bridge_module_probe.txt") != 0 ||
+        static_find_data.size != std::strlen("module-local-ok"))
         return 100;
 
     host->log("bridge sample: resolving dynamic CRT _findfirst64i32");
@@ -326,7 +327,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     host->log("bridge sample: dynamic CRT _findfirst64i32 returned");
     if (dynamic_find_handle == static_cast<intptr_t>(-1)) return 102;
     _findclose(dynamic_find_handle);
-    if (std::strcmp(dynamic_find_data.name, "bridge_module_probe.txt") != 0)
+    if (std::strcmp(dynamic_find_data.name, "bridge_module_probe.txt") != 0 ||
+        dynamic_find_data.size != std::strlen("module-local-ok"))
         return 103;
 
     const char* expected_profile =

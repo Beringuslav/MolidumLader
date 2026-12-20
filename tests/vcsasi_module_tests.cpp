@@ -795,6 +795,7 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     };
     write_text(root + "bridge_probe.txt", "bridge-test-ok");
     write_text(root + "bridge_resolve_probe.txt", "resolve-path-ok");
+    write_text(root + "bridge_module_probe.txt", "module-translation-ok");
     write_text(module_directory + "\\bridge_module_probe.txt", "module-local-ok");
 
     char previous_directory[MAX_PATH] = {};
@@ -886,6 +887,7 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     DeleteFileA((module_directory + "\\bridge_module_probe.txt").c_str());
     DeleteFileA((root + "bridge_probe.txt").c_str());
     DeleteFileA((root + "bridge_resolve_probe.txt").c_str());
+    DeleteFileA((root + "bridge_module_probe.txt").c_str());
     DeleteFileA(module_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());

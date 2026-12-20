@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cwchar>
 #include <io.h>
+#include <string>
 
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
     void* device, LPCSTR path, void* texture);

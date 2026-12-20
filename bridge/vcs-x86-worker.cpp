@@ -510,6 +510,54 @@ bool GetGameRelativePathA(const char* requested, std::string& relative) {
     return !relative.empty();
 }
 
+bool WorkerCurrentDirectoryRelativeA(
+    const std::string& translation_directory, std::string& relative) {
+    relative.clear();
+    if (!vcsml_module_path::CurrentDirectoryRelativeA(g_game_root, relative))
+        return false;
+
+    std::string translation_relative;
+    if (!GetGameRelativePathA(translation_directory.c_str(), translation_relative))
+        return false;
+    if (translation_relative.empty() || relative.empty()) return true;
+
+    if (_stricmp(relative.c_str(), translation_relative.c_str()) == 0) {
+        relative.clear();
+        return true;
+    }
+    const std::string prefix = translation_relative + "\\";
+    if (relative.size() > prefix.size() &&
+        _strnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
+        relative.erase(0, prefix.size());
+    return true;
+}
+
+bool WorkerCurrentDirectoryRelativeW(
+    const std::string& translation_directory, std::wstring& relative) {
+    relative.clear();
+    if (!vcsml_module_path::CurrentDirectoryRelativeW(g_game_root, relative))
+        return false;
+
+    std::string translation_relative_ansi;
+    if (!GetGameRelativePathA(translation_directory.c_str(),
+            translation_relative_ansi))
+        return false;
+    std::wstring translation_relative;
+    if (!vcsml_module_path::ToWide(translation_relative_ansi, translation_relative))
+        return false;
+    if (translation_relative.empty() || relative.empty()) return true;
+
+    if (_wcsicmp(relative.c_str(), translation_relative.c_str()) == 0) {
+        relative.clear();
+        return true;
+    }
+    const std::wstring prefix = translation_relative + L"\\";
+    if (relative.size() > prefix.size() &&
+        _wcsnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
+        relative.erase(0, prefix.size());
+    return true;
+}
+
 bool BuildWorkerModuleCandidateA(
     const std::string& translation_directory,
     const char* requested, std::string& candidate) {
@@ -522,10 +570,11 @@ bool BuildWorkerModuleCandidateA(
             g_game_root, translation_directory, requested, candidate);
 
     std::string current_relative;
-    // Match the native x64 resolver: the current directory is relative
-    // to the game root, not to the mod's translation directory.
-    if (!vcsml_module_path::CurrentDirectoryRelativeA(
-            g_game_root, current_relative))
+    // The bridge keeps its worker CWD at the module translation directory.
+    // Strip that directory from the game-root-relative CWD before joining it
+    // to the translation directory, so it is not duplicated.
+    if (!WorkerCurrentDirectoryRelativeA(
+            translation_directory, current_relative))
         return false;
 
     std::string joined = translation_directory;
@@ -567,9 +616,8 @@ bool BuildWorkerModuleCandidateW(
             g_game_root, translation_directory, requested, candidate);
 
     std::wstring current_relative;
-    // Keep wide-path resolution identical to the native x64 resolver.
-    if (!vcsml_module_path::CurrentDirectoryRelativeW(
-            g_game_root, current_relative))
+    if (!WorkerCurrentDirectoryRelativeW(
+            translation_directory, current_relative))
         return false;
     std::wstring translation_wide, root_wide, full;
     if (!vcsml_module_path::ToWide(translation_directory, translation_wide) ||

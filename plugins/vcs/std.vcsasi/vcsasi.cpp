@@ -84,6 +84,7 @@ SRWLOCK g_module_path_context_lock = SRWLOCK_INIT;
 std::vector<BridgeWorker*> g_bridge_workers;
 volatile LONG g_bridge_counter = 0;
 volatile LONG g_vcs_plugin_loaded_count = 0;
+HMODULE g_std_vcsasi_process_pin = nullptr;
 std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
@@ -2722,10 +2723,26 @@ bool InvokeVcsPluginInitV3(
     }
 }
 
+bool PinStdVcsasiUntilProcessExit() {
+    if (g_std_vcsasi_process_pin) return true;
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            reinterpret_cast<LPCSTR>(&PinStdVcsasiUntilProcessExit),
+            &self))
+        return false;
+    g_std_vcsasi_process_pin = self;
+    return true;
+}
+
 bool InitializeVcsPlugin(
     HMODULE module, ModulePathContext* path_context,
     const std::string& module_path, bool& succeeded) {
     succeeded = false;
+    if (!PinStdVcsasiUntilProcessExit()) {
+        Log("could not pin std.vcsasi while a VCSPLUGIN module is resident.");
+        return false;
+    }
     FARPROC entry = GetProcAddress(module, "VCSPLUGIN_Init");
     if (!entry || !BuildVcsPluginContext(path_context)) {
         Log("VCSPLUGIN module has no usable init export or game context: %s",

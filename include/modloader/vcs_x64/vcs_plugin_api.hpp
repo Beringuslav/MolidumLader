@@ -9,6 +9,18 @@ namespace vcsml_vcs_plugin {
 constexpr std::uint32_t kApiVersion2 = 2;
 constexpr std::uint32_t kApiVersion3 = 3;
 
+// VCSPLUGIN_Init has the same undecorated export name for both ABI versions.
+// PE exports do not encode the return type, so an unmarked legacy module must
+// use the original API v2 (void) contract. API v3 needs an explicit marker.
+constexpr std::uint32_t SelectApiVersion(
+    bool has_version_export,
+    std::uint32_t exported_version,
+    bool has_sidecar,
+    std::uint32_t sidecar_version) noexcept {
+    return has_version_export ? exported_version :
+        (has_sidecar ? sidecar_version : kApiVersion2);
+}
+
 struct Context {
     std::uint32_t api_version;
     std::uint32_t struct_size;

@@ -13,9 +13,27 @@ void Require(bool condition, const char* message) {
 using GetApiVersionFn = std::uint32_t (__cdecl*)();
 using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
 
+void TestApiVersionSelection() {
+    using vcsml_vcs_plugin::SelectApiVersion;
+    Require(SelectApiVersion(false, 0, false, 0) == VCSPLUGIN_API_V2,
+        "An unmarked legacy plugin must select API v2, not the int-return API v3 ABI.");
+    Require(SelectApiVersion(true, VCSPLUGIN_API_V3, false, 0) == VCSPLUGIN_API_V3,
+        "An explicit API version export must select API v3.");
+    Require(SelectApiVersion(true, 99, true, VCSPLUGIN_API_V2) == 99,
+        "An exported API version must take precedence over sidecar metadata.");
+    Require(SelectApiVersion(false, 0, true, VCSPLUGIN_API_V3) == VCSPLUGIN_API_V3,
+        "An explicit sidecar must allow legacy API v3 plugins without a query export.");
+    Require(SelectApiVersion(false, 0, true, 99) == 99,
+        "An unsupported sidecar version must remain unsupported.");
+}
+
 void TestApiV2(const char* path) {
     HMODULE module = LoadLibraryA(path);
     Require(module != nullptr, "Could not load the API v2 fixture DLL.");
+    auto version = GetProcAddress(module, "VCSPLUGIN_GetApiVersion");
+    Require(version == nullptr, "The API v2 fixture must model a legacy plugin without a version export.");
+    Require(vcsml_vcs_plugin::SelectApiVersion(version != nullptr, 0, false, 0) ==
+        VCSPLUGIN_API_V2, "A legacy API v2 plugin was not selected by default.");
     auto init = reinterpret_cast<VCSPLUGIN_InitV2>(
         GetProcAddress(module, "VCSPLUGIN_Init"));
     auto get_state = reinterpret_cast<GetStateFn>(
@@ -54,6 +72,8 @@ void TestApiV3(const char* path) {
         GetProcAddress(module, "VCSPLUGIN_TestGetState"));
     Require(version && init && get_state, "The API v3 fixture exports are incomplete.");
     Require(version() == VCSPLUGIN_API_V3, "The API v3 fixture reported the wrong version.");
+    Require(vcsml_vcs_plugin::SelectApiVersion(version != nullptr, version(), false, 0) ==
+        VCSPLUGIN_API_V3, "The explicit API v3 export was not selected.");
 
     VCSPLUGIN_Context context{};
     context.api_version = VCSPLUGIN_API_V3;
@@ -81,6 +101,7 @@ int main(int argc, char** argv) {
     try {
         Require(sizeof(void*) == 8, "VCS plugin API ABI tests must run as x64.");
         Require(argc == 3, "Expected API v2 and API v3 fixture DLL paths.");
+        TestApiVersionSelection();
         TestApiV2(argv[1]);
         TestApiV3(argv[2]);
         std::cout << "VCS plugin API v2/v3 ABI tests passed.\n";

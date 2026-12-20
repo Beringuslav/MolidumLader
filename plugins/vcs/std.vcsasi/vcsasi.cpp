@@ -3585,19 +3585,37 @@ std::uint32_t GetVcsPluginApiVersion(
     std::uint32_t version = 0;
     DWORD exception_code = ERROR_SUCCESS;
     if (QueryVcsPluginApiVersion(module, version, exception_code))
-        return version;
+        return vcsml_vcs_plugin::SelectApiVersion(true, version, false, 0);
     if (exception_code != ERROR_SUCCESS) {
         Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX; refusing ambiguous ABI selection.",
             static_cast<unsigned long>(exception_code));
         return 0;
     }
 
-    // Legacy VCSPLUGIN_Init exports do not encode their return type in PE
-    // metadata. A sidecar makes the ABI choice explicit for plugins such as
-    // SkyGfx-VCS (API v2, void return) while current plugins default to v3.
+    // VCSPLUGIN_Init has the same export name for both ABIs; PE metadata
+    // cannot reveal whether it returns void (API v2) or int (API v3).
+    // Preserve legacy compatibility by defaulting unmarked plugins to v2.
+    // API v3 modules must expose VCSPLUGIN_GetApiVersion or provide an
+    // explicit <module>.vcsplugin.ini [VCSPLUGIN] ApiVersion=3 declaration.
     const std::string sidecar = module_path + ".vcsplugin.ini";
-    return static_cast<std::uint32_t>(
-        GetPrivateProfileIntA("VCSPLUGIN", "ApiVersion", 3, sidecar.c_str()));
+    const DWORD sidecar_attributes = GetFileAttributesA(sidecar.c_str());
+    const bool has_sidecar = sidecar_attributes != INVALID_FILE_ATTRIBUTES &&
+        (sidecar_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    const std::uint32_t sidecar_version = has_sidecar
+        ? static_cast<std::uint32_t>(GetPrivateProfileIntA(
+            "VCSPLUGIN", "ApiVersion", static_cast<int>(VCSPLUGIN_API_V2),
+            sidecar.c_str()))
+        : 0;
+    const std::uint32_t selected = vcsml_vcs_plugin::SelectApiVersion(
+        false, 0, has_sidecar, sidecar_version);
+    if (!has_sidecar) {
+        Log("no VCSPLUGIN API version marker; selecting legacy API v2 (void initializer): %s",
+            module_path.c_str());
+    } else {
+        Log("selected VCSPLUGIN API v%lu from sidecar: %s",
+            static_cast<unsigned long>(selected), module_path.c_str());
+    }
+    return selected;
 }
 
 bool InvokeVcsPluginInitV2(

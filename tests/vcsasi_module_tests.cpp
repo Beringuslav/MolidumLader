@@ -777,6 +777,8 @@ void TestDynamicDependencyDllPathContext(
 
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-runtime.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
@@ -869,6 +871,24 @@ void TestInstallAndUninstallNativeModule(
         "The installed dependency's runtime file operation was not redirected to the mod directory.");
     Require(GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "The installed dependency wrote its runtime file into the game root instead of the mod directory.");
+
+    using ParentDynamicProbeFn = BOOL (WINAPI *)(void);
+    const auto dynamic_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicProbe"));
+    Require(dynamic_probe && dynamic_probe() != FALSE,
+        "The native ASI could not resolve and call its WinAPI/CRT path functions dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CreateFileA was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CreateFileA wrote into the game root.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT fopen was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT fopen wrote into the game root.");
 
     Require(UninstallFile(nullptr, &file) == 0,
         "std.vcsasi failed to uninstall the native x64 ASI module.");

@@ -959,6 +959,30 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-crt-wide-open.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CRT _wopen wrote into the game root.");
 
+    const auto create_enumeration_fixture = [](const std::string& path) {
+        HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(file);
+        return true;
+    };
+    Require(create_enumeration_fixture(
+        module_directory + "\\dynamic-crt-enum-module.marker") &&
+        create_enumeration_fixture(root + "dynamic-crt-enum-root.marker") &&
+        create_enumeration_fixture(
+            module_directory + "\\dynamic-crt-wide-enum-module.marker") &&
+        create_enumeration_fixture(root + "dynamic-crt-wide-enum-root.marker"),
+        "Could not create CRT enumeration path fixtures.");
+
+    const auto dynamic_crt_findfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstProbe"));
+    Require(dynamic_crt_findfirst_probe && dynamic_crt_findfirst_probe() != FALSE,
+        "Dynamically resolved CRT _findfirst64 did not enumerate the module-local match.");
+    const auto dynamic_crt_wfindfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWFindFirstProbe"));
+    Require(dynamic_crt_wfindfirst_probe && dynamic_crt_wfindfirst_probe() != FALSE,
+        "Dynamically resolved CRT _wfindfirst64 did not enumerate the module-local match.");
+
     const auto dynamic_crt_stat_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtStatProbe"));
     Require(dynamic_crt_stat_probe && dynamic_crt_stat_probe() != FALSE,
@@ -1049,6 +1073,10 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((module_directory + "\\dynamic-crt-wide-open.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-sopen.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-wsopen.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-enum-module.marker").c_str());
+    DeleteFileA((root + "dynamic-crt-enum-root.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-wide-enum-module.marker").c_str());
+    DeleteFileA((root + "dynamic-crt-wide-enum-root.marker").c_str());
     RemoveDirectoryA((module_directory + "\\dynamic-crt-dir").c_str());
     DeleteFileA(shader_path.c_str());
     DeleteFileA(parent_path.c_str());

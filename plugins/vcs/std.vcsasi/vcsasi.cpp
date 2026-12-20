@@ -84,6 +84,8 @@ SRWLOCK g_module_path_context_lock = SRWLOCK_INIT;
 std::vector<BridgeWorker*> g_bridge_workers;
 volatile LONG g_bridge_counter = 0;
 volatile LONG g_vcs_plugin_loaded_count = 0;
+std::vector<std::string> g_vcs_plugin_candidates;
+SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
 
@@ -242,6 +244,28 @@ bool IsModuleExtension(const std::string& key) {
     if (extension == "dll") return true;
 
     return false;
+}
+
+void RecordVcsPluginCandidate(const std::string& module_path) {
+    AcquireSRWLockExclusive(&g_vcs_plugin_candidates_lock);
+    const auto found = std::find(g_vcs_plugin_candidates.begin(),
+        g_vcs_plugin_candidates.end(), module_path);
+    if (found == g_vcs_plugin_candidates.end()) {
+        try {
+            g_vcs_plugin_candidates.push_back(module_path);
+        } catch (...) {
+            // Behaviour discovery must not throw through the original core.
+        }
+    }
+    ReleaseSRWLockExclusive(&g_vcs_plugin_candidates_lock);
+}
+
+std::uint32_t GetVcsPluginCandidateCount() {
+    AcquireSRWLockShared(&g_vcs_plugin_candidates_lock);
+    const std::size_t count = g_vcs_plugin_candidates.size();
+    ReleaseSRWLockShared(&g_vcs_plugin_candidates_lock);
+    return static_cast<std::uint32_t>((std::min)(
+        count, static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)())));
 }
 
 bool IsD3D9Proxy(const std::string& key) {
@@ -2632,9 +2656,9 @@ bool BuildVcsPluginContext(ModulePathContext* path_context) {
     context.binary_hash = binary_hash;
     context.mods_loaded = static_cast<std::uint32_t>(
         InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0));
-    // The Mod Loader's active-profile file enumeration is not exposed here.
-    // Zero means "not supplied", rather than inventing a misleading total.
-    context.mods_total = 0;
+    context.mods_total = GetVcsPluginCandidateCount();
+    if (context.mods_total < context.mods_loaded + 1)
+        context.mods_total = context.mods_loaded + 1;
     return true;
 }
 
@@ -3556,9 +3580,10 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
             const std::size_t dot = module_path.find_last_of('.');
             const bool is_dll = dot != std::string::npos &&
                 LowerAscii(module_path.substr(dot + 1)) == "dll";
-            if (is_dll && !IsD3D9Proxy(key) &&
-                !HasVcsPluginInitExport(module_path)) {
-                return MODLOADER_BEHAVIOUR_NO;
+            if (is_dll && !IsD3D9Proxy(key)) {
+                if (!HasVcsPluginInitExport(module_path))
+                    return MODLOADER_BEHAVIOUR_NO;
+                RecordVcsPluginCandidate(module_path);
             }
         } else if (machine == IMAGE_FILE_MACHINE_I386) {
             if (!IsX86PeImage(module_path, machine)) {

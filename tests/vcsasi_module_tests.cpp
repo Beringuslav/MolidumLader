@@ -992,6 +992,8 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
     const char* parent_fixture_source, const char* dependency_fixture_source) {
     Require(parent_fixture_source && dependency_fixture_source,
         "The shared dependency fixture paths were not supplied by the test runner.");
+    Require(PinStdVcsasiUntilProcessExit(),
+        "The VCS ASI host could not be pinned for the shared dependency lifetime test.");
 
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
@@ -1106,9 +1108,8 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
         "shared-dependency-owner-b", parent_b, context_b, false, false};
     Require(ReleaseLoadedModule(owner_b),
         "The second parent could not be unloaded after using the shared dependency.");
-    Require(!IsModuleStillLoaded(dependency) &&
-        !ContextOwnsModule(context_a, dependency),
-        "The orphaned path context still claimed the dependency after its final unload.");
+    Require(!IsModuleStillLoaded(dependency),
+        "The shared dependency remained loaded after both parent modules were released.");
     Require(g_orphaned_module_path_contexts.empty(),
         "The orphaned path context was not pruned after its last dependency unloaded.");
 

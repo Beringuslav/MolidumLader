@@ -929,6 +929,24 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-crt-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved _wfopen wrote into the game root.");
 
+    const std::string shader_path = module_directory + "\\dynamic-shader.hlsl";
+    HANDLE shader_file = CreateFileA(shader_path.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(shader_file != INVALID_HANDLE_VALUE,
+        "Could not create the dynamic D3DCompiler shader fixture.");
+    static const char shader_source[] =
+        "float4 main() : SV_Target { return float4(1, 0, 0, 1); }\n";
+    DWORD shader_written = 0;
+    const BOOL shader_write_ok = WriteFile(shader_file, shader_source,
+        static_cast<DWORD>(sizeof(shader_source) - 1), &shader_written, nullptr);
+    CloseHandle(shader_file);
+    Require(shader_write_ok != FALSE && shader_written == sizeof(shader_source) - 1,
+        "Could not write the dynamic D3DCompiler shader fixture.");
+    const auto dynamic_d3dcompiler_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicD3DCompilerProbe"));
+    Require(dynamic_d3dcompiler_probe && dynamic_d3dcompiler_probe() != FALSE,
+        "Dynamically resolved D3DCompileFromFile could not compile the mod-local shader.");
+
     Require(UninstallFile(nullptr, &file) == 0,
         "std.vcsasi failed to uninstall the native x64 ASI module.");
     Require(g_loaded_modules.size() == previous_loaded_count,
@@ -947,6 +965,7 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((module_directory + "\\dynamic-runtime-wide.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-wide.marker").c_str());
+    DeleteFileA(shader_path.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());

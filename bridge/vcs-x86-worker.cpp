@@ -42,6 +42,32 @@ std::string g_translation_directory;
 std::vector<vcsml_iat::Patch> g_import_patches;
 SRWLOCK g_import_patches_lock = SRWLOCK_INIT;
 
+struct ModulePathContext { HMODULE module = nullptr; std::string translation_directory; };
+std::vector<ModulePathContext> g_module_path_contexts;
+SRWLOCK g_module_path_contexts_lock = SRWLOCK_INIT;
+thread_local const std::string* g_pending_translation_directory = nullptr;
+
+struct VCSML_UNICODE_STRING { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
+struct VCSML_LDR_DLL_LOADED_NOTIFICATION_DATA {
+    ULONG Flags;
+    const VCSML_UNICODE_STRING* FullDllName;
+    const VCSML_UNICODE_STRING* BaseDllName;
+    PVOID DllBase;
+    ULONG SizeOfImage;
+};
+union VCSML_LDR_DLL_NOTIFICATION_DATA {
+    VCSML_LDR_DLL_LOADED_NOTIFICATION_DATA Loaded;
+    VCSML_LDR_DLL_LOADED_NOTIFICATION_DATA Unloaded;
+};
+using VCSML_LDR_DLL_NOTIFICATION_CALLBACK = VOID (CALLBACK *)(
+    ULONG, const VCSML_LDR_DLL_NOTIFICATION_DATA*, PVOID);
+using LdrRegisterDllNotificationFn = LONG (NTAPI *)(
+    ULONG, VCSML_LDR_DLL_NOTIFICATION_CALLBACK, PVOID, PVOID*);
+using LdrUnregisterDllNotificationFn = LONG (NTAPI *)(PVOID);
+LdrRegisterDllNotificationFn g_ldr_register_dll_notification = nullptr;
+LdrUnregisterDllNotificationFn g_ldr_unregister_dll_notification = nullptr;
+PVOID g_dll_notification_cookie = nullptr;
+
 using GetFileAttributesAFn = DWORD (WINAPI*)(LPCSTR);
 using GetFileAttributesWFn = DWORD (WINAPI*)(LPCWSTR);
 using GetFileAttributesExAFn = BOOL (WINAPI*)(LPCSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
@@ -153,6 +179,7 @@ FreeLibraryFn g_original_free_library = nullptr;
 
 bool PatchLoadedGameModules();
 bool PatchModulePathImports(HMODULE module);
+void RestoreModuleImportPatches(HMODULE module);
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
     auto* cursor = static_cast<unsigned char*>(data);
@@ -280,6 +307,99 @@ bool WideToAnsi(const wchar_t* input, std::string& output) {
     return true;
 }
 
+bool FindModulePathContext(HMODULE module, std::string& translation_directory) {
+    translation_directory.clear();
+    if (!module) return false;
+    AcquireSRWLockShared(&g_module_path_contexts_lock);
+    for (const ModulePathContext& context : g_module_path_contexts) {
+        if (context.module == module) {
+            translation_directory = context.translation_directory;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_module_path_contexts_lock);
+    return !translation_directory.empty();
+}
+
+void RegisterModulePathContext(HMODULE module, const std::string& translation_directory) {
+    if (!module || translation_directory.empty()) return;
+    AcquireSRWLockExclusive(&g_module_path_contexts_lock);
+    try {
+        auto found = std::find_if(g_module_path_contexts.begin(), g_module_path_contexts.end(),
+            [module](const ModulePathContext& context) { return context.module == module; });
+        if (found != g_module_path_contexts.end())
+            found->translation_directory = translation_directory;
+        else
+            g_module_path_contexts.push_back({module, translation_directory});
+    } catch (...) {
+        HostLog("x86 bridge: could not retain a dependent-module path context.");
+    }
+    ReleaseSRWLockExclusive(&g_module_path_contexts_lock);
+}
+
+void UnregisterModulePathContext(HMODULE module) {
+    if (!module) return;
+    AcquireSRWLockExclusive(&g_module_path_contexts_lock);
+    g_module_path_contexts.erase(
+        std::remove_if(g_module_path_contexts.begin(), g_module_path_contexts.end(),
+            [module](const ModulePathContext& context) { return context.module == module; }),
+        g_module_path_contexts.end());
+    ReleaseSRWLockExclusive(&g_module_path_contexts_lock);
+}
+
+class ScopedPendingTranslationDirectory {
+public:
+    explicit ScopedPendingTranslationDirectory(const std::string* directory)
+        : previous_(g_pending_translation_directory) {
+        g_pending_translation_directory = directory;
+    }
+    ~ScopedPendingTranslationDirectory() { g_pending_translation_directory = previous_; }
+private:
+    const std::string* previous_;
+};
+
+VOID CALLBACK OnDllNotification(
+    ULONG reason, const VCSML_LDR_DLL_NOTIFICATION_DATA* notification, PVOID) {
+    if (!notification) return;
+    HMODULE module = reinterpret_cast<HMODULE>(
+        reason == 1 ? notification->Loaded.DllBase : notification->Unloaded.DllBase);
+    if (!module) return;
+    if (reason == 1) {
+        if (g_pending_translation_directory && !g_pending_translation_directory->empty()) {
+            RegisterModulePathContext(module, *g_pending_translation_directory);
+            if (!PatchModulePathImports(module))
+                HostLog("x86 bridge: could not patch imports for a newly loaded dependent module.");
+        }
+    } else if (reason == 2) {
+        RestoreModuleImportPatches(module);
+        UnregisterModulePathContext(module);
+    }
+}
+
+bool RegisterDllNotifications() {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return false;
+    g_ldr_register_dll_notification =
+        reinterpret_cast<LdrRegisterDllNotificationFn>(
+            GetProcAddress(ntdll, "LdrRegisterDllNotification"));
+    g_ldr_unregister_dll_notification =
+        reinterpret_cast<LdrUnregisterDllNotificationFn>(
+            GetProcAddress(ntdll, "LdrUnregisterDllNotification"));
+    if (!g_ldr_register_dll_notification || !g_ldr_unregister_dll_notification)
+        return false;
+    const LONG status = g_ldr_register_dll_notification(
+        0, &OnDllNotification, nullptr, &g_dll_notification_cookie);
+    return status >= 0 && g_dll_notification_cookie != nullptr;
+}
+
+void UnregisterDllNotifications() {
+    if (g_dll_notification_cookie && g_ldr_unregister_dll_notification)
+        g_ldr_unregister_dll_notification(g_dll_notification_cookie);
+    g_dll_notification_cookie = nullptr;
+    g_ldr_register_dll_notification = nullptr;
+    g_ldr_unregister_dll_notification = nullptr;
+}
+
 bool GetCallerModule(
     const void* return_address, HMODULE& caller_module,
     std::string& translation_directory) {
@@ -291,6 +411,9 @@ bool GetCallerModule(
             reinterpret_cast<LPCSTR>(return_address), &caller_module))
         return false;
 
+    if (FindModulePathContext(caller_module, translation_directory))
+        return true;
+
     char module_path[32768] = {};
     const DWORD length = GetModuleFileNameExA(
         GetCurrentProcess(), caller_module, module_path,
@@ -301,7 +424,9 @@ bool GetCallerModule(
 
     translation_directory = vcsml_module_path::TranslationDirectory(
         module_path, !IsCleoModulePath(module_path));
-    return !translation_directory.empty();
+    if (translation_directory.empty()) return false;
+    RegisterModulePathContext(caller_module, translation_directory);
+    return true;
 }
 
 ULONG_PTR FindOriginalImport(HMODULE module, const char* symbol) {
@@ -2005,8 +2130,6 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
 
 __declspec(noinline) BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
     if (!g_original_free_library) return FALSE;
-    if (module && module != g_module)
-        RestoreModuleImportPatches(module);
     const BOOL result = g_original_free_library(module);
     if (module && module != g_module) PatchLoadedGameModules();
     return result;
@@ -2498,17 +2621,23 @@ bool PatchLoadedGameModules() {
         HMODULE module = modules[i];
         if (!module || module == main_module) continue;
 
-        module_path[0] = '\0';
-        const DWORD length = GetModuleFileNameExA(
-            GetCurrentProcess(), module, module_path,
-            static_cast<DWORD>(sizeof(module_path)));
-        if (!length || length >= sizeof(module_path) ||
-            !vcsml_module_path::IsWithinRoot(module_path, g_game_root))
-            continue;
-
-        if (!PatchModulePathImports(module)) {
-            HostLog("x86 bridge: one game-root module had an invalid or unpatchable import table.");
+        std::string translation_directory;
+        if (!FindModulePathContext(module, translation_directory)) {
+            module_path[0] = '\0';
+            const DWORD length = GetModuleFileNameExA(
+                GetCurrentProcess(), module, module_path,
+                static_cast<DWORD>(sizeof(module_path)));
+            if (!length || length >= sizeof(module_path) ||
+                !vcsml_module_path::IsWithinRoot(module_path, g_game_root))
+                continue;
+            translation_directory = vcsml_module_path::TranslationDirectory(
+                module_path, !IsCleoModulePath(module_path));
+            if (translation_directory.empty()) continue;
+            RegisterModulePathContext(module, translation_directory);
         }
+
+        if (!PatchModulePathImports(module))
+            HostLog("x86 bridge: one game or dependent module had an invalid or unpatchable import table.");
     }
     return true;
 }
@@ -2769,8 +2898,18 @@ int Run(const char* pipe_name, const char* module_path) {
     g_translation_directory = translation_directory;
     InitializeOriginalPathFunctions();
 
-    g_module = LoadLibraryExA(module_path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!RegisterDllNotifications()) {
+        send_ready_error(ERROR_PROC_NOT_FOUND);
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+        return 18;
+    }
+    {
+        ScopedPendingTranslationDirectory pending(&g_translation_directory);
+        g_module = LoadLibraryExA(module_path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
     if (!g_module) {
+        UnregisterDllNotifications();
         send_ready_error(GetLastError());
         CloseHandle(g_pipe);
         g_pipe = INVALID_HANDLE_VALUE;
@@ -2823,6 +2962,7 @@ int Run(const char* pipe_name, const char* module_path) {
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
         if (initialize_called && g_shutdown) g_shutdown();
+        UnregisterDllNotifications();
         RestoreAllImportPatches();
         FreeLibrary(g_module);
         g_module = nullptr;
@@ -2849,6 +2989,7 @@ int Run(const char* pipe_name, const char* module_path) {
     }
 
     if (g_shutdown) g_shutdown();
+    UnregisterDllNotifications();
     RestoreAllImportPatches();
     if (g_module) FreeLibrary(g_module);
     g_module = nullptr;

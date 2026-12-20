@@ -47,7 +47,7 @@ Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path
 
 ## x86 boundary
 
-This API integration is native x64 only. It does not make an arbitrary x86 ASI/DLL executable inside the VCS process. The separate x86 bridge still requires its explicit bridge ABI; legacy x86 modules that directly call GTA III/VC/SA engine addresses need a matching x86 runtime adapter or a native x64 port.
+This API integration is native x64 only. It does not make an arbitrary x86 ASI/DLL executable inside the VCS process. The separate x86 bridge still requires its explicit bridge ABI; legacy x86 modules that directly call GTA III/VC/SA engine addresses need a matching x86 runtime adapter or a native x64 port. The bridge worker is a separate 32-bit process and exposes game operations through VCSML bridge ABI v1; it is not a transparent 32-bit loader or an automatic thunk for arbitrary 32-bit pointers, hard-coded engine addresses, or inline hooks. A module must be built for that bridge ABI (or have a plugin-specific adapter) before it can be accepted.
 
 ## Compatibility references and credits
 

@@ -29,7 +29,8 @@ void TestApiVersionSelection() {
     using vcsml_vcs_plugin::ParseApiVersionValue;
     Require(ParseApiVersionValue("2") == VCSPLUGIN_API_V2,
         "The sidecar parser must accept API v2.");
-    Require(ParseApiVersionValue(" 3 \\t") == VCSPLUGIN_API_V3,
+    const char whitespace_version[] = { ' ', '\\t', '3', '\\r', '\\n', '\\0' };
+    Require(ParseApiVersionValue(whitespace_version) == VCSPLUGIN_API_V3,
         "The sidecar parser must accept surrounding whitespace.");
     Require(ParseApiVersionValue("99") == 99,
         "Numeric but unsupported sidecar versions must remain distinguishable.");

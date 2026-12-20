@@ -26,8 +26,8 @@ constexpr std::uint32_t SelectApiVersion(
 
 inline std::uint32_t ParseApiVersionValue(const char* value) noexcept {
     if (!value) return 0;
-    while (*value == ' ' || *value == '\\t' ||
-           *value == '\\r' || *value == '\\n')
+    while (*value == ' ' || *value == 9 ||
+           *value == 13 || *value == 10)
         ++value;
     if (*value < '0' || *value > '9') return 0;
 
@@ -38,10 +38,10 @@ inline std::uint32_t ParseApiVersionValue(const char* value) noexcept {
         if (parsed > 0xFFFFFFFFull) return 0;
         ++cursor;
     }
-    while (*cursor == ' ' || *cursor == '\\t' ||
-           *cursor == '\\r' || *cursor == '\\n')
+    while (*cursor == ' ' || *cursor == 9 ||
+           *cursor == 13 || *cursor == 10)
         ++cursor;
-    if (*cursor != '\\0') return 0;
+    if (*cursor != 0) return 0;
     return static_cast<std::uint32_t>(parsed);
 }
 

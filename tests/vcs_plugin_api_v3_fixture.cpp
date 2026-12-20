@@ -3,7 +3,6 @@
 namespace {
 VCSPLUGIN_Context g_observed{};
 volatile LONG g_called = 0;
-volatile LONG g_init_result = 1;
 }
 
 extern "C" __declspec(dllexport) std::uint32_t __cdecl VCSPLUGIN_GetApiVersion() {
@@ -19,11 +18,7 @@ extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_Init(
         return 0;
     g_observed = *context;
     InterlockedExchange(&g_called, 1);
-    return static_cast<int>(InterlockedCompareExchange(&g_init_result, 0, 0));
-}
-
-extern "C" __declspec(dllexport) void __cdecl VCSPLUGIN_TestSetInitResult(int result) {
-    InterlockedExchange(&g_init_result, result);
+    return 2;
 }
 
 extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_TestGetState(

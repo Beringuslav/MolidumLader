@@ -590,17 +590,43 @@ bool ResolveWorkerGamePathA(
     const std::string& translation_directory,
     const char* requested, std::string& resolved) {
     resolved.clear();
+    const bool trace_module_probe = requested &&
+        std::strstr(requested, "bridge_module_probe.txt") != nullptr;
+    if (trace_module_probe) {
+        char trace[2048] = {};
+        sprintf_s(trace, sizeof(trace),
+            "bridge path trace: request=[%s] translation=[%s]",
+            requested, translation_directory.c_str());
+        HostLog(trace);
+    }
     std::string module_candidate;
-    if (BuildWorkerModuleCandidateA(
-            translation_directory, requested, module_candidate) &&
-        vcsml_module_path::GetPathAttributesA(module_candidate) !=
-            INVALID_FILE_ATTRIBUTES) {
+    const bool built_module_candidate = BuildWorkerModuleCandidateA(
+        translation_directory, requested, module_candidate);
+    const DWORD module_candidate_attributes = built_module_candidate
+        ? vcsml_module_path::GetPathAttributesA(module_candidate)
+        : INVALID_FILE_ATTRIBUTES;
+    if (trace_module_probe) {
+        char trace[2048] = {};
+        sprintf_s(trace, sizeof(trace),
+            "bridge path trace: candidate=[%s] built=%u attributes=0x%08lX",
+            module_candidate.c_str(), built_module_candidate ? 1u : 0u,
+            static_cast<unsigned long>(module_candidate_attributes));
+        HostLog(trace);
+    }
+    if (built_module_candidate &&
+        module_candidate_attributes != INVALID_FILE_ATTRIBUTES) {
         resolved = std::move(module_candidate);
         return true;
     }
 
     std::string relative;
     if (!GetGameRelativePathA(requested, relative)) return false;
+    if (trace_module_probe) {
+        char trace[2048] = {};
+        sprintf_s(trace, sizeof(trace),
+            "bridge path trace: host fallback relative=[%s]", relative.c_str());
+        HostLog(trace);
+    }
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))

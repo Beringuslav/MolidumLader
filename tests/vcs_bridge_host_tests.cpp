@@ -228,6 +228,9 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             if (slash == std::string::npos) return false;
             const std::string output_path = module_path.substr(0, slash + 1) +
                 requested_path;
+            HANDLE output = CreateFileA(output_path.c_str(), GENERIC_WRITE, 0,
+                nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (output == INVALID_HANDLE_VALUE) return false;
             const size_t data_size = payload.size() - path_size - 1;
             DWORD written = 0;
             const BOOL okay = data_size == 0 || WriteFile(output,

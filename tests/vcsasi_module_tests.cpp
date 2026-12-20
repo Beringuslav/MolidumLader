@@ -637,6 +637,20 @@ void TestVcsPluginApiInitialization(
     UnregisterModulePathContext(&context_v2);
     FreeLibrary(api_v2);
 
+    // A failed module load must complete its request without terminating or
+    // replacing the shared loader thread used by later API modules.
+    const std::string missing_path = std::string(api_v2_path) + ".missing";
+    ModulePathContext missing_context{};
+    PrepareVcsPluginTestPathContext(missing_context, missing_path);
+    HMODULE missing_module = nullptr;
+    bool missing_initialized = false;
+    DWORD missing_load_error = ERROR_SUCCESS;
+    Require(!LoadVcsPluginModuleOnWorker(&missing_context, missing_path,
+            missing_module, missing_initialized, missing_load_error) &&
+        missing_module == nullptr && missing_load_error != ERROR_SUCCESS,
+        "A missing VCSPLUGIN DLL did not return a load error through the shared loader thread.");
+    UnregisterModulePathContext(&missing_context);
+
     ModulePathContext context_v3{};
     PrepareVcsPluginTestPathContext(context_v3, api_v3_path);
     HMODULE api_v3 = nullptr;

@@ -1607,22 +1607,30 @@ void TestBridgeWorkerStopRetainsTimedOutState() {
 }
 
 void TestShutdownRetainsUnstoppedBridgeWorker() {
-    HANDLE process_signal = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    Require(process_signal != nullptr,
-        "Could not create the synthetic bridge-process wait handle.");
+    HANDLE completed_process_signal = CreateEventA(nullptr, TRUE, TRUE, nullptr);
+    HANDLE pending_process_signal = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    Require(completed_process_signal != nullptr && pending_process_signal != nullptr,
+        "Could not create the synthetic bridge-process wait handles.");
 
-    auto* worker = new BridgeWorker();
-    worker->identity = "bridge-shutdown-timeout-regression";
-    worker->process = process_signal;
-    worker->pipe = INVALID_HANDLE_VALUE;
-    g_bridge_workers.push_back(worker);
+    auto* completed_worker = new BridgeWorker();
+    completed_worker->identity = "bridge-shutdown-completed-worker";
+    completed_worker->process = completed_process_signal;
+    completed_worker->pipe = INVALID_HANDLE_VALUE;
+    g_bridge_workers.push_back(completed_worker);
+
+    auto* pending_worker = new BridgeWorker();
+    pending_worker->identity = "bridge-shutdown-timeout-regression";
+    pending_worker->process = pending_process_signal;
+    pending_worker->pipe = INVALID_HANDLE_VALUE;
+    g_bridge_workers.push_back(pending_worker);
 
     OnShutdown(nullptr);
-    Require(g_bridge_workers.size() == 1 && g_bridge_workers.front() == worker,
-        "OnShutdown removed a bridge worker before its process had stopped.");
+    Require(g_bridge_workers.size() == 1 &&
+        g_bridge_workers.front() == pending_worker,
+        "OnShutdown stopped processing workers after one bridge worker timed out.");
 
-    Require(SetEvent(process_signal) != FALSE,
-        "Could not signal the synthetic bridge process handle.");
+    Require(SetEvent(pending_process_signal) != FALSE,
+        "Could not signal the synthetic pending bridge process handle.");
     OnShutdown(nullptr);
     Require(g_bridge_workers.empty(),
         "OnShutdown did not clean up the retained worker after it stopped.");

@@ -794,6 +794,7 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
             "Could not write an x86 bridge path test fixture.");
     };
     write_text(root + "bridge_probe.txt", "bridge-test-ok");
+    write_text(root + "bridge_resolve_probe.txt", "resolve-path-ok");
     write_text(module_directory + "\\bridge_module_probe.txt", "module-local-ok");
 
     char previous_directory[MAX_PATH] = {};
@@ -813,6 +814,7 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     bool install_ok = false;
     bool worker_created = false;
     bool write_probe_exists = false;
+    bool resolved_path_matches = false;
     int uninstall_result = 1;
     bool worker_stopped = false;
     bool shutdown_marker_exists = false;
@@ -846,6 +848,17 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
             worker_created = g_bridge_workers.size() == 1;
             write_probe_exists = GetFileAttributesA(
                 (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+            const std::string resolved_marker =
+                module_directory + "\\bridge_resolve_path_probe.txt";
+            if (GetFileAttributesA(resolved_marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                std::ifstream resolved_file(resolved_marker, std::ios::binary);
+                const std::string resolved_text(
+                    std::istreambuf_iterator<char>(resolved_file),
+                    std::istreambuf_iterator<char>());
+                resolved_path_matches = _stricmp(
+                    resolved_text.c_str(),
+                    (root + "bridge_resolve_probe.txt").c_str()) == 0;
+            }
         }
 
         std::cout << "[x86 bridge integration] uninstall" << std::endl;
@@ -869,8 +882,10 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
 
     DeleteFileA((module_directory + "\\bridge_write_probe.txt").c_str());
     DeleteFileA((module_directory + "\\bridge_shutdown_probe.txt").c_str());
+    DeleteFileA((module_directory + "\\bridge_resolve_path_probe.txt").c_str());
     DeleteFileA((module_directory + "\\bridge_module_probe.txt").c_str());
     DeleteFileA((root + "bridge_probe.txt").c_str());
+    DeleteFileA((root + "bridge_resolve_probe.txt").c_str());
     DeleteFileA(module_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
@@ -885,6 +900,8 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
         "The bridge-aware x86 ASI did not create exactly one worker process.");
     Require(write_probe_exists,
         "The x86 bridge module could not write a file through the host API.");
+    Require(resolved_path_matches,
+        "The x86 bridge module could not resolve a VCSFS-selected game file path through host RPC.");
     Require(uninstall_result == 0,
         "std.vcsasi failed to uninstall the bridge-aware x86 ASI.");
     Require(worker_stopped,

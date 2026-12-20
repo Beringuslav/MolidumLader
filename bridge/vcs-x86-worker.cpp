@@ -124,6 +124,24 @@ uint32_t __cdecl HostReadGameFile(const char* relative_path, void* buffer,
     return static_cast<uint32_t>(count);
 }
 
+uint32_t __cdecl HostResolveGameFilePath(const char* relative_path,
+                                         char* output_path,
+                                         uint32_t output_capacity) {
+    if (!relative_path || !output_path || output_capacity == 0) return 0;
+    const size_t length = std::strlen(relative_path);
+    if (length == 0 || length >= 1024) return 0;
+
+    std::vector<unsigned char> response;
+    if (!SendMessage(ResolveGameFilePath, relative_path,
+            static_cast<uint32_t>(length + 1), response) ||
+        response.empty() || response.back() != 0 ||
+        response.size() > output_capacity)
+        return 0;
+
+    std::memcpy(output_path, response.data(), response.size());
+    return static_cast<uint32_t>(response.size() - 1);
+}
+
 FARPROC FindBridgeExport(HMODULE module, const char* name) {
     FARPROC result = GetProcAddress(module, name);
     if (result) return result;
@@ -401,6 +419,7 @@ int Run(const char* pipe_name, const char* module_path) {
     host.query_process_memory = &HostQueryProcessMemory;
     host.read_process_memory = &HostReadProcessMemory;
     host.write_process_memory = &HostWriteProcessMemory;
+    host.resolve_game_file_path = &HostResolveGameFilePath;
 
     bool initialize_called = false;
     int init_result = 0;

@@ -54,6 +54,8 @@ typedef uint32_t (__cdecl *VCSML_BridgeReadProcessMemoryFn)(
     uint64_t address, void* buffer, uint32_t size);
 typedef uint32_t (__cdecl *VCSML_BridgeWriteProcessMemoryFn)(
     uint64_t address, const void* buffer, uint32_t size);
+typedef uint32_t (__cdecl *VCSML_BridgeResolveGameFilePathFn)(
+    const char* relative_path, char* output_path, uint32_t output_capacity);
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
@@ -77,6 +79,8 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeQueryProcessMemoryFn query_process_memory;
     VCSML_BridgeReadProcessMemoryFn read_process_memory;
     VCSML_BridgeWriteProcessMemoryFn write_process_memory;
+    // Optional ABI v1 tail service; resolves through std.vcsfs overlays.
+    VCSML_BridgeResolveGameFilePathFn resolve_game_file_path;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
@@ -111,7 +115,8 @@ enum MessageType : uint32_t {
     WriteModuleMemory = 15,
     QueryProcessMemory = 16,
     ReadProcessMemory = 17,
-    WriteProcessMemory = 18
+    WriteProcessMemory = 18,
+    ResolveGameFilePath = 19
 };
 
 #pragma pack(push, 1)

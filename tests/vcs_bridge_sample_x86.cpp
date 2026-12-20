@@ -92,6 +92,21 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
         return 3;
 
+    if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +
+            sizeof(host->resolve_game_file_path) ||
+        !host->resolve_game_file_path)
+        return 22;
+    char resolved_game_path[MAX_PATH] = {};
+    if (!host->resolve_game_file_path("bridge_resolve_probe.txt",
+            resolved_game_path, sizeof(resolved_game_path)) ||
+        GetFileAttributesA(resolved_game_path) == INVALID_FILE_ATTRIBUTES)
+        return 23;
+    if (host->write_module_file("bridge_resolve_path_probe.txt",
+            resolved_game_path,
+            static_cast<uint32_t>(std::strlen(resolved_game_path))) !=
+            std::strlen(resolved_game_path))
+        return 24;
+
     char module_path[MAX_PATH] = {};
     if (!g_host->get_module_path(module_path, sizeof(module_path)) ||
         (!std::strstr(module_path, "bridge_sample_x86.dll") &&

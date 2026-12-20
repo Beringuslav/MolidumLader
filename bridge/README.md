@@ -24,6 +24,7 @@ Available services:
 | --- | --- |
 | `log` | Send a diagnostic message to the Mod Loader log. |
 | `read_game_file` | Read a file relative to the game root, preferring the file path selected by `std.vcsfs` overlays and falling back to the physical game-root file. |
+| `resolve_game_file_path` | Resolve a relative game path to the physical file selected by `std.vcsfs`, with a safe game-root fallback. Useful when a module needs normal Win32 file-handle semantics. |
 | `get_game_root` | Retrieve the game installation directory. |
 | `get_main_module_info` | Retrieve the x64 executable image base and size. |
 | `read_main_memory` | Read bytes only from within the main executable image. |

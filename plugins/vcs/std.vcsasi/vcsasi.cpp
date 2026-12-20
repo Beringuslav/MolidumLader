@@ -2765,6 +2765,20 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
             }
             break;
 
+        case vcsml_bridge::ResolveGameFilePath:
+            if (!payload.empty()) {
+                payload.back() = 0;
+                const std::string relative(
+                    reinterpret_cast<const char*>(payload.data()));
+                std::string full_path;
+                if (ResolveBridgeGameFilePath(relative, full_path) &&
+                    full_path.size() < VCSML_BRIDGE_MAX_MESSAGE) {
+                    response_payload.assign(full_path.begin(), full_path.end());
+                    response_payload.push_back(0);
+                }
+            }
+            break;
+
         case vcsml_bridge::GetMainModuleInfo: {
             MainModuleInfo info{};
             if (GetMainImageInfo(info)) {

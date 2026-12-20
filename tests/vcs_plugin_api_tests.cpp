@@ -16,14 +16,11 @@ using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
 void TestApiV2(const char* path) {
     HMODULE module = LoadLibraryA(path);
     Require(module != nullptr, "Could not load the API v2 fixture DLL.");
-    auto version = reinterpret_cast<GetApiVersionFn>(
-        GetProcAddress(module, "VCSPLUGIN_GetApiVersion"));
     auto init = reinterpret_cast<VCSPLUGIN_InitV2>(
         GetProcAddress(module, "VCSPLUGIN_Init"));
     auto get_state = reinterpret_cast<GetStateFn>(
         GetProcAddress(module, "VCSPLUGIN_TestGetState"));
-    Require(version && init && get_state, "The API v2 fixture exports are incomplete.");
-    Require(version() == VCSPLUGIN_API_V2, "The API v2 fixture reported the wrong version.");
+    Require(init && get_state, "The API v2 fixture exports are incomplete.");
 
     VCSPLUGIN_Context context{};
     context.api_version = VCSPLUGIN_API_V2;

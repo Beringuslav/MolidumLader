@@ -571,6 +571,24 @@ void TestVcsPluginApiInitialization(
         observed_v3.image_size != 0 && observed_v3.binary_hash != 0 &&
         observed_v3.mods_loaded == 1 && observed_v3.mods_total >= 2,
         "The API v3 fixture received an incomplete or incorrect live game context.");
+
+    using SetInitResultFn = void (__cdecl*)(int);
+    auto set_v3_result = reinterpret_cast<SetInitResultFn>(
+        GetProcAddress(api_v3, "VCSPLUGIN_TestSetInitResult"));
+    Require(set_v3_result != nullptr,
+        "The API v3 fixture result-control export is missing.");
+    const LONG loaded_before_invalid_result =
+        InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0);
+    set_v3_result(2);
+    ModulePathContext context_v3_invalid_result{};
+    bool initialized_v3_invalid_result = true;
+    InitializeVcsPlugin(api_v3, &context_v3_invalid_result,
+        api_v3_path, initialized_v3_invalid_result);
+    Require(!initialized_v3_invalid_result,
+        "The API v3 initializer incorrectly accepted result 2; only result 1 is success.");
+    Require(InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0) ==
+        loaded_before_invalid_result,
+        "A rejected API v3 initializer incorrectly incremented mods_loaded.");
     FreeLibrary(api_v3);
 }
 

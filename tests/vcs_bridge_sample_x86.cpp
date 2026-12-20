@@ -8,6 +8,47 @@ static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
 
+bool IsCurrentDirectoryPath(const char* expected_path) {
+    char current_directory[MAX_PATH] = {};
+    char expected[MAX_PATH] = {};
+    if (!expected_path || !expected_path[0]) return false;
+    const DWORD current_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    if (!current_length || current_length >= sizeof(current_directory))
+        return false;
+    strncpy_s(expected, expected_path, _TRUNCATE);
+    size_t expected_length = std::strlen(expected);
+    while (expected_length > 3 &&
+        (expected[expected_length - 1] == '\\' || expected[expected_length - 1] == '/'))
+        expected[--expected_length] = '\0';
+    size_t current_size = std::strlen(current_directory);
+    while (current_size > 3 &&
+        (current_directory[current_size - 1] == '\\' ||
+         current_directory[current_size - 1] == '/'))
+        current_directory[--current_size] = '\0';
+    return _stricmp(current_directory, expected) == 0;
+}
+
+bool IsCurrentDirectoryTranslationDirectory(const char* module_path) {
+    if (!module_path || !module_path[0]) return false;
+    char expected[MAX_PATH] = {};
+    strncpy_s(expected, module_path, _TRUNCATE);
+    char* separator = std::strrchr(expected, '\\');
+    char* alternate = std::strrchr(expected, '/');
+    if (!separator || (alternate && alternate > separator)) separator = alternate;
+    if (!separator) return false;
+    *separator = '\0';
+
+    const char* directory_name = std::strrchr(expected, '\\');
+    if (!directory_name) directory_name = std::strrchr(expected, '/');
+    directory_name = directory_name ? directory_name + 1 : expected;
+    if (_stricmp(directory_name, "scripts") == 0 ||
+        _stricmp(directory_name, "plugins") == 0 ||
+        _stricmp(directory_name, "mss") == 0)
+        return IsCurrentDirectoryPath(g_game_root);
+    return IsCurrentDirectoryPath(expected);
+}
+
 bool IsCurrentDirectoryGameRoot() {
     char current_directory[MAX_PATH] = {};
     const DWORD current_length = GetCurrentDirectoryA(
@@ -52,10 +93,12 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     char module_path[MAX_PATH] = {};
     if (!g_host->get_module_path(module_path, sizeof(module_path)) ||
-        !std::strstr(module_path, "bridge_sample_x86.dll"))
+        (!std::strstr(module_path, "bridge_sample_x86.dll") &&
+         !std::strstr(module_path, "bridge_sample_x86.asi")))
         return 8;
 
-    g_init_translation_directory_active = IsCurrentDirectoryGameRoot();
+    g_init_translation_directory_active =
+        IsCurrentDirectoryTranslationDirectory(module_path);
     if (!g_init_translation_directory_active) return 12;
 
     char module_data[64] = {};
@@ -141,8 +184,11 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
+    char module_path[MAX_PATH] = {};
     const bool translated_directory_active =
-        g_init_translation_directory_active && IsCurrentDirectoryGameRoot();
+        g_init_translation_directory_active && g_host &&
+        g_host->get_module_path(module_path, sizeof(module_path)) &&
+        IsCurrentDirectoryTranslationDirectory(module_path);
 
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

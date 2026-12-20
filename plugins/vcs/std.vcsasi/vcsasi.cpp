@@ -1818,6 +1818,9 @@ std::string GetModuleBaseNameA(HMODULE module) {
         slash == std::string::npos ? 0 : slash + 1));
 }
 
+__declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(
+    HMODULE module, LPCSTR symbol);
+
 ULONG_PTR FindDynamicPathRedirect(
     const char* symbol, const std::string& owner_name) {
     if (!symbol || owner_name.empty()) return 0;

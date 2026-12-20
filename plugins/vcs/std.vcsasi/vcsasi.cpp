@@ -2905,11 +2905,8 @@ void StopBridgeWorker(BridgeWorker* worker) {
 
     // Closing the server endpoint wakes a host thread polling a nonblocking
     // pipe after the worker has exited or has been forcibly terminated.
-    if (worker->pipe != INVALID_HANDLE_VALUE) {
+    if (worker->pipe != INVALID_HANDLE_VALUE)
         DisconnectNamedPipe(worker->pipe);
-        CloseHandle(worker->pipe);
-        worker->pipe = INVALID_HANDLE_VALUE;
-    }
 
     if (worker->host_thread) {
         DWORD thread_wait = WaitForSingleObject(worker->host_thread, 3000);
@@ -2918,7 +2915,8 @@ void StopBridgeWorker(BridgeWorker* worker) {
             thread_wait = WaitForSingleObject(worker->host_thread, 2000);
         }
         if (thread_wait != WAIT_OBJECT_0) {
-            // Keep the worker state alive if its host thread did not exit.
+            // Keep the worker state and all handles alive if its host thread
+            // did not exit; closing a handle still used by that thread is unsafe.
             Log("x86 bridge host thread did not stop (wait=0x%08lX); "
                 "retaining state to avoid use-after-free.",
                 static_cast<unsigned long>(thread_wait));
@@ -2928,6 +2926,10 @@ void StopBridgeWorker(BridgeWorker* worker) {
         worker->host_thread = nullptr;
     }
 
+    if (worker->pipe != INVALID_HANDLE_VALUE) {
+        CloseHandle(worker->pipe);
+        worker->pipe = INVALID_HANDLE_VALUE;
+    }
     if (worker->ready_event) CloseHandle(worker->ready_event);
     if (worker->process) {
         if (!process_stopped)

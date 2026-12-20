@@ -1369,11 +1369,20 @@ void TestInstallAndUninstallNativeModule(
             static_crt_findfirst64i32_probe() != FALSE,
         "Statically imported CRT _findfirst64i32 did not enumerate the module-local match.");
 
-    const auto dynamic_crt_stat64i32_probe =
-        reinterpret_cast<ParentDynamicProbeFn>(
-            GetProcAddress(parent, "VcsasiParentDynamicCrtStat64I32Probe"));
-    Require(dynamic_crt_stat64i32_probe &&
-            dynamic_crt_stat64i32_probe() != FALSE,
+    HMODULE test_ucrt = GetModuleHandleA("ucrtbase.dll");
+    const FARPROC host_stat64i32 =
+        test_ucrt ? GetProcAddress(test_ucrt, "_stat64i32") : nullptr;
+    std::cout << "[native module tests] host UCRT _stat64i32 export="
+        << (host_stat64i32 ? "present" : "missing") << std::endl;
+    using ParentDwordProbeFn = DWORD (WINAPI*)();
+    const auto dynamic_crt_stat64i32_result =
+        reinterpret_cast<ParentDwordProbeFn>(
+            GetProcAddress(parent, "VcsasiParentDynamicCrtStat64I32Result"));
+    const DWORD dynamic_crt_stat64i32_code =
+        dynamic_crt_stat64i32_result ? dynamic_crt_stat64i32_result() : MAXDWORD;
+    std::cout << "[native module tests] dynamic CRT _stat64i32 result="
+        << dynamic_crt_stat64i32_code << std::endl;
+    Require(dynamic_crt_stat64i32_code == 0,
         "Dynamically resolved CRT _stat64i32 did not read the module-local file.");
     const auto static_crt_stat_alias_probe =
         reinterpret_cast<ParentDynamicProbeFn>(

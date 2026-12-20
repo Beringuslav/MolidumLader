@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include <cstdio>
+#include <cerrno>
 #include <d3dcompiler.h>
 #include <direct.h>
 #include <fcntl.h>
@@ -277,17 +278,25 @@ BOOL WINAPI VcsasiParentDynamicCrtFindFirstProbe(void) {
 }
 
 extern "C" __declspec(dllexport)
-BOOL WINAPI VcsasiParentDynamicCrtStat64I32Probe(void) {
+DWORD WINAPI VcsasiParentDynamicCrtStat64I32Result(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");
-    if (!crt) return FALSE;
+    if (!crt) return 1;
     using StatFn = int (__cdecl *)(const char*, struct _stat64i32*);
     auto stat_file = reinterpret_cast<StatFn>(
         GetProcAddress(crt, "_stat64i32"));
-    if (!stat_file) return FALSE;
+    if (!stat_file) return 2;
     struct _stat64i32 info = {};
-    return stat_file("dynamic-crt-enum-module.marker", &info) == 0 &&
-        info.st_size > 0;
+    errno = 0;
+    if (stat_file("dynamic-crt-enum-module.marker", &info) != 0)
+        return 100u + static_cast<DWORD>(errno);
+    if (info.st_size <= 0) return 3;
+    return 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtStat64I32Probe(void) {
+    return VcsasiParentDynamicCrtStat64I32Result() == 0;
 }
 
 extern "C" __declspec(dllexport)

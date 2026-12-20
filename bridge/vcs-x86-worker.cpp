@@ -282,10 +282,18 @@ bool GetCallerModule(
 ULONG_PTR FindOriginalImport(HMODULE module, const char* symbol) {
     if (!module || !symbol) return 0;
     ULONG_PTR original = 0;
+    const std::size_t symbol_length = std::strlen(symbol);
     AcquireSRWLockShared(&g_import_patches_lock);
     for (auto it = g_import_patches.rbegin(); it != g_import_patches.rend(); ++it) {
-        if (it->module == module && it->symbol &&
-            std::strcmp(it->symbol, symbol) == 0) {
+        if (it->module != module || !it->symbol) continue;
+        const char* imported_symbol = it->symbol;
+        if (std::strcmp(imported_symbol, symbol) == 0) {
+            original = it->original;
+            break;
+        }
+        if (imported_symbol[0] == '_') ++imported_symbol;
+        if (std::strncmp(imported_symbol, symbol, symbol_length) == 0 &&
+            imported_symbol[symbol_length] == '@') {
             original = it->original;
             break;
         }
@@ -2019,7 +2027,15 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateTextureFromFileA@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileA@36",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCompileShaderFromFileA@36",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA), g_import_patches) && ok;
@@ -2051,9 +2067,21 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_MusicLoad",
         reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_MusicLoad@28",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_BASS_MusicLoad@28",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_SampleLoad",
         reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_SampleLoad@28",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_BASS_SampleLoad@28",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_StreamCreateFile",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_StreamCreateFile@28",
+        reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_BASS_StreamCreateFile@28",
         reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile), g_import_patches) && ok;
     ReleaseSRWLockExclusive(&g_import_patches_lock);
     return ok;

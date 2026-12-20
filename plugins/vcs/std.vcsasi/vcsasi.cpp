@@ -1852,7 +1852,7 @@ std::string GetModuleBaseNameA(HMODULE module) {
     // redirection for that module.
     DWORD capacity = MAX_PATH;
     for (;;) {
-        std::vector<char> buffer(capacity, '\\0');
+        std::vector<char> buffer(capacity, '\0');
         const DWORD length = ::GetModuleFileNameA(
             module, buffer.data(), capacity);
         if (!length) return {};

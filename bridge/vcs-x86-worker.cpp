@@ -62,6 +62,22 @@ using GetModuleFileNameAFn = DWORD (WINAPI*)(HMODULE, LPSTR, DWORD);
 using GetModuleFileNameWFn = DWORD (WINAPI*)(HMODULE, LPWSTR, DWORD);
 using SetCurrentDirectoryAFn = BOOL (WINAPI*)(LPCSTR);
 using SetCurrentDirectoryWFn = BOOL (WINAPI*)(LPCWSTR);
+using GetPrivateProfileIntAFn = UINT (WINAPI*)(LPCSTR, LPCSTR, INT, LPCSTR);
+using GetPrivateProfileIntWFn = UINT (WINAPI*)(LPCWSTR, LPCWSTR, INT, LPCWSTR);
+using GetPrivateProfileSectionAFn = DWORD (WINAPI*)(LPCSTR, LPSTR, DWORD, LPCSTR);
+using GetPrivateProfileSectionWFn = DWORD (WINAPI*)(LPCWSTR, LPWSTR, DWORD, LPCWSTR);
+using GetPrivateProfileSectionNamesAFn = DWORD (WINAPI*)(LPSTR, DWORD, LPCSTR);
+using GetPrivateProfileSectionNamesWFn = DWORD (WINAPI*)(LPWSTR, DWORD, LPCWSTR);
+using GetPrivateProfileStringAFn = DWORD (WINAPI*)(LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPCSTR);
+using GetPrivateProfileStringWFn = DWORD (WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR, LPWSTR, DWORD, LPCWSTR);
+using GetPrivateProfileStructAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPVOID, UINT, LPCSTR);
+using GetPrivateProfileStructWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPVOID, UINT, LPCWSTR);
+using WritePrivateProfileSectionAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPCSTR);
+using WritePrivateProfileSectionWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR);
+using WritePrivateProfileStringAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPCSTR, LPCSTR);
+using WritePrivateProfileStringWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR);
+using WritePrivateProfileStructAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPVOID, UINT, LPCSTR);
+using WritePrivateProfileStructWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPVOID, UINT, LPCWSTR);
 using LoadLibraryAFn = HMODULE (WINAPI*)(LPCSTR);
 using LoadLibraryWFn = HMODULE (WINAPI*)(LPCWSTR);
 using LoadLibraryExAFn = HMODULE (WINAPI*)(LPCSTR, HANDLE, DWORD);
@@ -87,6 +103,22 @@ GetModuleFileNameAFn g_original_get_module_file_name_a = nullptr;
 GetModuleFileNameWFn g_original_get_module_file_name_w = nullptr;
 SetCurrentDirectoryAFn g_original_set_current_directory_a = nullptr;
 SetCurrentDirectoryWFn g_original_set_current_directory_w = nullptr;
+GetPrivateProfileIntAFn g_original_get_private_profile_int_a = nullptr;
+GetPrivateProfileIntWFn g_original_get_private_profile_int_w = nullptr;
+GetPrivateProfileSectionAFn g_original_get_private_profile_section_a = nullptr;
+GetPrivateProfileSectionWFn g_original_get_private_profile_section_w = nullptr;
+GetPrivateProfileSectionNamesAFn g_original_get_private_profile_section_names_a = nullptr;
+GetPrivateProfileSectionNamesWFn g_original_get_private_profile_section_names_w = nullptr;
+GetPrivateProfileStringAFn g_original_get_private_profile_string_a = nullptr;
+GetPrivateProfileStringWFn g_original_get_private_profile_string_w = nullptr;
+GetPrivateProfileStructAFn g_original_get_private_profile_struct_a = nullptr;
+GetPrivateProfileStructWFn g_original_get_private_profile_struct_w = nullptr;
+WritePrivateProfileSectionAFn g_original_write_private_profile_section_a = nullptr;
+WritePrivateProfileSectionWFn g_original_write_private_profile_section_w = nullptr;
+WritePrivateProfileStringAFn g_original_write_private_profile_string_a = nullptr;
+WritePrivateProfileStringWFn g_original_write_private_profile_string_w = nullptr;
+WritePrivateProfileStructAFn g_original_write_private_profile_struct_a = nullptr;
+WritePrivateProfileStructWFn g_original_write_private_profile_struct_w = nullptr;
 LoadLibraryAFn g_original_load_library_a = nullptr;
 LoadLibraryWFn g_original_load_library_w = nullptr;
 LoadLibraryExAFn g_original_load_library_ex_a = nullptr;
@@ -763,6 +795,491 @@ __declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
         ? g_original_set_current_directory_w(path) : FALSE;
 }
 
+__declspec(noinline) UINT WINAPI RedirectGetPrivateProfileIntA(
+    LPCSTR app, LPCSTR key, INT default_value, LPCSTR file_path) {
+    if (!g_original_get_private_profile_int_a) return static_cast<UINT>(default_value);
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_private_profile_int_a(
+            app, key, default_value, extended.c_str());
+    }
+    return g_original_get_private_profile_int_a(app, key, default_value, file_path);
+}
+
+__declspec(noinline) UINT WINAPI RedirectGetPrivateProfileIntW(
+    LPCWSTR app, LPCWSTR key, INT default_value, LPCWSTR file_path) {
+    if (!g_original_get_private_profile_int_w) return static_cast<UINT>(default_value);
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_private_profile_int_w(
+            app, key, default_value, extended.c_str());
+    }
+    return g_original_get_private_profile_int_w(app, key, default_value, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileSectionA(
+    LPCSTR app, LPSTR returned, DWORD size, LPCSTR file_path) {
+    if (!g_original_get_private_profile_section_a) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_private_profile_section_a(
+            app, returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_section_a(app, returned, size, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileSectionW(
+    LPCWSTR app, LPWSTR returned, DWORD size, LPCWSTR file_path) {
+    if (!g_original_get_private_profile_section_w) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_private_profile_section_w(
+            app, returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_section_w(app, returned, size, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileSectionNamesA(
+    LPSTR returned, DWORD size, LPCSTR file_path) {
+    if (!g_original_get_private_profile_section_names_a) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_private_profile_section_names_a(
+            returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_section_names_a(returned, size, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileSectionNamesW(
+    LPWSTR returned, DWORD size, LPCWSTR file_path) {
+    if (!g_original_get_private_profile_section_names_w) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_private_profile_section_names_w(
+            returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_section_names_w(returned, size, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileStringA(
+    LPCSTR app, LPCSTR key, LPCSTR default_value, LPSTR returned,
+    DWORD size, LPCSTR file_path) {
+    if (!g_original_get_private_profile_string_a) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_private_profile_string_a(
+            app, key, default_value, returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_string_a(
+        app, key, default_value, returned, size, file_path);
+}
+
+__declspec(noinline) DWORD WINAPI RedirectGetPrivateProfileStringW(
+    LPCWSTR app, LPCWSTR key, LPCWSTR default_value, LPWSTR returned,
+    DWORD size, LPCWSTR file_path) {
+    if (!g_original_get_private_profile_string_w) return 0;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_private_profile_string_w(
+            app, key, default_value, returned, size, extended.c_str());
+    }
+    return g_original_get_private_profile_string_w(
+        app, key, default_value, returned, size, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectGetPrivateProfileStructA(
+    LPCSTR app, LPCSTR key, LPVOID buffer, UINT size, LPCSTR file_path) {
+    if (!g_original_get_private_profile_struct_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_private_profile_struct_a(
+            app, key, buffer, size, extended.c_str());
+    }
+    return g_original_get_private_profile_struct_a(app, key, buffer, size, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectGetPrivateProfileStructW(
+    LPCWSTR app, LPCWSTR key, LPVOID buffer, UINT size, LPCWSTR file_path) {
+    if (!g_original_get_private_profile_struct_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_private_profile_struct_w(
+            app, key, buffer, size, extended.c_str());
+    }
+    return g_original_get_private_profile_struct_w(app, key, buffer, size, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileSectionA(
+    LPCSTR app, LPCSTR value, LPCSTR file_path) {
+    if (!g_original_write_private_profile_section_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_write_private_profile_section_a(
+            app, value, extended.c_str());
+    }
+    return g_original_write_private_profile_section_a(app, value, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileSectionW(
+    LPCWSTR app, LPCWSTR value, LPCWSTR file_path) {
+    if (!g_original_write_private_profile_section_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_write_private_profile_section_w(
+            app, value, extended.c_str());
+    }
+    return g_original_write_private_profile_section_w(app, value, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStringA(
+    LPCSTR app, LPCSTR key, LPCSTR value, LPCSTR file_path) {
+    if (!g_original_write_private_profile_string_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_write_private_profile_string_a(
+            app, key, value, extended.c_str());
+    }
+    return g_original_write_private_profile_string_a(app, key, value, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStringW(
+    LPCWSTR app, LPCWSTR key, LPCWSTR value, LPCWSTR file_path) {
+    if (!g_original_write_private_profile_string_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_write_private_profile_string_w(
+            app, key, value, extended.c_str());
+    }
+    return g_original_write_private_profile_string_w(app, key, value, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructA(
+    LPCSTR app, LPCSTR key, LPVOID buffer, UINT size, LPCSTR file_path) {
+    if (!g_original_write_private_profile_struct_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, file_path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_write_private_profile_struct_a(
+            app, key, buffer, size, extended.c_str());
+    }
+    return g_original_write_private_profile_struct_a(app, key, buffer, size, file_path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructW(
+    LPCWSTR app, LPCWSTR key, LPVOID buffer, UINT size, LPCWSTR file_path) {
+    if (!g_original_write_private_profile_struct_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, file_path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_write_private_profile_struct_w(
+            app, key, buffer, size, extended.c_str());
+    }
+    return g_original_write_private_profile_struct_w(app, key, buffer, size, file_path);
+}
+
+__declspec(noinline) FILE* __cdecl RedirectFopen(
+    LPCSTR path, LPCSTR mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return nullptr;
+    using Function = FILE* (__cdecl *)(LPCSTR, LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "fopen"));
+    if (!original) return nullptr;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+        return original(path, mode);
+    }
+    return original(path, mode);
+}
+
+__declspec(noinline) FILE* __cdecl RedirectFreopen(
+    LPCSTR path, LPCSTR mode, FILE* stream) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return nullptr;
+    using Function = FILE* (__cdecl *)(LPCSTR, LPCSTR, FILE*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "freopen"));
+    if (!original) return nullptr;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(path, mode, stream);
+}
+
+__declspec(noinline) int __cdecl RedirectFopenS(
+    FILE** stream, LPCSTR path, LPCSTR mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(FILE**, LPCSTR, LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "fopen_s"));
+    if (!original) return EINVAL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(stream, path, mode);
+}
+
+__declspec(noinline) int __cdecl RedirectFreopenS(
+    FILE** stream, LPCSTR path, LPCSTR mode, FILE* old_stream) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(FILE**, LPCSTR, LPCSTR, FILE*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "freopen_s"));
+    if (!original) return EINVAL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = extended.c_str();
+    }
+    return original(stream, path, mode, old_stream);
+}
+
+__declspec(noinline) int __cdecl RedirectRename(
+    LPCSTR old_path, LPCSTR new_path) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(LPCSTR, LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "rename"));
+    if (!original) return EINVAL;
+    std::string resolved_old, resolved_new;
+    if (ResolveWorkerGamePathA(translation_directory, old_path, resolved_old)) {
+        resolved_old = vcsml_module_path::ExtendedLengthPathA(resolved_old);
+        old_path = resolved_old.c_str();
+    }
+    if (BuildWorkerModuleCandidateA(
+            translation_directory, new_path, resolved_new)) {
+        resolved_new = vcsml_module_path::ExtendedLengthPathA(resolved_new);
+        new_path = resolved_new.c_str();
+    }
+    return original(old_path, new_path);
+}
+
+__declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(LPCSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "remove"));
+    if (!original) return EINVAL;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
+__declspec(noinline) FILE* __cdecl RedirectWfopen(
+    LPCWSTR path, LPCWSTR mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return nullptr;
+    using Function = FILE* (__cdecl *)(LPCWSTR, LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wfopen"));
+    if (!original) return nullptr;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, mode);
+}
+
+__declspec(noinline) FILE* __cdecl RedirectWfreopen(
+    LPCWSTR path, LPCWSTR mode, FILE* stream) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return nullptr;
+    using Function = FILE* (__cdecl *)(LPCWSTR, LPCWSTR, FILE*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wfreopen"));
+    if (!original) return nullptr;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(path, mode, stream);
+}
+
+__declspec(noinline) int __cdecl RedirectWfopenS(
+    FILE** stream, LPCWSTR path, LPCWSTR mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(FILE**, LPCWSTR, LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wfopen_s"));
+    if (!original) return EINVAL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(stream, path, mode);
+}
+
+__declspec(noinline) int __cdecl RedirectWfreopenS(
+    FILE** stream, LPCWSTR path, LPCWSTR mode, FILE* old_stream) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(FILE**, LPCWSTR, LPCWSTR, FILE*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wfreopen_s"));
+    if (!original) return EINVAL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = extended.c_str();
+    }
+    return original(stream, path, mode, old_stream);
+}
+
+__declspec(noinline) int __cdecl RedirectWrename(
+    LPCWSTR old_path, LPCWSTR new_path) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(LPCWSTR, LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wrename"));
+    if (!original) return EINVAL;
+    std::wstring resolved_old, resolved_new;
+    if (ResolveWorkerGamePathW(translation_directory, old_path, resolved_old)) {
+        resolved_old = vcsml_module_path::ExtendedLengthPathW(resolved_old);
+        old_path = resolved_old.c_str();
+    }
+    if (BuildWorkerModuleCandidateW(
+            translation_directory, new_path, resolved_new)) {
+        resolved_new = vcsml_module_path::ExtendedLengthPathW(resolved_new);
+        new_path = resolved_new.c_str();
+    }
+    return original(old_path, new_path);
+}
+
+__declspec(noinline) int __cdecl RedirectWremove(LPCWSTR path) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return EINVAL;
+    using Function = int (__cdecl *)(LPCWSTR);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_wremove"));
+    if (!original) return EINVAL;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path);
+}
+
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     if (!g_original_load_library_a) return nullptr;
     HMODULE caller_module = nullptr;
@@ -885,6 +1402,38 @@ void InitializeOriginalPathFunctions() {
         GetProcAddress(kernel32, "SetCurrentDirectoryA"));
     g_original_set_current_directory_w = reinterpret_cast<SetCurrentDirectoryWFn>(
         GetProcAddress(kernel32, "SetCurrentDirectoryW"));
+    g_original_get_private_profile_int_a = reinterpret_cast<GetPrivateProfileIntAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileIntA"));
+    g_original_get_private_profile_int_w = reinterpret_cast<GetPrivateProfileIntWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileIntW"));
+    g_original_get_private_profile_section_a = reinterpret_cast<GetPrivateProfileSectionAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionA"));
+    g_original_get_private_profile_section_w = reinterpret_cast<GetPrivateProfileSectionWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionW"));
+    g_original_get_private_profile_section_names_a = reinterpret_cast<GetPrivateProfileSectionNamesAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionNamesA"));
+    g_original_get_private_profile_section_names_w = reinterpret_cast<GetPrivateProfileSectionNamesWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionNamesW"));
+    g_original_get_private_profile_string_a = reinterpret_cast<GetPrivateProfileStringAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStringA"));
+    g_original_get_private_profile_string_w = reinterpret_cast<GetPrivateProfileStringWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStringW"));
+    g_original_get_private_profile_struct_a = reinterpret_cast<GetPrivateProfileStructAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStructA"));
+    g_original_get_private_profile_struct_w = reinterpret_cast<GetPrivateProfileStructWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStructW"));
+    g_original_write_private_profile_section_a = reinterpret_cast<WritePrivateProfileSectionAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileSectionA"));
+    g_original_write_private_profile_section_w = reinterpret_cast<WritePrivateProfileSectionWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileSectionW"));
+    g_original_write_private_profile_string_a = reinterpret_cast<WritePrivateProfileStringAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStringA"));
+    g_original_write_private_profile_string_w = reinterpret_cast<WritePrivateProfileStringWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStringW"));
+    g_original_write_private_profile_struct_a = reinterpret_cast<WritePrivateProfileStructAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStructA"));
+    g_original_write_private_profile_struct_w = reinterpret_cast<WritePrivateProfileStructWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStructW"));
     g_original_load_library_a = reinterpret_cast<LoadLibraryAFn>(
         GetProcAddress(kernel32, "LoadLibraryA"));
     g_original_load_library_w = reinterpret_cast<LoadLibraryWFn>(
@@ -976,6 +1525,70 @@ bool PatchModulePathImports(HMODULE module) {
         ok = vcsml_iat::ApplyAnyLibrary(module, "SetCurrentDirectoryW",
             reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryW),
             g_import_patches) && ok;
+    if (g_original_get_private_profile_int_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileIntA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntA),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_int_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileIntW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntW),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_section_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionA),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_section_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionW),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_section_names_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionNamesA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesA),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_section_names_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionNamesW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesW),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_string_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStringA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringA),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_string_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStringW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringW),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_struct_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStructA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructA),
+            g_import_patches) && ok;
+    if (g_original_get_private_profile_struct_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStructW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructW),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_section_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileSectionA",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionA),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_section_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileSectionW",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionW),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_string_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStringA",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringA),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_string_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStringW",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringW),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_struct_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStructA",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructA),
+            g_import_patches) && ok;
+    if (g_original_write_private_profile_struct_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStructW",
+            reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructW),
+            g_import_patches) && ok;
     if (g_original_load_library_a)
         ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryA",
             reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryA),
@@ -996,6 +1609,31 @@ bool PatchModulePathImports(HMODULE module) {
         ok = vcsml_iat::ApplyAnyLibrary(module, "FreeLibrary",
             reinterpret_cast<ULONG_PTR>(&RedirectFreeLibrary),
             g_import_patches) && ok;
+
+    ok = vcsml_iat::ApplyAnyLibrary(module, "fopen",
+        reinterpret_cast<ULONG_PTR>(&RedirectFopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "freopen",
+        reinterpret_cast<ULONG_PTR>(&RedirectFreopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "fopen_s",
+        reinterpret_cast<ULONG_PTR>(&RedirectFopenS), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "freopen_s",
+        reinterpret_cast<ULONG_PTR>(&RedirectFreopenS), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "rename",
+        reinterpret_cast<ULONG_PTR>(&RedirectRename), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "remove",
+        reinterpret_cast<ULONG_PTR>(&RedirectRemove), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfopen",
+        reinterpret_cast<ULONG_PTR>(&RedirectWfopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfreopen",
+        reinterpret_cast<ULONG_PTR>(&RedirectWfreopen), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfopen_s",
+        reinterpret_cast<ULONG_PTR>(&RedirectWfopenS), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfreopen_s",
+        reinterpret_cast<ULONG_PTR>(&RedirectWfreopenS), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wrename",
+        reinterpret_cast<ULONG_PTR>(&RedirectWrename), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wremove",
+        reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
     return ok;
 }
 

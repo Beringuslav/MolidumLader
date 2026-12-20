@@ -738,10 +738,13 @@ void TestGtaDatMerge() {
     WriteText(g_game_path + "data\\gta_vc.dat",
         "IMG models\\legacy_vcs.img\r\n");
     std::string legacy_data_cache;
-    Require(FindDataCachePathA("data\\gta_vc.dat", legacy_data_cache) &&
-            IsRegularFileA(legacy_data_cache) &&
-            ReadText(legacy_data_cache).find("legacy_vcs.img") != std::string::npos,
-        "The legacy VCS GTA_VC.DAT file did not receive a merged cache.");
+    const std::string merged_alias_data = FindDataCachePathA(
+        "data\\gta_vc.dat", legacy_data_cache) && IsRegularFileA(legacy_data_cache)
+            ? ReadText(legacy_data_cache) : std::string();
+    Require(!merged_alias_data.empty() &&
+            merged_alias_data.find("mainla.img") != std::string::npos &&
+            merged_alias_data.find("legacy_vcs.img") == std::string::npos,
+        "The gta_vc.dat alias did not reuse the canonical modern gta_vcs.dat base when both exist.");
 
     const std::string bad_path = g_game_path + "mods\\high\\data\\gta3.dat";
     WriteText(bad_path, "UNKNOWN_DIRECTIVE data\\bad.dat\r\n");

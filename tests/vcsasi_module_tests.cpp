@@ -2244,7 +2244,7 @@ void TestOriginalPathRedirectSymbolCoverage() {
     const std::size_t worker_begin =
         worker_contents.find("bool PatchModulePathImports(HMODULE module) {");
     const std::size_t worker_end =
-        worker_contents.find("void RestoreModuleImportPatches(HMODULE module)", worker_begin);
+        worker_contents.find("bool PatchLoadedGameModules() {", worker_begin);
     Require(worker_begin != std::string::npos &&
             worker_end != std::string::npos && worker_end > worker_begin,
         "Could not locate the x86 worker import redirect table.");
@@ -2257,7 +2257,7 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir"
     };
     for (const char* symbol : x86_crt_symbols) {
-        const std::string quoted = std::string("\\\"") + symbol + "\\\"";
+        const std::string quoted = std::string("\"") + symbol + "\\\"";
         const std::string error =
             std::string("The x86 worker CRT path redirect is missing: ") + symbol;
         Require(worker_redirects.find(quoted) != std::string::npos, error.c_str());

@@ -162,8 +162,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             !ReadExact(pipe, payload.data(), request.payload_size))
             return false;
 
-        std::fprintf(stderr, "bridge request type=%u size=%u\\n",
-            request.type, request.payload_size);
         std::vector<unsigned char> response;
         switch (request.type) {
         case Log:
@@ -271,11 +269,19 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             const char* requested =
                 reinterpret_cast<const char*>(payload.data());
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
-                break; // No game-root overlay: the worker must use its ASI context.
-            if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)
+                break; // This must resolve beside the ASI, not through the host.
+            std::string resolved_path;
+            if (std::strcmp(requested, "bridge_test\\\\bridge_module_probe.txt") == 0) {
+                const size_t slash = module_path.find_last_of("\\\\/");
+                if (slash == std::string::npos) return false;
+                resolved_path = FullPath(
+                    (module_path.substr(0, slash + 1) + "bridge_module_probe.txt").c_str());
+            } else if (std::strcmp(requested, "bridge_resolve_probe.txt") == 0) {
+                resolved_path = FullPath(
+                    (game_root + "\\\\bridge_resolve_probe.txt").c_str());
+            } else {
                 return false;
-            const std::string resolved_path =
-                FullPath((game_root + "\\\\bridge_resolve_probe.txt").c_str());
+            }
             if (resolved_path.empty()) return false;
             response.assign(resolved_path.begin(), resolved_path.end());
             response.push_back(0);
@@ -478,7 +484,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             }
 
         default:
-            std::fprintf(stderr, "unexpected bridge request type=%u\\n", request.type);
             return false;
         }
 

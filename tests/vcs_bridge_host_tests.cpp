@@ -486,10 +486,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     return got_ready;
 }
 
-int Run(const char* worker_arg, const char* sample_arg) {
+int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg) {
     const std::string worker = FullPath(worker_arg);
     const std::string sample_source = FullPath(sample_arg);
-    if (worker.empty() || sample_source.empty()) return 2;
+    const std::string path_stubs_source = FullPath(path_stubs_arg);
+    if (worker.empty() || sample_source.empty() || path_stubs_source.empty()) return 2;
 
     char temp_path[MAX_PATH] = {};
     if (!GetTempPathA(MAX_PATH, temp_path)) return 3;
@@ -509,6 +510,14 @@ int Run(const char* worker_arg, const char* sample_arg) {
         RemoveDirectoryA((std::string(game_root) + "\\mods").c_str());
         RemoveDirectoryA(game_root);
         return 16;
+    }
+    const std::string path_stubs_path =
+        module_directory + "\\vcs-bridge-path-stubs-x86.dll";
+    if (!CopyFileA(path_stubs_source.c_str(), path_stubs_path.c_str(), FALSE)) {
+        DeleteFileA(module_path.c_str());
+        RemoveDirectoryA(module_directory.c_str());
+        RemoveDirectoryA(game_root);
+        return 26;
     }
     const std::string module_probe_path = module_directory + "\\bridge_module_probe.txt";
     const std::string shutdown_probe_path = std::string(game_root) + "\\bridge_shutdown_probe.txt";
@@ -746,6 +755,7 @@ int Run(const char* worker_arg, const char* sample_arg) {
     }
     DeleteFileA(write_probe_path.c_str());
     DeleteFileA(module_path.c_str());
+    DeleteFileA(path_stubs_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(game_root);
 
@@ -874,8 +884,8 @@ bool RunLegacyX86Rejection(const char* worker, const char* legacy_module_source)
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4) return 1;
-    const int smoke_result = Run(argv[1], argv[2]);
+    if (argc != 5) return 1;
+    const int smoke_result = Run(argv[1], argv[2], argv[4]);
     if (smoke_result != 0) return smoke_result;
     if (!RunLegacyX86Rejection(argv[1], argv[3])) {
         std::fprintf(stderr,

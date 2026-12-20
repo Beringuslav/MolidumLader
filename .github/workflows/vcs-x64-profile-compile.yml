@@ -41,6 +41,8 @@ on:
       - "tests/vcs_menu_table_redirect_tests.cpp"
       - "include/modloader/vcs_x64/iat_patch.hpp"
       - "tests/vcs_bridge_sample_x86.cpp"
+      - "tests/vcs_bridge_path_stubs_x86.cpp"
+      - "tests/vcs_bridge_path_stubs_x86.def"
       - "tests/vcs_bridge_host_tests.cpp"
       - "tools/verify-vcs-target.py"
       - "tools/verify-vcs-package.py"
@@ -133,7 +135,7 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_bridge_host_tests.cpp /I include /link /OUT:build\vcs_bridge_host_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 bridge host test compilation failed." }
-          build\vcs_bridge_host_tests.exe build\vcs-x86-worker.exe build\vcs-bridge-sample-x86.dll build\vcs-bridge-legacy-x86.dll
+          build\vcs_bridge_host_tests.exe build\vcs-x86-worker.exe build\vcs-bridge-sample-x86.dll build\vcs-bridge-legacy-x86.dll build\vcs-bridge-path-stubs-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge IPC smoke test failed." }
       - name: Build and run x64 IAT patch tests
         shell: pwsh
@@ -189,7 +191,7 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Native module validation test compilation failed." }
-          $testProcess = Start-Process -FilePath "build\vcsasi_module_tests.exe" -ArgumentList @("build\vcsasi_parent_fixture.dll", "build\vcsasi_dependency_fixture.dll", "build\vcs-bridge-sample-x86.dll") -NoNewWindow -PassThru -RedirectStandardOutput "build\vcsasi_module_tests.stdout.log" -RedirectStandardError "build\vcsasi_module_tests.stderr.log"
+          $testProcess = Start-Process -FilePath "build\vcsasi_module_tests.exe" -ArgumentList @("build\vcsasi_parent_fixture.dll", "build\vcsasi_dependency_fixture.dll", "build\vcs-bridge-sample-x86.dll", "build\vcs-bridge-path-stubs-x86.dll") -NoNewWindow -PassThru -RedirectStandardOutput "build\vcsasi_module_tests.stdout.log" -RedirectStandardError "build\vcsasi_module_tests.stderr.log"
           if (-not $testProcess.WaitForExit(90000)) {
             & taskkill.exe /PID $testProcess.Id /T /F | Out-Null
             if (Test-Path "build\vcsasi_module_tests.stdout.log") { Get-Content "build\vcsasi_module_tests.stdout.log" }

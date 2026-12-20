@@ -754,9 +754,11 @@ void TestInstallAndUninstallNativeModule(
     RemoveDirectoryA(temp_name);
 }
 
-void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
-    Require(bridge_sample_path && bridge_sample_path[0],
-        "The x86 bridge sample DLL path was not supplied by the test runner.");
+void TestInstallAndUninstallX86BridgeModule(
+    const char* bridge_sample_path, const char* path_stubs_path) {
+    Require(bridge_sample_path && bridge_sample_path[0] &&
+        path_stubs_path && path_stubs_path[0],
+        "The x86 bridge sample and path-stub DLL paths were not supplied by the test runner.");
 
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
@@ -780,6 +782,10 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
         module_directory + "\\bridge_sample_x86.asi";
     Require(CopyFileA(bridge_sample_path, module_path.c_str(), FALSE) != FALSE,
         "Could not copy the x86 bridge sample into the Mod Loader directory.");
+    const std::string path_stubs_destination =
+        module_directory + "\\vcs-bridge-path-stubs-x86.dll";
+    Require(CopyFileA(path_stubs_path, path_stubs_destination.c_str(), FALSE) != FALSE,
+        "Could not copy the x86 bridge path-stub dependency beside the sample ASI.");
 
     const auto write_text = [](const std::string& path, const char* contents) {
         HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -894,6 +900,7 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     DeleteFileA((root + "bridge_profile.ini").c_str());
     DeleteFileA((module_directory + "\\bridge_profile.ini").c_str());
     DeleteFileA(module_path.c_str());
+    DeleteFileA(path_stubs_destination.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(modloader_directory.c_str());
@@ -1255,7 +1262,7 @@ void TestRelativePathValidation() {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc == 4, "Expected parent, dependency and x86 bridge sample DLL fixture paths.");
+        Require(argc == 5, "Expected parent, dependency, x86 bridge sample and path-stub DLL fixture paths.");
         std::cout << "[native module tests] TestAmd64PeAccepted();" << std::endl;
         TestAmd64PeAccepted();
         std::cout << "[native module tests] TestX86PeRejected();" << std::endl;
@@ -1266,8 +1273,8 @@ int main(int argc, char** argv) {
         TestX86BridgeExportDetection(argv[3]);
         std::cout << "[native module tests] TestGetBehaviourRejectsLegacyX86WithoutBridge();" << std::endl;
         TestGetBehaviourRejectsLegacyX86WithoutBridge();
-        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3]);" << std::endl;
-        TestInstallAndUninstallX86BridgeModule(argv[3]);
+        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4]);" << std::endl;
+        TestInstallAndUninstallX86BridgeModule(argv[3], argv[4]);
         std::cout << "[native module tests] TestMalformedOptionalHeaderRejected();" << std::endl;
         TestMalformedOptionalHeaderRejected();
         std::cout << "[native module tests] TestOriginalBehaviourOverrideSemantics();" << std::endl;

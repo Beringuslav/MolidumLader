@@ -335,6 +335,36 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             return 77;
     }
 
+    {
+        ScopedCurrentDirectory cwd_restore;
+        if (!cwd_restore.Set("bridge_root_only_cwd")) return 78;
+        if (GetFileAttributesA("bridge_root_only_probe.txt") ==
+                INVALID_FILE_ATTRIBUTES ||
+            GetFileAttributesW(L"bridge_root_only_probe.txt") ==
+                INVALID_FILE_ATTRIBUTES)
+            return 79;
+        HANDLE ansi_root_file = CreateFileA("bridge_root_only_probe.txt",
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (ansi_root_file == INVALID_HANDLE_VALUE) return 80;
+        char ansi_root_byte = 0;
+        DWORD ansi_root_read = 0;
+        const BOOL ansi_root_ok =
+            ReadFile(ansi_root_file, &ansi_root_byte, 1, &ansi_root_read, nullptr);
+        CloseHandle(ansi_root_file);
+        if (!ansi_root_ok || ansi_root_read != 1 || ansi_root_byte != 'r') return 81;
+        HANDLE wide_root_file = CreateFileW(L"bridge_root_only_probe.txt",
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (wide_root_file == INVALID_HANDLE_VALUE) return 82;
+        char wide_root_byte = 0;
+        DWORD wide_root_read = 0;
+        const BOOL wide_root_ok =
+            ReadFile(wide_root_file, &wide_root_byte, 1, &wide_root_read, nullptr);
+        CloseHandle(wide_root_file);
+        if (!wide_root_ok || wide_root_read != 1 || wide_root_byte != 'r') return 83;
+    }
+
     HANDLE module_path_file_w = CreateFileW(L"bridge_module_probe.txt",
         GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);

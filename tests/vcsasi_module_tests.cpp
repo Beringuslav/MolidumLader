@@ -1243,6 +1243,11 @@ void TestInstallAndUninstallX86BridgeModule(
     write_text(root_cwd_probe_directory + "\\bridge_cwd_probe.txt", "r");
     write_text(module_cwd_probe_directory + "\\bridge_cwd_probe.txt", "m");
 
+    const std::string root_only_cwd_directory = root + "bridge_root_only_cwd";
+    Require(CreateDirectoryA(root_only_cwd_directory.c_str(), nullptr) != FALSE,
+        "Could not create root-only bridge CWD fixture.");
+    write_text(root_only_cwd_directory + "\\bridge_root_only_probe.txt", "r");
+
     char previous_directory[MAX_PATH] = {};
     const DWORD previous_length = GetCurrentDirectoryA(
         static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
@@ -1337,8 +1342,10 @@ void TestInstallAndUninstallX86BridgeModule(
     DeleteFileA((module_directory + "\\bridge_profile.ini").c_str());
     DeleteFileA((root_cwd_probe_directory + "\\bridge_cwd_probe.txt").c_str());
     DeleteFileA((module_cwd_probe_directory + "\\bridge_cwd_probe.txt").c_str());
+    DeleteFileA((root_only_cwd_directory + "\\bridge_root_only_probe.txt").c_str());
     RemoveDirectoryA(root_cwd_probe_directory.c_str());
     RemoveDirectoryA(module_cwd_probe_directory.c_str());
+    RemoveDirectoryA(root_only_cwd_directory.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_destination.c_str());
     RemoveDirectoryA(module_directory.c_str());

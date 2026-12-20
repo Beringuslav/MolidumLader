@@ -172,6 +172,32 @@ void TestLongPathResolution(const std::string& root) {
     RemoveDirectoryA((root + "\\long_mod").c_str());
 }
 
+void TestGameRootRelativeFallback(const std::string& root) {
+    const std::string cwd_directory = root + "\\cwd";
+    const std::string cwd_file = cwd_directory + "\\cwd.ini";
+    WriteFileContents(cwd_file, "root-cwd-resource");
+    char previous[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(MAX_PATH, previous);
+    Require(previous_length != 0 && previous_length < MAX_PATH,
+        "Could not save the working directory for game-root fallback test.");
+    Require(SetCurrentDirectoryA(cwd_directory.c_str()) != FALSE,
+        "Could not set the CWD for game-root fallback test.");
+    std::string relative;
+    Require(vcsml_module_path::BuildGameRootRelativePathA(root, "cwd.ini", relative),
+        "Could not build a game-root-relative path from the current directory.");
+    Require(relative == "cwd\\cwd.ini",
+        "Game-root fallback omitted the current working directory.");
+    Require(vcsml_module_path::BuildGameRootRelativePathA(
+        root, cwd_file.c_str(), relative) && relative == "cwd\\cwd.ini",
+        "Absolute game-root paths were not reduced to a safe relative path.");
+    Require(!vcsml_module_path::BuildGameRootRelativePathA(
+        root, "..\\..\\outside-root.ini", relative),
+        "A relative path escaping the game root was accepted.");
+    Require(SetCurrentDirectoryA(previous) != FALSE,
+        "Could not restore the working directory after game-root fallback test.");
+    DeleteFileA(cwd_file.c_str());
+}
+
 void TestOrderedMainExecutableFallback(const std::string& root) {
     const std::string first_mod = root + "\\mods\\first";
     const std::string second_mod = root + "\\mods\\second";
@@ -558,6 +584,7 @@ int main() {
         TestLoaderNotificationDirectoryMatching();
         TestLongPathResolution(root);
         TestOrderedMainExecutableFallback(root);
+        TestGameRootRelativeFallback(root);
         TestSpecialDirectories(root);
         TestRelativeResolution(root);
 

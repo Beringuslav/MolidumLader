@@ -555,6 +555,31 @@ inline bool ResolveExistingInSearchOrderA(
     return false;
 }
 
+inline bool BuildGameRootRelativePathA(
+    const std::string& game_root, const char* requested,
+    std::string& relative) {
+    relative.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized = NormalizeSeparators(requested);
+    std::string full_path;
+    if (IsAbsolute(normalized)) {
+        if (!FullPathA(normalized, full_path)) return false;
+    } else {
+        if (normalized.find(':') != std::string::npos) return false;
+        std::string current_relative;
+        if (!CurrentDirectoryRelativeA(game_root, current_relative)) return false;
+        std::string joined = game_root + "\\";
+        if (!current_relative.empty()) joined += current_relative + "\\";
+        joined += normalized;
+        if (!FullPathA(joined, full_path)) return false;
+    }
+    std::string root;
+    if (!FullPathA(game_root, root) || !IsWithinRoot(full_path, root)) return false;
+    while (root.size() > 3 && root.back() == '\\') root.pop_back();
+    relative = full_path.substr(root.size() + 1);
+    return !relative.empty();
+}
+
 inline bool ToWide(const std::string& input, std::wstring& output) {
     const int required = MultiByteToWideChar(CP_ACP, 0, input.c_str(), -1, nullptr, 0);
     if (required <= 1) return false;

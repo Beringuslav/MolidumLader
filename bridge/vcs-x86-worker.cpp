@@ -680,7 +680,8 @@ bool ResolveWorkerGamePathA(
     }
 
     std::string relative;
-    if (!GetGameRelativePathA(requested, relative)) return false;
+    if (!vcsml_module_path::BuildGameRootRelativePathA(
+            g_game_root, requested, relative)) return false;
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))
@@ -708,7 +709,8 @@ bool ResolveWorkerGamePathW(
     std::string ansi_requested;
     if (!WideToAnsi(requested, ansi_requested)) return false;
     std::string relative;
-    if (!GetGameRelativePathA(ansi_requested.c_str(), relative)) return false;
+    if (!vcsml_module_path::BuildGameRootRelativePathA(
+            g_game_root, ansi_requested.c_str(), relative)) return false;
     char host_path[32768] = {};
     if (!HostResolveGameFilePath(relative.c_str(), host_path,
             static_cast<uint32_t>(sizeof(host_path))))
@@ -1262,13 +1264,28 @@ __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameW(
 }
 
 __declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryA(LPCSTR path) {
-    return g_original_set_current_directory_a
-        ? g_original_set_current_directory_a(path) : FALSE;
+    if (!g_original_set_current_directory_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended = vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_set_current_directory_a(extended.c_str());
+    }
+    return g_original_set_current_directory_a(path);
 }
 
 __declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
-    return g_original_set_current_directory_w
-        ? g_original_set_current_directory_w(path) : FALSE;
+    if (!g_original_set_current_directory_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended = vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_set_current_directory_w(extended.c_str());
+    }
+    return g_original_set_current_directory_w(path);
 }
 
 __declspec(noinline) UINT WINAPI RedirectGetPrivateProfileIntA(

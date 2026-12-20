@@ -37,6 +37,68 @@ extern "C" __declspec(dllexport) HRESULT WINAPI D3DXCompileShaderFromFileA(
     return static_cast<HRESULT>(ReadFirstByte(path));
 }
 
+namespace {
+
+bool WriteMarkerA(LPCSTR path) {
+    if (!path || !path[0]) return false;
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    using CreateFileFn = HANDLE (WINAPI *)(LPCSTR, DWORD, DWORD,
+        LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    const auto create_file = kernel ? reinterpret_cast<CreateFileFn>(
+        GetProcAddress(kernel, "CreateFileA")) : nullptr;
+    if (!create_file) return false;
+    HANDLE file = create_file(path, GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    static const char marker[] = "d3dx-save-a";
+    DWORD written = 0;
+    const BOOL okay = WriteFile(file, marker,
+        static_cast<DWORD>(sizeof(marker) - 1), &written, nullptr);
+    CloseHandle(file);
+    return okay && written == sizeof(marker) - 1;
+}
+
+bool WriteMarkerW(LPCWSTR path) {
+    if (!path || !path[0]) return false;
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    using CreateFileFn = HANDLE (WINAPI *)(LPCWSTR, DWORD, DWORD,
+        LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    const auto create_file = kernel ? reinterpret_cast<CreateFileFn>(
+        GetProcAddress(kernel, "CreateFileW")) : nullptr;
+    if (!create_file) return false;
+    HANDLE file = create_file(path, GENERIC_WRITE, FILE_SHARE_READ,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    static const wchar_t marker[] = L"d3dx-save-w";
+    DWORD written = 0;
+    const BOOL okay = WriteFile(file, marker,
+        static_cast<DWORD>((sizeof(marker) / sizeof(marker[0]) - 1) * sizeof(wchar_t)),
+        &written, nullptr);
+    CloseHandle(file);
+    return okay && written ==
+        (sizeof(marker) / sizeof(marker[0]) - 1) * sizeof(wchar_t);
+}
+
+} // namespace
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DXSaveSurfaceToFileA(
+    LPCSTR path, DWORD format, void* surface, const void* palette, const void* rect) {
+    (void)format;
+    (void)surface;
+    (void)palette;
+    (void)rect;
+    return WriteMarkerA(path) ? S_OK : E_FAIL;
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DXSaveSurfaceToFileW(
+    LPCWSTR path, DWORD format, void* surface, const void* palette, const void* rect) {
+    (void)format;
+    (void)surface;
+    (void)palette;
+    (void)rect;
+    return WriteMarkerW(path) ? S_OK : E_FAIL;
+}
+
 extern "C" __declspec(dllexport) DWORD WINAPI BASS_MusicLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD flags, DWORD frequency) {

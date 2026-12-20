@@ -11,6 +11,10 @@ extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCompileShaderFromFileA(
     LPCSTR path, const void* defines, void* include, LPCSTR entry,
     LPCSTR target, DWORD flags, void* shader, void* errors, void* constants);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileA(
+    LPCSTR path, DWORD format, void* surface, const void* palette, const void* rect);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileW(
+    LPCWSTR path, DWORD format, void* surface, const void* palette, const void* rect);
 extern "C" __declspec(dllimport) DWORD WINAPI BASS_MusicLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD flags, DWORD frequency);
@@ -294,6 +298,23 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (BASS_StreamCreateFile(FALSE, "bridge_module_probe.txt",
             0, 0, 0) != static_cast<unsigned char>(expected_probe_byte))
         return 49;
+
+    {
+        ScopedCurrentDirectory game_root_directory;
+        if (!game_root_directory.Set(g_game_root)) return 50;
+        if (D3DXSaveSurfaceToFileA("bridge_d3dx_save_probe_a.bin",
+                0, nullptr, nullptr, nullptr) != S_OK)
+            return 51;
+        if (GetFileAttributesA("bridge_d3dx_save_probe_a.bin") ==
+                INVALID_FILE_ATTRIBUTES)
+            return 52;
+        if (D3DXSaveSurfaceToFileW(L"bridge_d3dx_save_probe_w.bin",
+                0, nullptr, nullptr, nullptr) != S_OK)
+            return 53;
+        if (GetFileAttributesW(L"bridge_d3dx_save_probe_w.bin") ==
+                INVALID_FILE_ATTRIBUTES)
+            return 54;
+    }
 
     WIN32_FIND_DATAA find_data_a{};
     HANDLE find_a = FindFirstFileA("bridge_module_probe.txt", &find_data_a);

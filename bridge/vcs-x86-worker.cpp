@@ -1442,7 +1442,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
         FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
-    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+    if (BuildWorkerModuleCandidateA(translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
     }
@@ -1597,7 +1597,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
         FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
-    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+    if (BuildWorkerModuleCandidateW(translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
     }

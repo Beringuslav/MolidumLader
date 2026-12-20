@@ -2673,7 +2673,8 @@ bool QueryVcsPluginApiVersion(
     __try {
         version = query();
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = ERROR_UNHANDLED_EXCEPTION;
         return false;
     }
 }
@@ -2704,7 +2705,8 @@ bool InvokeVcsPluginInitV2(
     __try {
         reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = ERROR_UNHANDLED_EXCEPTION;
         return false;
     }
 }
@@ -2718,7 +2720,8 @@ bool InvokeVcsPluginInitV3(
     __try {
         result = reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = ERROR_UNHANDLED_EXCEPTION;
         return false;
     }
 }

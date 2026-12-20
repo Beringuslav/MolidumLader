@@ -2638,11 +2638,32 @@ bool BuildVcsPluginContext(ModulePathContext* path_context) {
     return true;
 }
 
-std::uint32_t GetVcsPluginApiVersion(HMODULE module, const std::string& module_path) {
+bool QueryVcsPluginApiVersion(
+    HMODULE module, std::uint32_t& version, DWORD& exception_code) {
     using QueryVersionFn = std::uint32_t (__cdecl*)();
     auto query = reinterpret_cast<QueryVersionFn>(
         GetProcAddress(module, "VCSPLUGIN_GetApiVersion"));
-    if (query) return query();
+    if (!query) return false;
+    exception_code = ERROR_SUCCESS;
+    __try {
+        version = query();
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        exception_code = GetExceptionCode();
+        return false;
+    }
+}
+
+std::uint32_t GetVcsPluginApiVersion(
+    HMODULE module, const std::string& module_path) {
+    std::uint32_t version = 0;
+    DWORD exception_code = ERROR_SUCCESS;
+    if (QueryVcsPluginApiVersion(module, version, exception_code))
+        return version;
+    if (exception_code != ERROR_SUCCESS) {
+        Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX; using sidecar/default ABI.",
+            static_cast<unsigned long>(exception_code));
+    }
 
     // Legacy VCSPLUGIN_Init exports do not encode their return type in PE
     // metadata. A sidecar makes the ABI choice explicit for plugins such as
@@ -3575,7 +3596,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         g_loaded_modules.begin(), g_loaded_modules.end(),
         [&identity](const LoadedModule& entry) { return entry.identity == identity; });
     if (already_loaded != g_loaded_modules.end())
-        return 0;
+        return already_loaded->initialization_succeeded ? 0 : 1;
 
     const std::string module_name = GetFileName(full_path);
     if (IsModuleNameAlreadyLoaded(module_name)) {

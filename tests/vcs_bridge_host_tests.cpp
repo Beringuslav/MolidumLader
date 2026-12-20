@@ -149,6 +149,7 @@ std::string Quote(const std::string& value) {
 bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                      const std::string& module_path) {
     bool got_ready = false;
+    bool shutdown_injected = false;
 
     while (!got_ready) {
         MessageHeader request{};
@@ -175,6 +176,17 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         case GetGameRoot:
             response.assign(game_root.begin(), game_root.end());
             response.push_back(0);
+            if (!shutdown_injected) {
+                // Exercise the race where StopBridgeWorker queues Shutdown
+                // while the x86 worker is blocked waiting for this RPC reply.
+                MessageHeader shutdown{};
+                shutdown.magic = kMagic;
+                shutdown.version = kVersion;
+                shutdown.type = Shutdown;
+                if (!WriteExact(pipe, &shutdown, sizeof(shutdown)))
+                    return false;
+                shutdown_injected = true;
+            }
             break;
 
         case GetModulePath:
@@ -494,7 +506,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         case Ready:
-            if (payload.size() != sizeof(uint32_t)) return false;
+            if (payload.size() != sizeof(uint32_t) || !shutdown_injected)
+                return false;
             {
                 uint32_t status = 1;
                 std::memcpy(&status, payload.data(), sizeof(status));

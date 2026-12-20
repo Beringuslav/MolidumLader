@@ -486,11 +486,14 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     return got_ready;
 }
 
-int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg) {
+int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg,
+        const char* dependency_arg) {
     const std::string worker = FullPath(worker_arg);
     const std::string sample_source = FullPath(sample_arg);
     const std::string path_stubs_source = FullPath(path_stubs_arg);
-    if (worker.empty() || sample_source.empty() || path_stubs_source.empty()) return 2;
+    const std::string dependency_source = FullPath(dependency_arg);
+    if (worker.empty() || sample_source.empty() || path_stubs_source.empty() ||
+        dependency_source.empty()) return 2;
 
     char temp_path[MAX_PATH] = {};
     if (!GetTempPathA(MAX_PATH, temp_path)) return 3;
@@ -499,7 +502,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(game_root);
     if (!CreateDirectoryA(game_root, nullptr)) return 5;
 
-    const std::string module_directory = std::string(game_root) + "\\scripts";
+    const std::string module_directory = std::string(game_root) + "\\bridge_test";
     if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
         RemoveDirectoryA(game_root);
         return 15;
@@ -550,6 +553,35 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     if (!root_module_probe_ok ||
         root_module_probe_written != sizeof(root_module_probe_data) - 1)
         return 25;
+
+    const std::string dependency_probe_name = "bridge_dependency_probe.txt";
+    const std::string module_dependency_probe_path =
+        module_directory + "\\" + dependency_probe_name;
+    const std::string root_dependency_probe_path =
+        std::string(game_root) + "\\" + dependency_probe_name;
+    const auto write_probe_byte = [](const std::string& path, char value) {
+        HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (output == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const BOOL okay = WriteFile(output, &value, 1, &written, nullptr);
+        CloseHandle(output);
+        return okay != FALSE && written == 1;
+    };
+    if (!write_probe_byte(module_dependency_probe_path, 'm') ||
+        !write_probe_byte(root_dependency_probe_path, 'r'))
+        return 27;
+
+    char dependency_directory[MAX_PATH] = {};
+    if (!GetTempFileNameA(temp_path, "vcd", 0, dependency_directory))
+        return 28;
+    DeleteFileA(dependency_directory);
+    if (!CreateDirectoryA(dependency_directory, nullptr))
+        return 29;
+    const std::string dependency_path =
+        std::string(dependency_directory) + "\\bridge_dependency_x86.dll";
+    if (!CopyFileA(dependency_source.c_str(), dependency_path.c_str(), FALSE))
+        return 30;
 
     const std::string module_profile_path =
         module_directory + "\\bridge_profile.ini";
@@ -624,8 +656,21 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     STARTUPINFOA startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (!CreateProcessA(worker.c_str(), command_line.data(), nullptr, nullptr,
-        FALSE, CREATE_NO_WINDOW, nullptr, game_root, &startup, &process)) {
+    char previous_dependency_environment[MAX_PATH] = {};
+    const DWORD previous_dependency_environment_length = GetEnvironmentVariableA(
+        "VCSML_BRIDGE_TEST_DEPENDENCY", previous_dependency_environment,
+        static_cast<DWORD>(sizeof(previous_dependency_environment)));
+    if (previous_dependency_environment_length >= sizeof(previous_dependency_environment))
+        return 31;
+    if (!SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
+            dependency_path.c_str()))
+        return 32;
+    const BOOL process_created = CreateProcessA(worker.c_str(), command_line.data(),
+        nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, game_root, &startup, &process);
+    SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
+        previous_dependency_environment_length
+            ? previous_dependency_environment : nullptr);
+    if (!process_created) {
         CloseHandle(pipe);
         DeleteFileA(probe_path.c_str());
         RemoveDirectoryA(game_root);
@@ -702,6 +747,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
 
     CloseHandle(process.hProcess);
     DeleteFileA(probe_path.c_str());
+    DeleteFileA(module_dependency_probe_path.c_str());
+    DeleteFileA(root_dependency_probe_path.c_str());
     HANDLE shutdown_probe = CreateFileA(shutdown_probe_path.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     bool shutdown_marker_ok = false;
@@ -757,6 +804,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
+    DeleteFileA(dependency_path.c_str());
+    RemoveDirectoryA(dependency_directory);
     RemoveDirectoryA(game_root);
 
     if (wait != WAIT_OBJECT_0 || exit_code != 0) return 14;
@@ -884,8 +933,8 @@ bool RunLegacyX86Rejection(const char* worker, const char* legacy_module_source)
 }
 
 int main(int argc, char** argv) {
-    if (argc != 5) return 1;
-    const int smoke_result = Run(argv[1], argv[2], argv[4]);
+    if (argc != 6) return 1;
+    const int smoke_result = Run(argv[1], argv[2], argv[4], argv[5]);
     if (smoke_result != 0) return smoke_result;
     if (!RunLegacyX86Rejection(argv[1], argv[3])) {
         std::fprintf(stderr,

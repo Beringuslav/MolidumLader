@@ -5,6 +5,7 @@
 #include <io.h>
 #include <iostream>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 
@@ -716,8 +717,9 @@ void TestOriginalPathRedirectSymbolCoverage() {
 
     for (const char* symbol : required_symbols) {
         const std::string quoted = std::string("\"") + symbol + "\"";
-        Require(redirects.find(quoted) != std::string::npos,
-            std::string("The original path redirect symbol is missing: ") + symbol);
+        const std::string error =
+            std::string("The original path redirect symbol is missing: ") + symbol;
+        Require(redirects.find(quoted) != std::string::npos, error.c_str());
     }
 }
 

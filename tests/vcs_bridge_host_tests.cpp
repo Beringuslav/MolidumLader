@@ -163,8 +163,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             return false;
 
         std::vector<unsigned char> response;
-        std::fprintf(stderr, "bridge host request type=%u payload_size=%u\\n",
-            request.type, request.payload_size);
         switch (request.type) {
         case Log:
             if (!payload.empty()) {
@@ -270,7 +268,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             payload.back() = 0;
             const char* requested =
                 reinterpret_cast<const char*>(payload.data());
-            std::fprintf(stderr, "bridge host path request=[%s]\\n", requested);
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
             if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)

@@ -2057,11 +2057,14 @@ __declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
+
     if (!g_original_load_library_a) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory, resolved;
     const bool have_context = GetCallerModule(
         _ReturnAddress(), caller_module, translation_directory);
+    ScopedPendingTranslationDirectory pending(
+        have_context ? &translation_directory : nullptr);
     HMODULE loaded = g_original_load_library_a(path);
     if (!loaded && have_context &&
         ResolveWorkerLoadLibraryFallbackA(translation_directory, path, resolved)) {
@@ -2074,12 +2077,15 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
+
     if (!g_original_load_library_w) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory;
     std::wstring resolved;
     const bool have_context = GetCallerModule(
         _ReturnAddress(), caller_module, translation_directory);
+    ScopedPendingTranslationDirectory pending(
+        have_context ? &translation_directory : nullptr);
     HMODULE loaded = g_original_load_library_w(path);
     if (!loaded && have_context &&
         ResolveWorkerLoadLibraryFallbackW(translation_directory, path, resolved)) {
@@ -2093,11 +2099,14 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
     LPCSTR path, HANDLE file, DWORD flags) {
+
     if (!g_original_load_library_ex_a) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory, resolved;
     const bool have_context = GetCallerModule(
         _ReturnAddress(), caller_module, translation_directory);
+    ScopedPendingTranslationDirectory pending(
+        have_context ? &translation_directory : nullptr);
     HMODULE loaded = g_original_load_library_ex_a(path, file, flags);
     if (!loaded && have_context &&
         ResolveWorkerLoadLibraryFallbackA(translation_directory, path, resolved)) {
@@ -2111,12 +2120,15 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
     LPCWSTR path, HANDLE file, DWORD flags) {
+
     if (!g_original_load_library_ex_w) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory;
     std::wstring resolved;
     const bool have_context = GetCallerModule(
         _ReturnAddress(), caller_module, translation_directory);
+    ScopedPendingTranslationDirectory pending(
+        have_context ? &translation_directory : nullptr);
     HMODULE loaded = g_original_load_library_ex_w(path, file, flags);
     if (!loaded && have_context &&
         ResolveWorkerLoadLibraryFallbackW(translation_directory, path, resolved)) {

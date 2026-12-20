@@ -20,6 +20,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 #include <cwchar>
 #include <limits>
 #include <string>
@@ -2268,8 +2269,18 @@ bool ReadPipeExact(HANDLE pipe, void* data, DWORD size) {
     DWORD total = 0;
     while (total < size) {
         DWORD read = 0;
-        if (!ReadFile(pipe, cursor + total, size - total, &read, nullptr) || read == 0)
+        if (!ReadFile(pipe, cursor + total, size - total, &read, nullptr)) {
+            const DWORD error = GetLastError();
+            // The server endpoint is intentionally created with PIPE_NOWAIT so
+            // ConnectNamedPipe can be polled. An idle pipe is not a disconnect:
+            // keep the host RPC thread alive until the peer sends data or closes.
+            if (error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING) {
+                Sleep(1);
+                continue;
+            }
             return false;
+        }
+        if (read == 0) return false;
         total += read;
     }
     return true;
@@ -2865,68 +2876,51 @@ void StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return;
 
     Log("x86 bridge shutdown: begin for %s.", worker->identity.c_str());
-    if (worker->pipe != INVALID_HANDLE_VALUE) {
-        // Shutdown is best-effort: never let a full or disconnected pipe block
-        // the loader's uninstall path. The worker is terminated below if it
-        // cannot consume this command promptly.
-        DWORD nonblocking_mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-        const bool nonblocking_ready = SetNamedPipeHandleState(
-            worker->pipe, &nonblocking_mode, nullptr, nullptr) != FALSE;
-
+    if (worker->pipe != INVALID_HANDLE_VALUE && worker->process &&
+        WaitForSingleObject(worker->process, 0) != WAIT_OBJECT_0) {
+        // The server pipe was created in PIPE_NOWAIT mode. Do not call
+        // SetNamedPipeHandleState on this server handle: that API is for the
+        // client endpoint. Queue the small shutdown frame using the mode
+        // already configured at CreateNamedPipe time.
         MessageHeader shutdown{};
         shutdown.magic = kMagic;
         shutdown.version = kVersion;
         shutdown.type = vcsml_bridge::Shutdown;
-        const bool shutdown_queued = nonblocking_ready &&
+        const bool shutdown_queued =
             WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
-        Log("x86 bridge shutdown: command queued=%u, nonblocking=%u.",
-            shutdown_queued ? 1u : 0u, nonblocking_ready ? 1u : 0u);
-        if (!shutdown_queued) {
-            Log("could not queue x86 bridge shutdown command (Win32 error 0x%08lX); "
-                "forcing worker termination.",
-                static_cast<unsigned long>(GetLastError()));
-            if (worker->host_thread)
-                CancelSynchronousIo(worker->host_thread);
-            if (worker->process)
-                TerminateProcess(worker->process, ERROR_CANCELLED);
-        }
+        Log("x86 bridge shutdown: command queued=%u (error=0x%08lX).",
+            shutdown_queued ? 1u : 0u,
+            static_cast<unsigned long>(shutdown_queued ? ERROR_SUCCESS : GetLastError()));
+        if (!shutdown_queued && worker->process)
+            TerminateProcess(worker->process, ERROR_CANCELLED);
     }
 
-    Log("x86 bridge shutdown: waiting for worker process.");
     bool process_stopped = !worker->process ||
         WaitForSingleObject(worker->process, 3000) == WAIT_OBJECT_0;
     Log("x86 bridge shutdown: process stopped=%u.", process_stopped ? 1u : 0u);
-    if (!process_stopped) {
-        // A worker can be waiting for an RPC reply while the host is shutting
-        // it down. Break the host-side synchronous pipe operation before
-        // terminating the worker; never wait forever for either side.
-        if (worker->host_thread)
-            CancelSynchronousIo(worker->host_thread);
-        if (worker->process)
-            TerminateProcess(worker->process, ERROR_CANCELLED);
-        process_stopped = !worker->process ||
-            WaitForSingleObject(worker->process, 1000) == WAIT_OBJECT_0;
+    if (!process_stopped && worker->process) {
+        TerminateProcess(worker->process, ERROR_CANCELLED);
+        process_stopped = WaitForSingleObject(worker->process, 2000) == WAIT_OBJECT_0;
+    }
+
+    // Closing the server endpoint wakes a host thread polling a nonblocking
+    // pipe after the worker has exited or has been forcibly terminated.
+    if (worker->pipe != INVALID_HANDLE_VALUE) {
+        DisconnectNamedPipe(worker->pipe);
+        CloseHandle(worker->pipe);
+        worker->pipe = INVALID_HANDLE_VALUE;
     }
 
     if (worker->host_thread) {
-        Log("x86 bridge shutdown: waiting for host thread.");
         DWORD thread_wait = WaitForSingleObject(worker->host_thread, 3000);
-        Log("x86 bridge shutdown: host thread wait result=0x%08lX.",
-            static_cast<unsigned long>(thread_wait));
         if (thread_wait == WAIT_TIMEOUT) {
             CancelSynchronousIo(worker->host_thread);
-            if (worker->pipe != INVALID_HANDLE_VALUE) {
-                DisconnectNamedPipe(worker->pipe);
-                CloseHandle(worker->pipe);
-                worker->pipe = INVALID_HANDLE_VALUE;
-            }
-            thread_wait = WaitForSingleObject(worker->host_thread, 3000);
+            thread_wait = WaitForSingleObject(worker->host_thread, 2000);
         }
         if (thread_wait != WAIT_OBJECT_0) {
-            // BridgeHostThread still owns worker. Retain its state and handles
-            // rather than freeing memory underneath a live thread.
-            Log("x86 bridge host thread did not stop cleanly (wait result 0x%08lX); "
-                "retaining its state to avoid a use-after-free.",
+            // Keep the worker state alive if its host thread did not exit.
+            Log("x86 bridge host thread did not stop (wait=0x%08lX); "
+                "retaining state to avoid use-after-free.",
                 static_cast<unsigned long>(thread_wait));
             return;
         }
@@ -2934,15 +2928,10 @@ void StopBridgeWorker(BridgeWorker* worker) {
         worker->host_thread = nullptr;
     }
 
-    if (worker->pipe != INVALID_HANDLE_VALUE) {
-        DisconnectNamedPipe(worker->pipe);
-        CloseHandle(worker->pipe);
-        worker->pipe = INVALID_HANDLE_VALUE;
-    }
     if (worker->ready_event) CloseHandle(worker->ready_event);
     if (worker->process) {
         if (!process_stopped)
-            Log("x86 bridge worker process did not signal exit after termination.");
+            Log("x86 bridge worker did not signal exit after termination.");
         CloseHandle(worker->process);
     }
     Log("x86 bridge shutdown: complete.");
@@ -3339,11 +3328,21 @@ int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
 }
 
 int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
+    std::fprintf(stderr, "[vcsasi uninstall] enter\\n");
+    std::fflush(stderr);
     std::string key;
-    if (!GetRelativeKey(file, key)) return 1;
+    if (!GetRelativeKey(file, key)) {
+        std::fprintf(stderr, "[vcsasi uninstall] invalid relative key\\n");
+        std::fflush(stderr);
+        return 1;
+    }
 
     const std::string identity = MakeIdentity(file, key);
+    std::fprintf(stderr, "[vcsasi uninstall] identity resolved\\n");
+    std::fflush(stderr);
     StopBridgeByIdentity(identity);
+    std::fprintf(stderr, "[vcsasi uninstall] bridge stop returned\\n");
+    std::fflush(stderr);
     const auto found = std::find_if(
         g_loaded_modules.begin(), g_loaded_modules.end(),
         [&identity](const LoadedModule& entry) { return entry.identity == identity; });

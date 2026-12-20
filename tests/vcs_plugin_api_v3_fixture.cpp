@@ -18,7 +18,7 @@ extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_Init(
         return 0;
     g_observed = *context;
     InterlockedExchange(&g_called, 1);
-    return 1;
+    return 2;
 }
 
 extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_TestGetState(

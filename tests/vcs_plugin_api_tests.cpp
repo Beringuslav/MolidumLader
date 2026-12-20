@@ -100,7 +100,7 @@ void TestApiV3(const char* path) {
     context.image_size = 0x2609000;
     context.module = reinterpret_cast<HMODULE>(context.base);
     context.binary_hash = 0x4c051b2262126954ull;
-    Require(init(&context) == 1, "The API v3 initializer did not return success.");
+    Require(init(&context) != 0, "The API v3 initializer did not return success for a nonzero result.");
 
     VCSPLUGIN_Context observed{};
     Require(get_state(&observed) != 0, "The API v3 initializer was not called.");

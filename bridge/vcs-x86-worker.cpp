@@ -2662,7 +2662,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
 }
 
 
-std::string GetModuleBaseNameA(HMODULE module) {
+std::string GetModuleLeafNameA(HMODULE module) {
     if (!module) return {};
     char path[32768] = {};
     const DWORD length = GetModuleFileNameExA(
@@ -2841,8 +2841,8 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCST
             reinterpret_cast<LPCSTR>(original), &owner_module))
         return original;
 
-    const std::string owner_name = GetModuleBaseNameA(owner_module);
-    const std::string requested_module_name = GetModuleBaseNameA(module);
+    const std::string owner_name = GetModuleLeafNameA(owner_module);
+    const std::string requested_module_name = GetModuleLeafNameA(module);
     ULONG_PTR replacement = FindDynamicPathRedirect(symbol, owner_name);
     if (!replacement)
         replacement = FindDynamicPathRedirect(symbol, requested_module_name);

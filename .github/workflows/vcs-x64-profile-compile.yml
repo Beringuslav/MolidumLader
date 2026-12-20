@@ -106,6 +106,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI test compilation failed." }
           build\vcs_file_path_abi_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 file-path ABI tests failed." }
+      - name: Build and run x86 IAT patch tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_iat_patch_tests.cpp /I include /link /OUT:build\vcs_iat_patch_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 IAT patch test compilation failed." }
+          build\vcs_iat_patch_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 IAT patch tests failed." }
       - name: Build isolated x86 bridge worker
         shell: pwsh
         run: |

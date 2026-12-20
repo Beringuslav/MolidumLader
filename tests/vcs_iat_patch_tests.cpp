@@ -1,7 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include <modloader/vcs_x64/iat_patch.hpp>
+#include <modloader/vcs_bridge/iat_patch.hpp>
 #include <iostream>
 #include <cstring>
 #include <stdexcept>
@@ -63,10 +63,10 @@ void TestBoundImportWithoutOriginalThunk() {
         dos->e_magic = IMAGE_DOS_SIGNATURE;
         dos->e_lfanew = 0x80;
 
-        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(image + 0x80);
+        auto* nt = reinterpret_cast<vcsml_iat::NativeNtHeaders*>(image + 0x80);
         nt->Signature = IMAGE_NT_SIGNATURE;
-        nt->FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
-        nt->OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+        nt->FileHeader.Machine = vcsml_iat::NativeMachine;
+        nt->OptionalHeader.Magic = vcsml_iat::NativeOptionalHeaderMagic;
         nt->OptionalHeader.SizeOfImage = static_cast<DWORD>(image_size);
         nt->OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress = 0x300;
@@ -85,7 +85,7 @@ void TestBoundImportWithoutOriginalThunk() {
             GetProcAddress(kernel32, "CreateFileA"));
         Require(original != 0, "Could not resolve CreateFileA.");
 
-        auto* iat = reinterpret_cast<IMAGE_THUNK_DATA64*>(image + 0x600);
+        auto* iat = reinterpret_cast<vcsml_iat::NativeThunkData*>(image + 0x600);
         iat[0].u1.Function = original;
         iat[1].u1.Function = 0;
 

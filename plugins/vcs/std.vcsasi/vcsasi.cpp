@@ -4453,6 +4453,19 @@ int OnStartup(modloader_plugin_t* data) {
         return 1;
     }
 
+    HMODULE loader_module = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCSTR>(&OnStartup), &loader_module) &&
+        loader_module == main_module) {
+        // Unit-test/static-host builds compile the loader into the executable
+        // itself. Patching that image's GetProcAddress IAT would also redirect
+        // the loader's own calls and recurse; a separately loaded std.vcsasi
+        // DLL can safely patch the game executable.
+        Log("main-executable path redirects were not installed because std.vcsasi shares the executable image.");
+        return 0;
+    }
+
     auto* main_context = new ModulePathContext();
     main_context->module = main_module;
     main_context->main_executable = true;

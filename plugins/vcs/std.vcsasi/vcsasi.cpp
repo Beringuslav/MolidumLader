@@ -3781,10 +3781,10 @@ void InitializeVcsPlugin(
                 static_cast<unsigned long long>(exception_address), module_path.c_str());
             return;
         }
-        initialization_completed = result == 1;
+        initialization_completed = result != 0;
         if (!initialization_completed) {
-            Log("VCSPLUGIN API v3 initialization returned %d (expected 1): %s",
-                result, module_path.c_str());
+            Log("VCSPLUGIN API v3 initialization returned 0 (failure): %s",
+                module_path.c_str());
             return;
         }
     }
@@ -3809,7 +3809,7 @@ void InitializeVcsPlugin(
         Log("VCSPLUGIN API v2 initializer returned normally; its void ABI does not report plugin acceptance: %s",
             module_path.c_str());
     } else {
-        Log("initialized VCSPLUGIN API v3 (initializer returned 1): %s",
+        Log("initialized VCSPLUGIN API v3 (initializer returned nonzero): %s",
             module_path.c_str());
     }
 }
@@ -4992,7 +4992,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
             Log("retained VCSPLUGIN module until process exit (API v2 initializer returned normally; plugin acceptance is not reported): %s",
                 full_path.c_str());
         } else {
-            Log("retained VCSPLUGIN module until process exit (API v3 initializer returned 1): %s",
+            Log("retained VCSPLUGIN module until process exit (API v3 initializer returned nonzero): %s",
                 full_path.c_str());
         }
         return initialization_completed ? 0 : 1;

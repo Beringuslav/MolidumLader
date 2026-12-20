@@ -2656,9 +2656,13 @@ bool PatchLoadedGameModules() {
     }
     const LONG notification_failures =
         InterlockedExchange(&g_dll_notification_failures, 0);
-    if (notification_failures > 0)
-        HostLog("x86 bridge: %ld DLL notification path-context or import-patch operations failed.",
+    if (notification_failures > 0) {
+        char diagnostic[160] = {};
+        sprintf_s(diagnostic, sizeof(diagnostic),
+            "x86 bridge: %ld DLL notification path-context or import-patch operations failed.",
             notification_failures);
+        HostLog(diagnostic);
+    }
     return true;
 }
 

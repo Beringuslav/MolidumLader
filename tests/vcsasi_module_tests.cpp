@@ -1368,6 +1368,19 @@ void TestInstallAndUninstallNativeModule(
     Require(static_crt_findfirst64i32_probe &&
             static_crt_findfirst64i32_probe() != FALSE,
         "Statically imported CRT _findfirst64i32 did not enumerate the module-local match.");
+
+    const auto dynamic_crt_stat64i32_probe =
+        reinterpret_cast<ParentDynamicProbeFn>(
+            GetProcAddress(parent, "VcsasiParentDynamicCrtStat64I32Probe"));
+    Require(dynamic_crt_stat64i32_probe &&
+            dynamic_crt_stat64i32_probe() != FALSE,
+        "Dynamically resolved CRT _stat64i32 did not read the module-local file.");
+    const auto static_crt_stat_alias_probe =
+        reinterpret_cast<ParentDynamicProbeFn>(
+            GetProcAddress(parent, "VcsasiParentStaticCrtStatAliasProbe"));
+    Require(static_crt_stat_alias_probe &&
+            static_crt_stat_alias_probe() != FALSE,
+        "Statically imported CRT _stat alias did not read the module-local file.");
     const auto dynamic_crt_wfindfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtWFindFirstProbe"));
     Require(dynamic_crt_wfindfirst_probe && dynamic_crt_wfindfirst_probe() != FALSE,
@@ -2227,6 +2240,8 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "rename", "remove", "_wrename", "_wremove", "_access", "_waccess",
         "_open", "_wopen", "_sopen", "_wsopen",
         "_stat", "_wstat", "_stat64", "_wstat64",
+        "_stat32", "_wstat32", "_stat32i64", "_wstat32i64",
+        "_stat64i32", "_wstat64i32", "_stati64", "_wstati64",
         "_findfirst", "_wfindfirst", "_findfirst64", "_wfindfirst64",
         "_findfirsti64", "_wfindfirsti64",
         "_findfirst32", "_wfindfirst32", "_findfirst32i64", "_wfindfirst32i64",
@@ -2285,7 +2300,9 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "The x86 CRT path imports must remain library-agnostic.");
     const char* x86_crt_symbols[] = {
         "_open", "_wopen", "_sopen", "_wsopen", "_stat", "_wstat",
-        "_stat64", "_wstat64", "_findfirst", "_wfindfirst",
+        "_stat64", "_wstat64", "_stat32", "_wstat32",
+        "_stat32i64", "_wstat32i64", "_stat64i32", "_wstat64i32",
+        "_stati64", "_wstati64", "_findfirst", "_wfindfirst",
         "_findfirst64", "_wfindfirst64", "_findfirsti64", "_wfindfirsti64",
         "_findfirst32", "_wfindfirst32", "_findfirst32i64", "_wfindfirst32i64",
         "_findfirst64i32", "_wfindfirst64i32",

@@ -277,6 +277,27 @@ BOOL WINAPI VcsasiParentDynamicCrtFindFirstProbe(void) {
 }
 
 extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtStat64I32Probe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return FALSE;
+    using StatFn = int (__cdecl *)(const char*, struct _stat64i32*);
+    auto stat_file = reinterpret_cast<StatFn>(
+        GetProcAddress(crt, "_stat64i32"));
+    if (!stat_file) return FALSE;
+    struct _stat64i32 info = {};
+    return stat_file("dynamic-crt-enum-module.marker", &info) == 0 &&
+        info.st_size > 0;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentStaticCrtStatAliasProbe(void) {
+    struct _stat info = {};
+    return _stat("dynamic-crt-enum-module.marker", &info) == 0 &&
+        info.st_size > 0;
+}
+
+extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentDynamicCrtFindFirst64I32Probe(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");

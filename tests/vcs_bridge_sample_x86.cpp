@@ -7,6 +7,8 @@
 #include <cstring>
 #include <cwchar>
 #include <io.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 #include <string>
 
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
@@ -301,6 +303,41 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (dynamic_stat_result != 0 ||
         dynamic_stat.st_size != static_cast<__int64>(std::strlen("module-local-ok")))
         return 98;
+
+    // The UCRT's default _stat alias is exported as _stat64i32.
+    host->log("bridge sample: invoking static CRT _stat alias");
+    struct _stat static_stat{};
+    if (_stat("bridge_module_probe.txt", &static_stat) != 0 ||
+        static_stat.st_size != std::strlen("module-local-ok"))
+        return 104;
+
+    host->log("bridge sample: resolving dynamic CRT _stat64i32");
+    using DynamicStat64I32Fn = int (__cdecl *)(LPCSTR, struct _stat64i32*);
+    auto dynamic_stat64i32 = reinterpret_cast<DynamicStat64I32Fn>(
+        GetProcAddress(crt_module, "_stat64i32"));
+    if (!dynamic_stat64i32) return 105;
+    struct _stat64i32 dynamic_stat64i32_data{};
+    if (dynamic_stat64i32("bridge_module_probe.txt", &dynamic_stat64i32_data) != 0 ||
+        dynamic_stat64i32_data.st_size != std::strlen("module-local-ok"))
+        return 106;
+
+    host->log("bridge sample: invoking static CRT _wstat64i32");
+    struct _stat64i32 static_wstat_data{};
+    if (_wstat64i32(L"bridge_module_probe.txt", &static_wstat_data) != 0 ||
+        static_wstat_data.st_size != std::strlen("module-local-ok"))
+        return 107;
+
+    host->log("bridge sample: resolving dynamic CRT _wstat64i32");
+    using DynamicWstat64I32Fn =
+        int (__cdecl *)(LPCWSTR, struct _stat64i32*);
+    auto dynamic_wstat64i32 = reinterpret_cast<DynamicWstat64I32Fn>(
+        GetProcAddress(crt_module, "_wstat64i32"));
+    if (!dynamic_wstat64i32) return 108;
+    struct _stat64i32 dynamic_wstat64i32_data{};
+    if (dynamic_wstat64i32(L"bridge_module_probe.txt",
+            &dynamic_wstat64i32_data) != 0 ||
+        dynamic_wstat64i32_data.st_size != std::strlen("module-local-ok"))
+        return 109;
 
     // The UCRT's public _findfirst alias is exported as _findfirst64i32.
     // Test both the statically imported alias and the exact dynamic export.

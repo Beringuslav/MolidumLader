@@ -1988,6 +1988,14 @@ VCSML_CRT_STAT_REDIRECT(RedirectStat, "_stat", LPCSTR, std::string, ResolveWorke
 VCSML_CRT_STAT_REDIRECT(RedirectWstat, "_wstat", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
 VCSML_CRT_STAT_REDIRECT(RedirectStat64, "_stat64", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
 VCSML_CRT_STAT_REDIRECT(RedirectWstat64, "_wstat64", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_STAT_REDIRECT(RedirectStat32, "_stat32", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstat32, "_wstat32", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_STAT_REDIRECT(RedirectStat32I64, "_stat32i64", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstat32I64, "_wstat32i64", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_STAT_REDIRECT(RedirectStat64I32, "_stat64i32", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstat64I32, "_wstat64i32", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_STAT_REDIRECT(RedirectStati64, "_stati64", LPCSTR, std::string, ResolveWorkerGamePathA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_STAT_REDIRECT(RedirectWstati64, "_wstati64", LPCWSTR, std::wstring, ResolveWorkerGamePathW, vcsml_module_path::ExtendedLengthPathW)
 #undef VCSML_CRT_STAT_REDIRECT
 
 #define VCSML_CRT_FIND_REDIRECT(name, symbol, path_type, string_type, candidate_fn, extend_fn) \
@@ -2757,6 +2765,14 @@ ULONG_PTR FindDynamicPathRedirect(const char* symbol, const std::string& owner_n
             {"_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat)},
             {"_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64)},
             {"_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64)},
+            {"_stat32", reinterpret_cast<ULONG_PTR>(&RedirectStat32)},
+            {"_wstat32", reinterpret_cast<ULONG_PTR>(&RedirectWstat32)},
+            {"_stat32i64", reinterpret_cast<ULONG_PTR>(&RedirectStat32I64)},
+            {"_wstat32i64", reinterpret_cast<ULONG_PTR>(&RedirectWstat32I64)},
+            {"_stat64i32", reinterpret_cast<ULONG_PTR>(&RedirectStat64I32)},
+            {"_wstat64i32", reinterpret_cast<ULONG_PTR>(&RedirectWstat64I32)},
+            {"_stati64", reinterpret_cast<ULONG_PTR>(&RedirectStati64)},
+            {"_wstati64", reinterpret_cast<ULONG_PTR>(&RedirectWstati64)},
             {"_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst)},
             {"_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst)},
             {"_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64)},
@@ -3111,6 +3127,14 @@ bool PatchModulePathImports(HMODULE module) {
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stat32", reinterpret_cast<ULONG_PTR>(&RedirectStat32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat32", reinterpret_cast<ULONG_PTR>(&RedirectWstat32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stat32i64", reinterpret_cast<ULONG_PTR>(&RedirectStat32I64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat32i64", reinterpret_cast<ULONG_PTR>(&RedirectWstat32I64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stat64i32", reinterpret_cast<ULONG_PTR>(&RedirectStat64I32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstat64i32", reinterpret_cast<ULONG_PTR>(&RedirectWstat64I32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_stati64", reinterpret_cast<ULONG_PTR>(&RedirectStati64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wstati64", reinterpret_cast<ULONG_PTR>(&RedirectWstati64), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64), g_import_patches) && ok;

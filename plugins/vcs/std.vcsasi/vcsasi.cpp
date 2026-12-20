@@ -3564,17 +3564,34 @@ bool BuildVcsPluginContext(ModulePathContext* path_context) {
     return true;
 }
 
+int CaptureVcsPluginException(
+    EXCEPTION_POINTERS* exception_information,
+    DWORD& exception_code,
+    std::uintptr_t& exception_address) {
+    exception_code = ERROR_UNHANDLED_EXCEPTION;
+    exception_address = 0;
+    if (exception_information && exception_information->ExceptionRecord) {
+        exception_code = exception_information->ExceptionRecord->ExceptionCode;
+        exception_address = reinterpret_cast<std::uintptr_t>(
+            exception_information->ExceptionRecord->ExceptionAddress);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 bool QueryVcsPluginApiVersion(
-    HMODULE module, std::uint32_t& version, DWORD& exception_code) {
+    HMODULE module, std::uint32_t& version, DWORD& exception_code,
+    std::uintptr_t& exception_address) {
     using QueryVersionFn = std::uint32_t (__cdecl*)();
     auto query = reinterpret_cast<QueryVersionFn>(
         GetProcAddress(module, "VCSPLUGIN_GetApiVersion"));
     if (!query) return false;
     exception_code = ERROR_SUCCESS;
+    exception_address = 0;
     __try {
         version = query();
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (CaptureVcsPluginException(
+        GetExceptionInformation(), exception_code, exception_address)) {
         return false;
     }
 }
@@ -3583,11 +3600,13 @@ std::uint32_t GetVcsPluginApiVersion(
     HMODULE module, const std::string& module_path) {
     std::uint32_t version = 0;
     DWORD exception_code = ERROR_SUCCESS;
-    if (QueryVcsPluginApiVersion(module, version, exception_code))
+    std::uintptr_t exception_address = 0;
+    if (QueryVcsPluginApiVersion(module, version, exception_code, exception_address))
         return vcsml_vcs_plugin::SelectApiVersion(true, version, false, 0);
     if (exception_code != ERROR_SUCCESS) {
-        Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX; refusing ambiguous ABI selection.",
-            static_cast<unsigned long>(exception_code));
+        Log("VCSPLUGIN_GetApiVersion raised SEH 0x%08lX at 0x%llX; refusing ambiguous ABI selection.",
+            static_cast<unsigned long>(exception_code),
+            static_cast<unsigned long long>(exception_address));
         return 0;
     }
 
@@ -3630,27 +3649,33 @@ std::uint32_t GetVcsPluginApiVersion(
 }
 
 bool InvokeVcsPluginInitV2(
-    FARPROC entry, const VCSPLUGIN_Context* context, DWORD& exception_code) {
+    FARPROC entry, const VCSPLUGIN_Context* context, DWORD& exception_code,
+    std::uintptr_t& exception_address) {
     exception_code = ERROR_SUCCESS;
+    exception_address = 0;
     using InitFn = VCSPLUGIN_InitV2;
     __try {
         reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (CaptureVcsPluginException(
+        GetExceptionInformation(), exception_code, exception_address)) {
         return false;
     }
 }
 
 bool InvokeVcsPluginInitV3(
     FARPROC entry, const VCSPLUGIN_Context* context,
-    int& result, DWORD& exception_code) {
+    int& result, DWORD& exception_code,
+    std::uintptr_t& exception_address) {
     exception_code = ERROR_SUCCESS;
+    exception_address = 0;
     result = 0;
     using InitFn = VCSPLUGIN_InitV3;
     __try {
         result = reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
+    } __except (CaptureVcsPluginException(
+        GetExceptionInformation(), exception_code, exception_address)) {
         return false;
     }
 }
@@ -3690,18 +3715,21 @@ void InitializeVcsPlugin(
     context.api_version = api_version;
 
     DWORD exception_code = ERROR_SUCCESS;
+    std::uintptr_t exception_address = 0;
     if (api_version == VCSPLUGIN_API_V2) {
-        if (!InvokeVcsPluginInitV2(entry, &context, exception_code)) {
-            Log("VCSPLUGIN API v2 initialization raised SEH 0x%08lX: %s",
-                static_cast<unsigned long>(exception_code), module_path.c_str());
+        if (!InvokeVcsPluginInitV2(entry, &context, exception_code, exception_address)) {
+            Log("VCSPLUGIN API v2 initialization raised SEH 0x%08lX at 0x%llX: %s",
+                static_cast<unsigned long>(exception_code),
+                static_cast<unsigned long long>(exception_address), module_path.c_str());
             return;
         }
         initialization_completed = true; // API v2 reports completion only, not plugin acceptance.
     } else {
         int result = 0;
-        if (!InvokeVcsPluginInitV3(entry, &context, result, exception_code)) {
-            Log("VCSPLUGIN API v3 initialization raised SEH 0x%08lX: %s",
-                static_cast<unsigned long>(exception_code), module_path.c_str());
+        if (!InvokeVcsPluginInitV3(entry, &context, result, exception_code, exception_address)) {
+            Log("VCSPLUGIN API v3 initialization raised SEH 0x%08lX at 0x%llX: %s",
+                static_cast<unsigned long>(exception_code),
+                static_cast<unsigned long long>(exception_address), module_path.c_str());
             return;
         }
         initialization_completed = result == 1;

@@ -1,6 +1,8 @@
 #include "../plugins/vcs/std.vcsasi/vcsasi.cpp"
 
 #include <cstring>
+#include <cstdio>
+#include <io.h>
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
@@ -335,6 +337,111 @@ void TestBridgeGameFilePathUsesVcsfsResolver() {
     g_game_root = previous_game_root;
 }
 
+
+void TestCrtPathRedirectsUseModuleTranslationDirectory() {
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate a CRT path-translation test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the CRT path-translation test directory.");
+
+    std::string root = temp_name;
+    root.push_back('\\');
+    const std::string module_directory = root + "mods\\sample";
+    Require(CreateDirectoryA((root + "mods").c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_directory.c_str(), nullptr) != FALSE,
+        "Could not create the CRT module translation directory.");
+
+    const std::string ansi_path = module_directory + "\\probe.txt";
+    const std::string wide_path = module_directory + "\\wide.txt";
+    const std::string fallback_path = root + "fallback.txt";
+    {
+        std::ofstream output(ansi_path, std::ios::binary);
+        output << "module-crt";
+        Require(output.good(), "Could not write the ANSI CRT fixture.");
+    }
+    {
+        std::ofstream output(wide_path, std::ios::binary);
+        output << "wide-crt";
+        Require(output.good(), "Could not write the wide CRT fixture.");
+    }
+    {
+        std::ofstream output(fallback_path, std::ios::binary);
+        output << "game-root";
+        Require(output.good(), "Could not write the CRT fallback fixture.");
+    }
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory),
+        "Could not save the current directory for CRT path-translation test.");
+    Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not set the CRT path-translation test game root.");
+
+    const std::string previous_game_root = g_game_root;
+    g_game_root = root;
+    ModulePathContext context{};
+    context.module = GetModuleHandleA(nullptr);
+    context.game_root = root;
+    context.translation_directory = module_directory;
+    InterlockedExchange(&context.loading, 0);
+    context.patches.push_back(vcsml_iat::Patch{
+        context.module, nullptr,
+        reinterpret_cast<ULONG_PTR>(&::fopen),
+        reinterpret_cast<ULONG_PTR>(&RedirectFopen), "fopen"});
+    context.patches.push_back(vcsml_iat::Patch{
+        context.module, nullptr,
+        reinterpret_cast<ULONG_PTR>(&::_wfopen),
+        reinterpret_cast<ULONG_PTR>(&RedirectWfopen), "_wfopen"});
+    context.patches.push_back(vcsml_iat::Patch{
+        context.module, nullptr,
+        reinterpret_cast<ULONG_PTR>(&::_access),
+        reinterpret_cast<ULONG_PTR>(&RedirectAccess), "_access"});
+    RegisterModulePathContext(&context);
+
+    bool okay = false;
+    FILE* ansi = static_cast<FILE*>(RedirectFopen("probe.txt", "rb"));
+    if (ansi) {
+        char bytes[32] = {};
+        const size_t count = std::fread(bytes, 1, sizeof(bytes), ansi);
+        std::fclose(ansi);
+        okay = std::string(bytes, count) == "module-crt";
+    }
+    Require(okay,
+        "fopen did not resolve a relative path against the module translation directory.");
+
+    FILE* wide = static_cast<FILE*>(RedirectWfopen(L"wide.txt", L"rb"));
+    okay = false;
+    if (wide) {
+        char bytes[32] = {};
+        const size_t count = std::fread(bytes, 1, sizeof(bytes), wide);
+        std::fclose(wide);
+        okay = std::string(bytes, count) == "wide-crt";
+    }
+    Require(okay,
+        "_wfopen did not resolve a relative path against the module translation directory.");
+
+    Require(RedirectAccess("probe.txt", 0) == 0,
+        "_access did not resolve an existing module-relative file.");
+    Require(RedirectAccess("fallback.txt", 0) == 0,
+        "_access did not preserve the game-root fallback when no module-local file exists.");
+
+    UnregisterModulePathContext(&context);
+    context.patches.clear();
+    g_game_root = previous_game_root;
+    SetCurrentDirectoryA(previous_directory);
+    DeleteFileA(ansi_path.c_str());
+    DeleteFileA(wide_path.c_str());
+    DeleteFileA(fallback_path.c_str());
+    RemoveDirectoryA(module_directory.c_str());
+    RemoveDirectoryA((root + "mods").c_str());
+    RemoveDirectoryA(root.c_str());
+}
+
 void TestPathRedirectAssignmentsRemainConditional() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
@@ -407,6 +514,7 @@ int main() {
         TestGetModuleFileNameCompatibility();
         TestDependencyModuleTrackingAndImportOwnership();
         TestBridgeGameFilePathUsesVcsfsResolver();
+        TestCrtPathRedirectsUseModuleTranslationDirectory();
         TestPathRedirectAssignmentsRemainConditional();
         TestUserProcessMemoryRangeValidation();
         TestRelativePathValidation();

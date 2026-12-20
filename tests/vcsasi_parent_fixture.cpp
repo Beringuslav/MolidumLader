@@ -57,12 +57,13 @@ BOOL WINAPI VcsasiParentDynamicCrtProbe(void) {
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");
     auto open_file = reinterpret_cast<FopenFn>(
         crt ? GetProcAddress(crt, "fopen") : nullptr);
-    if (!open_file) return FALSE;
+    using FcloseFn = int (__cdecl*)(FILE*);
+    auto close_file = reinterpret_cast<FcloseFn>(
+        crt ? GetProcAddress(crt, "fclose") : nullptr);
+    if (!open_file || !close_file) return FALSE;
 
-    // The test only needs to verify the dynamically resolved fopen target and
-    // its translated destination. Do not pass a FILE object across CRT entry
-    // points in this fixture; that would test CRT ownership, not path routing.
-    return open_file("dynamic-crt.marker", "wb") != nullptr;
+    FILE* stream = open_file("dynamic-crt.marker", "wb");
+    return stream && close_file(stream) == 0;
 }
 
 extern "C" __declspec(dllexport)
@@ -72,8 +73,12 @@ BOOL WINAPI VcsasiParentDynamicCrtWideProbe(void) {
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");
     auto open_file = reinterpret_cast<WfopenFn>(
         crt ? GetProcAddress(crt, "_wfopen") : nullptr);
-    if (!open_file) return FALSE;
+    using FcloseFn = int (__cdecl*)(FILE*);
+    auto close_file = reinterpret_cast<FcloseFn>(
+        crt ? GetProcAddress(crt, "fclose") : nullptr);
+    if (!open_file || !close_file) return FALSE;
 
-    return open_file(L"dynamic-crt-wide.marker", L"wb") != nullptr;
+    FILE* stream = open_file(L"dynamic-crt-wide.marker", L"wb");
+    return stream && close_file(stream) == 0;
 }
 

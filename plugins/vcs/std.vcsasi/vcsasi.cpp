@@ -3144,21 +3144,20 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     }
 
     std::string module_path;
-    if (!BuildAbsoluteModPath(file, module_path))
-        return MODLOADER_BEHAVIOUR_NO;
-
-    WORD machine = 0;
-    if (!IsAmd64PeImage(module_path, machine) &&
-        machine == IMAGE_FILE_MACHINE_I386) {
-        if (!IsX86PeImage(module_path, machine)) {
-            Log("malformed x86 PE module skipped: %s", key.c_str());
-            return MODLOADER_BEHAVIOUR_NO;
-        }
-        if (!HasX86BridgeExports(module_path)) {
-            Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
-                "a VCS x64 adapter or native x64 port is required: %s",
-                key.c_str());
-            return MODLOADER_BEHAVIOUR_NO;
+    if (BuildAbsoluteModPath(file, module_path)) {
+        WORD machine = 0;
+        if (!IsAmd64PeImage(module_path, machine) &&
+            machine == IMAGE_FILE_MACHINE_I386) {
+            if (!IsX86PeImage(module_path, machine)) {
+                Log("malformed x86 PE module skipped: %s", key.c_str());
+                return MODLOADER_BEHAVIOUR_NO;
+            }
+            if (!HasX86BridgeExports(module_path)) {
+                Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
+                    "a VCS x64 adapter or native x64 port is required: %s",
+                    key.c_str());
+                return MODLOADER_BEHAVIOUR_NO;
+            }
         }
     }
 

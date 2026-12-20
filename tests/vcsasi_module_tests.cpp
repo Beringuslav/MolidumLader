@@ -408,9 +408,16 @@ void TestVcsPluginApiVersionSelection(
     const char* api_v2_path, const char* api_v3_path,
     const char* sidecar_test_module_path) {
     HMODULE api_v2 = LoadLibraryA(api_v2_path);
-    Require(api_v2 != nullptr, "Could not load API v2 version-query fixture.");
+    Require(api_v2 != nullptr, "Could not load the legacy API v2 fixture.");
+    const std::string api_v2_sidecar =
+        std::string(api_v2_path) + ".vcsplugin.ini";
+    Require(WritePrivateProfileStringA("VCSPLUGIN", "ApiVersion", "2",
+        api_v2_sidecar.c_str()) != FALSE,
+        "Could not create the legacy API v2 sidecar.");
     Require(GetVcsPluginApiVersion(api_v2, api_v2_path) == VCSPLUGIN_API_V2,
-        "The optional API version export did not select API v2.");
+        "The sidecar did not select API v2 for a legacy plugin without a query export.");
+    WritePrivateProfileStringA(nullptr, nullptr, nullptr, api_v2_sidecar.c_str());
+    DeleteFileA(api_v2_sidecar.c_str());
     FreeLibrary(api_v2);
 
     HMODULE api_v3 = LoadLibraryA(api_v3_path);
@@ -420,16 +427,9 @@ void TestVcsPluginApiVersionSelection(
     FreeLibrary(api_v3);
 
     HMODULE legacy = LoadLibraryA(sidecar_test_module_path);
-    Require(legacy != nullptr, "Could not load the sidecar API version test module.");
-    const std::string sidecar = std::string(sidecar_test_module_path) + ".vcsplugin.ini";
-    Require(WritePrivateProfileStringA("VCSPLUGIN", "ApiVersion", "2",
-        sidecar.c_str()) != FALSE,
-        "Could not create the API v2 sidecar test file.");
-    Require(GetVcsPluginApiVersion(legacy, sidecar_test_module_path) == VCSPLUGIN_API_V2,
-        "The API v2 sidecar setting was not honored.");
-    DeleteFileA(sidecar.c_str());
+    Require(legacy != nullptr, "Could not load the API version default test module.");
     Require(GetVcsPluginApiVersion(legacy, sidecar_test_module_path) == VCSPLUGIN_API_V3,
-        "The documented default API v3 selection was not applied.");
+        "The documented default API v3 selection was not applied when no query or sidecar exists.");
     FreeLibrary(legacy);
 }
 
@@ -438,12 +438,19 @@ void TestVcsPluginApiInitialization(
     Require(PinStdVcsasiUntilProcessExit(),
         "The native VCS ASI host could not pin itself for API plugin lifetime.");
 
+    const std::string api_v2_sidecar =
+        std::string(api_v2_path) + ".vcsplugin.ini";
+    Require(WritePrivateProfileStringA("VCSPLUGIN", "ApiVersion", "2",
+        api_v2_sidecar.c_str()) != FALSE,
+        "Could not create the API v2 initialization sidecar.");
     HMODULE api_v2 = LoadLibraryA(api_v2_path);
-    Require(api_v2 != nullptr, "Could not load API v2 initialization fixture.");
+    Require(api_v2 != nullptr, "Could not load the legacy API v2 initialization fixture.");
     ModulePathContext context_v2{};
     bool initialized_v2 = false;
     InitializeVcsPlugin(api_v2, &context_v2, api_v2_path, initialized_v2);
     Require(initialized_v2, "The API v2 void initializer did not complete successfully.");
+    WritePrivateProfileStringA(nullptr, nullptr, nullptr, api_v2_sidecar.c_str());
+    DeleteFileA(api_v2_sidecar.c_str());
 
     using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
     auto get_v2_state = reinterpret_cast<GetStateFn>(

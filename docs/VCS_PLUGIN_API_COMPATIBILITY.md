@@ -2,7 +2,7 @@
 
 `std.vcsasi` recognizes a native x64 DLL as a VCS plugin only when its PE export table contains the exact named export `VCSPLUGIN_Init`. It does not promote arbitrary dependency DLLs to top-level plugins. The original `d3d9.dll` proxy exception remains separate.
 
-The DLL is discovered through the original Mod Loader file/behaviour pipeline. For a `VCSPLUGIN` module, `std.vcsasi` performs the load and calls `VCSPLUGIN_Init` on a dedicated worker thread, using the default Windows DLL search order and leaving the process current directory unchanged (the game directory), matching the upstream loader's sequence. The existing module-path context and import redirects remain active for the plugin and its in-root dependencies. Ordinary native ASI modules retain the original Mod Loader's module-directory loading behavior. Profiles, priorities, and the original module filename behaviour remain owned by the original Mod Loader core.
+The DLL is discovered through the original Mod Loader file/behaviour pipeline. For `VCSPLUGIN` modules, `std.vcsasi` loads each module and calls `VCSPLUGIN_Init` sequentially on one persistent dedicated loader thread, using the default Windows DLL search order and leaving the process current directory unchanged (the game directory), matching the upstream loader's thread and loading sequence. The existing module-path context and import redirects remain active for the plugin and its in-root dependencies. Ordinary native ASI modules retain the original Mod Loader's module-directory loading behavior. Profiles, priorities, and the original module filename behaviour remain owned by the original Mod Loader core.
 
 ## Supported public ABI layouts
 

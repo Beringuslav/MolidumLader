@@ -564,32 +564,68 @@ void TestVcsPluginCandidateCountUpdatesExistingContexts() {
     ReleaseSRWLockExclusive(&g_vcs_plugin_candidates_lock);
 }
 
+void PrepareVcsPluginTestPathContext(
+    ModulePathContext& context, const std::string& module_path) {
+    char current_directory[MAX_PATH] = {};
+    const DWORD length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    Require(length != 0 && length < sizeof(current_directory),
+        "Could not obtain the current directory for VCSPLUGIN worker tests.");
+
+    g_game_root = NormalizeRoot(current_directory);
+    context.game_root = g_game_root;
+    context.module_name = LowerAscii(GetFileName(module_path));
+    context.translation_directory = GetParentDirectory(module_path);
+    std::wstring wide_root;
+    std::wstring wide_module_path;
+    Require(vcsml_module_path::ToWide(g_game_root, wide_root) &&
+        vcsml_module_path::FullPathW(wide_root, context.game_root_wide),
+        "Could not normalize the VCSPLUGIN test game root.");
+    Require(vcsml_module_path::ToWide(module_path, wide_module_path) &&
+        vcsml_module_path::FullPathW(wide_module_path, context.full_path_wide),
+        "Could not normalize a VCSPLUGIN fixture path.");
+    context.patches.reserve(4096);
+    RegisterModulePathContext(&context);
+}
+
 void TestVcsPluginApiInitialization(
     const char* api_v2_path, const char* api_v3_path) {
     Require(PinStdVcsasiUntilProcessExit(),
         "The native VCS ASI host could not pin itself for API plugin lifetime.");
 
+    const std::string previous_game_root = g_game_root;
     const std::string api_v2_sidecar =
         std::string(api_v2_path) + ".vcsplugin.ini";
     Require(WritePrivateProfileStringA("VCSPLUGIN", "ApiVersion", "2",
         api_v2_sidecar.c_str()) != FALSE,
         "Could not create the API v2 initialization sidecar.");
-    HMODULE api_v2 = LoadLibraryA(api_v2_path);
-    Require(api_v2 != nullptr, "Could not load the legacy API v2 initialization fixture.");
+
     ModulePathContext context_v2{};
+    PrepareVcsPluginTestPathContext(context_v2, api_v2_path);
+    HMODULE api_v2 = nullptr;
     bool initialized_v2 = false;
-    InitializeVcsPlugin(api_v2, &context_v2, api_v2_path, initialized_v2);
-    Require(initialized_v2, "The API v2 void initializer did not complete successfully.");
+    DWORD v2_load_error = ERROR_SUCCESS;
+    Require(LoadVcsPluginModuleOnWorker(&context_v2, api_v2_path,
+            api_v2, initialized_v2, v2_load_error) && initialized_v2,
+        "The API v2 void initializer did not complete on the VCSPLUGIN loader thread.");
+    InterlockedExchange(&context_v2.loading, 0);
     WritePrivateProfileStringA(nullptr, nullptr, nullptr, api_v2_sidecar.c_str());
     DeleteFileA(api_v2_sidecar.c_str());
 
     using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
+    using GetThreadIdFn = DWORD (__cdecl*)();
     auto get_v2_state = reinterpret_cast<GetStateFn>(
         GetProcAddress(api_v2, "VCSPLUGIN_TestGetState"));
-    Require(get_v2_state != nullptr, "The API v2 fixture state export is missing.");
+    auto get_v2_thread_id = reinterpret_cast<GetThreadIdFn>(
+        GetProcAddress(api_v2, "VCSPLUGIN_TestGetThreadId"));
+    Require(get_v2_state != nullptr && get_v2_thread_id != nullptr,
+        "The API v2 fixture state or thread-id export is missing.");
     VCSPLUGIN_Context observed_v2{};
     Require(get_v2_state(&observed_v2) != 0,
         "The API v2 fixture did not record its initialization context.");
+    const DWORD v2_thread_id = get_v2_thread_id();
+    Require(v2_thread_id != 0 && v2_thread_id != GetCurrentThreadId(),
+        "The API v2 initializer did not execute on the dedicated VCSPLUGIN loader thread.");
     Require(observed_v2.api_version == VCSPLUGIN_API_V2 &&
         observed_v2.struct_size == sizeof(VCSPLUGIN_Context) &&
         observed_v2.module == GetModuleHandleA(nullptr) &&
@@ -597,21 +633,31 @@ void TestVcsPluginApiInitialization(
         observed_v2.image_size != 0 && observed_v2.binary_hash != 0 &&
         observed_v2.mods_total >= 2,
         "The API v2 fixture received an incomplete or incorrect live game context.");
+    RestoreModulePathImports(&context_v2);
+    UnregisterModulePathContext(&context_v2);
     FreeLibrary(api_v2);
 
-    HMODULE api_v3 = LoadLibraryA(api_v3_path);
-    Require(api_v3 != nullptr, "Could not load API v3 initialization fixture.");
     ModulePathContext context_v3{};
+    PrepareVcsPluginTestPathContext(context_v3, api_v3_path);
+    HMODULE api_v3 = nullptr;
     bool initialized_v3 = false;
-    InitializeVcsPlugin(api_v3, &context_v3, api_v3_path, initialized_v3);
-    Require(initialized_v3, "The API v3 initializer did not accept the upstream nonzero success result.");
+    DWORD v3_load_error = ERROR_SUCCESS;
+    Require(LoadVcsPluginModuleOnWorker(&context_v3, api_v3_path,
+            api_v3, initialized_v3, v3_load_error) && initialized_v3,
+        "The API v3 initializer did not accept the upstream nonzero success result.");
+    InterlockedExchange(&context_v3.loading, 0);
 
     auto get_v3_state = reinterpret_cast<GetStateFn>(
         GetProcAddress(api_v3, "VCSPLUGIN_TestGetState"));
-    Require(get_v3_state != nullptr, "The API v3 fixture state export is missing.");
+    auto get_v3_thread_id = reinterpret_cast<GetThreadIdFn>(
+        GetProcAddress(api_v3, "VCSPLUGIN_TestGetThreadId"));
+    Require(get_v3_state != nullptr && get_v3_thread_id != nullptr,
+        "The API v3 fixture state or thread-id export is missing.");
     VCSPLUGIN_Context observed_v3{};
     Require(get_v3_state(&observed_v3) != 0,
         "The API v3 fixture did not record its initialization context.");
+    Require(get_v3_thread_id() == v2_thread_id,
+        "API v2 and API v3 initializers did not share the upstream loader thread.");
     Require(observed_v3.api_version == VCSPLUGIN_API_V3 &&
         observed_v3.struct_size == sizeof(VCSPLUGIN_Context) &&
         observed_v3.module == GetModuleHandleA(nullptr) &&
@@ -619,8 +665,10 @@ void TestVcsPluginApiInitialization(
         observed_v3.image_size != 0 && observed_v3.binary_hash != 0 &&
         observed_v3.mods_loaded == 1 && observed_v3.mods_total >= 2,
         "The API v3 fixture received an incomplete or incorrect live game context.");
-
+    RestoreModulePathImports(&context_v3);
+    UnregisterModulePathContext(&context_v3);
     FreeLibrary(api_v3);
+    g_game_root = previous_game_root;
 }
 
 void TestOriginalModuleExtensionFiltering() {

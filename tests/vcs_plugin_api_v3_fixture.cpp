@@ -3,6 +3,7 @@
 namespace {
 VCSPLUGIN_Context g_observed{};
 volatile LONG g_called = 0;
+volatile LONG g_init_thread_id = 0;
 }
 
 extern "C" __declspec(dllexport) std::uint32_t __cdecl VCSPLUGIN_GetApiVersion() {
@@ -17,6 +18,7 @@ extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_Init(
         !context->image_size || !context->binary_hash)
         return 0;
     g_observed = *context;
+    InterlockedExchange(&g_init_thread_id, static_cast<LONG>(GetCurrentThreadId()));
     InterlockedExchange(&g_called, 1);
     return 2;
 }
@@ -26,4 +28,8 @@ extern "C" __declspec(dllexport) int __cdecl VCSPLUGIN_TestGetState(
     if (!context || !InterlockedCompareExchange(&g_called, 0, 0)) return 0;
     *context = g_observed;
     return 1;
+}
+
+extern "C" __declspec(dllexport) DWORD __cdecl VCSPLUGIN_TestGetThreadId() {
+    return static_cast<DWORD>(InterlockedCompareExchange(&g_init_thread_id, 0, 0));
 }

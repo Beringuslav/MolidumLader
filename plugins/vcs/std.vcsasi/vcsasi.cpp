@@ -145,6 +145,8 @@ volatile LONG g_vcs_plugin_loaded_count = 0;
 HMODULE g_std_vcsasi_process_pin = nullptr;
 std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
+void StopVcsPluginLoaderThread();
+
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
 
@@ -4676,6 +4678,11 @@ int OnStartup(modloader_plugin_t* data) {
 int OnShutdown(modloader_plugin_t*) {
 
     bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
+    if (!StopVcsPluginLoaderThread()) {
+        keep_process_resident = true;
+        if (!PinStdVcsasiUntilProcessExit())
+            Log("critical: could not pin std.vcsasi while the VCSPLUGIN loader thread remains active.");
+    }
     for (std::size_t index = g_bridge_workers.size(); index > 0; --index) {
         const std::size_t slot = index - 1;
         BridgeWorker* worker = g_bridge_workers[slot];
@@ -4794,66 +4801,190 @@ struct VcsPluginLoadRequest {
     bool initialization_completed = false;
 };
 
-DWORD WINAPI LoadVcsPluginModuleWorker(LPVOID parameter) {
-    auto* request = static_cast<VcsPluginLoadRequest*>(parameter);
-    if (!request || !request->path_context || !request->module_path)
-        return ERROR_INVALID_PARAMETER;
+HANDLE g_vcs_plugin_loader_thread = nullptr;
+HANDLE g_vcs_plugin_loader_request_event = nullptr;
+HANDLE g_vcs_plugin_loader_complete_event = nullptr;
+HANDLE g_vcs_plugin_loader_stop_event = nullptr;
+VcsPluginLoadRequest g_vcs_plugin_load_request{};
+SRWLOCK g_vcs_plugin_loader_lock = SRWLOCK_INIT;
 
-    {
-        ScopedDllNotification notification(request->path_context);
-        SetLastError(ERROR_SUCCESS);
-        // Match gtavcs20-plugin-loader: use the default DLL search order and
-        // keep the game's current directory. The Mod Loader's caller-scoped
-        // import redirects still provide module-local file compatibility.
-        request->module = LoadLibraryExA(
-            vcsml_module_path::ExtendedLengthPathA(*request->module_path).c_str(),
-            nullptr, 0);
-        if (!request->module) {
-            request->load_error = GetLastError();
-            return 1;
+// The upstream VCS loader initializes every plugin sequentially on one
+// dedicated loader thread. Keep that thread alive across Mod Loader file
+// callbacks so TLS and thread-local initialization state are consistent
+// between API v2/v3 modules, including plugins discovered by later rescans.
+DWORD WINAPI VcsPluginModuleLoaderThread(LPVOID) {
+    HANDLE events[] = {
+        g_vcs_plugin_loader_stop_event,
+        g_vcs_plugin_loader_request_event
+    };
+    for (;;) {
+        const DWORD wait = WaitForMultipleObjects(
+            static_cast<DWORD>(sizeof(events) / sizeof(events[0])),
+            events, FALSE, INFINITE);
+        if (wait == WAIT_OBJECT_0) return 0;
+        if (wait != WAIT_OBJECT_0 + 1) return GetLastError();
+
+        VcsPluginLoadRequest& request = g_vcs_plugin_load_request;
+        request.module = nullptr;
+        request.load_error = ERROR_SUCCESS;
+        request.initialization_completed = false;
+        if (!request.path_context || !request.module_path ||
+            request.module_path->empty()) {
+            request.load_error = ERROR_INVALID_PARAMETER;
+            SetEvent(g_vcs_plugin_loader_complete_event);
+            continue;
         }
+
+        {
+            ScopedDllNotification notification(request.path_context);
+            SetLastError(ERROR_SUCCESS);
+            // Match gtavcs20-plugin-loader: use the default DLL search order
+            // and keep the game's current directory unchanged.
+            request.module = LoadLibraryExA(
+                vcsml_module_path::ExtendedLengthPathA(
+                    *request.module_path).c_str(),
+                nullptr, 0);
+            if (!request.module)
+                request.load_error = GetLastError();
+        }
+
+        if (request.module) {
+            if (!request.path_context->module)
+                SetModulePathContextModule(request.path_context, request.module);
+            PatchCapturedDependencyImports(request.path_context);
+            request.path_context->imports_patched = PatchModulePathImports(
+                request.path_context, request.module, true);
+            if (!request.path_context->imports_patched)
+                Log("VCSPLUGIN module loaded without complete Win32 path redirects: %s",
+                    request.module_path->c_str());
+
+            InitializeVcsPlugin(request.module, request.path_context,
+                *request.module_path, request.initialization_completed);
+        }
+
+        SetEvent(g_vcs_plugin_loader_complete_event);
+    }
+}
+
+bool EnsureVcsPluginLoaderThread() {
+    if (g_vcs_plugin_loader_thread) {
+        const DWORD state = WaitForSingleObject(g_vcs_plugin_loader_thread, 0);
+        if (state == WAIT_TIMEOUT) return true;
+        if (state != WAIT_OBJECT_0) return false;
+
+        CloseHandle(g_vcs_plugin_loader_thread);
+        g_vcs_plugin_loader_thread = nullptr;
+        if (g_vcs_plugin_loader_request_event)
+            CloseHandle(g_vcs_plugin_loader_request_event);
+        if (g_vcs_plugin_loader_complete_event)
+            CloseHandle(g_vcs_plugin_loader_complete_event);
+        if (g_vcs_plugin_loader_stop_event)
+            CloseHandle(g_vcs_plugin_loader_stop_event);
+        g_vcs_plugin_loader_request_event = nullptr;
+        g_vcs_plugin_loader_complete_event = nullptr;
+        g_vcs_plugin_loader_stop_event = nullptr;
     }
 
-    if (!request->path_context->module)
-        SetModulePathContextModule(request->path_context, request->module);
-    PatchCapturedDependencyImports(request->path_context);
-    request->path_context->imports_patched = PatchModulePathImports(
-        request->path_context, request->module, true);
-    if (!request->path_context->imports_patched)
-        Log("VCSPLUGIN module loaded without complete Win32 path redirects: %s",
-            request->module_path->c_str());
+    g_vcs_plugin_loader_request_event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    g_vcs_plugin_loader_complete_event = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+    g_vcs_plugin_loader_stop_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if (!g_vcs_plugin_loader_request_event ||
+        !g_vcs_plugin_loader_complete_event ||
+        !g_vcs_plugin_loader_stop_event) {
+        if (g_vcs_plugin_loader_request_event)
+            CloseHandle(g_vcs_plugin_loader_request_event);
+        if (g_vcs_plugin_loader_complete_event)
+            CloseHandle(g_vcs_plugin_loader_complete_event);
+        if (g_vcs_plugin_loader_stop_event)
+            CloseHandle(g_vcs_plugin_loader_stop_event);
+        g_vcs_plugin_loader_request_event = nullptr;
+        g_vcs_plugin_loader_complete_event = nullptr;
+        g_vcs_plugin_loader_stop_event = nullptr;
+        return false;
+    }
 
-    InitializeVcsPlugin(request->module, request->path_context,
-        *request->module_path, request->initialization_completed);
-    return 0;
+    g_vcs_plugin_loader_thread = CreateThread(
+        nullptr, 0, &VcsPluginModuleLoaderThread, nullptr, 0, nullptr);
+    if (!g_vcs_plugin_loader_thread) {
+        if (g_vcs_plugin_loader_request_event)
+            CloseHandle(g_vcs_plugin_loader_request_event);
+        if (g_vcs_plugin_loader_complete_event)
+            CloseHandle(g_vcs_plugin_loader_complete_event);
+        if (g_vcs_plugin_loader_stop_event)
+            CloseHandle(g_vcs_plugin_loader_stop_event);
+        g_vcs_plugin_loader_request_event = nullptr;
+        g_vcs_plugin_loader_complete_event = nullptr;
+        g_vcs_plugin_loader_stop_event = nullptr;
+        return false;
+    }
+    return true;
 }
 
 bool LoadVcsPluginModuleOnWorker(
     ModulePathContext* path_context, const std::string& module_path,
     HMODULE& module, bool& initialization_completed, DWORD& load_error) {
-    VcsPluginLoadRequest request{};
-    request.path_context = path_context;
-    request.module_path = &module_path;
+    ScopedSrwExclusiveLock loader_lock(g_vcs_plugin_loader_lock);
+    if (!path_context || module_path.empty() || !EnsureVcsPluginLoaderThread()) {
+        load_error = GetLastError();
+        if (load_error == ERROR_SUCCESS) load_error = ERROR_NOT_ENOUGH_MEMORY;
+        return false;
+    }
 
-    HANDLE worker = CreateThread(
-        nullptr, 0, &LoadVcsPluginModuleWorker, &request, 0, nullptr);
-    if (!worker) {
+    g_vcs_plugin_load_request = {};
+    g_vcs_plugin_load_request.path_context = path_context;
+    g_vcs_plugin_load_request.module_path = &module_path;
+    if (!ResetEvent(g_vcs_plugin_loader_complete_event) ||
+        !SetEvent(g_vcs_plugin_loader_request_event)) {
         load_error = GetLastError();
         return false;
     }
 
-    const DWORD wait_result = WaitForSingleObject(worker, INFINITE);
+    HANDLE waits[] = {
+        g_vcs_plugin_loader_complete_event,
+        g_vcs_plugin_loader_thread
+    };
+    const DWORD wait_result = WaitForMultipleObjects(
+        static_cast<DWORD>(sizeof(waits) / sizeof(waits[0])),
+        waits, FALSE, INFINITE);
     if (wait_result != WAIT_OBJECT_0) {
-        load_error = GetLastError();
-        CloseHandle(worker);
+        load_error = wait_result == WAIT_OBJECT_0 + 1
+            ? ERROR_PROCESS_ABORTED : GetLastError();
         return false;
     }
-    CloseHandle(worker);
 
-    module = request.module;
-    initialization_completed = request.initialization_completed;
-    load_error = request.load_error;
+    module = g_vcs_plugin_load_request.module;
+    initialization_completed =
+        g_vcs_plugin_load_request.initialization_completed;
+    load_error = g_vcs_plugin_load_request.load_error;
     return module != nullptr;
+}
+
+bool StopVcsPluginLoaderThread() {
+    ScopedSrwExclusiveLock loader_lock(g_vcs_plugin_loader_lock);
+    if (!g_vcs_plugin_loader_thread) return true;
+    if (!SetEvent(g_vcs_plugin_loader_stop_event)) {
+        Log("could not signal the VCSPLUGIN loader thread to stop.");
+        return false;
+    }
+
+    const DWORD wait_result = WaitForSingleObject(
+        g_vcs_plugin_loader_thread, 5000);
+    if (wait_result != WAIT_OBJECT_0) {
+        Log("VCSPLUGIN loader thread did not stop (wait=0x%08lX); retaining its state.",
+            static_cast<unsigned long>(wait_result));
+        return false;
+    }
+
+    CloseHandle(g_vcs_plugin_loader_thread);
+    CloseHandle(g_vcs_plugin_loader_request_event);
+    CloseHandle(g_vcs_plugin_loader_complete_event);
+    CloseHandle(g_vcs_plugin_loader_stop_event);
+    g_vcs_plugin_loader_thread = nullptr;
+    g_vcs_plugin_loader_request_event = nullptr;
+    g_vcs_plugin_loader_complete_event = nullptr;
+    g_vcs_plugin_loader_stop_event = nullptr;
+    g_vcs_plugin_load_request = {};
+    return true;
 }
 
 int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {

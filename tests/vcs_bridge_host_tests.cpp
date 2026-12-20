@@ -576,6 +576,21 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         !write_probe_byte(root_dependency_probe_path, 'r'))
         return 27;
 
+    const std::string root_cwd_probe_directory =
+        std::string(game_root) + "\\bridge_cwd_probe";
+    const std::string module_cwd_probe_directory =
+        module_directory + "\\bridge_cwd_probe";
+    if (!CreateDirectoryA(root_cwd_probe_directory.c_str(), nullptr) ||
+        !CreateDirectoryA(module_cwd_probe_directory.c_str(), nullptr))
+        return 31;
+    const std::string root_cwd_probe_path =
+        root_cwd_probe_directory + "\\bridge_cwd_probe.txt";
+    const std::string module_cwd_probe_path =
+        module_cwd_probe_directory + "\\bridge_cwd_probe.txt";
+    if (!write_probe_byte(root_cwd_probe_path, 'r') ||
+        !write_probe_byte(module_cwd_probe_path, 'm'))
+        return 32;
+
     char dependency_directory[MAX_PATH] = {};
     if (!GetTempFileNameA(temp_path, "vcd", 0, dependency_directory))
         return 28;
@@ -753,6 +768,10 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(probe_path.c_str());
     DeleteFileA(module_dependency_probe_path.c_str());
     DeleteFileA(root_dependency_probe_path.c_str());
+    DeleteFileA(root_cwd_probe_path.c_str());
+    DeleteFileA(module_cwd_probe_path.c_str());
+    RemoveDirectoryA(root_cwd_probe_directory.c_str());
+    RemoveDirectoryA(module_cwd_probe_directory.c_str());
     HANDLE shutdown_probe = CreateFileA(shutdown_probe_path.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     bool shutdown_marker_ok = false;

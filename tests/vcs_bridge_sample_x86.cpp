@@ -285,6 +285,56 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         module_path_first_byte != expected_probe_byte)
         return 34;
 
+    // Main-executable and plugin path translation must preserve the
+    // game-root-relative current directory while resolving into the mod.
+    std::string module_directory(g_module_path);
+    const std::size_t module_separator =
+        module_directory.find_last_of("\\\\/");
+    if (module_separator == std::string::npos) return 75;
+    module_directory.resize(module_separator);
+    const std::string root_cwd_probe_directory =
+        std::string(g_game_root) + "\\bridge_cwd_probe";
+    const std::string module_cwd_probe_directory =
+        module_directory + "\\bridge_cwd_probe";
+    const auto verify_cwd_probe = [expected_probe_byte]() {
+        if (GetFileAttributesA("bridge_cwd_probe.txt") ==
+                INVALID_FILE_ATTRIBUTES ||
+            GetFileAttributesW(L"bridge_cwd_probe.txt") ==
+                INVALID_FILE_ATTRIBUTES)
+            return false;
+        HANDLE ansi_file = CreateFileA("bridge_cwd_probe.txt",
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (ansi_file == INVALID_HANDLE_VALUE) return false;
+        char ansi_byte = 0;
+        DWORD ansi_read = 0;
+        const BOOL ansi_ok = ReadFile(ansi_file, &ansi_byte, 1, &ansi_read, nullptr);
+        CloseHandle(ansi_file);
+        if (!ansi_ok || ansi_read != 1 || ansi_byte != expected_probe_byte)
+            return false;
+        HANDLE wide_file = CreateFileW(L"bridge_cwd_probe.txt",
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (wide_file == INVALID_HANDLE_VALUE) return false;
+        char wide_byte = 0;
+        DWORD wide_read = 0;
+        const BOOL wide_ok = ReadFile(wide_file, &wide_byte, 1, &wide_read, nullptr);
+        CloseHandle(wide_file);
+        return wide_ok && wide_read == 1 && wide_byte == expected_probe_byte;
+    };
+    {
+        ScopedCurrentDirectory cwd_restore;
+        if (!cwd_restore.Set(root_cwd_probe_directory.c_str()) ||
+            !verify_cwd_probe())
+            return 76;
+    }
+    {
+        ScopedCurrentDirectory cwd_restore;
+        if (!cwd_restore.Set(module_cwd_probe_directory.c_str()) ||
+            !verify_cwd_probe())
+            return 77;
+    }
+
     HANDLE module_path_file_w = CreateFileW(L"bridge_module_probe.txt",
         GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);

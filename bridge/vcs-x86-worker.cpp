@@ -510,6 +510,75 @@ bool GetGameRelativePathA(const char* requested, std::string& relative) {
     return !relative.empty();
 }
 
+bool WorkerCurrentDirectoryRelativeA(
+    const std::string& translation_directory, std::string& relative) {
+    relative.clear();
+    if (!vcsml_module_path::CurrentDirectoryRelativeA(g_game_root, relative))
+        return false;
+
+    std::string translation_full, root_full;
+    if (!vcsml_module_path::FullPathA(translation_directory, translation_full) ||
+        !vcsml_module_path::FullPathA(g_game_root, root_full))
+        return false;
+    while (translation_full.size() > 3 && translation_full.back() == '\\')
+        translation_full.pop_back();
+    while (root_full.size() > 3 && root_full.back() == '\\')
+        root_full.pop_back();
+    if (_stricmp(translation_full.c_str(), root_full.c_str()) == 0)
+        return true;
+
+    std::string translation_relative;
+    if (!GetGameRelativePathA(translation_full.c_str(), translation_relative))
+        return false;
+    if (translation_relative.empty() || relative.empty()) return true;
+    if (_stricmp(relative.c_str(), translation_relative.c_str()) == 0) {
+        relative.clear();
+        return true;
+    }
+    const std::string prefix = translation_relative + "\\";
+    if (relative.size() > prefix.size() &&
+        _strnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
+        relative.erase(0, prefix.size());
+    return true;
+}
+
+bool WorkerCurrentDirectoryRelativeW(
+    const std::string& translation_directory, std::wstring& relative) {
+    relative.clear();
+    if (!vcsml_module_path::CurrentDirectoryRelativeW(g_game_root, relative))
+        return false;
+
+    std::string translation_full, root_full;
+    if (!vcsml_module_path::FullPathA(translation_directory, translation_full) ||
+        !vcsml_module_path::FullPathA(g_game_root, root_full))
+        return false;
+    while (translation_full.size() > 3 && translation_full.back() == '\\')
+        translation_full.pop_back();
+    while (root_full.size() > 3 && root_full.back() == '\\')
+        root_full.pop_back();
+    if (_stricmp(translation_full.c_str(), root_full.c_str()) == 0)
+        return true;
+
+    std::string translation_relative_ansi;
+    if (!GetGameRelativePathA(translation_full.c_str(),
+            translation_relative_ansi))
+        return false;
+    std::wstring translation_relative;
+    if (!vcsml_module_path::ToWide(
+            translation_relative_ansi, translation_relative))
+        return false;
+    if (translation_relative.empty() || relative.empty()) return true;
+    if (_wcsicmp(relative.c_str(), translation_relative.c_str()) == 0) {
+        relative.clear();
+        return true;
+    }
+    const std::wstring prefix = translation_relative + L"\\";
+    if (relative.size() > prefix.size() &&
+        _wcsnicmp(relative.c_str(), prefix.c_str(), prefix.size()) == 0)
+        relative.erase(0, prefix.size());
+    return true;
+}
+
 bool BuildWorkerModuleCandidateA(
     const std::string& translation_directory,
     const char* requested, std::string& candidate) {
@@ -526,7 +595,7 @@ bool BuildWorkerModuleCandidateA(
     }
 
     std::string current_relative;
-    if (!vcsml_module_path::CurrentDirectoryRelativeA(
+    if (!WorkerCurrentDirectoryRelativeA(
             translation_directory, current_relative))
         return false;
 
@@ -573,7 +642,7 @@ bool BuildWorkerModuleCandidateW(
     }
 
     std::wstring current_relative;
-    if (!vcsml_module_path::CurrentDirectoryRelativeW(
+    if (!WorkerCurrentDirectoryRelativeW(
             translation_directory, current_relative))
         return false;
     std::wstring translation_wide, root_wide, full;

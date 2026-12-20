@@ -268,6 +268,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             payload.back() = 0;
             const char* requested =
                 reinterpret_cast<const char*>(payload.data());
+            std::fprintf(stderr, "ResolveGameFilePath=[%s] size=%u\\n",
+                requested, request.payload_size);
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
             std::string resolved_path;
@@ -484,6 +486,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             }
 
         default:
+            std::fprintf(stderr, "unexpected bridge request type=%u size=%u\\n",
+                request.type, request.payload_size);
             return false;
         }
 

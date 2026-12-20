@@ -805,8 +805,8 @@ void TestGtaVcDatAliasAndFallback() {
         reset_state();
         DeleteFileA(modern_path.c_str());
         DeleteFileA(legacy_path.c_str());
-        WriteText(legacy_path, "IDE data\\legacy_base.ide\\r\\n");
-        install_overlay("IDE data\\legacy_overlay.ide\\r\\n", 701);
+        WriteText(legacy_path, "IDE data\\legacy_base.ide\r\n");
+        install_overlay("IDE data\\legacy_overlay.ide\r\n", 701);
         std::string legacy_cache;
         Require(EnsureDataCacheBuilt(kDataSpecs[2], legacy_cache),
             "The legacy gta_vc.dat base and its Mod Loader overlay did not build.");
@@ -816,23 +816,23 @@ void TestGtaVcDatAliasAndFallback() {
         Require(legacy_cache == modern_alias_cache,
             "The two VCS DAT filenames did not share one canonical cache.");
         std::string merged = ReadText(legacy_cache);
-        Require(merged.find("IDE data\\legacy_base.ide\\r\\n") != std::string::npos &&
-                merged.find("IDE data\\legacy_overlay.ide\\r\\n") != std::string::npos,
+        Require(merged.find("IDE data\\legacy_base.ide\r\n") != std::string::npos &&
+                merged.find("IDE data\\legacy_overlay.ide\r\n") != std::string::npos,
             "The legacy base DAT or its higher-priority overlay was lost.");
 
         // When both stock names exist, the modern gta_vcs.dat base wins
         // regardless of the alias used to request the cache.
         reset_state();
-        WriteText(modern_path, "IDE data\\modern_base.ide\\r\\n");
-        WriteText(legacy_path, "IDE data\\legacy_base.ide\\r\\n");
-        install_overlay("IDE data\\both_overlay.ide\\r\\n", 702);
+        WriteText(modern_path, "IDE data\\modern_base.ide\r\n");
+        WriteText(legacy_path, "IDE data\\legacy_base.ide\r\n");
+        install_overlay("IDE data\\both_overlay.ide\r\n", 702);
         std::string both_cache;
         Require(EnsureDataCacheBuilt(kDataSpecs[2], both_cache),
             "The VCS DAT cache did not build when both stock aliases existed.");
         merged = ReadText(both_cache);
-        Require(merged.find("IDE data\\modern_base.ide\\r\\n") != std::string::npos &&
-                merged.find("IDE data\\legacy_base.ide\\r\\n") == std::string::npos &&
-                merged.find("IDE data\\both_overlay.ide\\r\\n") != std::string::npos,
+        Require(merged.find("IDE data\\modern_base.ide\r\n") != std::string::npos &&
+                merged.find("IDE data\\legacy_base.ide\r\n") == std::string::npos &&
+                merged.find("IDE data\\both_overlay.ide\r\n") != std::string::npos,
             "The shared VCS cache did not select the canonical modern stock DAT.");
 
         // A Mod Loader DAT overlay is sufficient to create the logical cache
@@ -840,12 +840,12 @@ void TestGtaVcDatAliasAndFallback() {
         reset_state();
         DeleteFileA(modern_path.c_str());
         DeleteFileA(legacy_path.c_str());
-        install_overlay("IDE data\\overlay_only.ide\\r\\n", 703);
+        install_overlay("IDE data\\overlay_only.ide\r\n", 703);
         std::string overlay_only_cache;
         Require(EnsureDataCacheBuilt(kDataSpecs[2], overlay_only_cache),
             "A gta_vc.dat Mod Loader overlay could not supply a missing stock DAT.");
         merged = ReadText(overlay_only_cache);
-        Require(merged == "IDE data\\overlay_only.ide\\r\\n",
+        Require(merged == "IDE data\\overlay_only.ide\r\n",
             "The overlay-only VCS DAT cache contains unexpected base directives.");
     } catch (...) {
         reset_state();

@@ -107,6 +107,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge worker compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_sample_x86.cpp /I include /link /OUT:build\vcs-bridge-sample-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge sample compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_legacy_x86.cpp /link /OUT:build\vcs-bridge-legacy-x86.dll
+          if ($LASTEXITCODE -ne 0) { throw "legacy x86 bridge rejection fixture compilation failed." }
       - name: Restore x64 MSVC toolchain for VCS core
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -116,7 +118,7 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_bridge_host_tests.cpp /I include /link /OUT:build\vcs_bridge_host_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 bridge host test compilation failed." }
-          build\vcs_bridge_host_tests.exe build\vcs-x86-worker.exe build\vcs-bridge-sample-x86.dll
+          build\vcs_bridge_host_tests.exe build\vcs-x86-worker.exe build\vcs-bridge-sample-x86.dll build\vcs-bridge-legacy-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge IPC smoke test failed." }
       - name: Build and run x64 IAT patch tests
         shell: pwsh

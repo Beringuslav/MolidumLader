@@ -302,20 +302,32 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         dynamic_stat.st_size != static_cast<__int64>(std::strlen("module-local-ok")))
         return 98;
 
-    host->log("bridge sample: resolving dynamic CRT _findfirst");
-    using DynamicFindFirstFn = intptr_t (__cdecl *)(LPCSTR, struct _finddata_t*);
-    auto dynamic_find_first = reinterpret_cast<DynamicFindFirstFn>(
-        GetProcAddress(crt_module, "_findfirst"));
-    if (!dynamic_find_first) return 99;
-    host->log("bridge sample: invoking dynamic CRT _findfirst");
-    struct _finddata_t dynamic_find_data{};
+    // The UCRT's public _findfirst alias is exported as _findfirst64i32.
+    // Test both the statically imported alias and the exact dynamic export.
+    host->log("bridge sample: invoking static CRT _findfirst64i32");
+    struct _finddata64i32_t static_find_data{};
+    const intptr_t static_find_handle =
+        _findfirst64i32("bridge_module_probe.txt", &static_find_data);
+    if (static_find_handle == static_cast<intptr_t>(-1)) return 99;
+    _findclose(static_find_handle);
+    if (std::strcmp(static_find_data.name, "bridge_module_probe.txt") != 0)
+        return 100;
+
+    host->log("bridge sample: resolving dynamic CRT _findfirst64i32");
+    using DynamicFindFirst64I32Fn =
+        intptr_t (__cdecl *)(LPCSTR, struct _finddata64i32_t*);
+    auto dynamic_find_first64i32 = reinterpret_cast<DynamicFindFirst64I32Fn>(
+        GetProcAddress(crt_module, "_findfirst64i32"));
+    if (!dynamic_find_first64i32) return 101;
+    host->log("bridge sample: invoking dynamic CRT _findfirst64i32");
+    struct _finddata64i32_t dynamic_find_data{};
     const intptr_t dynamic_find_handle =
-        dynamic_find_first("bridge_module_probe.txt", &dynamic_find_data);
-    host->log("bridge sample: dynamic CRT _findfirst returned");
-    if (dynamic_find_handle == static_cast<intptr_t>(-1)) return 100;
+        dynamic_find_first64i32("bridge_module_probe.txt", &dynamic_find_data);
+    host->log("bridge sample: dynamic CRT _findfirst64i32 returned");
+    if (dynamic_find_handle == static_cast<intptr_t>(-1)) return 102;
     _findclose(dynamic_find_handle);
     if (std::strcmp(dynamic_find_data.name, "bridge_module_probe.txt") != 0)
-        return 101;
+        return 103;
 
     const char* expected_profile =
         special_translation_parent ? "root-profile" : "module-profile";

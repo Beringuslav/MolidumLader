@@ -2009,6 +2009,12 @@ VCSML_CRT_FIND_REDIRECT(RedirectFindFirst64, "_findfirst64", LPCSTR, std::string
 VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst64, "_wfindfirst64", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
 VCSML_CRT_FIND_REDIRECT(RedirectFindFirstI64, "_findfirsti64", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
 VCSML_CRT_FIND_REDIRECT(RedirectWfindFirstI64, "_wfindfirsti64", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirst32, "_findfirst32", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst32, "_wfindfirst32", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirst32I64, "_findfirst32i64", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst32I64, "_wfindfirst32i64", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
+VCSML_CRT_FIND_REDIRECT(RedirectFindFirst64I32, "_findfirst64i32", LPCSTR, std::string, BuildWorkerModuleCandidateA, vcsml_module_path::ExtendedLengthPathA)
+VCSML_CRT_FIND_REDIRECT(RedirectWfindFirst64I32, "_wfindfirst64i32", LPCWSTR, std::wstring, BuildWorkerModuleCandidateW, vcsml_module_path::ExtendedLengthPathW)
 #undef VCSML_CRT_FIND_REDIRECT
 
 #define VCSML_CRT_UNARY_REDIRECT(name, symbol, path_type, string_type, resolve_fn, extend_fn) \
@@ -2757,6 +2763,12 @@ ULONG_PTR FindDynamicPathRedirect(const char* symbol, const std::string& owner_n
             {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
             {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
             {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
+            {"_findfirst32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32)},
+            {"_wfindfirst32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32)},
+            {"_findfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32I64)},
+            {"_wfindfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32I64)},
+            {"_findfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64I32)},
+            {"_wfindfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64I32)},
             {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
             {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
             {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
@@ -2823,14 +2835,8 @@ ULONG_PTR FindDynamicPathRedirect(const char* symbol, const std::string& owner_n
 }
 
 __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol) {
-    const bool trace_findfirst = symbol && reinterpret_cast<ULONG_PTR>(symbol) > 0xFFFFu &&
-        std::strcmp(symbol, "_findfirst") == 0;
-    if (trace_findfirst) HostLog("x86 bridge: GetProcAddress _findfirst entered");
     if (!g_original_get_proc_address) return nullptr;
     FARPROC original = g_original_get_proc_address(module, symbol);
-    if (trace_findfirst) HostLog(original
-        ? "x86 bridge: _findfirst original export resolved"
-        : "x86 bridge: _findfirst original export missing");
     if (!original || !symbol ||
         reinterpret_cast<ULONG_PTR>(symbol) <= 0xFFFFu)
         return original;
@@ -2839,7 +2845,6 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCST
     std::string translation_directory;
     if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
         return original;
-    if (trace_findfirst) HostLog("x86 bridge: _findfirst caller module identified");
 
     HMODULE owner_module = nullptr;
     const DWORD owner_flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -2847,23 +2852,17 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCST
     if (!GetModuleHandleExA(owner_flags,
             reinterpret_cast<LPCSTR>(original), &owner_module))
         return original;
-    if (trace_findfirst) HostLog("x86 bridge: _findfirst provider module identified");
 
     const std::string owner_name = GetModuleLeafNameA(owner_module);
     const std::string requested_module_name = GetModuleLeafNameA(module);
-    if (trace_findfirst) HostLog("x86 bridge: _findfirst provider names resolved");
     ULONG_PTR replacement = FindDynamicPathRedirect(symbol, owner_name);
     if (!replacement)
         replacement = FindDynamicPathRedirect(symbol, requested_module_name);
-    if (trace_findfirst) HostLog(replacement
-        ? "x86 bridge: _findfirst redirect selected"
-        : "x86 bridge: _findfirst redirect not applicable");
     if (!replacement) return original;
 
     if (!RecordDynamicImport(caller_module, symbol,
             reinterpret_cast<ULONG_PTR>(original)))
         return original;
-    if (trace_findfirst) HostLog("x86 bridge: _findfirst original address retained");
     return reinterpret_cast<FARPROC>(replacement);
 }
 
@@ -3118,6 +3117,12 @@ bool PatchModulePathImports(HMODULE module) {
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32I64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32I64), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_findfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64I32), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_wfindfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64I32), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir), g_import_patches) && ok;

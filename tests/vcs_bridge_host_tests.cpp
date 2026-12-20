@@ -509,16 +509,25 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         case Ready:
-            if (payload.size() != sizeof(uint32_t) || !shutdown_injected)
+            if (payload.size() != sizeof(uint32_t))
                 return false;
             {
                 uint32_t status = 1;
                 std::memcpy(&status, payload.data(), sizeof(status));
                 if (!Respond(pipe, request, nullptr, 0)) return false;
-                if (status != 0)
-                    std::fprintf(stderr, "Bridge sample initialization failed with status %u.\n", status);
-                got_ready = (status == 0);
-                return got_ready;
+                if (status != 0) {
+                    std::fprintf(stderr,
+                        "Bridge sample initialization failed with status %u.\n",
+                        status);
+                    return false;
+                }
+                if (!shutdown_injected) {
+                    std::fprintf(stderr,
+                        "Bridge sample reached Ready without the expected shutdown injection.\n");
+                    return false;
+                }
+                got_ready = true;
+                return true;
             }
 
         default:

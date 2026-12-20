@@ -2216,6 +2216,8 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "_stat", "_wstat", "_stat64", "_wstat64",
         "_findfirst", "_wfindfirst", "_findfirst64", "_wfindfirst64",
         "_findfirsti64", "_wfindfirsti64",
+        "_findfirst32", "_wfindfirst32", "_findfirst32i64", "_wfindfirst32i64",
+        "_findfirst64i32", "_wfindfirst64i32",
         "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir",
         "D3DXCreateTextureFromFileA", "D3DXCreateTextureFromFileW",
         "D3DXCompileShaderFromFileA", "D3DXCompileShaderFromFileW",
@@ -2272,6 +2274,8 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "_open", "_wopen", "_sopen", "_wsopen", "_stat", "_wstat",
         "_stat64", "_wstat64", "_findfirst", "_wfindfirst",
         "_findfirst64", "_wfindfirst64", "_findfirsti64", "_wfindfirsti64",
+        "_findfirst32", "_wfindfirst32", "_findfirst32i64", "_wfindfirst32i64",
+        "_findfirst64i32", "_wfindfirst64i32",
         "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir"
     };
     for (const char* symbol : x86_crt_symbols) {

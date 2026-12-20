@@ -2206,6 +2206,42 @@ __declspec(noinline) intptr_t __cdecl RedirectWfindFirstI64(LPCWSTR path, void* 
     return RedirectFindFirstWImpl(context, caller_module, "_wfindfirsti64", path, find_data);
 }
 
+__declspec(noinline) intptr_t __cdecl RedirectFindFirst32(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirst32", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirst32(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst32", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectFindFirst32I64(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirst32i64", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirst32I64(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst32i64", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectFindFirst64I32(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirst64i32", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirst64I32(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst64i32", path, find_data);
+}
+
 __declspec(noinline) FILE* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
@@ -2641,6 +2677,12 @@ ULONG_PTR FindDynamicPathRedirect(
         {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
         {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
         {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
+        {"_findfirst32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32)},
+        {"_wfindfirst32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32)},
+        {"_findfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32I64)},
+        {"_wfindfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32I64)},
+        {"_findfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64I32)},
+        {"_wfindfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64I32)},
         {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
         {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
         {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
@@ -2661,6 +2703,12 @@ ULONG_PTR FindDynamicPathRedirect(
             {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
             {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
             {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
+            {"_findfirst32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32)},
+            {"_wfindfirst32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32)},
+            {"_findfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst32I64)},
+            {"_wfindfirst32i64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst32I64)},
+            {"_findfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64I32)},
+            {"_wfindfirst64i32", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64I32)},
             {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
             {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
             {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},

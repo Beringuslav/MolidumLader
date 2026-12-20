@@ -642,6 +642,16 @@ void TestDependencyModuleTrackingAndImportOwnership() {
         "The primary module did not retain its own original import target.");
     Require(FindOriginalImport(&context, dependency, symbol) == 0x3333,
         "A dependency resolved another module's original import target.");
+
+    // A dynamic GetProcAddress result must take precedence over a static IAT
+    // entry for the same symbol: API-set forwarding can resolve a different
+    // implementation module at runtime.
+    context.dynamic_imports.push_back(DynamicImport{
+        primary, symbol, static_cast<ULONG_PTR>(0x5555)});
+    Require(FindOriginalImport(&context, primary, symbol) == 0x5555,
+        "A dynamic API resolution did not preserve its exact original target.");
+    Require(FindOriginalImport(&context, dependency, symbol) == 0x3333,
+        "A dynamic API resolution leaked into another dependent module.");
 }
 
 modloader_shdata_t g_test_vcsfs_shared_data{};

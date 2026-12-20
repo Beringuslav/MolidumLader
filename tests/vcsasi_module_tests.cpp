@@ -404,6 +404,86 @@ void TestVcsPluginDllRecognition(
     g_game_root = previous_game_root;
 }
 
+void TestVcsPluginApiVersionSelection(
+    const char* api_v2_path, const char* api_v3_path,
+    const char* sidecar_test_module_path) {
+    HMODULE api_v2 = LoadLibraryA(api_v2_path);
+    Require(api_v2 != nullptr, "Could not load API v2 version-query fixture.");
+    Require(GetVcsPluginApiVersion(api_v2, api_v2_path) == VCSPLUGIN_API_V2,
+        "The optional API version export did not select API v2.");
+    FreeLibrary(api_v2);
+
+    HMODULE api_v3 = LoadLibraryA(api_v3_path);
+    Require(api_v3 != nullptr, "Could not load API v3 version-query fixture.");
+    Require(GetVcsPluginApiVersion(api_v3, api_v3_path) == VCSPLUGIN_API_V3,
+        "The optional API version export did not select API v3.");
+    FreeLibrary(api_v3);
+
+    HMODULE legacy = LoadLibraryA(sidecar_test_module_path);
+    Require(legacy != nullptr, "Could not load the sidecar API version test module.");
+    const std::string sidecar = std::string(sidecar_test_module_path) + ".vcsplugin.ini";
+    Require(WritePrivateProfileStringA("VCSPLUGIN", "ApiVersion", "2",
+        sidecar.c_str()) != FALSE,
+        "Could not create the API v2 sidecar test file.");
+    Require(GetVcsPluginApiVersion(legacy, sidecar_test_module_path) == VCSPLUGIN_API_V2,
+        "The API v2 sidecar setting was not honored.");
+    DeleteFileA(sidecar.c_str());
+    Require(GetVcsPluginApiVersion(legacy, sidecar_test_module_path) == VCSPLUGIN_API_V3,
+        "The documented default API v3 selection was not applied.");
+    FreeLibrary(legacy);
+}
+
+void TestVcsPluginApiInitialization(
+    const char* api_v2_path, const char* api_v3_path) {
+    Require(PinStdVcsasiUntilProcessExit(),
+        "The native VCS ASI host could not pin itself for API plugin lifetime.");
+
+    HMODULE api_v2 = LoadLibraryA(api_v2_path);
+    Require(api_v2 != nullptr, "Could not load API v2 initialization fixture.");
+    ModulePathContext context_v2{};
+    bool initialized_v2 = false;
+    InitializeVcsPlugin(api_v2, &context_v2, api_v2_path, initialized_v2);
+    Require(initialized_v2, "The API v2 void initializer did not complete successfully.");
+
+    using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
+    auto get_v2_state = reinterpret_cast<GetStateFn>(
+        GetProcAddress(api_v2, "VCSPLUGIN_TestGetState"));
+    Require(get_v2_state != nullptr, "The API v2 fixture state export is missing.");
+    VCSPLUGIN_Context observed_v2{};
+    Require(get_v2_state(&observed_v2) != 0,
+        "The API v2 fixture did not record its initialization context.");
+    Require(observed_v2.api_version == VCSPLUGIN_API_V2 &&
+        observed_v2.struct_size == sizeof(VCSPLUGIN_Context) &&
+        observed_v2.module == GetModuleHandleA(nullptr) &&
+        observed_v2.base == reinterpret_cast<std::uintptr_t>(observed_v2.module) &&
+        observed_v2.image_size != 0 && observed_v2.binary_hash != 0 &&
+        observed_v2.mods_total >= 2,
+        "The API v2 fixture received an incomplete or incorrect live game context.");
+    FreeLibrary(api_v2);
+
+    HMODULE api_v3 = LoadLibraryA(api_v3_path);
+    Require(api_v3 != nullptr, "Could not load API v3 initialization fixture.");
+    ModulePathContext context_v3{};
+    bool initialized_v3 = false;
+    InitializeVcsPlugin(api_v3, &context_v3, api_v3_path, initialized_v3);
+    Require(initialized_v3, "The API v3 initializer did not return success.");
+
+    auto get_v3_state = reinterpret_cast<GetStateFn>(
+        GetProcAddress(api_v3, "VCSPLUGIN_TestGetState"));
+    Require(get_v3_state != nullptr, "The API v3 fixture state export is missing.");
+    VCSPLUGIN_Context observed_v3{};
+    Require(get_v3_state(&observed_v3) != 0,
+        "The API v3 fixture did not record its initialization context.");
+    Require(observed_v3.api_version == VCSPLUGIN_API_V3 &&
+        observed_v3.struct_size == sizeof(VCSPLUGIN_Context) &&
+        observed_v3.module == GetModuleHandleA(nullptr) &&
+        observed_v3.base == reinterpret_cast<std::uintptr_t>(observed_v3.module) &&
+        observed_v3.image_size != 0 && observed_v3.binary_hash != 0 &&
+        observed_v3.mods_loaded == 1 && observed_v3.mods_total >= 2,
+        "The API v3 fixture received an incomplete or incorrect live game context.");
+    FreeLibrary(api_v3);
+}
+
 void TestOriginalModuleExtensionFiltering() {
     Require(IsModuleExtension("mods\\plugins\\visual.asi"),
         "An ASI plugin extension was rejected.");
@@ -1342,6 +1422,10 @@ int main(int argc, char** argv) {
         TestOriginalModuleExtensionFiltering();
         std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);" << std::endl;
         TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiVersionSelection(argv[5], argv[6], argv[2]);" << std::endl;
+        TestVcsPluginApiVersionSelection(argv[5], argv[6], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[5], argv[6]);" << std::endl;
+        TestVcsPluginApiInitialization(argv[5], argv[6]);
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;
         TestOriginalIncompatibleAsiBinaryChecks();
         std::cout << "[native module tests] TestGetModuleFileNameCompatibility();" << std::endl;

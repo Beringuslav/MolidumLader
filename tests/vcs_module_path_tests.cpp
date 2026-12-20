@@ -172,6 +172,49 @@ void TestLongPathResolution(const std::string& root) {
     RemoveDirectoryA((root + "\\long_mod").c_str());
 }
 
+void TestOrderedMainExecutableFallback(const std::string& root) {
+    const std::string first_mod = root + "\\\\mods\\\\first";
+    const std::string second_mod = root + "\\\\mods\\\\second";
+    Require(MakeDirectory(root + "\\\\mods"),
+        "Could not create ordered-search fixture root.");
+    Require(MakeDirectory(first_mod) && MakeDirectory(second_mod),
+        "Could not create ordered-search fixture directories.");
+
+    const std::string first_file = first_mod + "\\\\shared.ini";
+    const std::string second_file = second_mod + "\\\\shared.ini";
+    WriteFileContents(first_file, "first-priority");
+    WriteFileContents(second_file, "second-priority");
+
+    const std::vector<std::string> ordered = { first_mod, second_mod };
+    std::string resolved;
+    Require(vcsml_module_path::ResolveExistingInSearchOrderA(
+        root, ordered, "shared.ini", resolved),
+        "Ordered ANSI fallback did not find an existing ASI resource.");
+    Require(resolved == first_file,
+        "Ordered ANSI fallback did not preserve Mod Loader installation priority.");
+
+    std::wstring wide_resolved;
+    Require(vcsml_module_path::ResolveExistingInSearchOrderW(
+        root, ordered, L"shared.ini", wide_resolved),
+        "Ordered UTF-16 fallback did not find an existing ASI resource.");
+    std::wstring expected_wide;
+    Require(vcsml_module_path::ToWide(first_file, expected_wide),
+        "Could not convert the first-priority fixture path.");
+    Require(_wcsicmp(wide_resolved.c_str(), expected_wide.c_str()) == 0,
+        "Ordered UTF-16 fallback did not preserve the ANSI search order.");
+
+    const std::vector<std::string> reversed = { second_mod, first_mod };
+    Require(vcsml_module_path::ResolveExistingInSearchOrderA(
+        root, reversed, "shared.ini", resolved) && resolved == second_file,
+        "Reversing the ordered directories did not change the winning override.");
+
+    DeleteFileA(first_file.c_str());
+    DeleteFileA(second_file.c_str());
+    RemoveDirectoryA(first_mod.c_str());
+    RemoveDirectoryA(second_mod.c_str());
+    RemoveDirectoryA((root + "\\\\mods").c_str());
+}
+
 void TestSpecialDirectories(const std::string& root) {
     Require(vcsml_module_path::TranslationDirectory(
         root + "\\legacy-root.asi") == root,
@@ -479,6 +522,7 @@ int main() {
         TestLoaderNotificationPathMatching();
         TestLoaderNotificationDirectoryMatching();
         TestLongPathResolution(root);
+        TestOrderedMainExecutableFallback(root);
         TestSpecialDirectories(root);
         TestRelativeResolution(root);
 

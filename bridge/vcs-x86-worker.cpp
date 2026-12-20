@@ -2863,203 +2863,203 @@ bool PatchModulePathImports(HMODULE module) {
             reinterpret_cast<ULONG_PTR>(&RedirectGetProcAddress),
             g_import_patches) && ok;
     if (g_original_get_file_attributes_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetFileAttributesA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesA),
             g_import_patches) && ok;
     if (g_original_get_file_attributes_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetFileAttributesW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesW),
             g_import_patches) && ok;
     if (g_original_get_file_attributes_ex_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesExA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetFileAttributesExA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesExA),
             g_import_patches) && ok;
     if (g_original_get_file_attributes_ex_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesExW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetFileAttributesExW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesExW),
             g_import_patches) && ok;
     if (g_original_create_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateFileA),
             g_import_patches) && ok;
     if (g_original_create_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateFileW),
             g_import_patches) && ok;
     if (g_original_create_directory_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateDirectoryA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateDirectoryA",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryA),
             g_import_patches) && ok;
     if (g_original_create_directory_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateDirectoryW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateDirectoryW",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryW),
             g_import_patches) && ok;
     if (g_original_create_directory_ex_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateDirectoryExA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateDirectoryExA",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryExA),
             g_import_patches) && ok;
     if (g_original_create_directory_ex_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateDirectoryExW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CreateDirectoryExW",
             reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryExW),
             g_import_patches) && ok;
     if (g_original_find_first_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindFirstFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileA),
             g_import_patches) && ok;
     if (g_original_find_first_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindFirstFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileW),
             g_import_patches) && ok;
     if (g_original_find_first_file_ex_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileExA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindFirstFileExA",
             reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExA),
             g_import_patches) && ok;
     if (g_original_find_first_file_ex_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileExW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindFirstFileExW",
             reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExW),
             g_import_patches) && ok;
     if (g_original_delete_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "DeleteFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "DeleteFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileA),
             g_import_patches) && ok;
     if (g_original_delete_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "DeleteFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "DeleteFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileW),
             g_import_patches) && ok;
     if (g_original_copy_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CopyFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CopyFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectCopyFileA),
             g_import_patches) && ok;
     if (g_original_copy_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "CopyFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "CopyFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectCopyFileW),
             g_import_patches) && ok;
     if (g_original_move_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "MoveFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectMoveFileA),
             g_import_patches) && ok;
     if (g_original_move_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "MoveFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectMoveFileW),
             g_import_patches) && ok;
     if (g_original_move_file_ex_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileExA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "MoveFileExA",
             reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExA),
             g_import_patches) && ok;
     if (g_original_move_file_ex_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileExW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "MoveFileExW",
             reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExW),
             g_import_patches) && ok;
     if (g_original_find_next_file_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindNextFileA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindNextFileA",
             reinterpret_cast<ULONG_PTR>(&RedirectFindNextFileA),
             g_import_patches) && ok;
     if (g_original_find_next_file_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindNextFileW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindNextFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectFindNextFileW),
             g_import_patches) && ok;
     if (g_original_find_close)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FindClose",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FindClose",
             reinterpret_cast<ULONG_PTR>(&RedirectFindClose),
             g_import_patches) && ok;
     if (g_original_get_module_file_name_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetModuleFileNameA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetModuleFileNameA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameA),
             g_import_patches) && ok;
     if (g_original_get_module_file_name_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetModuleFileNameW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetModuleFileNameW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameW),
             g_import_patches) && ok;
     if (g_original_set_current_directory_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "SetCurrentDirectoryA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "SetCurrentDirectoryA",
             reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryA),
             g_import_patches) && ok;
     if (g_original_set_current_directory_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "SetCurrentDirectoryW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "SetCurrentDirectoryW",
             reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryW),
             g_import_patches) && ok;
     if (g_original_get_private_profile_int_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileIntA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileIntA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntA),
             g_import_patches) && ok;
     if (g_original_get_private_profile_int_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileIntW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileIntW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntW),
             g_import_patches) && ok;
     if (g_original_get_private_profile_section_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileSectionA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionA),
             g_import_patches) && ok;
     if (g_original_get_private_profile_section_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileSectionW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionW),
             g_import_patches) && ok;
     if (g_original_get_private_profile_section_names_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionNamesA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileSectionNamesA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesA),
             g_import_patches) && ok;
     if (g_original_get_private_profile_section_names_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileSectionNamesW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileSectionNamesW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesW),
             g_import_patches) && ok;
     if (g_original_get_private_profile_string_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStringA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileStringA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringA),
             g_import_patches) && ok;
     if (g_original_get_private_profile_string_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStringW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileStringW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringW),
             g_import_patches) && ok;
     if (g_original_get_private_profile_struct_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStructA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileStructA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructA),
             g_import_patches) && ok;
     if (g_original_get_private_profile_struct_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "GetPrivateProfileStructW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "GetPrivateProfileStructW",
             reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructW),
             g_import_patches) && ok;
     if (g_original_write_private_profile_section_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileSectionA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileSectionA",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionA),
             g_import_patches) && ok;
     if (g_original_write_private_profile_section_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileSectionW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileSectionW",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionW),
             g_import_patches) && ok;
     if (g_original_write_private_profile_string_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStringA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileStringA",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringA),
             g_import_patches) && ok;
     if (g_original_write_private_profile_string_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStringW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileStringW",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringW),
             g_import_patches) && ok;
     if (g_original_write_private_profile_struct_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStructA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileStructA",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructA),
             g_import_patches) && ok;
     if (g_original_write_private_profile_struct_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "WritePrivateProfileStructW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "WritePrivateProfileStructW",
             reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructW),
             g_import_patches) && ok;
     if (g_original_load_library_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "LoadLibraryA",
             reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryA),
             g_import_patches) && ok;
     if (g_original_load_library_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "LoadLibraryW",
             reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryW),
             g_import_patches) && ok;
     if (g_original_load_library_ex_a)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryExA",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "LoadLibraryExA",
             reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExA),
             g_import_patches) && ok;
     if (g_original_load_library_ex_w)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryExW",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "LoadLibraryExW",
             reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExW),
             g_import_patches) && ok;
     if (g_original_free_library)
-        ok = vcsml_iat::ApplyAnyLibrary(module, "FreeLibrary",
+        ok = vcsml_iat::Apply(module, "KERNEL32.dll", "FreeLibrary",
             reinterpret_cast<ULONG_PTR>(&RedirectFreeLibrary),
             g_import_patches) && ok;
 

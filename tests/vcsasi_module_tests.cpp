@@ -2254,6 +2254,20 @@ void TestOriginalPathRedirectSymbolCoverage() {
             worker_contents.find("RedirectGetProcAddress") != std::string::npos &&
             worker_contents.find("RecordDynamicImport") != std::string::npos,
         "The x86 worker dynamic GetProcAddress path hook is missing.");
+    const char* kernel32_symbols[] = {
+        "CreateFileA", "CreateFileW", "GetFileAttributesA",
+        "GetFileAttributesW", "FindFirstFileA", "LoadLibraryExW"
+    };
+    for (const char* symbol : kernel32_symbols) {
+        const std::string import_call =
+            std::string("vcsml_iat::Apply(module, \"KERNEL32.dll\", \"") +
+            symbol + "\"";
+        Require(worker_redirects.find(import_call) != std::string::npos,
+            "The x86 Win32 path import is not restricted to KERNEL32.dll.");
+    }
+    Require(worker_redirects.find(
+        "vcsml_iat::ApplyAnyLibrary(module, \"fopen\"") != std::string::npos,
+        "The x86 CRT path imports must remain library-agnostic.");
     const char* x86_crt_symbols[] = {
         "_open", "_wopen", "_sopen", "_wsopen", "_stat", "_wstat",
         "_stat64", "_wstat64", "_findfirst", "_wfindfirst",

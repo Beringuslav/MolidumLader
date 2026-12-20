@@ -4940,9 +4940,14 @@ int OnShutdown(modloader_plugin_t*) {
         AcquireSRWLockExclusive(&g_asi_search_directories_lock);
         g_asi_search_directories.clear();
         ReleaseSRWLockExclusive(&g_asi_search_directories_lock);
+        g_game_root.clear();
+    } else {
+        // Pinned VCSPLUGIN modules and retained bridge workers may still use
+        // their path translators until process exit. Keep the game root alive
+        // so their file-path callbacks do not lose their resolution base.
+        Log("retaining game-root path state while plugin modules or x86 bridge workers remain resident.");
     }
     g_worker_path.clear();
-    g_game_root.clear();
     g_plugin = nullptr;
     return 0;
 }

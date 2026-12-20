@@ -2656,9 +2656,21 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectWremove), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DCompileFromFile",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DCompileFromFile@36",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DCompileFromFile@36",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DReadFileToBlob",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DReadFileToBlob@8",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DReadFileToBlob@8",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DWriteBlobToFile",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DWriteBlobToFile@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DWriteBlobToFile@12",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA), g_import_patches) && ok;
@@ -2674,31 +2686,87 @@ bool PatchModulePathImports(HMODULE module) {
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileA@24",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXAssembleShaderFromFileA@24",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileA@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateVolumeTextureFromFileA@12",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileA@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateCubeTextureFromFileA@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXA@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXLoadMeshFromXA@32",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileA",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileA@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateEffectFromFileA@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileA",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileA@20",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXSaveSurfaceToFileA@20",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileW",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateTextureFromFileW@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateTextureFromFileW@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCompileShaderFromFileW@36",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCompileShaderFromFileW@36",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileW",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXAssembleShaderFromFileW@24",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXAssembleShaderFromFileW@24",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateVolumeTextureFromFileW@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateVolumeTextureFromFileW@12",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileW",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateCubeTextureFromFileW@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateCubeTextureFromFileW@12",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXLoadMeshFromXW@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXLoadMeshFromXW@32",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileW",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXCreateEffectFromFileW@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXCreateEffectFromFileW@32",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileW",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "D3DXSaveSurfaceToFileW@20",
+        reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_D3DXSaveSurfaceToFileW@20",
         reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "BASS_MusicLoad",
         reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad), g_import_patches) && ok;

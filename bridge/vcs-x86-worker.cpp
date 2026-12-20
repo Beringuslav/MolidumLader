@@ -291,8 +291,70 @@ bool BuildWorkerModuleCandidateA(
     if (vcsml_module_path::IsAbsolute(normalized))
         return vcsml_module_path::BuildAbsoluteCandidateA(
             g_game_root, translation_directory, requested, candidate);
-    return vcsml_module_path::BuildCandidateA(
-        g_game_root, translation_directory, requested, candidate);
+
+    std::string current_relative;
+    if (!vcsml_module_path::CurrentDirectoryRelativeA(
+            translation_directory, current_relative))
+        return false;
+
+    std::string joined = translation_directory;
+    if (!joined.empty() && joined.back() != '\\') joined.push_back('\\');
+    if (!current_relative.empty()) {
+        joined += current_relative;
+        joined.push_back('\\');
+    }
+    joined += normalized;
+
+    std::string root;
+    std::string full;
+    if (!vcsml_module_path::FullPathA(joined, full) ||
+        !vcsml_module_path::FullPathA(g_game_root, root) ||
+        !vcsml_module_path::IsWithinRoot(full, root))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+bool IsAbsoluteWidePath(const std::wstring& path) {
+    return (path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\') ||
+        (path.size() >= 3 &&
+            ((path[0] >= L'A' && path[0] <= L'Z') ||
+             (path[0] >= L'a' && path[0] <= L'z')) &&
+            path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) ||
+        (!path.empty() && (path[0] == L'\\' || path[0] == L'/'));
+}
+
+bool BuildWorkerModuleCandidateW(
+    const std::string& translation_directory,
+    const wchar_t* requested, std::wstring& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    std::wstring normalized(requested);
+    std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
+    if (IsAbsoluteWidePath(normalized))
+        return vcsml_module_path::BuildAbsoluteCandidateW(
+            g_game_root, translation_directory, requested, candidate);
+
+    std::wstring current_relative;
+    if (!vcsml_module_path::CurrentDirectoryRelativeW(
+            translation_directory, current_relative))
+        return false;
+    std::wstring translation_wide, root_wide, full;
+    if (!vcsml_module_path::ToWide(translation_directory, translation_wide) ||
+        !vcsml_module_path::ToWide(g_game_root, root_wide))
+        return false;
+    std::wstring joined = translation_wide;
+    if (!joined.empty() && joined.back() != L'\\') joined.push_back(L'\\');
+    if (!current_relative.empty()) {
+        joined += current_relative;
+        joined.push_back(L'\\');
+    }
+    joined += normalized;
+    if (!vcsml_module_path::FullPathW(joined, full) ||
+        !vcsml_module_path::IsWithinRoot(full, root_wide))
+        return false;
+    candidate = std::move(full);
+    return true;
 }
 
 bool ResolveWorkerGamePathA(
@@ -322,13 +384,24 @@ bool ResolveWorkerGamePathW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& resolved) {
     resolved.clear();
+    std::wstring candidate;
+    if (BuildWorkerModuleCandidateW(
+            translation_directory, requested, candidate) &&
+        vcsml_module_path::GetPathAttributesW(candidate) !=
+            INVALID_FILE_ATTRIBUTES) {
+        resolved = std::move(candidate);
+        return true;
+    }
+
     std::string ansi_requested;
     if (!WideToAnsi(requested, ansi_requested)) return false;
-    std::string ansi_resolved;
-    if (!ResolveWorkerGamePathA(
-            translation_directory, ansi_requested.c_str(), ansi_resolved))
+    std::string relative;
+    if (!GetGameRelativePathA(ansi_requested.c_str(), relative)) return false;
+    char host_path[32768] = {};
+    if (!HostResolveGameFilePath(relative.c_str(), host_path,
+            static_cast<uint32_t>(sizeof(host_path))))
         return false;
-    return vcsml_module_path::ToWide(ansi_resolved, resolved);
+    return vcsml_module_path::ToWide(host_path, resolved);
 }
 
 bool ResolveWorkerLoadLibraryFallbackA(
@@ -364,18 +437,55 @@ bool ResolveWorkerLoadLibraryFallbackW(
 bool ResolveWorkerCreatePathA(
     const std::string& translation_directory,
     const char* requested, DWORD disposition, std::string& resolved) {
-    return vcsml_module_path::ResolveCreatePathA(
-        g_game_root, translation_directory, requested, disposition, resolved);
+    resolved.clear();
+    if (!requested || !requested[0]) return false;
+    if (disposition == OPEN_EXISTING || disposition == TRUNCATE_EXISTING)
+        return ResolveWorkerGamePathA(translation_directory, requested, resolved);
+
+    if (!BuildWorkerModuleCandidateA(
+            translation_directory, requested, resolved))
+        return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested);
+    if (vcsml_module_path::IsAbsolute(normalized)) {
+        if (vcsml_module_path::GetPathAttributesA(resolved) != INVALID_FILE_ATTRIBUTES)
+            return true;
+        if (vcsml_module_path::GetPathAttributesA(requested) != INVALID_FILE_ATTRIBUTES)
+            return false;
+    }
+    if (disposition == CREATE_NEW || disposition == CREATE_ALWAYS ||
+        disposition == OPEN_ALWAYS)
+        return true;
+    return vcsml_module_path::GetPathAttributesA(resolved) !=
+        INVALID_FILE_ATTRIBUTES;
 }
 
 bool ResolveWorkerCreatePathW(
     const std::string& translation_directory,
     const wchar_t* requested, DWORD disposition, std::wstring& resolved) {
-    return vcsml_module_path::ResolveCreatePathW(
-        g_game_root, translation_directory, requested, disposition, resolved);
+    resolved.clear();
+    if (!requested || !requested[0]) return false;
+    if (disposition == OPEN_EXISTING || disposition == TRUNCATE_EXISTING)
+        return ResolveWorkerGamePathW(translation_directory, requested, resolved);
+
+    if (!BuildWorkerModuleCandidateW(
+            translation_directory, requested, resolved))
+        return false;
+    if (IsAbsoluteWidePath(std::wstring(requested))) {
+        if (vcsml_module_path::GetPathAttributesW(resolved) != INVALID_FILE_ATTRIBUTES)
+            return true;
+        if (vcsml_module_path::GetPathAttributesW(std::wstring(requested)) !=
+            INVALID_FILE_ATTRIBUTES)
+            return false;
+    }
+    if (disposition == CREATE_NEW || disposition == CREATE_ALWAYS ||
+        disposition == OPEN_ALWAYS)
+        return true;
+    return vcsml_module_path::GetPathAttributesW(resolved) !=
+        INVALID_FILE_ATTRIBUTES;
 }
 
-DWORD WINAPI RedirectGetFileAttributesA(LPCSTR path) {
+__declspec(noinline) DWORD WINAPI RedirectGetFileAttributesA(LPCSTR path) {
     if (!g_original_get_file_attributes_a) return INVALID_FILE_ATTRIBUTES;
     HMODULE caller_module = nullptr;
     std::string translation_directory, resolved;
@@ -388,7 +498,7 @@ DWORD WINAPI RedirectGetFileAttributesA(LPCSTR path) {
     return g_original_get_file_attributes_a(path);
 }
 
-DWORD WINAPI RedirectGetFileAttributesW(LPCWSTR path) {
+__declspec(noinline) DWORD WINAPI RedirectGetFileAttributesW(LPCWSTR path) {
     if (!g_original_get_file_attributes_w) return INVALID_FILE_ATTRIBUTES;
     HMODULE caller_module = nullptr;
     std::string translation_directory;
@@ -402,7 +512,7 @@ DWORD WINAPI RedirectGetFileAttributesW(LPCWSTR path) {
     return g_original_get_file_attributes_w(path);
 }
 
-BOOL WINAPI RedirectGetFileAttributesExA(
+__declspec(noinline) BOOL WINAPI RedirectGetFileAttributesExA(
     LPCSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID information) {
     if (!g_original_get_file_attributes_ex_a) return FALSE;
     HMODULE caller_module = nullptr;
@@ -417,7 +527,7 @@ BOOL WINAPI RedirectGetFileAttributesExA(
     return g_original_get_file_attributes_ex_a(path, level, information);
 }
 
-BOOL WINAPI RedirectGetFileAttributesExW(
+__declspec(noinline) BOOL WINAPI RedirectGetFileAttributesExW(
     LPCWSTR path, GET_FILEEX_INFO_LEVELS level, LPVOID information) {
     if (!g_original_get_file_attributes_ex_w) return FALSE;
     HMODULE caller_module = nullptr;
@@ -433,7 +543,7 @@ BOOL WINAPI RedirectGetFileAttributesExW(
     return g_original_get_file_attributes_ex_w(path, level, information);
 }
 
-HANDLE WINAPI RedirectCreateFileA(
+__declspec(noinline) HANDLE WINAPI RedirectCreateFileA(
     LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
     DWORD disposition, DWORD flags, HANDLE template_file) {
     if (!g_original_create_file_a) return INVALID_HANDLE_VALUE;
@@ -451,7 +561,7 @@ HANDLE WINAPI RedirectCreateFileA(
         path, access, share, security, disposition, flags, template_file);
 }
 
-HANDLE WINAPI RedirectCreateFileW(
+__declspec(noinline) HANDLE WINAPI RedirectCreateFileW(
     LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
     DWORD disposition, DWORD flags, HANDLE template_file) {
     if (!g_original_create_file_w) return INVALID_HANDLE_VALUE;
@@ -470,7 +580,7 @@ HANDLE WINAPI RedirectCreateFileW(
         path, access, share, security, disposition, flags, template_file);
 }
 
-BOOL WINAPI RedirectCreateDirectoryA(
+__declspec(noinline) BOOL WINAPI RedirectCreateDirectoryA(
     LPCSTR path, LPSECURITY_ATTRIBUTES security) {
     if (!g_original_create_directory_a) return FALSE;
     HMODULE caller_module = nullptr;
@@ -485,7 +595,7 @@ BOOL WINAPI RedirectCreateDirectoryA(
     return g_original_create_directory_a(path, security);
 }
 
-BOOL WINAPI RedirectCreateDirectoryW(
+__declspec(noinline) BOOL WINAPI RedirectCreateDirectoryW(
     LPCWSTR path, LPSECURITY_ATTRIBUTES security) {
     if (!g_original_create_directory_w) return FALSE;
     HMODULE caller_module = nullptr;
@@ -501,7 +611,7 @@ BOOL WINAPI RedirectCreateDirectoryW(
     return g_original_create_directory_w(path, security);
 }
 
-BOOL WINAPI RedirectCreateDirectoryExA(
+__declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExA(
     LPCSTR template_path, LPCSTR new_path, LPSECURITY_ATTRIBUTES security) {
     if (!g_original_create_directory_ex_a) return FALSE;
     HMODULE caller_module = nullptr;
@@ -525,7 +635,7 @@ BOOL WINAPI RedirectCreateDirectoryExA(
         actual_new ? extended_new.c_str() : nullptr, security);
 }
 
-BOOL WINAPI RedirectCreateDirectoryExW(
+__declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExW(
     LPCWSTR template_path, LPCWSTR new_path, LPSECURITY_ATTRIBUTES security) {
     if (!g_original_create_directory_ex_w) return FALSE;
     HMODULE caller_module = nullptr;
@@ -550,7 +660,7 @@ BOOL WINAPI RedirectCreateDirectoryExW(
         actual_new ? extended_new.c_str() : nullptr, security);
 }
 
-HANDLE WINAPI RedirectFindFirstFileA(
+__declspec(noinline) HANDLE WINAPI RedirectFindFirstFileA(
     LPCSTR path, LPWIN32_FIND_DATAA find_data) {
     if (!g_original_find_first_file_a) return INVALID_HANDLE_VALUE;
     HMODULE caller_module = nullptr;
@@ -566,7 +676,7 @@ HANDLE WINAPI RedirectFindFirstFileA(
     return g_original_find_first_file_a(path, find_data);
 }
 
-HANDLE WINAPI RedirectFindFirstFileW(
+__declspec(noinline) HANDLE WINAPI RedirectFindFirstFileW(
     LPCWSTR path, LPWIN32_FIND_DATAW find_data) {
     if (!g_original_find_first_file_w) return INVALID_HANDLE_VALUE;
     HMODULE caller_module = nullptr;
@@ -583,21 +693,21 @@ HANDLE WINAPI RedirectFindFirstFileW(
     return g_original_find_first_file_w(path, find_data);
 }
 
-BOOL WINAPI RedirectFindNextFileA(HANDLE search, LPWIN32_FIND_DATAA data) {
+__declspec(noinline) BOOL WINAPI RedirectFindNextFileA(HANDLE search, LPWIN32_FIND_DATAA data) {
     return g_original_find_next_file_a
         ? g_original_find_next_file_a(search, data) : FALSE;
 }
 
-BOOL WINAPI RedirectFindNextFileW(HANDLE search, LPWIN32_FIND_DATAW data) {
+__declspec(noinline) BOOL WINAPI RedirectFindNextFileW(HANDLE search, LPWIN32_FIND_DATAW data) {
     return g_original_find_next_file_w
         ? g_original_find_next_file_w(search, data) : FALSE;
 }
 
-BOOL WINAPI RedirectFindClose(HANDLE search) {
+__declspec(noinline) BOOL WINAPI RedirectFindClose(HANDLE search) {
     return g_original_find_close ? g_original_find_close(search) : FALSE;
 }
 
-DWORD WINAPI RedirectGetModuleFileNameA(
+__declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameA(
     HMODULE module, LPSTR filename, DWORD size) {
     if (!g_original_get_module_file_name_a) return 0;
     HMODULE caller_module = nullptr;
@@ -620,7 +730,7 @@ DWORD WINAPI RedirectGetModuleFileNameA(
     return g_original_get_module_file_name_a(module, filename, size);
 }
 
-DWORD WINAPI RedirectGetModuleFileNameW(
+__declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameW(
     HMODULE module, LPWSTR filename, DWORD size) {
     if (!g_original_get_module_file_name_w) return 0;
     HMODULE caller_module = nullptr;
@@ -643,17 +753,17 @@ DWORD WINAPI RedirectGetModuleFileNameW(
     return g_original_get_module_file_name_w(module, filename, size);
 }
 
-BOOL WINAPI RedirectSetCurrentDirectoryA(LPCSTR path) {
+__declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryA(LPCSTR path) {
     return g_original_set_current_directory_a
         ? g_original_set_current_directory_a(path) : FALSE;
 }
 
-BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
+__declspec(noinline) BOOL WINAPI RedirectSetCurrentDirectoryW(LPCWSTR path) {
     return g_original_set_current_directory_w
         ? g_original_set_current_directory_w(path) : FALSE;
 }
 
-HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
+__declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     if (!g_original_load_library_a) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory, resolved;
@@ -670,7 +780,7 @@ HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     return loaded;
 }
 
-HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
+__declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
     if (!g_original_load_library_w) return nullptr;
     HMODULE caller_module = nullptr;
     std::string translation_directory;
@@ -688,7 +798,7 @@ HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
     return loaded;
 }
 
-HMODULE WINAPI RedirectLoadLibraryExA(
+__declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
     LPCSTR path, HANDLE file, DWORD flags) {
     if (!g_original_load_library_ex_a) return nullptr;
     HMODULE caller_module = nullptr;
@@ -706,7 +816,7 @@ HMODULE WINAPI RedirectLoadLibraryExA(
     return loaded;
 }
 
-HMODULE WINAPI RedirectLoadLibraryExW(
+__declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
     LPCWSTR path, HANDLE file, DWORD flags) {
     if (!g_original_load_library_ex_w) return nullptr;
     HMODULE caller_module = nullptr;
@@ -725,7 +835,7 @@ HMODULE WINAPI RedirectLoadLibraryExW(
     return loaded;
 }
 
-BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
+__declspec(noinline) BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
     if (!g_original_free_library) return FALSE;
     if (module && module != g_module)
         vcsml_iat::RestoreModule(module, g_import_patches);

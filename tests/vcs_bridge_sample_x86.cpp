@@ -267,6 +267,25 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     _close(dynamic_fd);
     if (dynamic_read != 1 || dynamic_byte != expected_probe_byte) return 93;
 
+    // Also resolve a Win32 file API dynamically and verify module-local precedence.
+    HMODULE kernel32_module = GetModuleHandleA("kernel32.dll");
+    using DynamicCreateFileFn = HANDLE (WINAPI *)(LPCSTR, DWORD, DWORD,
+        LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    auto dynamic_create_file = reinterpret_cast<DynamicCreateFileFn>(
+        GetProcAddress(kernel32_module, "CreateFileA"));
+    if (!dynamic_create_file) return 94;
+    HANDLE dynamic_win32_file = dynamic_create_file("bridge_module_probe.txt",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (dynamic_win32_file == INVALID_HANDLE_VALUE) return 95;
+    char dynamic_win32_byte = 0;
+    DWORD dynamic_win32_read = 0;
+    const BOOL dynamic_win32_ok = ReadFile(dynamic_win32_file,
+        &dynamic_win32_byte, 1, &dynamic_win32_read, nullptr);
+    CloseHandle(dynamic_win32_file);
+    if (!dynamic_win32_ok || dynamic_win32_read != 1 ||
+        dynamic_win32_byte != expected_probe_byte) return 96;
+
     const char* expected_profile =
         special_translation_parent ? "root-profile" : "module-profile";
     const wchar_t* expected_profile_w =

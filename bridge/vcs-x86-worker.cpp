@@ -56,6 +56,16 @@ using CreateDirectoryExAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPSECURITY_ATTRIBUTE
 using CreateDirectoryExWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPSECURITY_ATTRIBUTES);
 using FindFirstFileAFn = HANDLE (WINAPI*)(LPCSTR, LPWIN32_FIND_DATAA);
 using FindFirstFileWFn = HANDLE (WINAPI*)(LPCWSTR, LPWIN32_FIND_DATAW);
+using FindFirstFileExAFn = HANDLE (WINAPI*)(LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+using FindFirstFileExWFn = HANDLE (WINAPI*)(LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+using DeleteFileAFn = BOOL (WINAPI*)(LPCSTR);
+using DeleteFileWFn = BOOL (WINAPI*)(LPCWSTR);
+using CopyFileAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, BOOL);
+using CopyFileWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, BOOL);
+using MoveFileAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR);
+using MoveFileWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR);
+using MoveFileExAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, DWORD);
+using MoveFileExWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, DWORD);
 using FindNextFileAFn = BOOL (WINAPI*)(HANDLE, LPWIN32_FIND_DATAA);
 using FindNextFileWFn = BOOL (WINAPI*)(HANDLE, LPWIN32_FIND_DATAW);
 using FindCloseFn = BOOL (WINAPI*)(HANDLE);
@@ -97,6 +107,16 @@ CreateDirectoryExAFn g_original_create_directory_ex_a = nullptr;
 CreateDirectoryExWFn g_original_create_directory_ex_w = nullptr;
 FindFirstFileAFn g_original_find_first_file_a = nullptr;
 FindFirstFileWFn g_original_find_first_file_w = nullptr;
+FindFirstFileExAFn g_original_find_first_file_ex_a = nullptr;
+FindFirstFileExWFn g_original_find_first_file_ex_w = nullptr;
+DeleteFileAFn g_original_delete_file_a = nullptr;
+DeleteFileWFn g_original_delete_file_w = nullptr;
+CopyFileAFn g_original_copy_file_a = nullptr;
+CopyFileWFn g_original_copy_file_w = nullptr;
+MoveFileAFn g_original_move_file_a = nullptr;
+MoveFileWFn g_original_move_file_w = nullptr;
+MoveFileExAFn g_original_move_file_ex_a = nullptr;
+MoveFileExWFn g_original_move_file_ex_w = nullptr;
 FindNextFileAFn g_original_find_next_file_a = nullptr;
 FindNextFileWFn g_original_find_next_file_w = nullptr;
 FindCloseFn g_original_find_close = nullptr;
@@ -746,6 +766,208 @@ __declspec(noinline) HANDLE WINAPI RedirectFindFirstFileW(
     return g_original_find_first_file_w(path, find_data);
 }
 
+__declspec(noinline) HANDLE WINAPI RedirectFindFirstFileExA(
+    LPCSTR path, FINDEX_INFO_LEVELS info_level, LPVOID find_data,
+    FINDEX_SEARCH_OPS search_op, LPVOID search_filter, DWORD flags) {
+    if (!g_original_find_first_file_ex_a) return INVALID_HANDLE_VALUE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::string candidate;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        BuildWorkerModuleCandidateA(translation_directory, path, candidate)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(candidate);
+        HANDLE redirected = g_original_find_first_file_ex_a(
+            extended.c_str(), info_level, find_data, search_op, search_filter, flags);
+        if (redirected != INVALID_HANDLE_VALUE) return redirected;
+    }
+    return g_original_find_first_file_ex_a(
+        path, info_level, find_data, search_op, search_filter, flags);
+}
+
+__declspec(noinline) HANDLE WINAPI RedirectFindFirstFileExW(
+    LPCWSTR path, FINDEX_INFO_LEVELS info_level, LPVOID find_data,
+    FINDEX_SEARCH_OPS search_op, LPVOID search_filter, DWORD flags) {
+    if (!g_original_find_first_file_ex_w) return INVALID_HANDLE_VALUE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring candidate;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        BuildWorkerModuleCandidateW(translation_directory, path, candidate)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(candidate);
+        HANDLE redirected = g_original_find_first_file_ex_w(
+            extended.c_str(), info_level, find_data, search_op, search_filter, flags);
+        if (redirected != INVALID_HANDLE_VALUE) return redirected;
+    }
+    return g_original_find_first_file_ex_w(
+        path, info_level, find_data, search_op, search_filter, flags);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectDeleteFileA(LPCSTR path) {
+    if (!g_original_delete_file_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_delete_file_a(extended.c_str());
+    }
+    return g_original_delete_file_a(path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectDeleteFileW(LPCWSTR path) {
+    if (!g_original_delete_file_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring resolved;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory) &&
+        ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_delete_file_w(extended.c_str());
+    }
+    return g_original_delete_file_w(path);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectCopyFileA(
+    LPCSTR existing, LPCSTR target, BOOL fail_if_exists) {
+    if (!g_original_copy_file_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, source, destination;
+    LPCSTR actual_source = existing;
+    LPCSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathA(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateA(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return g_original_copy_file_a(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr,
+        fail_if_exists);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectCopyFileW(
+    LPCWSTR existing, LPCWSTR target, BOOL fail_if_exists) {
+    if (!g_original_copy_file_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring source, destination;
+    LPCWSTR actual_source = existing;
+    LPCWSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathW(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateW(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return g_original_copy_file_w(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr,
+        fail_if_exists);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectMoveFileA(
+    LPCSTR existing, LPCSTR target) {
+    if (!g_original_move_file_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, source, destination;
+    LPCSTR actual_source = existing;
+    LPCSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathA(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateA(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return g_original_move_file_a(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectMoveFileW(
+    LPCWSTR existing, LPCWSTR target) {
+    if (!g_original_move_file_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring source, destination;
+    LPCWSTR actual_source = existing;
+    LPCWSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathW(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateW(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return g_original_move_file_w(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectMoveFileExA(
+    LPCSTR existing, LPCSTR target, DWORD flags) {
+    if (!g_original_move_file_ex_a) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory, source, destination;
+    LPCSTR actual_source = existing;
+    LPCSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathA(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateA(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::string extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathA(actual_source) : std::string();
+    const std::string extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathA(actual_destination) : std::string();
+    return g_original_move_file_ex_a(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr, flags);
+}
+
+__declspec(noinline) BOOL WINAPI RedirectMoveFileExW(
+    LPCWSTR existing, LPCWSTR target, DWORD flags) {
+    if (!g_original_move_file_ex_w) return FALSE;
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    std::wstring source, destination;
+    LPCWSTR actual_source = existing;
+    LPCWSTR actual_destination = target;
+    if (GetCallerModule(_ReturnAddress(), caller_module, translation_directory)) {
+        if (ResolveWorkerGamePathW(translation_directory, existing, source))
+            actual_source = source.c_str();
+        if (BuildWorkerModuleCandidateW(translation_directory, target, destination))
+            actual_destination = destination.c_str();
+    }
+    const std::wstring extended_source = actual_source
+        ? vcsml_module_path::ExtendedLengthPathW(actual_source) : std::wstring();
+    const std::wstring extended_destination = actual_destination
+        ? vcsml_module_path::ExtendedLengthPathW(actual_destination) : std::wstring();
+    return g_original_move_file_ex_w(
+        actual_source ? extended_source.c_str() : nullptr,
+        actual_destination ? extended_destination.c_str() : nullptr, flags);
+}
+
 __declspec(noinline) BOOL WINAPI RedirectFindNextFileA(HANDLE search, LPWIN32_FIND_DATAA data) {
     return g_original_find_next_file_a
         ? g_original_find_next_file_a(search, data) : FALSE;
@@ -1066,6 +1288,40 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructW(
             app, key, buffer, size, extended.c_str());
     }
     return g_original_write_private_profile_struct_w(app, key, buffer, size, file_path);
+}
+
+__declspec(noinline) int __cdecl RedirectAccess(LPCSTR path, int mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return -1;
+    using Function = int (__cdecl *)(LPCSTR, int);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_access"));
+    if (!original) return -1;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
+    }
+    return original(path, mode);
+}
+
+__declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return -1;
+    using Function = int (__cdecl *)(LPCWSTR, int);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(caller_module, "_waccess"));
+    if (!original) return -1;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(translation_directory, path, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
+    }
+    return original(path, mode);
 }
 
 __declspec(noinline) FILE* __cdecl RedirectFopen(
@@ -1778,6 +2034,26 @@ void InitializeOriginalPathFunctions() {
         GetProcAddress(kernel32, "FindFirstFileA"));
     g_original_find_first_file_w = reinterpret_cast<FindFirstFileWFn>(
         GetProcAddress(kernel32, "FindFirstFileW"));
+    g_original_find_first_file_ex_a = reinterpret_cast<FindFirstFileExAFn>(
+        GetProcAddress(kernel32, "FindFirstFileExA"));
+    g_original_find_first_file_ex_w = reinterpret_cast<FindFirstFileExWFn>(
+        GetProcAddress(kernel32, "FindFirstFileExW"));
+    g_original_delete_file_a = reinterpret_cast<DeleteFileAFn>(
+        GetProcAddress(kernel32, "DeleteFileA"));
+    g_original_delete_file_w = reinterpret_cast<DeleteFileWFn>(
+        GetProcAddress(kernel32, "DeleteFileW"));
+    g_original_copy_file_a = reinterpret_cast<CopyFileAFn>(
+        GetProcAddress(kernel32, "CopyFileA"));
+    g_original_copy_file_w = reinterpret_cast<CopyFileWFn>(
+        GetProcAddress(kernel32, "CopyFileW"));
+    g_original_move_file_a = reinterpret_cast<MoveFileAFn>(
+        GetProcAddress(kernel32, "MoveFileA"));
+    g_original_move_file_w = reinterpret_cast<MoveFileWFn>(
+        GetProcAddress(kernel32, "MoveFileW"));
+    g_original_move_file_ex_a = reinterpret_cast<MoveFileExAFn>(
+        GetProcAddress(kernel32, "MoveFileExA"));
+    g_original_move_file_ex_w = reinterpret_cast<MoveFileExWFn>(
+        GetProcAddress(kernel32, "MoveFileExW"));
     g_original_find_next_file_a = reinterpret_cast<FindNextFileAFn>(
         GetProcAddress(kernel32, "FindNextFileA"));
     g_original_find_next_file_w = reinterpret_cast<FindNextFileWFn>(
@@ -1887,6 +2163,46 @@ bool PatchModulePathImports(HMODULE module) {
     if (g_original_find_first_file_w)
         ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileW",
             reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileW),
+            g_import_patches) && ok;
+    if (g_original_find_first_file_ex_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileExA",
+            reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExA),
+            g_import_patches) && ok;
+    if (g_original_find_first_file_ex_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "FindFirstFileExW",
+            reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExW),
+            g_import_patches) && ok;
+    if (g_original_delete_file_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "DeleteFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileA),
+            g_import_patches) && ok;
+    if (g_original_delete_file_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "DeleteFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileW),
+            g_import_patches) && ok;
+    if (g_original_copy_file_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "CopyFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectCopyFileA),
+            g_import_patches) && ok;
+    if (g_original_copy_file_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "CopyFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectCopyFileW),
+            g_import_patches) && ok;
+    if (g_original_move_file_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectMoveFileA),
+            g_import_patches) && ok;
+    if (g_original_move_file_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectMoveFileW),
+            g_import_patches) && ok;
+    if (g_original_move_file_ex_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileExA",
+            reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExA),
+            g_import_patches) && ok;
+    if (g_original_move_file_ex_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "MoveFileExW",
+            reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExW),
             g_import_patches) && ok;
     if (g_original_find_next_file_a)
         ok = vcsml_iat::ApplyAnyLibrary(module, "FindNextFileA",
@@ -2001,6 +2317,10 @@ bool PatchModulePathImports(HMODULE module) {
             reinterpret_cast<ULONG_PTR>(&RedirectFreeLibrary),
             g_import_patches) && ok;
 
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_access",
+        reinterpret_cast<ULONG_PTR>(&RedirectAccess), g_import_patches) && ok;
+    ok = vcsml_iat::ApplyAnyLibrary(module, "_waccess",
+        reinterpret_cast<ULONG_PTR>(&RedirectWaccess), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "fopen",
         reinterpret_cast<ULONG_PTR>(&RedirectFopen), g_import_patches) && ok;
     ok = vcsml_iat::ApplyAnyLibrary(module, "freopen",

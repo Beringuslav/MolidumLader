@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <io.h>
 
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
     void* device, LPCSTR path, void* texture);
@@ -314,6 +315,30 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (GetFileAttributesW(L"bridge_d3dx_save_probe_w.bin") ==
                 INVALID_FILE_ATTRIBUTES)
             return 54;
+
+        if (_access("bridge_module_probe.txt", 0) != 0) return 55;
+        if (_waccess(L"bridge_module_probe.txt", 0) != 0) return 56;
+        if (!CopyFileA("bridge_module_probe.txt", "bridge_copy_probe_a.txt", FALSE))
+            return 57;
+        if (!CopyFileW(L"bridge_module_probe.txt", L"bridge_copy_probe_w.txt", FALSE))
+            return 58;
+        if (!MoveFileExA("bridge_copy_probe_a.txt", "bridge_move_probe_a.txt",
+                MOVEFILE_REPLACE_EXISTING))
+            return 59;
+        if (!MoveFileW(L"bridge_copy_probe_w.txt", L"bridge_move_probe_w.txt"))
+            return 60;
+        WIN32_FIND_DATAA find_ex_data_a{};
+        HANDLE find_ex_a = FindFirstFileExA("bridge_move_probe_a.txt",
+            FindExInfoStandard, &find_ex_data_a, FindExSearchNameMatch, nullptr, 0);
+        if (find_ex_a == INVALID_HANDLE_VALUE) return 61;
+        FindClose(find_ex_a);
+        WIN32_FIND_DATAW find_ex_data_w{};
+        HANDLE find_ex_w = FindFirstFileExW(L"bridge_move_probe_w.txt",
+            FindExInfoStandard, &find_ex_data_w, FindExSearchNameMatch, nullptr, 0);
+        if (find_ex_w == INVALID_HANDLE_VALUE) return 62;
+        FindClose(find_ex_w);
+        if (!DeleteFileA("bridge_move_probe_a.txt")) return 63;
+        if (!DeleteFileW(L"bridge_move_probe_w.txt")) return 64;
     }
 
     WIN32_FIND_DATAA find_data_a{};

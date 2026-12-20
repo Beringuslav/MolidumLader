@@ -53,6 +53,11 @@ The module-info and module-memory services are optional ABI v1 tail fields. Modu
 
 Byte-count-returning file services return zero on failure; consequently, a zero-length read or write is indistinguishable from failure. Callers should use non-empty payloads when they need an unambiguous success result.
 
+
+## Deferred CLEO functionality
+
+The CLEO-specific `FindNextFileA/W` and `FindClose` script-enumeration interception, CLEO script injection, and `.cs`/`.cm` script execution are not part of this ASI/DLL compatibility milestone. A path key or a `.cleo` module path does not imply a CLEO script runtime.
+
 ## Compatibility boundary
 
 A normal 32-bit ASI that expects to run inside the game's address space is not made compatible merely by placing it in the Mod Loader folder. A module must be built or adapted to this bridge contract. It must use host services for supported operations instead of assuming that its pointers, callbacks, imports, hooks, or memory addresses refer to the x64 VCS process.

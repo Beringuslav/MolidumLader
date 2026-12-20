@@ -664,6 +664,63 @@ void TestPathRedirectAssignmentsRemainConditional() {
 }
 
 
+
+void TestOriginalPathRedirectSymbolCoverage() {
+    std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
+    Require(source.good(),
+        "Could not open std.vcsasi source for original path API coverage checks.");
+    const std::string contents(
+        (std::istreambuf_iterator<char>(source)),
+        std::istreambuf_iterator<char>());
+
+    const std::size_t begin = contents.find("bool PatchModulePathImports");
+    const std::size_t end = contents.find("void RestoreModulePathImports", begin);
+    Require(begin != std::string::npos && end != std::string::npos && end > begin,
+        "Could not locate the native module import redirect table.");
+    const std::string redirects = contents.substr(begin, end - begin);
+
+    const char* required_symbols[] = {
+        "GetModuleFileNameA", "GetModuleFileNameW",
+        "SetCurrentDirectoryA", "SetCurrentDirectoryW",
+        "CreateDirectoryA", "CreateDirectoryW",
+        "CreateDirectoryExA", "CreateDirectoryExW",
+        "CreateFileA", "CreateFileW",
+        "FindFirstFileA", "FindFirstFileW",
+        "FindFirstFileExA", "FindFirstFileExW",
+        "GetFileAttributesA", "GetFileAttributesW",
+        "GetFileAttributesExA", "GetFileAttributesExW",
+        "LoadLibraryA", "LoadLibraryW",
+        "LoadLibraryExA", "LoadLibraryExW",
+        "GetPrivateProfileIntA", "GetPrivateProfileIntW",
+        "GetPrivateProfileSectionA", "GetPrivateProfileSectionW",
+        "GetPrivateProfileSectionNamesA", "GetPrivateProfileSectionNamesW",
+        "GetPrivateProfileStringA", "GetPrivateProfileStringW",
+        "GetPrivateProfileStructA", "GetPrivateProfileStructW",
+        "WritePrivateProfileSectionA", "WritePrivateProfileSectionW",
+        "WritePrivateProfileStringA", "WritePrivateProfileStringW",
+        "WritePrivateProfileStructA", "WritePrivateProfileStructW",
+        "fopen", "freopen", "fopen_s", "freopen_s",
+        "_wfopen", "_wfreopen", "_wfopen_s", "_wfreopen_s",
+        "rename", "remove", "_wrename", "_wremove", "_access", "_waccess",
+        "D3DXCreateTextureFromFileA", "D3DXCreateTextureFromFileW",
+        "D3DXCompileShaderFromFileA", "D3DXCompileShaderFromFileW",
+        "D3DXAssembleShaderFromFileA", "D3DXAssembleShaderFromFileW",
+        "D3DXCreateVolumeTextureFromFileA", "D3DXCreateVolumeTextureFromFileW",
+        "D3DXCreateCubeTextureFromFileA", "D3DXCreateCubeTextureFromFileW",
+        "D3DXLoadMeshFromXA", "D3DXLoadMeshFromXW",
+        "D3DXCreateEffectFromFileA", "D3DXCreateEffectFromFileW",
+        "D3DXSaveSurfaceToFileA", "D3DXSaveSurfaceToFileW",
+        "D3DCompileFromFile", "D3DReadFileToBlob", "D3DWriteBlobToFile",
+        "BASS_StreamCreateFile", "BASS_MusicLoad", "BASS_SampleLoad"
+    };
+
+    for (const char* symbol : required_symbols) {
+        const std::string quoted = std::string("\"") + symbol + "\"";
+        Require(redirects.find(quoted) != std::string::npos,
+            std::string("The original path redirect symbol is missing: ") + symbol);
+    }
+}
+
 void TestUserProcessMemoryRangeValidation() {
     auto* memory = static_cast<unsigned char*>(VirtualAlloc(
         nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
@@ -711,6 +768,7 @@ int main(int argc, char** argv) {
         TestBridgeGameFilePathUsesVcsfsResolver();
         TestCrtPathRedirectsUseModuleTranslationDirectory();
         TestPathRedirectAssignmentsRemainConditional();
+        TestOriginalPathRedirectSymbolCoverage();
         TestUserProcessMemoryRangeValidation();
         TestRelativePathValidation();
         std::cout << "VCS native module tests passed.\n";

@@ -47,6 +47,12 @@ inline void UpdateLoadedCount(Context& context, std::uint32_t loaded) noexcept {
         static_cast<LONG>(loaded));
 }
 
+inline void UpdateTotalCount(Context& context, std::uint32_t total) noexcept {
+    InterlockedExchange(
+        reinterpret_cast<volatile LONG*>(&context.mods_total),
+        static_cast<LONG>(total));
+}
+
 static_assert(sizeof(void*) == 8,
     "The VCS plugin context is only used by the native x64 runtime.");
 static_assert(sizeof(Context) == 56,

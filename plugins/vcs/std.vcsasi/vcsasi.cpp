@@ -306,17 +306,44 @@ bool IsModuleExtension(const std::string& key) {
 }
 
 void RecordVcsPluginCandidate(const std::string& module_path) {
+    bool added = false;
+    std::uint32_t candidate_count = 0;
     AcquireSRWLockExclusive(&g_vcs_plugin_candidates_lock);
     const auto found = std::find(g_vcs_plugin_candidates.begin(),
         g_vcs_plugin_candidates.end(), module_path);
     if (found == g_vcs_plugin_candidates.end()) {
         try {
             g_vcs_plugin_candidates.push_back(module_path);
+            added = true;
         } catch (...) {
             // Behaviour discovery must not throw through the original core.
         }
     }
+    candidate_count = static_cast<std::uint32_t>((std::min)(
+        g_vcs_plugin_candidates.size(),
+        static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)())));
     ReleaseSRWLockExclusive(&g_vcs_plugin_candidates_lock);
+
+    if (!added) return;
+
+    // The upstream loader keeps one shared context. A VCSPLUGIN DLL discovered
+    // by a later Mod Loader rescan must therefore update the total visible
+    // through every already-retained per-module context as well.
+    const std::uint32_t loaded_count = static_cast<std::uint32_t>(
+        InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0));
+    const std::uint32_t minimum_total =
+        loaded_count == (std::numeric_limits<std::uint32_t>::max)()
+            ? loaded_count : loaded_count + 1;
+    const std::uint32_t total = (std::max)(candidate_count, minimum_total);
+    for (const LoadedModule& loaded : g_loaded_modules) {
+        if (!loaded.path_context) continue;
+        VCSPLUGIN_Context& context = loaded.path_context->vcs_plugin_context;
+        if (context.struct_size != sizeof(VCSPLUGIN_Context) ||
+            (context.api_version != VCSPLUGIN_API_V2 &&
+             context.api_version != VCSPLUGIN_API_V3))
+            continue;
+        vcsml_vcs_plugin::UpdateTotalCount(context, total);
+    }
 }
 
 std::uint32_t GetVcsPluginCandidateCount() {

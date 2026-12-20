@@ -516,6 +516,54 @@ void TestVcsPluginApiVersionSelection(
     FreeLibrary(legacy);
 }
 
+void TestVcsPluginCandidateCountUpdatesExistingContexts() {
+    const std::size_t previous_module_count = g_loaded_modules.size();
+    const std::uint32_t previous_candidate_count = GetVcsPluginCandidateCount();
+    const std::uint32_t loaded_count = static_cast<std::uint32_t>(
+        InterlockedCompareExchange(&g_vcs_plugin_loaded_count, 0, 0));
+
+    ModulePathContext api_v2_context{};
+    api_v2_context.vcs_plugin_context.struct_size = sizeof(VCSPLUGIN_Context);
+    api_v2_context.vcs_plugin_context.api_version = VCSPLUGIN_API_V2;
+    api_v2_context.vcs_plugin_context.mods_loaded = loaded_count;
+    api_v2_context.vcs_plugin_context.mods_total =
+        (std::max)(previous_candidate_count, loaded_count);
+
+    ModulePathContext api_v3_context{};
+    api_v3_context.vcs_plugin_context.struct_size = sizeof(VCSPLUGIN_Context);
+    api_v3_context.vcs_plugin_context.api_version = VCSPLUGIN_API_V3;
+    api_v3_context.vcs_plugin_context.mods_loaded = loaded_count;
+    api_v3_context.vcs_plugin_context.mods_total =
+        (std::max)(previous_candidate_count, loaded_count);
+
+    g_loaded_modules.push_back(LoadedModule{
+        "dynamic-total-test-api-v2", nullptr, &api_v2_context, true, true});
+    g_loaded_modules.push_back(LoadedModule{
+        "dynamic-total-test-api-v3", nullptr, &api_v3_context, true, true});
+
+    const std::string candidate =
+        "__vcsml_dynamic_candidate_count_test_" +
+        std::to_string(GetCurrentProcessId()) + ".dll";
+    RecordVcsPluginCandidate(candidate);
+
+    const std::uint32_t new_candidate_count = GetVcsPluginCandidateCount();
+    const std::uint32_t minimum_total =
+        loaded_count == (std::numeric_limits<std::uint32_t>::max)()
+            ? loaded_count : loaded_count + 1;
+    const std::uint32_t expected_total =
+        (std::max)(new_candidate_count, minimum_total);
+    Require(api_v2_context.vcs_plugin_context.mods_total == expected_total,
+        "A newly discovered VCSPLUGIN candidate did not update an existing API v2 context.");
+    Require(api_v3_context.vcs_plugin_context.mods_total == expected_total,
+        "A newly discovered VCSPLUGIN candidate did not update an existing API v3 context.");
+
+    g_loaded_modules.resize(previous_module_count);
+    AcquireSRWLockExclusive(&g_vcs_plugin_candidates_lock);
+    if (g_vcs_plugin_candidates.size() > previous_candidate_count)
+        g_vcs_plugin_candidates.resize(previous_candidate_count);
+    ReleaseSRWLockExclusive(&g_vcs_plugin_candidates_lock);
+}
+
 void TestVcsPluginApiInitialization(
     const char* api_v2_path, const char* api_v3_path) {
     Require(PinStdVcsasiUntilProcessExit(),
@@ -2007,6 +2055,8 @@ int main(int argc, char** argv) {
         TestVcsPluginApiVersionSelection(argv[5], argv[6], argv[2]);
         std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[5], argv[6]);" << std::endl;
         TestVcsPluginApiInitialization(argv[5], argv[6]);
+        std::cout << "[native module tests] TestVcsPluginCandidateCountUpdatesExistingContexts();" << std::endl;
+        TestVcsPluginCandidateCountUpdatesExistingContexts();
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;
         TestOriginalIncompatibleAsiBinaryChecks();
         std::cout << "[native module tests] TestGetModuleFileNameCompatibility();" << std::endl;

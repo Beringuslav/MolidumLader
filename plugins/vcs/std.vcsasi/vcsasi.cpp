@@ -3762,8 +3762,8 @@ void InitializeVcsPlugin(
         Log("VCSPLUGIN API v2 initializer returned normally; its void ABI does not report plugin acceptance: %s",
             module_path.c_str());
     } else {
-        Log("initialized VCSPLUGIN API v3 (initializer returned nonzero: %d): %s",
-            result, module_path.c_str());
+        Log("initialized VCSPLUGIN API v3 (initializer returned nonzero): %s",
+            module_path.c_str());
     }
 }
 
@@ -4966,7 +4966,11 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     const std::string identity = MakeIdentity(file, key);
     std::fprintf(stderr, "[vcsasi uninstall] identity resolved\\n");
     std::fflush(stderr);
-    StopBridgeByIdentity(identity);
+    if (!StopBridgeByIdentity(identity)) {
+        Log("x86 bridge module remains active because its worker did not stop: %s",
+            key.c_str());
+        return 1;
+    }
     std::fprintf(stderr, "[vcsasi uninstall] bridge stop returned\\n");
     std::fflush(stderr);
     const auto found = std::find_if(

@@ -1378,22 +1378,35 @@ void TestBridgeWorkerStopRetainsTimedOutState() {
     Require(process_signal != nullptr,
         "Could not create the synthetic bridge-process wait handle.");
 
+    modloader_mod_t mod{};
+    mod.id = 0xB71D63A9ull;
+    const std::string stored_path =
+        "modloader\\bridge timeout regression\\bridge_timeout.asi";
+    modloader_file_t file{};
+    file.buffer = stored_path.c_str();
+    file.pos_eos = static_cast<std::uint8_t>(stored_path.size());
+    file.pos_filedir = static_cast<std::uint8_t>(
+        stored_path.find_last_of("\\\\/") + 1);
+    file.parent = &mod;
+    std::string key;
+    Require(GetRelativeKey(&file, key),
+        "Could not build the synthetic bridge module identity.");
+
     auto* worker = new BridgeWorker();
-    worker->identity = "bridge-stop-timeout-regression";
+    worker->identity = MakeIdentity(&file, key);
     worker->process = process_signal;
     worker->pipe = INVALID_HANDLE_VALUE;
     g_bridge_workers.push_back(worker);
 
-    const std::string identity = worker->identity;
-    Require(!StopBridgeByIdentity(identity),
-        "A worker whose process handle did not signal was reported as stopped.");
+    Require(UninstallFile(nullptr, &file) != 0,
+        "UninstallFile reported success while the bridge worker was still active.");
     Require(g_bridge_workers.size() == 1 && g_bridge_workers.front() == worker,
         "A worker with an incomplete shutdown was removed from the tracked worker list.");
 
     Require(SetEvent(process_signal) != FALSE,
         "Could not signal the synthetic bridge process handle.");
-    Require(StopBridgeByIdentity(identity),
-        "A retained worker could not be cleaned up after its process stopped.");
+    Require(UninstallFile(nullptr, &file) == 0,
+        "UninstallFile could not complete after the retained worker stopped.");
     Require(g_bridge_workers.empty(),
         "A fully stopped bridge worker remained in the tracked worker list.");
 }

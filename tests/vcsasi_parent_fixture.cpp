@@ -11,10 +11,17 @@ BOOL WINAPI VcsasiParentProbe(void) {
 }
 
 extern "C" __declspec(dllexport)
-BOOL WINAPI VcsasiParentDynamicProbe(void) {
+BOOL WINAPI VcsasiParentDynamicWinApiProbe(void) {
+    using GetModuleHandleAFn = HMODULE (WINAPI*)(LPCSTR);
     using CreateFileAFn = HANDLE (WINAPI*)(
         LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+
     HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    auto get_module_handle = reinterpret_cast<GetModuleHandleAFn>(
+        GetProcAddress(kernel32, "GetModuleHandleA"));
+    if (!get_module_handle || !get_module_handle("kernel32.dll"))
+        return FALSE;
+
     auto create_file = reinterpret_cast<CreateFileAFn>(
         GetProcAddress(kernel32, "CreateFileA"));
     if (!create_file) return FALSE;
@@ -23,7 +30,11 @@ BOOL WINAPI VcsasiParentDynamicProbe(void) {
         FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
     CloseHandle(file);
+    return TRUE;
+}
 
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtProbe(void) {
     using FopenFn = FILE* (__cdecl*)(const char*, const char*);
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
     if (!crt) crt = GetModuleHandleA("msvcrt.dll");

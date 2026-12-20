@@ -52,6 +52,7 @@ struct ModulePathContext {
     volatile LONG loading = 1;
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
+    SRWLOCK patches_lock = SRWLOCK_INIT;
     std::vector<DynamicImport> dynamic_imports;
     SRWLOCK dynamic_imports_lock = SRWLOCK_INIT;
     VCSPLUGIN_Context vcs_plugin_context{};
@@ -63,6 +64,20 @@ HMODULE LoadLibraryExAWithModuleContext(
 HMODULE LoadLibraryExWWithModuleContext(
     ModulePathContext* context, LPCWSTR path, HANDLE file, DWORD flags);
 
+
+class ScopedSrwExclusiveLock {
+public:
+    explicit ScopedSrwExclusiveLock(SRWLOCK& lock) : lock_(&lock) {
+        AcquireSRWLockExclusive(lock_);
+    }
+    ~ScopedSrwExclusiveLock() {
+        ReleaseSRWLockExclusive(lock_);
+    }
+    ScopedSrwExclusiveLock(const ScopedSrwExclusiveLock&) = delete;
+    ScopedSrwExclusiveLock& operator=(const ScopedSrwExclusiveLock&) = delete;
+private:
+    SRWLOCK* lock_;
+};
 
 struct LoadedModule {
     std::string identity;
@@ -1185,12 +1200,19 @@ ULONG_PTR FindOriginalImport(
     ReleaseSRWLockShared(&mutable_context->dynamic_imports_lock);
     if (original) return original;
 
+    ModulePathContext* mutable_context =
+        const_cast<ModulePathContext*>(context);
+    AcquireSRWLockShared(&mutable_context->patches_lock);
+    ULONG_PTR patched_original = 0;
     for (auto it = context->patches.rbegin(); it != context->patches.rend(); ++it) {
         if (it->module == module && it->symbol &&
-            std::strcmp(it->symbol, symbol) == 0)
-            return it->original;
+            std::strcmp(it->symbol, symbol) == 0) {
+            patched_original = it->original;
+            break;
+        }
     }
-    return 0;
+    ReleaseSRWLockShared(&mutable_context->patches_lock);
+    return patched_original;
 }
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateTextureFromFileA(
@@ -2043,6 +2065,7 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(
 
 bool PatchModulePathImports(ModulePathContext* context, HMODULE module, bool include_d3dx) {
     if (!context || !module) return false;
+    ScopedSrwExclusiveLock patches_guard(context->patches_lock);
     context->patches.reserve(128);
     if (!vcsml_iat::ApplyAnyLibrary(module, "GetProcAddress",
             reinterpret_cast<ULONG_PTR>(&RedirectGetProcAddress),
@@ -2384,6 +2407,7 @@ HMODULE LoadLibraryExWWithModuleContext(
 
 void RestoreModulePathImports(ModulePathContext* context) {
     if (!context) return;
+    ScopedSrwExclusiveLock patches_guard(context->patches_lock);
     if (context->module) {
         if (IsModuleStillLoaded(context->module))
             vcsml_iat::RestoreModule(context->module, context->patches);

@@ -33,6 +33,23 @@ BOOL WINAPI VcsasiParentDynamicWinApiProbe(void) {
     return TRUE;
 }
 
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicWinApiWideProbe(void) {
+    using CreateFileWFn = HANDLE (WINAPI*)(
+        LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    auto create_file = reinterpret_cast<CreateFileWFn>(
+        GetProcAddress(kernel32, "CreateFileW"));
+    if (!create_file) return FALSE;
+
+    HANDLE file = create_file(L"dynamic-runtime-wide.marker", GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle(file);
+    return TRUE;
+}
+
 extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentDynamicCrtProbe(void) {
     using FopenFn = FILE* (__cdecl*)(const char*, const char*);
@@ -47,3 +64,16 @@ BOOL WINAPI VcsasiParentDynamicCrtProbe(void) {
     // points in this fixture; that would test CRT ownership, not path routing.
     return open_file("dynamic-crt.marker", "wb") != nullptr;
 }
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicCrtWideProbe(void) {
+    using WfopenFn = FILE* (__cdecl*)(const wchar_t*, const wchar_t*);
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    auto open_file = reinterpret_cast<WfopenFn>(
+        crt ? GetProcAddress(crt, "_wfopen") : nullptr);
+    if (!open_file) return FALSE;
+
+    return open_file(L"dynamic-crt-wide.marker", L"wb") != nullptr;
+}
+

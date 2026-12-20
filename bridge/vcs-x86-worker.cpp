@@ -2823,8 +2823,14 @@ ULONG_PTR FindDynamicPathRedirect(const char* symbol, const std::string& owner_n
 }
 
 __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol) {
+    const bool trace_findfirst = symbol && reinterpret_cast<ULONG_PTR>(symbol) > 0xFFFFu &&
+        std::strcmp(symbol, "_findfirst") == 0;
+    if (trace_findfirst) HostLog("x86 bridge: GetProcAddress _findfirst entered");
     if (!g_original_get_proc_address) return nullptr;
     FARPROC original = g_original_get_proc_address(module, symbol);
+    if (trace_findfirst) HostLog(original
+        ? "x86 bridge: _findfirst original export resolved"
+        : "x86 bridge: _findfirst original export missing");
     if (!original || !symbol ||
         reinterpret_cast<ULONG_PTR>(symbol) <= 0xFFFFu)
         return original;
@@ -2833,6 +2839,7 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCST
     std::string translation_directory;
     if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
         return original;
+    if (trace_findfirst) HostLog("x86 bridge: _findfirst caller module identified");
 
     HMODULE owner_module = nullptr;
     const DWORD owner_flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -2840,17 +2847,23 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCST
     if (!GetModuleHandleExA(owner_flags,
             reinterpret_cast<LPCSTR>(original), &owner_module))
         return original;
+    if (trace_findfirst) HostLog("x86 bridge: _findfirst provider module identified");
 
     const std::string owner_name = GetModuleLeafNameA(owner_module);
     const std::string requested_module_name = GetModuleLeafNameA(module);
+    if (trace_findfirst) HostLog("x86 bridge: _findfirst provider names resolved");
     ULONG_PTR replacement = FindDynamicPathRedirect(symbol, owner_name);
     if (!replacement)
         replacement = FindDynamicPathRedirect(symbol, requested_module_name);
+    if (trace_findfirst) HostLog(replacement
+        ? "x86 bridge: _findfirst redirect selected"
+        : "x86 bridge: _findfirst redirect not applicable");
     if (!replacement) return original;
 
     if (!RecordDynamicImport(caller_module, symbol,
             reinterpret_cast<ULONG_PTR>(original)))
         return original;
+    if (trace_findfirst) HostLog("x86 bridge: _findfirst original address retained");
     return reinterpret_cast<FARPROC>(replacement);
 }
 

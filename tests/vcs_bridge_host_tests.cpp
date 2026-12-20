@@ -271,7 +271,15 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
 
-            const std::string normalized_requested(requested);
+            std::string normalized_requested(requested);
+            for (char& separator : normalized_requested) {
+                if (separator == '/') separator = '\\';
+            }
+            for (std::size_t duplicate = normalized_requested.find("\\\\");
+                 duplicate != std::string::npos;
+                 duplicate = normalized_requested.find("\\\\")) {
+                normalized_requested.replace(duplicate, 2, "\\");
+            }
             std::string requested_game_path;
             if (_stricmp(normalized_requested.c_str(), "bridge_resolve_probe.txt") == 0) {
                 requested_game_path = game_root + "\\bridge_resolve_probe.txt";

@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <cstdio>
 
 extern "C" __declspec(dllimport)
 BOOL WINAPI VcsasiWriteRuntimeMarker(void);
@@ -7,4 +8,32 @@ BOOL WINAPI VcsasiWriteRuntimeMarker(void);
 extern "C" __declspec(dllexport)
 BOOL WINAPI VcsasiParentProbe(void) {
     return VcsasiWriteRuntimeMarker();
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicProbe(void) {
+    using CreateFileAFn = HANDLE (WINAPI*)(
+        LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    auto create_file = reinterpret_cast<CreateFileAFn>(
+        GetProcAddress(kernel32, "CreateFileA"));
+    if (!create_file) return FALSE;
+
+    HANDLE file = create_file("dynamic-runtime.marker", GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle(file);
+
+    using FopenFn = FILE* (__cdecl*)(const char*, const char*);
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    auto open_file = reinterpret_cast<FopenFn>(
+        crt ? GetProcAddress(crt, "fopen") : nullptr);
+    if (!open_file) return FALSE;
+
+    FILE* stream = open_file("dynamic-crt.marker", "wb");
+    if (!stream) return FALSE;
+    const int written = std::fputs("dynamic CRT path probe", stream);
+    const int closed = std::fclose(stream);
+    return written >= 0 && closed == 0;
 }

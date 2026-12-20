@@ -1767,6 +1767,15 @@ void DiscoverStockArchivesFromDataFile(
         if (ch == '/') ch = '\\';
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
+    // Keep the last known archive registrations if a DAT cannot be opened.
+    // In particular, optional game DAT paths may be absent on a given VCS build.
+    std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
+    if (!input) {
+        LogVcsfs(("std.vcsfs: could not open DAT '" + data_path +
+            "' while discovering IMG archives; previous registrations were preserved.").c_str());
+        return;
+    }
+
     AcquireSRWLockExclusive(&g_discovered_archive_lock);
     g_discovered_archive_specs.erase(
         std::remove_if(g_discovered_archive_specs.begin(), g_discovered_archive_specs.end(),
@@ -1776,11 +1785,6 @@ void DiscoverStockArchivesFromDataFile(
         g_discovered_archive_specs.end());
     ReleaseSRWLockExclusive(&g_discovered_archive_lock);
 
-    std::ifstream input(ExtendedLengthPathA(data_path), std::ios::binary);
-    if (!input) {
-        LogVcsfs("std.vcsfs: could not read a VCS DAT while discovering IMG archives.");
-        return;
-    }
     std::vector<ArchiveSpec> source_specs;
 
     auto archive_path_exists = [&](const std::string& relative_path) -> bool {

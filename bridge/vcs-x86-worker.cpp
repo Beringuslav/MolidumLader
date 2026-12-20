@@ -32,6 +32,7 @@ bool IsCleoModulePath(const std::string& path) {
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 SRWLOCK g_pipe_lock = SRWLOCK_INIT;
 uint32_t g_request_id = 1;
+volatile LONG g_shutdown_requested = 0;
 HMODULE g_module = nullptr;
 std::string g_module_path;
 VCSML_BridgeTickFn g_tick = nullptr;
@@ -230,12 +231,27 @@ bool SendMessage(uint32_t type, const void* payload, uint32_t payload_size,
         return false;
 
     MessageHeader reply{};
-    if (!ReadExact(g_pipe, &reply, sizeof(reply)) ||
-        reply.magic != kMagic || reply.version != kVersion ||
-        reply.type != (type | kResponseBit) ||
-        reply.request_id != header.request_id ||
-        reply.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
-        return false;
+    for (;;) {
+        if (!ReadExact(g_pipe, &reply, sizeof(reply)) ||
+            reply.magic != kMagic || reply.version != kVersion ||
+            reply.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
+            return false;
+
+        // Shutdown shares the server-to-client byte stream with RPC replies.
+        // If it arrives while this call is waiting for its response, defer
+        // shutdown until the in-flight response has been consumed.
+        if (reply.type == Shutdown) {
+            if (reply.payload_size != 0 || reply.request_id != 0)
+                return false;
+            InterlockedExchange(&g_shutdown_requested, 1);
+            continue;
+        }
+
+        if (reply.type != (type | kResponseBit) ||
+            reply.request_id != header.request_id)
+            return false;
+        break;
+    }
 
     response.resize(reply.payload_size);
     return reply.payload_size == 0 ||
@@ -3084,6 +3100,7 @@ bool ProbeBridgeExports(const char* path) {
 
 int Run(const char* pipe_name, const char* module_path) {
     if (!pipe_name || !module_path) return 10;
+    InterlockedExchange(&g_shutdown_requested, 0);
     g_module_path = module_path;
     const size_t module_separator = g_module_path.find_last_of("\\/");
     if (module_separator == std::string::npos) return 16;
@@ -3213,6 +3230,9 @@ int Run(const char* pipe_name, const char* module_path) {
 
     bool running = true;
     while (running) {
+        if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0)
+            break;
+
         DWORD available = 0;
         if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr)) break;
         if (available >= sizeof(MessageHeader)) {
@@ -3225,6 +3245,8 @@ int Run(const char* pipe_name, const char* module_path) {
             continue;
         }
         if (g_tick) g_tick();
+        if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0)
+            break;
         Sleep(16);
     }
 

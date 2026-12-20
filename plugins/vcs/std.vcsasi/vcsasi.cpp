@@ -3594,22 +3594,22 @@ std::uint32_t GetVcsPluginApiVersion(
 
     // VCSPLUGIN_Init has the same export name for both ABIs; PE metadata
     // cannot reveal whether it returns void (API v2) or int (API v3).
-    // Preserve legacy compatibility by defaulting unmarked plugins to v2.
-    // API v3 modules must expose VCSPLUGIN_GetApiVersion or provide an
-    // explicit <module>.vcsplugin.ini [VCSPLUGIN] ApiVersion=3 declaration.
+    // Follow the documented public contract: unmarked modules default to v3.
+    // Legacy API v2 modules must export VCSPLUGIN_GetApiVersion or provide an
+    // explicit <module>.vcsplugin.ini [VCSPLUGIN] ApiVersion=2 declaration.
     const std::string sidecar = module_path + ".vcsplugin.ini";
     const DWORD sidecar_attributes = GetFileAttributesA(sidecar.c_str());
     const bool has_sidecar = sidecar_attributes != INVALID_FILE_ATTRIBUTES &&
         (sidecar_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
     const std::uint32_t sidecar_version = has_sidecar
         ? static_cast<std::uint32_t>(GetPrivateProfileIntA(
-            "VCSPLUGIN", "ApiVersion", static_cast<int>(VCSPLUGIN_API_V2),
+            "VCSPLUGIN", "ApiVersion", static_cast<int>(VCSPLUGIN_API_V3),
             sidecar.c_str()))
         : 0;
     const std::uint32_t selected = vcsml_vcs_plugin::SelectApiVersion(
         false, 0, has_sidecar, sidecar_version);
     if (!has_sidecar) {
-        Log("no VCSPLUGIN API version marker; selecting legacy API v2 (void initializer): %s",
+        Log("no VCSPLUGIN API version marker; selecting documented default API v3: %s",
             module_path.c_str());
     } else {
         Log("selected VCSPLUGIN API v%lu from sidecar: %s",

@@ -15,8 +15,10 @@ using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
 
 void TestApiVersionSelection() {
     using vcsml_vcs_plugin::SelectApiVersion;
-    Require(SelectApiVersion(false, 0, false, 0) == VCSPLUGIN_API_V2,
-        "An unmarked legacy plugin must select API v2, not the int-return API v3 ABI.");
+    Require(SelectApiVersion(false, 0, false, 0) == VCSPLUGIN_API_V3,
+        "An unmarked plugin must select the documented default API v3.");
+    Require(SelectApiVersion(false, 0, true, VCSPLUGIN_API_V2) == VCSPLUGIN_API_V2,
+        "An explicit sidecar must select the legacy API v2 ABI.");
     Require(SelectApiVersion(true, VCSPLUGIN_API_V3, false, 0) == VCSPLUGIN_API_V3,
         "An explicit API version export must select API v3.");
     Require(SelectApiVersion(true, 99, true, VCSPLUGIN_API_V2) == 99,
@@ -32,8 +34,9 @@ void TestApiV2(const char* path) {
     Require(module != nullptr, "Could not load the API v2 fixture DLL.");
     auto version = GetProcAddress(module, "VCSPLUGIN_GetApiVersion");
     Require(version == nullptr, "The API v2 fixture must model a legacy plugin without a version export.");
-    Require(vcsml_vcs_plugin::SelectApiVersion(version != nullptr, 0, false, 0) ==
-        VCSPLUGIN_API_V2, "A legacy API v2 plugin was not selected by default.");
+    Require(vcsml_vcs_plugin::SelectApiVersion(
+        version != nullptr, 0, true, VCSPLUGIN_API_V2) == VCSPLUGIN_API_V2,
+        "The explicit API v2 sidecar selection did not select the legacy ABI.");
     auto init = reinterpret_cast<VCSPLUGIN_InitV2>(
         GetProcAddress(module, "VCSPLUGIN_Init"));
     auto get_state = reinterpret_cast<GetStateFn>(

@@ -99,6 +99,20 @@ bool ValidateLoadedModuleRange(uint64_t module_base, uint64_t address, uint32_t 
         ValidateMainRange(info, address, size);
 }
 
+
+bool ValidateUserProcessRange(uint64_t address, uint32_t size) {
+    if (!size || address > static_cast<uint64_t>(UINTPTR_MAX) ||
+        address > UINT64_MAX - (static_cast<uint64_t>(size) - 1))
+        return false;
+    SYSTEM_INFO system_info{};
+    GetSystemInfo(&system_info);
+    const uint64_t minimum = static_cast<uint64_t>(
+        reinterpret_cast<uintptr_t>(system_info.lpMinimumApplicationAddress));
+    const uint64_t maximum = static_cast<uint64_t>(
+        reinterpret_cast<uintptr_t>(system_info.lpMaximumApplicationAddress));
+    return address >= minimum && address + size - 1 <= maximum;
+}
+
 bool ValidateCommittedRange(uint64_t address, uint32_t size, bool single_region) {
     if (!size || address > UINT64_MAX - size) return false;
     const uint64_t end = address + size;
@@ -301,6 +315,78 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     FlushInstructionCache(GetCurrentProcess(), destination, module_request.size);
                     DWORD ignored = 0;
                     if (VirtualProtect(destination, module_request.size, old_protection, &ignored))
+                        status = 1;
+                }
+            }
+            response.resize(sizeof(status));
+            std::memcpy(response.data(), &status, sizeof(status));
+            break;
+        }
+
+
+        case QueryProcessMemory: {
+            if (payload.size() == sizeof(uint64_t)) {
+                uint64_t address = 0;
+                std::memcpy(&address, payload.data(), sizeof(address));
+                if (ValidateUserProcessRange(address, 1)) {
+                    MEMORY_BASIC_INFORMATION memory{};
+                    if (VirtualQuery(reinterpret_cast<const void*>(
+                            static_cast<uintptr_t>(address)), &memory, sizeof(memory)) == sizeof(memory)) {
+                        VCSML_BridgeMemoryInfo info{};
+                        info.base_address = static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(memory.BaseAddress));
+                        info.region_size = static_cast<uint64_t>(memory.RegionSize);
+                        info.state = memory.State;
+                        info.protect = memory.Protect;
+                        info.type = memory.Type;
+                        response.resize(sizeof(info));
+                        std::memcpy(response.data(), &info, sizeof(info));
+                    }
+                }
+            }
+            break;
+        }
+
+        case ReadProcessMemory: {
+            if (payload.size() != sizeof(MemoryRequest)) return false;
+            MemoryRequest memory_request{};
+            std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
+            if (memory_request.size <= VCSML_BRIDGE_MAX_MESSAGE &&
+                ValidateUserProcessRange(memory_request.address, memory_request.size) &&
+                ValidateCommittedRange(memory_request.address, memory_request.size, false)) {
+                response.resize(memory_request.size);
+                SIZE_T read = 0;
+                if (!::ReadProcessMemory(GetCurrentProcess(),
+                        reinterpret_cast<const void*>(
+                            static_cast<uintptr_t>(memory_request.address)),
+                        response.data(), memory_request.size, &read) ||
+                    read != memory_request.size)
+                    response.clear();
+            }
+            break;
+        }
+
+        case WriteProcessMemory: {
+            if (payload.size() < sizeof(MemoryRequest)) return false;
+            MemoryRequest memory_request{};
+            std::memcpy(&memory_request, payload.data(), sizeof(memory_request));
+            const size_t data_size = payload.size() - sizeof(memory_request);
+            uint32_t status = 0;
+            if (memory_request.size && memory_request.size <= 4096 &&
+                memory_request.size == data_size &&
+                ValidateUserProcessRange(memory_request.address, memory_request.size) &&
+                ValidateCommittedRange(memory_request.address, memory_request.size, true)) {
+                void* destination = reinterpret_cast<void*>(
+                    static_cast<uintptr_t>(memory_request.address));
+                DWORD old_protection = 0;
+                if (VirtualProtect(destination, memory_request.size,
+                        PAGE_EXECUTE_READWRITE, &old_protection)) {
+                    std::memcpy(destination, payload.data() + sizeof(memory_request),
+                        memory_request.size);
+                    FlushInstructionCache(GetCurrentProcess(), destination, memory_request.size);
+                    DWORD ignored = 0;
+                    if (VirtualProtect(destination, memory_request.size,
+                            old_protection, &ignored))
                         status = 1;
                 }
             }

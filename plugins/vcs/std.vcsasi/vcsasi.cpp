@@ -3575,7 +3575,7 @@ bool QueryVcsPluginApiVersion(
         version = query();
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = ERROR_UNHANDLED_EXCEPTION;
+        exception_code = GetExceptionCode();
         return false;
     }
 }
@@ -3638,7 +3638,7 @@ bool InvokeVcsPluginInitV2(
         reinterpret_cast<InitFn>(entry)(context);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = ERROR_UNHANDLED_EXCEPTION;
+        exception_code = GetExceptionCode();
         return false;
     }
 }
@@ -3653,7 +3653,7 @@ bool InvokeVcsPluginInitV3(
         result = reinterpret_cast<InitFn>(entry)(context);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = ERROR_UNHANDLED_EXCEPTION;
+        exception_code = GetExceptionCode();
         return false;
     }
 }

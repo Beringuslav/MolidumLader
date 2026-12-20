@@ -2166,9 +2166,7 @@ bool HasX86BridgeExports(const std::string& path) {
                 nt_offset + sizeof(signature), &header, sizeof(header)) &&
             header.Machine == IMAGE_FILE_MACHINE_I386 &&
             header.NumberOfSections > 0 && header.NumberOfSections <= 96 &&
-            header.SizeOfOptionalHeader >=
-                offsetof(IMAGE_OPTIONAL_HEADER32, DataDirectory) +
-                (IMAGE_DIRECTORY_ENTRY_EXPORT + 1) * sizeof(IMAGE_DATA_DIRECTORY) &&
+            header.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER32) &&
             ReadPeFileRange(file, static_cast<ULONGLONG>(size.QuadPart),
                 nt_offset + sizeof(signature) + sizeof(header),
                 &optional, sizeof(optional)) &&
@@ -2176,6 +2174,7 @@ bool HasX86BridgeExports(const std::string& path) {
     }
 
     std::vector<IMAGE_SECTION_HEADER> sections;
+    IMAGE_EXPORT_DIRECTORY directory{};
     if (valid) {
         sections.resize(header.NumberOfSections);
         const ULONGLONG section_offset =
@@ -2192,7 +2191,6 @@ bool HasX86BridgeExports(const std::string& path) {
     if (valid) {
         const IMAGE_DATA_DIRECTORY exports =
             optional.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-        IMAGE_EXPORT_DIRECTORY directory{};
         ULONGLONG directory_offset = 0;
         valid = exports.VirtualAddress != 0 &&
             exports.Size >= sizeof(directory) &&

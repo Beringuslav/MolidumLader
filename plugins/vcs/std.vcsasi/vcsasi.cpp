@@ -2939,7 +2939,8 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
-    Log("native x64 ASI/DLL handler initialized; x86 bridge ABI v1 %s.",
+    Log("native x64 ASI/DLL handler initialized; x86 bridge worker %s "
+        "(VCSML ABI v1 modules only).",
         g_worker_path.empty() ? "unavailable" : "ready");
     return 0;
 }
@@ -3130,7 +3131,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
 }
 
 const char* GetVersion(modloader_plugin_t*) {
-    return "0.2";
+    return "0.3";
 }
 
 const char* GetAuthor(modloader_plugin_t*) {

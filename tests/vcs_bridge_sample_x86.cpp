@@ -6,6 +6,7 @@
 static const VCSML_BridgeHostAPI* g_host = nullptr;
 static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
+static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
 
 bool IsCurrentDirectoryPath(const char* expected_path) {
@@ -97,8 +98,9 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
          !std::strstr(module_path, "bridge_sample_x86.asi")))
         return 8;
 
+    strncpy_s(g_module_path, module_path, _TRUNCATE);
     g_init_translation_directory_active =
-        IsCurrentDirectoryTranslationDirectory(module_path);
+        IsCurrentDirectoryTranslationDirectory(g_module_path);
     if (!g_init_translation_directory_active) return 12;
 
     char module_data[64] = {};
@@ -184,11 +186,9 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
-    char module_path[MAX_PATH] = {};
     const bool translated_directory_active =
-        g_init_translation_directory_active && g_host &&
-        g_host->get_module_path(module_path, sizeof(module_path)) &&
-        IsCurrentDirectoryTranslationDirectory(module_path);
+        g_init_translation_directory_active &&
+        IsCurrentDirectoryTranslationDirectory(g_module_path);
 
     HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

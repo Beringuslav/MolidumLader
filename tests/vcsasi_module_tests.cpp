@@ -574,6 +574,123 @@ void TestInstallAndUninstallNativeModule(
     RemoveDirectoryA(temp_name);
 }
 
+void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
+    Require(bridge_sample_path && bridge_sample_path[0],
+        "The x86 bridge sample DLL path was not supplied by the test runner.");
+
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate an x86 bridge install test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the x86 bridge install test directory.");
+
+    const std::string root = std::string(temp_name) + "\\";
+    const std::string modloader_directory = root + "modloader";
+    const std::string mods_directory = modloader_directory + "\\mods";
+    const std::string module_directory = mods_directory + "\\bridge-sample";
+    Require(CreateDirectoryA(modloader_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(mods_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_directory.c_str(), nullptr) != FALSE,
+        "Could not create the x86 bridge module directory hierarchy.");
+
+    const std::string module_path =
+        module_directory + "\\bridge_sample_x86.asi";
+    Require(CopyFileA(bridge_sample_path, module_path.c_str(), FALSE) != FALSE,
+        "Could not copy the x86 bridge sample into the Mod Loader directory.");
+
+    const auto write_text = [](const std::string& path, const char* contents) {
+        HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        Require(output != INVALID_HANDLE_VALUE,
+            "Could not create an x86 bridge path test fixture.");
+        const DWORD length = static_cast<DWORD>(std::strlen(contents));
+        DWORD written = 0;
+        const BOOL okay = WriteFile(output, contents, length, &written, nullptr);
+        CloseHandle(output);
+        Require(okay != FALSE && written == length,
+            "Could not write an x86 bridge path test fixture.");
+    };
+    write_text(root + "bridge_probe.txt", "bridge-test-ok");
+    write_text(module_directory + "\\bridge_module_probe.txt", "module-local-ok");
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory),
+        "Could not save the current directory for x86 bridge installation.");
+
+    const std::string previous_game_root = g_game_root;
+    modloader_t loader{};
+    loader.gamepath = root.c_str();
+    modloader_plugin_t plugin{};
+    plugin.loader = &loader;
+    Require(OnStartup(&plugin) == 0,
+        "std.vcsasi failed to initialize the x86 bridge worker path.");
+
+    modloader_mod_t mod{};
+    mod.id = 0x5643534D4C584836ull;
+    modloader_file_t file{};
+    file.buffer = module_path.c_str();
+    file.pos_eos = static_cast<std::uint8_t>(module_path.size());
+    file.pos_filedir = static_cast<std::uint8_t>(
+        module_path.find_last_of("\\/") + 1);
+    file.hash = 0xB12D63A5u;
+    file.parent = &mod;
+    LARGE_INTEGER file_size{};
+    HANDLE module_file = CreateFileA(module_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(module_file != INVALID_HANDLE_VALUE &&
+        GetFileSizeEx(module_file, &file_size) != FALSE,
+        "Could not read the x86 bridge sample size.");
+    CloseHandle(module_file);
+    file.size = static_cast<std::uint64_t>(file_size.QuadPart);
+
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
+        "The bridge-aware x86 ASI was not claimed by std.vcsasi.");
+    Require(InstallFile(nullptr, &file) == 0,
+        "std.vcsasi failed to install a bridge-aware x86 ASI.");
+    Require(g_bridge_workers.size() == 1,
+        "The bridge-aware x86 ASI did not create exactly one worker process.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The x86 bridge module could not write a file through the host API.");
+
+    Require(UninstallFile(nullptr, &file) == 0,
+        "std.vcsasi failed to uninstall the bridge-aware x86 ASI.");
+    Require(g_bridge_workers.empty(),
+        "The x86 bridge worker remained active after uninstall.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\bridge_shutdown_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The x86 bridge shutdown callback did not run.");
+
+    std::ifstream shutdown_file(
+        module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
+    const std::string shutdown_text(
+        (std::istreambuf_iterator<char>(shutdown_file)),
+        std::istreambuf_iterator<char>());
+    Require(shutdown_text == "shutdown-ok",
+        "The x86 bridge shutdown callback did not retain the module translation directory.");
+
+    Require(OnShutdown(&plugin) == 0,
+        "std.vcsasi failed to shut down after the x86 bridge integration test.");
+    g_game_root = previous_game_root;
+    Require(SetCurrentDirectoryA(previous_directory) != FALSE,
+        "Could not restore the current directory after x86 bridge installation.");
+
+    DeleteFileA((module_directory + "\\bridge_write_probe.txt").c_str());
+    DeleteFileA((module_directory + "\\bridge_shutdown_probe.txt").c_str());
+    DeleteFileA((module_directory + "\\bridge_module_probe.txt").c_str());
+    DeleteFileA((root + "bridge_probe.txt").c_str());
+    DeleteFileA(module_path.c_str());
+    RemoveDirectoryA(module_directory.c_str());
+    RemoveDirectoryA(mods_directory.c_str());
+    RemoveDirectoryA(modloader_directory.c_str());
+    RemoveDirectoryA(temp_name);
+}
+
 void TestBridgeGameFilePathUsesVcsfsResolver() {
     modloader_plugin_t* previous_plugin = g_plugin;
     const std::string previous_game_root = g_game_root;
@@ -916,6 +1033,7 @@ int main(int argc, char** argv) {
         TestX86PeAcceptedByBridgeClassifier();
         TestX86BridgeExportDetection(argv[3]);
         TestGetBehaviourRejectsLegacyX86WithoutBridge();
+        TestInstallAndUninstallX86BridgeModule(argv[3]);
         TestMalformedOptionalHeaderRejected();
         TestOriginalBehaviourOverrideSemantics();
         TestCleoModuleBehaviour();

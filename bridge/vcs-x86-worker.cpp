@@ -67,6 +67,7 @@ using LdrUnregisterDllNotificationFn = LONG (NTAPI *)(PVOID);
 LdrRegisterDllNotificationFn g_ldr_register_dll_notification = nullptr;
 LdrUnregisterDllNotificationFn g_ldr_unregister_dll_notification = nullptr;
 PVOID g_dll_notification_cookie = nullptr;
+volatile LONG g_dll_notification_failures = 0;
 
 using GetFileAttributesAFn = DWORD (WINAPI*)(LPCSTR);
 using GetFileAttributesWFn = DWORD (WINAPI*)(LPCWSTR);
@@ -182,14 +183,52 @@ bool PatchModulePathImports(HMODULE module);
 void RestoreModuleImportPatches(HMODULE module);
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
-    auto* cursor = static_cast<unsigned char*>(data);
-    DWORD total = 0;
-    while (total < size) {
-        DWORD read = 0;
-        if (!ReadFile(handle, cursor + total, size - total, &read, nullptr) || read == 0)
-            return false;
-        total += read;
+
+    DWORD required_bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), nullptr, 0, &required_bytes) ||
+        required_bytes < sizeof(HMODULE))
+        return false;
+
+    std::vector<HMODULE> modules(
+        (static_cast<std::size_t>(required_bytes) + sizeof(HMODULE) - 1) /
+        sizeof(HMODULE));
+    DWORD returned_bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), modules.data(),
+            static_cast<DWORD>(modules.size() * sizeof(HMODULE)),
+            &returned_bytes))
+        return false;
+
+    const std::size_t count = std::min<std::size_t>(
+        modules.size(), returned_bytes / sizeof(HMODULE));
+    char module_path[MAX_PATH * 4] = {};
+    HMODULE main_module = GetModuleHandleA(nullptr);
+    for (std::size_t i = 0; i < count; ++i) {
+        HMODULE module = modules[i];
+        if (!module || module == main_module) continue;
+
+        std::string translation_directory;
+        if (!FindModulePathContext(module, translation_directory)) {
+            module_path[0] = '\0';
+            const DWORD length = GetModuleFileNameExA(
+                GetCurrentProcess(), module, module_path,
+                static_cast<DWORD>(sizeof(module_path)));
+            if (!length || length >= sizeof(module_path) ||
+                !vcsml_module_path::IsWithinRoot(module_path, g_game_root))
+                continue;
+            translation_directory = vcsml_module_path::TranslationDirectory(
+                module_path, !IsCleoModulePath(module_path));
+            if (translation_directory.empty()) continue;
+            RegisterModulePathContext(module, translation_directory);
+        }
+
+        if (!PatchModulePathImports(module))
+            HostLog("x86 bridge: one game or dependent module had an invalid or unpatchable import table.");
     }
+    const LONG notification_failures =
+        InterlockedExchange(&g_dll_notification_failures, 0);
+    if (notification_failures > 0)
+        HostLog("x86 bridge: %ld DLL notification path-context or import-patch operations failed.",
+            notification_failures);
     return true;
 }
 
@@ -332,7 +371,7 @@ void RegisterModulePathContext(HMODULE module, const std::string& translation_di
         else
             g_module_path_contexts.push_back({module, translation_directory});
     } catch (...) {
-        HostLog("x86 bridge: could not retain a dependent-module path context.");
+        InterlockedIncrement(&g_dll_notification_failures);
     }
     ReleaseSRWLockExclusive(&g_module_path_contexts_lock);
 }
@@ -368,7 +407,7 @@ VOID CALLBACK OnDllNotification(
         if (g_pending_translation_directory && !g_pending_translation_directory->empty()) {
             RegisterModulePathContext(module, *g_pending_translation_directory);
             if (!PatchModulePathImports(module))
-                HostLog("x86 bridge: could not patch imports for a newly loaded dependent module.");
+                InterlockedIncrement(&g_dll_notification_failures);
         }
     } else if (reason == 2) {
         RestoreModuleImportPatches(module);

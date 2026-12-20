@@ -259,6 +259,10 @@ inline bool ResolveAlreadyTranslatedPathA(
     return true;
 }
 
+inline bool ToWide(const std::string& input, std::wstring& output);
+inline bool FullPathW(const std::wstring& input, std::wstring& output);
+inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root);
+
 inline bool ResolveAlreadyTranslatedPathW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& resolved) {
@@ -280,10 +284,6 @@ inline bool ResolveAlreadyTranslatedPathW(
     resolved = std::move(full);
     return true;
 }
-
-inline bool ToWide(const std::string& input, std::wstring& output);
-inline bool FullPathW(const std::wstring& input, std::wstring& output);
-inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root);
 
 inline bool CurrentDirectoryRelativeA(const std::string& game_root,
                                       std::string& relative) {

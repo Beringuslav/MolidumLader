@@ -2869,14 +2869,24 @@ void StopBridgeWorker(BridgeWorker* worker) {
         // the loader's uninstall path. The worker is terminated below if it
         // cannot consume this command promptly.
         DWORD nonblocking_mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
-        SetNamedPipeHandleState(worker->pipe, &nonblocking_mode, nullptr, nullptr);
+        const bool nonblocking_ready = SetNamedPipeHandleState(
+            worker->pipe, &nonblocking_mode, nullptr, nullptr) != FALSE;
 
         MessageHeader shutdown{};
         shutdown.magic = kMagic;
         shutdown.version = kVersion;
         shutdown.type = vcsml_bridge::Shutdown;
-        if (!WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown)))
-            Log("could not queue x86 bridge shutdown command; forcing bounded worker termination.");
+        const bool shutdown_queued = nonblocking_ready &&
+            WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
+        if (!shutdown_queued) {
+            Log("could not queue x86 bridge shutdown command (Win32 error 0x%08lX); "
+                "forcing worker termination.",
+                static_cast<unsigned long>(GetLastError()));
+            if (worker->host_thread)
+                CancelSynchronousIo(worker->host_thread);
+            if (worker->process)
+                TerminateProcess(worker->process, ERROR_CANCELLED);
+        }
     }
 
     bool process_stopped = !worker->process ||

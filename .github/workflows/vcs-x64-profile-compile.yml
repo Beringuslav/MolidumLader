@@ -2,6 +2,11 @@
 # Registered on the default branch; this branch carries the target-specific implementation.
 name: Build MolidumLader
 
+# Keep only the newest validation run for this branch; superseded pushes must not pile up.
+concurrency:
+  group: vcs-x64-profile-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:

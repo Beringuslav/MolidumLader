@@ -2864,6 +2864,7 @@ std::string QuoteCommandLineArgument(const std::string& value) {
 void StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return;
 
+    Log("x86 bridge shutdown: begin for %s.", worker->identity.c_str());
     if (worker->pipe != INVALID_HANDLE_VALUE) {
         // Shutdown is best-effort: never let a full or disconnected pipe block
         // the loader's uninstall path. The worker is terminated below if it
@@ -2878,6 +2879,8 @@ void StopBridgeWorker(BridgeWorker* worker) {
         shutdown.type = vcsml_bridge::Shutdown;
         const bool shutdown_queued = nonblocking_ready &&
             WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
+        Log("x86 bridge shutdown: command queued=%u, nonblocking=%u.",
+            shutdown_queued ? 1u : 0u, nonblocking_ready ? 1u : 0u);
         if (!shutdown_queued) {
             Log("could not queue x86 bridge shutdown command (Win32 error 0x%08lX); "
                 "forcing worker termination.",
@@ -2889,8 +2892,10 @@ void StopBridgeWorker(BridgeWorker* worker) {
         }
     }
 
+    Log("x86 bridge shutdown: waiting for worker process.");
     bool process_stopped = !worker->process ||
         WaitForSingleObject(worker->process, 3000) == WAIT_OBJECT_0;
+    Log("x86 bridge shutdown: process stopped=%u.", process_stopped ? 1u : 0u);
     if (!process_stopped) {
         // A worker can be waiting for an RPC reply while the host is shutting
         // it down. Break the host-side synchronous pipe operation before
@@ -2904,7 +2909,10 @@ void StopBridgeWorker(BridgeWorker* worker) {
     }
 
     if (worker->host_thread) {
+        Log("x86 bridge shutdown: waiting for host thread.");
         DWORD thread_wait = WaitForSingleObject(worker->host_thread, 3000);
+        Log("x86 bridge shutdown: host thread wait result=0x%08lX.",
+            static_cast<unsigned long>(thread_wait));
         if (thread_wait == WAIT_TIMEOUT) {
             CancelSynchronousIo(worker->host_thread);
             if (worker->pipe != INVALID_HANDLE_VALUE) {
@@ -2937,6 +2945,7 @@ void StopBridgeWorker(BridgeWorker* worker) {
             Log("x86 bridge worker process did not signal exit after termination.");
         CloseHandle(worker->process);
     }
+    Log("x86 bridge shutdown: complete.");
     delete worker;
 }
 

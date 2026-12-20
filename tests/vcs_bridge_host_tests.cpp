@@ -163,6 +163,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             return false;
 
         std::vector<unsigned char> response;
+        if (request.type == ResolveGameFilePath && !payload.empty()) {
+            payload.back() = 0;
+            std::fprintf(stderr, "bridge ResolveGameFilePath=[%s]\\n",
+                reinterpret_cast<const char*>(payload.data()));
+        }
         switch (request.type) {
         case Log:
             if (!payload.empty()) {

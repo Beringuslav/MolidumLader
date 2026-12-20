@@ -33,6 +33,7 @@ HANDLE g_pipe = INVALID_HANDLE_VALUE;
 SRWLOCK g_pipe_lock = SRWLOCK_INIT;
 uint32_t g_request_id = 1;
 volatile LONG g_shutdown_requested = 0;
+thread_local bool g_in_shutdown_callback = false;
 HMODULE g_module = nullptr;
 std::string g_module_path;
 VCSML_BridgeTickFn g_tick = nullptr;
@@ -217,6 +218,9 @@ bool SendMessage(uint32_t type, const void* payload, uint32_t payload_size,
     } guard;
 
     if (g_pipe == INVALID_HANDLE_VALUE || payload_size > VCSML_BRIDGE_MAX_MESSAGE)
+        return false;
+    if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0 &&
+        type != Ready && !g_in_shutdown_callback)
         return false;
 
     MessageHeader header{};
@@ -3218,7 +3222,11 @@ int Run(const char* pipe_name, const char* module_path) {
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
-        if (initialize_called && g_shutdown) g_shutdown();
+        if (initialize_called && g_shutdown) {
+            g_in_shutdown_callback = true;
+            g_shutdown();
+            g_in_shutdown_callback = false;
+        }
         UnregisterDllNotifications();
         RestoreAllImportPatches();
         FreeLibrary(g_module);
@@ -3233,24 +3241,45 @@ int Run(const char* pipe_name, const char* module_path) {
         if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0)
             break;
 
-        DWORD available = 0;
-        if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr)) break;
-        if (available >= sizeof(MessageHeader)) {
-            MessageHeader command{};
-            if (!ReadExact(g_pipe, &command, sizeof(command)) ||
-                command.magic != kMagic || command.version != kVersion ||
-                command.type != Shutdown || command.payload_size != 0)
-                break;
-            running = false;
-            continue;
+        bool pipe_ok = true;
+        bool shutdown_command = false;
+        AcquireSRWLockExclusive(&g_pipe_lock);
+        if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) == 0) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr)) {
+                pipe_ok = false;
+            } else if (available >= sizeof(MessageHeader)) {
+                MessageHeader command{};
+                if (!ReadExact(g_pipe, &command, sizeof(command)) ||
+                    command.magic != kMagic || command.version != kVersion ||
+                    command.type != Shutdown || command.payload_size != 0) {
+                    pipe_ok = false;
+                } else {
+                    shutdown_command = true;
+                }
+            }
         }
+        ReleaseSRWLockExclusive(&g_pipe_lock);
+
+        if (!pipe_ok) break;
+        if (shutdown_command) {
+            InterlockedExchange(&g_shutdown_requested, 1);
+            break;
+        }
+        if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0)
+            break;
+
         if (g_tick) g_tick();
         if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0)
             break;
         Sleep(16);
     }
 
-    if (g_shutdown) g_shutdown();
+    if (g_shutdown) {
+        g_in_shutdown_callback = true;
+        g_shutdown();
+        g_in_shutdown_callback = false;
+    }
     UnregisterDllNotifications();
     RestoreAllImportPatches();
     if (g_module) FreeLibrary(g_module);

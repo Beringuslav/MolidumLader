@@ -140,6 +140,32 @@ bool IsCurrentDirectoryGameRoot() {
     return _stricmp(current_directory, g_game_root) == 0;
 }
 
+bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
+    if (!module) return false;
+    char loaded_path[32768] = {};
+    char normalized_loaded_path[32768] = {};
+    char normalized_expected_path[32768] = {};
+    const DWORD loaded_length = GetModuleFileNameA(
+        module, loaded_path, static_cast<DWORD>(sizeof(loaded_path)));
+    const DWORD loaded_full_length = loaded_length
+        ? GetFullPathNameA(loaded_path,
+            static_cast<DWORD>(sizeof(normalized_loaded_path)),
+            normalized_loaded_path, nullptr) : 0;
+    const DWORD expected_full_length = GetFullPathNameA(
+        expected_path.c_str(), static_cast<DWORD>(sizeof(normalized_expected_path)),
+        normalized_expected_path, nullptr);
+    using DependencyProbe = unsigned char (__cdecl *)();
+    auto probe = reinterpret_cast<DependencyProbe>(
+        GetProcAddress(module, "VCSML_BridgeDependencyProbe"));
+    const bool valid = loaded_length && loaded_length < sizeof(loaded_path) &&
+        loaded_full_length && loaded_full_length < sizeof(normalized_loaded_path) &&
+        expected_full_length && expected_full_length < sizeof(normalized_expected_path) &&
+        _stricmp(normalized_loaded_path, normalized_expected_path) == 0 &&
+        probe && probe() == 'm';
+    FreeLibrary(module);
+    return valid;
+}
+
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
@@ -285,36 +311,22 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         const std::string dependency_name =
             dependency_full_path.substr(dependency_separator + 1);
 
-        HMODULE dependency = LoadLibraryA(dependency_name.c_str());
-        if (!dependency) return 86;
-        char loaded_path[32768] = {};
-        char expected_path[32768] = {};
-        char loaded_full_path[32768] = {};
-        const DWORD loaded_length = GetModuleFileNameA(
-            dependency, loaded_path, static_cast<DWORD>(sizeof(loaded_path)));
-        const DWORD expected_length = GetFullPathNameA(
-            dependency_full_path.c_str(), static_cast<DWORD>(sizeof(expected_path)),
-            expected_path, nullptr);
-        const DWORD loaded_full_length = loaded_length
-            ? GetFullPathNameA(loaded_path, static_cast<DWORD>(sizeof(loaded_full_path)),
-                loaded_full_path, nullptr) : 0;
-        if (!loaded_length || loaded_length >= sizeof(loaded_path) ||
-            !expected_length || expected_length >= sizeof(expected_path) ||
-            !loaded_full_length || loaded_full_length >= sizeof(loaded_full_path) ||
-            _stricmp(loaded_full_path, expected_path) != 0) {
-            FreeLibrary(dependency);
+        const std::wstring dependency_name_w(
+            dependency_name.begin(), dependency_name.end());
+        if (!VerifyLoadedDependency(
+                LoadLibraryA(dependency_name.c_str()), dependency_full_path))
+            return 86;
+        if (!VerifyLoadedDependency(
+                LoadLibraryW(dependency_name_w.c_str()), dependency_full_path))
             return 87;
-        }
-        using DependencyProbe = unsigned char (__cdecl *)();
-        auto dependency_probe = reinterpret_cast<DependencyProbe>(
-            GetProcAddress(dependency, "VCSML_BridgeDependencyProbe"));
-        if (!dependency_probe) {
-            FreeLibrary(dependency);
+        if (!VerifyLoadedDependency(
+                LoadLibraryExA(dependency_name.c_str(), nullptr, 0),
+                dependency_full_path))
             return 88;
-        }
-        const unsigned char dependency_probe_byte = dependency_probe();
-        FreeLibrary(dependency);
-        if (dependency_probe_byte != 'm') return 89;
+        if (!VerifyLoadedDependency(
+                LoadLibraryExW(dependency_name_w.c_str(), nullptr, 0),
+                dependency_full_path))
+            return 89;
     }
 
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||

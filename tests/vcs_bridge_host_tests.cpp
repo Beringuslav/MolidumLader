@@ -654,6 +654,10 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         std::string(dependency_directory) + "\\bridge_dependency_x86.dll";
     if (!CopyFileA(dependency_source.c_str(), dependency_path.c_str(), FALSE))
         return 30;
+    const std::string module_dependency_path =
+        module_directory + "\\bridge_dependency_x86.dll";
+    if (!CopyFileA(dependency_source.c_str(), module_dependency_path.c_str(), FALSE))
+        return 35;
 
     const std::string module_profile_path =
         module_directory + "\\bridge_profile.ini";
@@ -734,14 +738,32 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         static_cast<DWORD>(sizeof(previous_dependency_environment)));
     if (previous_dependency_environment_length >= sizeof(previous_dependency_environment))
         return 31;
+    char previous_module_dependency_environment[MAX_PATH] = {};
+    const DWORD previous_module_dependency_environment_length = GetEnvironmentVariableA(
+        "VCSML_BRIDGE_TEST_MODULE_DEPENDENCY",
+        previous_module_dependency_environment,
+        static_cast<DWORD>(sizeof(previous_module_dependency_environment)));
+    if (previous_module_dependency_environment_length >=
+        sizeof(previous_module_dependency_environment))
+        return 36;
     if (!SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
             dependency_path.c_str()))
         return 32;
+    if (!SetEnvironmentVariableA("VCSML_BRIDGE_TEST_MODULE_DEPENDENCY",
+            module_dependency_path.c_str())) {
+        SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
+            previous_dependency_environment_length
+                ? previous_dependency_environment : nullptr);
+        return 37;
+    }
     const BOOL process_created = CreateProcessA(worker.c_str(), command_line.data(),
         nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, game_root, &startup, &process);
     SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
         previous_dependency_environment_length
             ? previous_dependency_environment : nullptr);
+    SetEnvironmentVariableA("VCSML_BRIDGE_TEST_MODULE_DEPENDENCY",
+        previous_module_dependency_environment_length
+            ? previous_module_dependency_environment : nullptr);
     if (!process_created) {
         CloseHandle(pipe);
         DeleteFileA(probe_path.c_str());
@@ -881,6 +903,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(write_probe_path.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_path.c_str());
+    DeleteFileA(module_dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(dependency_directory);

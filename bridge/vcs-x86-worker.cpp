@@ -39,6 +39,7 @@ VCSML_BridgeShutdownFn g_shutdown = nullptr;
 
 std::string g_game_root;
 std::string g_translation_directory;
+std::string g_windows_directory;
 std::vector<vcsml_iat::Patch> g_import_patches;
 SRWLOCK g_import_patches_lock = SRWLOCK_INIT;
 
@@ -360,14 +361,31 @@ private:
     const std::string* previous_;
 };
 
+bool IsWindowsSystemDll(const VCSML_UNICODE_STRING* full_name) {
+    if (g_windows_directory.empty() || !full_name || !full_name->Buffer ||
+        full_name->Length == 0)
+        return false;
+    const int wide_length = static_cast<int>(
+        full_name->Length / sizeof(wchar_t));
+    const int ansi_length = WideCharToMultiByte(CP_ACP, 0,
+        full_name->Buffer, wide_length, nullptr, 0, nullptr, nullptr);
+    if (ansi_length <= 0) return false;
+    std::string path(static_cast<std::size_t>(ansi_length), '\\0');
+    if (!WideCharToMultiByte(CP_ACP, 0, full_name->Buffer, wide_length,
+            &path[0], ansi_length, nullptr, nullptr))
+        return false;
+    return vcsml_module_path::IsWithinRoot(path, g_windows_directory);
+}
+
 VOID CALLBACK OnDllNotification(
     ULONG reason, const VCSML_LDR_DLL_NOTIFICATION_DATA* notification, PVOID) {
-    if (!notification) return;
+    if (!notification || (reason != 1 && reason != 2)) return;
     HMODULE module = reinterpret_cast<HMODULE>(
         reason == 1 ? notification->Loaded.DllBase : notification->Unloaded.DllBase);
     if (!module) return;
     if (reason == 1) {
-        if (g_pending_translation_directory && !g_pending_translation_directory->empty()) {
+        if (g_pending_translation_directory && !g_pending_translation_directory->empty() &&
+            !IsWindowsSystemDll(notification->Loaded.FullDllName)) {
             RegisterModulePathContext(module, *g_pending_translation_directory);
             if (!PatchModulePathImports(module))
                 InterlockedIncrement(&g_dll_notification_failures);
@@ -2920,6 +2938,11 @@ int Run(const char* pipe_name, const char* module_path) {
     }
     g_game_root.assign(game_root_buffer);
     g_translation_directory = translation_directory;
+    char windows_directory[MAX_PATH] = {};
+    const UINT windows_directory_length =
+        GetWindowsDirectoryA(windows_directory, MAX_PATH);
+    if (windows_directory_length && windows_directory_length < MAX_PATH)
+        g_windows_directory.assign(windows_directory, windows_directory_length);
     InitializeOriginalPathFunctions();
 
     if (!RegisterDllNotifications()) {

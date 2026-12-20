@@ -241,6 +241,46 @@ inline bool IsWithinRoot(const std::string& candidate, const std::string& game_r
     return path[root.size()] == '\\';
 }
 
+// Preserve absolute paths that an outer path wrapper has already redirected
+// into this module's translation directory. Rewriting them again would
+// duplicate the mod-folder prefix (for example, mod\mod\texture.txd).
+inline bool ResolveAlreadyTranslatedPathA(
+    const std::string& translation_directory,
+    const char* requested, std::string& resolved) {
+    resolved.clear();
+    if (!requested || !IsAbsolute(NormalizeSeparators(requested)))
+        return false;
+    std::string full, module_root;
+    if (!FullPathA(requested, full) ||
+        !FullPathA(translation_directory, module_root) ||
+        !IsWithinRoot(full, module_root))
+        return false;
+    resolved = std::move(full);
+    return true;
+}
+
+inline bool ResolveAlreadyTranslatedPathW(
+    const std::string& translation_directory,
+    const wchar_t* requested, std::wstring& resolved) {
+    resolved.clear();
+    if (!requested || !requested[0]) return false;
+    const std::wstring value(requested);
+    const bool absolute =
+        (value.size() >= 2 && value[0] == L'\\' && value[1] == L'\\') ||
+        (value.size() >= 3 && value[1] == L':' &&
+            (value[2] == L'\\' || value[2] == L'/')) ||
+        value[0] == L'\\' || value[0] == L'/';
+    if (!absolute) return false;
+    std::wstring translation_wide, full, module_root;
+    if (!ToWide(translation_directory, translation_wide) ||
+        !FullPathW(value, full) ||
+        !FullPathW(translation_wide, module_root) ||
+        !IsWithinRoot(full, module_root))
+        return false;
+    resolved = std::move(full);
+    return true;
+}
+
 inline bool ToWide(const std::string& input, std::wstring& output);
 inline bool FullPathW(const std::wstring& input, std::wstring& output);
 inline bool IsWithinRoot(const std::wstring& candidate, const std::wstring& game_root);
@@ -308,6 +348,9 @@ inline bool CurrentDirectoryRelativeW(const std::string& game_root,
 inline bool BuildAbsoluteCandidateA(const std::string& game_root,
                                     const std::string& translation_directory,
                                     const char* requested, std::string& candidate) {
+    if (ResolveAlreadyTranslatedPathA(
+            translation_directory, requested, candidate))
+        return true;
     std::string absolute;
     std::string root;
     if (!FullPathA(requested, absolute) || !FullPathA(game_root, root))
@@ -333,6 +376,9 @@ inline bool BuildAbsoluteCandidateW(const std::string& game_root,
     if (!ToWide(game_root, root_wide) ||
         !ToWide(translation_directory, directory_wide))
         return false;
+    if (ResolveAlreadyTranslatedPathW(
+            translation_directory, requested, candidate))
+        return true;
     std::wstring absolute;
     std::wstring root;
     if (!FullPathW(requested, absolute) || !FullPathW(root_wide, root))

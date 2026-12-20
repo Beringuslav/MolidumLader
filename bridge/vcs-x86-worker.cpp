@@ -510,26 +510,6 @@ bool GetGameRelativePathA(const char* requested, std::string& relative) {
     return !relative.empty();
 }
 
-// A path may already have been translated by an outer D3DX/BASS
-// wrapper. Preserve it when a lower-level Win32/CRT wrapper sees it again.
-bool ResolveAlreadyTranslatedPathA(
-    const std::string& translation_directory,
-    const char* requested, std::string& resolved) {
-    resolved.clear();
-    if (!requested || !vcsml_module_path::IsAbsolute(
-            vcsml_module_path::NormalizeSeparators(requested)))
-        return false;
-
-    std::string full_path, module_root;
-    if (!vcsml_module_path::FullPathA(requested, full_path) ||
-        !vcsml_module_path::FullPathA(translation_directory, module_root) ||
-        !vcsml_module_path::IsWithinRoot(full_path, module_root))
-        return false;
-
-    resolved = std::move(full_path);
-    return true;
-}
-
 bool BuildWorkerModuleCandidateA(
     const std::string& translation_directory,
     const char* requested, std::string& candidate) {
@@ -538,7 +518,7 @@ bool BuildWorkerModuleCandidateA(
     const std::string normalized =
         vcsml_module_path::NormalizeSeparators(requested);
     if (vcsml_module_path::IsAbsolute(normalized)) {
-        if (ResolveAlreadyTranslatedPathA(
+        if (vcsml_module_path::ResolveAlreadyTranslatedPathA(
                 translation_directory, requested, candidate))
             return true;
         return vcsml_module_path::BuildAbsoluteCandidateA(
@@ -577,24 +557,6 @@ bool IsAbsoluteWidePath(const std::wstring& path) {
         (!path.empty() && (path[0] == L'\\' || path[0] == L'/'));
 }
 
-bool ResolveAlreadyTranslatedPathW(
-    const std::string& translation_directory,
-    const wchar_t* requested, std::wstring& resolved) {
-    resolved.clear();
-    if (!requested || !IsAbsoluteWidePath(std::wstring(requested)))
-        return false;
-
-    std::wstring translation_wide, full_path, module_root;
-    if (!vcsml_module_path::ToWide(translation_directory, translation_wide) ||
-        !vcsml_module_path::FullPathW(std::wstring(requested), full_path) ||
-        !vcsml_module_path::FullPathW(translation_wide, module_root) ||
-        !vcsml_module_path::IsWithinRoot(full_path, module_root))
-        return false;
-
-    resolved = std::move(full_path);
-    return true;
-}
-
 bool BuildWorkerModuleCandidateW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& candidate) {
@@ -603,7 +565,7 @@ bool BuildWorkerModuleCandidateW(
     std::wstring normalized(requested);
     std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
     if (IsAbsoluteWidePath(normalized)) {
-        if (ResolveAlreadyTranslatedPathW(
+        if (vcsml_module_path::ResolveAlreadyTranslatedPathW(
                 translation_directory, requested, candidate))
             return true;
         return vcsml_module_path::BuildAbsoluteCandidateW(
@@ -636,7 +598,7 @@ bool ResolveWorkerGamePathA(
     const std::string& translation_directory,
     const char* requested, std::string& resolved) {
     resolved.clear();
-    if (ResolveAlreadyTranslatedPathA(
+    if (vcsml_module_path::ResolveAlreadyTranslatedPathA(
             translation_directory, requested, resolved))
         return true;
     std::string module_candidate;
@@ -662,7 +624,7 @@ bool ResolveWorkerGamePathW(
     const std::string& translation_directory,
     const wchar_t* requested, std::wstring& resolved) {
     resolved.clear();
-    if (ResolveAlreadyTranslatedPathW(
+    if (vcsml_module_path::ResolveAlreadyTranslatedPathW(
             translation_directory, requested, resolved))
         return true;
     std::wstring candidate;

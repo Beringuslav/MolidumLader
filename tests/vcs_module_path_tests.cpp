@@ -259,6 +259,41 @@ void TestRelativeResolution(const std::string& root) {
 
     std::string resolved;
     WriteFileContents(root + "\\settings.ini", "base-game-root");
+
+    const std::string already_translated_path =
+        module_dir + "\\settings.ini";
+    Require(vcsml_module_path::ResolveExistingA(
+        root, translation, already_translated_path.c_str(), resolved),
+        "Could not resolve an absolute path already inside the module directory.");
+    Require(resolved == already_translated_path,
+        "An absolute module-local path was translated a second time.");
+
+    std::wstring already_translated_wide;
+    Require(vcsml_module_path::ToWide(already_translated_path, already_translated_wide),
+        "Could not convert the absolute module-local path.");
+    std::wstring already_translated_wide_result;
+    Require(vcsml_module_path::ResolveExistingW(
+        root, translation, already_translated_wide.c_str(), already_translated_wide_result),
+        "Wide lookup could not resolve an absolute path already inside the module directory.");
+    std::wstring expected_already_translated_wide;
+    Require(vcsml_module_path::ToWide(
+        already_translated_path, expected_already_translated_wide),
+        "Could not convert the expected absolute module-local path.");
+    Require(_wcsicmp(already_translated_wide_result.c_str(),
+        expected_already_translated_wide.c_str()) == 0,
+        "Wide absolute module-local path was translated a second time.");
+
+    Require(vcsml_module_path::ResolveCreatePathA(
+        root, translation, already_translated_path.c_str(),
+        OPEN_EXISTING, resolved) && resolved == already_translated_path,
+        "ANSI CreateFile lookup rewrote an already translated absolute path.");
+    std::wstring already_translated_create;
+    Require(vcsml_module_path::ResolveCreatePathW(
+        root, translation, already_translated_wide.c_str(),
+        OPEN_EXISTING, already_translated_create) &&
+        _wcsicmp(already_translated_create.c_str(),
+            expected_already_translated_wide.c_str()) == 0,
+        "Wide CreateFile lookup rewrote an already translated absolute path.");
     Require(vcsml_module_path::ResolveExistingA(root, translation,
         "settings.ini", resolved), "Could not resolve an existing module-local file.");
     Require(resolved == module_dir + "\\settings.ini",

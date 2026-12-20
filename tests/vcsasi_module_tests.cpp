@@ -627,8 +627,17 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     loader.gamepath = root.c_str();
     modloader_plugin_t plugin{};
     plugin.loader = &loader;
-    Require(OnStartup(&plugin) == 0,
-        "std.vcsasi failed to initialize the x86 bridge worker path.");
+
+    std::cout << "[x86 bridge integration] startup" << std::endl;
+    const int startup_result = OnStartup(&plugin);
+    bool install_ok = false;
+    bool worker_created = false;
+    bool write_probe_exists = false;
+    int uninstall_result = 1;
+    bool worker_stopped = false;
+    bool shutdown_marker_exists = false;
+    std::string shutdown_text;
+    int shutdown_result = 1;
 
     modloader_mod_t mod{};
     mod.id = 0x5643534D4C584836ull;
@@ -648,34 +657,32 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     CloseHandle(module_file);
     file.size = static_cast<std::uint64_t>(file_size.QuadPart);
 
-    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
-        "The bridge-aware x86 ASI was not claimed by std.vcsasi.");
-    Require(InstallFile(nullptr, &file) == 0,
-        "std.vcsasi failed to install a bridge-aware x86 ASI.");
-    Require(g_bridge_workers.size() == 1,
-        "The bridge-aware x86 ASI did not create exactly one worker process.");
-    Require(GetFileAttributesA(
-        (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES,
-        "The x86 bridge module could not write a file through the host API.");
+    if (startup_result == 0) {
+        std::cout << "[x86 bridge integration] behavior preflight" << std::endl;
+        const int behaviour = GetBehaviour(nullptr, &file);
+        if (behaviour == MODLOADER_BEHAVIOUR_YES) {
+            std::cout << "[x86 bridge integration] install" << std::endl;
+            install_ok = InstallFile(nullptr, &file) == 0;
+            worker_created = g_bridge_workers.size() == 1;
+            write_probe_exists = GetFileAttributesA(
+                (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+        }
 
-    Require(UninstallFile(nullptr, &file) == 0,
-        "std.vcsasi failed to uninstall the bridge-aware x86 ASI.");
-    Require(g_bridge_workers.empty(),
-        "The x86 bridge worker remained active after uninstall.");
-    Require(GetFileAttributesA(
-        (module_directory + "\\bridge_shutdown_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES,
-        "The x86 bridge shutdown callback did not run.");
+        std::cout << "[x86 bridge integration] uninstall" << std::endl;
+        uninstall_result = UninstallFile(nullptr, &file);
+        worker_stopped = g_bridge_workers.empty();
+        shutdown_marker_exists = GetFileAttributesA(
+            (module_directory + "\\bridge_shutdown_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (shutdown_marker_exists) {
+            std::ifstream shutdown_file(
+                module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
+            shutdown_text.assign(
+                std::istreambuf_iterator<char>(shutdown_file),
+                std::istreambuf_iterator<char>());
+        }
+        shutdown_result = OnShutdown(&plugin);
+    }
 
-    std::ifstream shutdown_file(
-        module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
-    const std::string shutdown_text(
-        (std::istreambuf_iterator<char>(shutdown_file)),
-        std::istreambuf_iterator<char>());
-    Require(shutdown_text == "shutdown-ok",
-        "The x86 bridge shutdown callback did not retain the module translation directory.");
-
-    Require(OnShutdown(&plugin) == 0,
-        "std.vcsasi failed to shut down after the x86 bridge integration test.");
     g_game_root = previous_game_root;
     Require(SetCurrentDirectoryA(previous_directory) != FALSE,
         "Could not restore the current directory after x86 bridge installation.");
@@ -689,6 +696,23 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(modloader_directory.c_str());
     RemoveDirectoryA(temp_name);
+
+    Require(startup_result == 0,
+        "std.vcsasi failed to initialize the x86 bridge worker path.");
+    Require(install_ok,
+        "std.vcsasi failed to install a bridge-aware x86 ASI.");
+    Require(worker_created,
+        "The bridge-aware x86 ASI did not create exactly one worker process.");
+    Require(write_probe_exists,
+        "The x86 bridge module could not write a file through the host API.");
+    Require(uninstall_result == 0,
+        "std.vcsasi failed to uninstall the bridge-aware x86 ASI.");
+    Require(worker_stopped,
+        "The x86 bridge worker remained active after uninstall.");
+    Require(shutdown_marker_exists && shutdown_text == "shutdown-ok",
+        "The x86 bridge shutdown callback did not retain the module translation directory.");
+    Require(shutdown_result == 0,
+        "std.vcsasi failed to shut down after the x86 bridge integration test.");
 }
 
 void TestBridgeGameFilePathUsesVcsfsResolver() {

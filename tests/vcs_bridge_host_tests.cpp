@@ -277,7 +277,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             } else if (std::strcmp(requested, "bridge_root_only_cwd") == 0) {
                 requested_game_path = game_root + "\\\\bridge_root_only_cwd";
             } else if (std::strcmp(requested,
-                    "bridge_root_only_cwd\\\\bridge_root_only_probe.txt") == 0) {
+                    "bridge_root_only_cwd\\bridge_root_only_probe.txt") == 0) {
                 requested_game_path =
                     game_root + "\\\\bridge_root_only_cwd\\\\bridge_root_only_probe.txt";
             } else {

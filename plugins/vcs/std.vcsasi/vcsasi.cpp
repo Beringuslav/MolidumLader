@@ -1200,8 +1200,6 @@ ULONG_PTR FindOriginalImport(
     ReleaseSRWLockShared(&mutable_context->dynamic_imports_lock);
     if (original) return original;
 
-    ModulePathContext* mutable_context =
-        const_cast<ModulePathContext*>(context);
     AcquireSRWLockShared(&mutable_context->patches_lock);
     ULONG_PTR patched_original = 0;
     for (auto it = context->patches.rbegin(); it != context->patches.rend(); ++it) {

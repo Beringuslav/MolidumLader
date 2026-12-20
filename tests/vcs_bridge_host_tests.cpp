@@ -163,6 +163,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             return false;
 
         std::vector<unsigned char> response;
+        std::fprintf(stderr, "bridge host request type=%u payload_size=%u\\n",
+            request.type, request.payload_size);
         switch (request.type) {
         case Log:
             if (!payload.empty()) {
@@ -268,6 +270,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             payload.back() = 0;
             const char* requested =
                 reinterpret_cast<const char*>(payload.data());
+            std::fprintf(stderr, "bridge host path request=[%s]\\n", requested);
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
             if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)
@@ -504,7 +507,9 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA(game_root);
     if (!CreateDirectoryA(game_root, nullptr)) return 5;
 
-    const std::string module_directory = std::string(game_root) + "\\scripts";
+    // Exercise a regular Mod Loader folder rather than one of the
+    // special scripts/plugins/mss roots that translate to the game root.
+    const std::string module_directory = std::string(game_root) + "\\bridge_test";
     if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
         RemoveDirectoryA(game_root);
         return 15;
@@ -569,8 +574,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         CloseHandle(output);
         return okay != FALSE && written == 1;
     };
-    if (!write_probe_byte(module_dependency_probe_path, 'r') ||
-        !write_probe_byte(root_dependency_probe_path, 'm'))
+    if (!write_probe_byte(module_dependency_probe_path, 'm') ||
+        !write_probe_byte(root_dependency_probe_path, 'r'))
         return 27;
 
     char dependency_directory[MAX_PATH] = {};

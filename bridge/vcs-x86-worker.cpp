@@ -6,7 +6,7 @@
 
 #include <Windows.h>
 #include <shellapi.h>
-#include <TlHelp32.h>
+#include <Psapi.h>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_bridge/iat_patch.hpp>
 
@@ -531,23 +531,40 @@ bool PatchModulePathImports(HMODULE module) {
 }
 
 bool PatchLoadedGameModules() {
-    HANDLE snapshot = CreateToolhelp32Snapshot(
-        TH32CS_SNAPMODULE, GetCurrentProcessId());
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    DWORD required_bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), nullptr, 0, &required_bytes) ||
+        required_bytes < sizeof(HMODULE))
+        return false;
 
-    MODULEENTRY32A entry{};
-    entry.dwSize = sizeof(entry);
-    BOOL found = Module32FirstA(snapshot, &entry);
-    while (found) {
-        if (entry.hModule != GetModuleHandleA(nullptr) &&
-            vcsml_module_path::IsWithinRoot(entry.szExePath, g_game_root)) {
-            if (!PatchModulePathImports(entry.hModule)) {
-                HostLog("x86 bridge: one game-root module had an invalid or unpatchable import table.");
-            }
+    std::vector<HMODULE> modules(
+        (static_cast<std::size_t>(required_bytes) + sizeof(HMODULE) - 1) /
+        sizeof(HMODULE));
+    DWORD returned_bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), modules.data(),
+            static_cast<DWORD>(modules.size() * sizeof(HMODULE)),
+            &returned_bytes))
+        return false;
+
+    const std::size_t count = std::min<std::size_t>(
+        modules.size(), returned_bytes / sizeof(HMODULE));
+    char module_path[MAX_PATH * 4] = {};
+    HMODULE main_module = GetModuleHandleA(nullptr);
+    for (std::size_t i = 0; i < count; ++i) {
+        HMODULE module = modules[i];
+        if (!module || module == main_module) continue;
+
+        module_path[0] = '\0';
+        const DWORD length = GetModuleFileNameExA(
+            GetCurrentProcess(), module, module_path,
+            static_cast<DWORD>(sizeof(module_path)));
+        if (!length || length >= sizeof(module_path) ||
+            !vcsml_module_path::IsWithinRoot(module_path, g_game_root))
+            continue;
+
+        if (!PatchModulePathImports(module)) {
+            HostLog("x86 bridge: one game-root module had an invalid or unpatchable import table.");
         }
-        found = Module32NextA(snapshot, &entry);
     }
-    CloseHandle(snapshot);
     return true;
 }
 

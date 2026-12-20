@@ -152,6 +152,7 @@ HMODULE g_std_vcsasi_process_pin = nullptr;
 std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
 bool StopVcsPluginLoaderThread();
+bool PinStdVcsasiUntilProcessExit();
 
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
@@ -3131,7 +3132,10 @@ void RestoreModulePathImports(ModulePathContext* context) {
     if (!context) return;
     ScopedSrwExclusiveLock patches_guard(context->patches_lock);
     if (context->module) {
-        if (IsModuleStillLoaded(context->module))
+        const bool primary_live = context->full_path_wide.empty()
+            ? IsModuleStillLoaded(context->module)
+            : IsSameLoadedModulePath(context->module, context->full_path_wide);
+        if (primary_live)
             vcsml_iat::RestoreModule(context->module, context->patches);
         else
             vcsml_iat::DiscardModule(context->module, context->patches);

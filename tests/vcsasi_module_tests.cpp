@@ -297,6 +297,127 @@ modloader_shdata_t* MockFindVcsfsSharedData(const char* name) {
     return &g_test_vcsfs_shared_data;
 }
 
+
+void TestDynamicDependencyDllPathContext(
+    const char* parent_fixture_source, const char* dependency_fixture_source) {
+    Require(parent_fixture_source && dependency_fixture_source,
+        "The dynamic dependency fixture paths were not supplied by the test runner.");
+
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate a dynamic dependency test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the dynamic dependency test directory.");
+
+    std::string root = temp_name;
+    root.push_back('\\');
+    const std::string mods_directory = root + "mods";
+    const std::string module_directory = mods_directory + "\\sample";
+    Require(CreateDirectoryA(mods_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_directory.c_str(), nullptr) != FALSE,
+        "Could not create the dynamic dependency module directory.");
+
+    const std::string parent_path =
+        module_directory + "\\vcsasi_parent_fixture.dll";
+    const std::string dependency_path =
+        module_directory + "\\vcsasi_dependency_fixture.dll";
+    Require(CopyFileA(parent_fixture_source, parent_path.c_str(), FALSE) != FALSE,
+        "Could not copy the parent dependency fixture.");
+    Require(CopyFileA(dependency_fixture_source, dependency_path.c_str(), FALSE) != FALSE,
+        "Could not copy the dependency fixture beside its parent DLL.");
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory),
+        "Could not save the current directory for dependency loading test.");
+
+    ModulePathContext context{};
+    context.game_root = root;
+    context.translation_directory = module_directory;
+    context.module_name = "vcsasi_parent_fixture.dll";
+    context.patches.reserve(4096);
+
+    std::wstring root_wide;
+    std::wstring parent_wide;
+    Require(vcsml_module_path::ToWide(root, root_wide) &&
+        vcsml_module_path::FullPathW(root_wide, context.game_root_wide) &&
+        vcsml_module_path::ToWide(parent_path, parent_wide) &&
+        vcsml_module_path::FullPathW(parent_wide, context.full_path_wide),
+        "Could not normalize dependency fixture paths for loader notifications.");
+
+    RegisterModulePathContext(&context);
+    Require(SetCurrentDirectoryA(module_directory.c_str()) != FALSE,
+        "Could not set the module directory before DllMain.");
+
+    HMODULE parent = nullptr;
+    {
+        ScopedDllNotification notification(&context);
+        Require(notification.IsActive(),
+            "Windows DLL-load notifications are unavailable for dependency tracking.");
+        SetLastError(ERROR_SUCCESS);
+        parent = ::LoadLibraryExA(
+            vcsml_module_path::ExtendedLengthPathA(parent_path).c_str(),
+            nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
+    if (!parent) {
+        const DWORD error = GetLastError();
+        UnregisterModulePathContext(&context);
+        SetCurrentDirectoryA(previous_directory);
+        throw std::runtime_error(
+            "The parent DLL or its adjacent dependency failed to load (Win32 error " +
+            std::to_string(error) + ").");
+    }
+
+    InterlockedExchange(&context.loading, 0);
+    if (!context.module) SetModulePathContextModule(&context, parent);
+    PatchCapturedDependencyImports(&context);
+    context.imports_patched = PatchModulePathImports(&context, parent, true);
+    Require(context.imports_patched,
+        "The parent DLL imports were not patched after dependency loading.");
+
+    HMODULE dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
+    Require(dependency && ContextOwnsModule(&context, dependency),
+        "The dynamically loaded dependency was not attached to its parent's path context.");
+    Require(FindOriginalImport(&context, dependency, "CreateFileA") != 0,
+        "The dependency's original CreateFileA import was not retained.");
+
+    Require(GetFileAttributesA(
+            (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The dependency DllMain could not use the module directory during initialization.");
+    Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not change to the game root before the dependency runtime probe.");
+
+    using ParentProbeFn = BOOL (WINAPI *)(void);
+    const auto parent_probe = reinterpret_cast<ParentProbeFn>(
+        GetProcAddress(parent, "VcsasiParentProbe"));
+    Require(parent_probe && parent_probe() != FALSE,
+        "The parent DLL could not call its dynamically loaded dependency.");
+
+    Require(GetFileAttributesA(
+            (module_directory + "\\runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "A dependency WinAPI call was not redirected to the module translation directory.");
+    Require(GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "The dependency runtime file was incorrectly created in the game root.");
+
+    Require(FreeLibrary(parent) != FALSE,
+        "The parent DLL could not be unloaded after the dependency test.");
+    RestoreModulePathImports(&context);
+    UnregisterModulePathContext(&context);
+    SetCurrentDirectoryA(previous_directory);
+
+    DeleteFileA((module_directory + "\\dllmain.marker").c_str());
+    DeleteFileA((module_directory + "\\runtime.marker").c_str());
+    DeleteFileA(parent_path.c_str());
+    DeleteFileA(dependency_path.c_str());
+    RemoveDirectoryA(module_directory.c_str());
+    RemoveDirectoryA(mods_directory.c_str());
+    RemoveDirectoryA(root.c_str());
+}
+
 void TestBridgeGameFilePathUsesVcsfsResolver() {
     modloader_plugin_t* previous_plugin = g_plugin;
     const std::string previous_game_root = g_game_root;
@@ -532,8 +653,9 @@ void TestRelativePathValidation() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        Require(argc == 3, "Expected parent and dependency DLL fixture paths.");
         TestAmd64PeAccepted();
         TestX86PeRejected();
         TestX86PeAcceptedByBridgeClassifier();
@@ -544,6 +666,7 @@ int main() {
         TestOriginalIncompatibleAsiBinaryChecks();
         TestGetModuleFileNameCompatibility();
         TestDependencyModuleTrackingAndImportOwnership();
+        TestDynamicDependencyDllPathContext(argv[1], argv[2]);
         TestBridgeGameFilePathUsesVcsfsResolver();
         TestCrtPathRedirectsUseModuleTranslationDirectory();
         TestPathRedirectAssignmentsRemainConditional();

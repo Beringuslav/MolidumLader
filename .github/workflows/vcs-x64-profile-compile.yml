@@ -160,11 +160,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "VCS menu table redirection test compilation failed." }
           build\vcs_menu_table_redirect_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS menu table redirection tests failed." }
+      - name: Build native module dependency fixtures
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD tests\vcsasi_dependency_fixture.cpp /link /OUT:build\vcsasi_dependency_fixture.dll /IMPLIB:build\vcsasi_dependency_fixture.lib
+          if ($LASTEXITCODE -ne 0) { throw "Dependency fixture compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD tests\vcsasi_parent_fixture.cpp build\vcsasi_dependency_fixture.lib /link /OUT:build\vcsasi_parent_fixture.dll
+          if ($LASTEXITCODE -ne 0) { throw "Parent fixture compilation failed." }
       - name: Build and run native module validation tests
         shell: pwsh
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
-          build\vcsasi_module_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Native module validation test compilation failed." }
+          build\vcsasi_module_tests.exe build\vcsasi_parent_fixture.dll build\vcsasi_dependency_fixture.dll
+          if ($LASTEXITCODE -ne 0) { throw "Native module validation tests failed." }
       - name: Build and run VCS overlay unit tests
         shell: pwsh
         run: |

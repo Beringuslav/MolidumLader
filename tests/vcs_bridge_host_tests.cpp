@@ -271,7 +271,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
                 break; // This must resolve beside the ASI, not through the host.
             std::string resolved_path;
-            if (std::strcmp(requested, "bridge_test\\\\bridge_module_probe.txt") == 0) {
+            if (std::strcmp(requested, "bridge_test\\bridge_module_probe.txt") == 0) {
                 const size_t slash = module_path.find_last_of("\\\\/");
                 if (slash == std::string::npos) return false;
                 resolved_path = FullPath(

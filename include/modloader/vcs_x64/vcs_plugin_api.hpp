@@ -24,6 +24,27 @@ constexpr std::uint32_t SelectApiVersion(
             (known_legacy_version != 0 ? known_legacy_version : kApiVersion3));
 }
 
+inline std::uint32_t ParseApiVersionValue(const char* value) noexcept {
+    if (!value) return 0;
+    while (*value == ' ' || *value == '\\t' ||
+           *value == '\\r' || *value == '\\n')
+        ++value;
+    if (*value < '0' || *value > '9') return 0;
+
+    std::uint64_t parsed = 0;
+    const char* cursor = value;
+    while (*cursor >= '0' && *cursor <= '9') {
+        parsed = parsed * 10u + static_cast<unsigned>(*cursor - '0');
+        if (parsed > 0xFFFFFFFFull) return 0;
+        ++cursor;
+    }
+    while (*cursor == ' ' || *cursor == '\\t' ||
+           *cursor == '\\r' || *cursor == '\\n')
+        ++cursor;
+    if (*cursor != '\\0') return 0;
+    return static_cast<std::uint32_t>(parsed);
+}
+
 struct Context {
     std::uint32_t api_version;
     std::uint32_t struct_size;

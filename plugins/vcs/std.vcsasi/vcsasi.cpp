@@ -4004,11 +4004,20 @@ std::uint32_t GetVcsPluginApiVersion(
     const DWORD sidecar_attributes = GetFileAttributesA(sidecar.c_str());
     const bool has_sidecar = sidecar_attributes != INVALID_FILE_ATTRIBUTES &&
         (sidecar_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    char sidecar_version_text[64] = {};
+    if (has_sidecar) {
+        GetPrivateProfileStringA(
+            "VCSPLUGIN", "ApiVersion", "", sidecar_version_text,
+            static_cast<DWORD>(sizeof(sidecar_version_text)), sidecar.c_str());
+    }
     const std::uint32_t sidecar_version = has_sidecar
-        ? static_cast<std::uint32_t>(GetPrivateProfileIntA(
-            "VCSPLUGIN", "ApiVersion", static_cast<int>(VCSPLUGIN_API_V3),
-            sidecar.c_str()))
+        ? vcsml_vcs_plugin::ParseApiVersionValue(sidecar_version_text)
         : 0;
+    if (has_sidecar && sidecar_version == 0) {
+        Log("VCSPLUGIN sidecar has a missing or malformed ApiVersion; refusing ambiguous ABI: %s",
+            module_path.c_str());
+        return 0;
+    }
     const std::size_t separator = module_path.find_last_of("\\/");
     const std::string filename = separator == std::string::npos
         ? module_path : module_path.substr(separator + 1);

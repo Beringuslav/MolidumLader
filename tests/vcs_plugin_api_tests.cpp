@@ -26,6 +26,21 @@ void TestLoadedCountUpdates() {
 
 void TestApiVersionSelection() {
     using vcsml_vcs_plugin::SelectApiVersion;
+    using vcsml_vcs_plugin::ParseApiVersionValue;
+    Require(ParseApiVersionValue("2") == VCSPLUGIN_API_V2,
+        "The sidecar parser must accept API v2.");
+    Require(ParseApiVersionValue(" 3 \\t") == VCSPLUGIN_API_V3,
+        "The sidecar parser must accept surrounding whitespace.");
+    Require(ParseApiVersionValue("99") == 99,
+        "Numeric but unsupported sidecar versions must remain distinguishable.");
+    Require(ParseApiVersionValue("") == 0 &&
+            ParseApiVersionValue(nullptr) == 0,
+        "Missing sidecar values must not silently select API v3.");
+    Require(ParseApiVersionValue("two") == 0 &&
+            ParseApiVersionValue("2junk") == 0 &&
+            ParseApiVersionValue("-2") == 0 &&
+            ParseApiVersionValue("4294967296") == 0,
+        "Malformed or overflowing sidecar values must be rejected.");
     Require(SelectApiVersion(false, 0, false, 0) == VCSPLUGIN_API_V3,
         "An unmarked plugin must select the documented default API v3.");
     Require(SelectApiVersion(false, 0, true, VCSPLUGIN_API_V2) == VCSPLUGIN_API_V2,

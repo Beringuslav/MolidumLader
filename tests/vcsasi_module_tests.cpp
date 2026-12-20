@@ -929,6 +929,55 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-crt-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved _wfopen wrote into the game root.");
 
+    const auto dynamic_crt_open_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtOpenProbe"));
+    Require(dynamic_crt_open_probe && dynamic_crt_open_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _open dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-open.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _open was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-open.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _open wrote into the game root.");
+
+    const auto dynamic_crt_unlink_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtUnlinkProbe"));
+    Require(dynamic_crt_unlink_probe && dynamic_crt_unlink_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _unlink dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-open.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _unlink did not remove the mod-local file.");
+
+    const auto dynamic_crt_wopen_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWideOpenProbe"));
+    Require(dynamic_crt_wopen_probe && dynamic_crt_wopen_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _wopen dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-wide-open.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _wopen was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-wide-open.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _wopen wrote into the game root.");
+
+    const auto dynamic_crt_mkdir_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtMkdirProbe"));
+    Require(dynamic_crt_mkdir_probe && dynamic_crt_mkdir_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _mkdir dynamically.");
+    Require((GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-dir").c_str()) & FILE_ATTRIBUTE_DIRECTORY) != 0,
+        "Dynamically resolved CRT _mkdir was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-dir").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _mkdir created a directory in the game root.");
+
+    const auto dynamic_crt_rmdir_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtRmdirProbe"));
+    Require(dynamic_crt_rmdir_probe && dynamic_crt_rmdir_probe() != FALSE,
+        "The native ASI could not resolve and call CRT _rmdir dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-dir").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _rmdir did not remove the mod-local directory.");
+
     const std::string shader_path = module_directory + "\\dynamic-shader.hlsl";
     HANDLE shader_file = CreateFileA(shader_path.c_str(), GENERIC_WRITE,
         FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -965,6 +1014,9 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((module_directory + "\\dynamic-runtime-wide.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt.marker").c_str());
     DeleteFileA((module_directory + "\\dynamic-crt-wide.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-open.marker").c_str());
+    DeleteFileA((module_directory + "\\dynamic-crt-wide-open.marker").c_str());
+    RemoveDirectoryA((module_directory + "\\dynamic-crt-dir").c_str());
     DeleteFileA(shader_path.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());

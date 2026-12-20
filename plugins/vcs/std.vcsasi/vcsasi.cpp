@@ -3355,14 +3355,43 @@ bool ReadPipeExact(HANDLE pipe, void* data, DWORD size) {
     return true;
 }
 
-bool WritePipeExact(HANDLE pipe, const void* data, DWORD size) {
+bool WritePipeExact(HANDLE pipe, const void* data, DWORD size,
+                    DWORD timeout_ms = 5000) {
     const auto* cursor = static_cast<const unsigned char*>(data);
+    const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
         DWORD written = 0;
-        if (!WriteFile(pipe, cursor + total, size - total, &written, nullptr) || written == 0)
-            return false;
-        total += written;
+        const BOOL okay = WriteFile(
+            pipe, cursor + total, size - total, &written, nullptr);
+        if (written != 0) {
+            total += written;
+            if (total == size) return true;
+        }
+
+        if (okay) {
+            if (written == 0) {
+                SetLastError(ERROR_WRITE_FAULT);
+                return false;
+            }
+            continue;
+        }
+
+        const DWORD error = GetLastError();
+        // The server endpoint uses PIPE_NOWAIT. A full outbound buffer is
+        // temporary backpressure, not a broken bridge: the x86 client may
+        // still be consuming the previous response. Retry within a bound so
+        // a stalled peer cannot hang plugin shutdown indefinitely.
+        if (error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING) {
+            if (timeout_ms == 0 ||
+                static_cast<DWORD>(GetTickCount() - started) >= timeout_ms) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        return false;
     }
     return true;
 }
@@ -4245,7 +4274,7 @@ bool StopBridgeWorker(BridgeWorker* worker) {
         std::fprintf(stderr, "[vcsasi shutdown] before shutdown pipe write\\n");
         std::fflush(stderr);
         const bool shutdown_queued =
-            WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
+            WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
         std::fprintf(stderr, "[vcsasi shutdown] after shutdown pipe write queued=%u\\n",
             shutdown_queued ? 1u : 0u);
         std::fflush(stderr);

@@ -174,7 +174,7 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Native module validation test compilation failed." }
-          build\vcsasi_module_tests.exe build\vcsasi_parent_fixture.dll build\vcsasi_dependency_fixture.dll
+          build\vcsasi_module_tests.exe build\vcsasi_parent_fixture.dll build\vcsasi_dependency_fixture.dll build\vcs-bridge-sample-x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Native module validation tests failed." }
       - name: Build and run VCS overlay unit tests
         shell: pwsh

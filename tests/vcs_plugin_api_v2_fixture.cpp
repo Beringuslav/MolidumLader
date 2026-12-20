@@ -5,10 +5,6 @@ VCSPLUGIN_Context g_observed{};
 volatile LONG g_called = 0;
 }
 
-extern "C" __declspec(dllexport) std::uint32_t __cdecl VCSPLUGIN_GetApiVersion() {
-    return VCSPLUGIN_API_V2;
-}
-
 extern "C" __declspec(dllexport) void __cdecl VCSPLUGIN_Init(
     const VCSPLUGIN_Context* context) {
     if (!context) return;

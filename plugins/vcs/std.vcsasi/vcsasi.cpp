@@ -37,7 +37,11 @@ struct ModulePathContext {
     std::wstring full_path_wide;
     std::wstring game_root_wide;
     std::string module_name;
-    HMODULE dependent_modules[32] = {};
+    // Track every in-root dependency loaded by this module. The original
+    // fixed 32-entry table silently stopped applying path compatibility to
+    // larger plugin dependency trees.
+    std::vector<HMODULE> dependent_modules;
+    SRWLOCK dependent_modules_lock = SRWLOCK_INIT;
     volatile LONG loading = 1;
     bool imports_patched = false;
     std::vector<vcsml_iat::Patch> patches;
@@ -296,26 +300,36 @@ bool IsIncompatibleModule(const std::string& key, std::uint64_t size) {
 bool ContextOwnsModule(const ModulePathContext* context, HMODULE module) {
     if (!context || !module) return false;
     if (context->module == module) return true;
-    for (std::size_t i = 0; i < _countof(context->dependent_modules); ++i) {
-        PVOID volatile* address = reinterpret_cast<PVOID volatile*>(
-            const_cast<HMODULE*>(&context->dependent_modules[i]));
-        if (InterlockedCompareExchangePointer(address, nullptr, nullptr) == module)
-            return true;
-    }
-    return false;
+
+    auto* mutable_context = const_cast<ModulePathContext*>(context);
+    AcquireSRWLockShared(&mutable_context->dependent_modules_lock);
+    const bool owns = std::find(context->dependent_modules.begin(),
+        context->dependent_modules.end(), module) != context->dependent_modules.end();
+    ReleaseSRWLockShared(&mutable_context->dependent_modules_lock);
+    return owns;
 }
 
 bool RecordDependentModule(ModulePathContext* context, HMODULE module) {
     if (!context || !module) return false;
-    for (std::size_t i = 0; i < _countof(context->dependent_modules); ++i) {
-        PVOID volatile* address = reinterpret_cast<PVOID volatile*>(
-            &context->dependent_modules[i]);
-        PVOID current = InterlockedCompareExchangePointer(address, nullptr, nullptr);
-        if (current == module) return true;
-        if (!current && InterlockedCompareExchangePointer(address, module, nullptr) == nullptr)
-            return true;
+
+    AcquireSRWLockExclusive(&context->dependent_modules_lock);
+    const auto found = std::find(context->dependent_modules.begin(),
+        context->dependent_modules.end(), module);
+    if (found != context->dependent_modules.end()) {
+        ReleaseSRWLockExclusive(&context->dependent_modules_lock);
+        return true;
     }
-    return false;
+
+    // DLL notifications run inside the loader. Never allow an allocation
+    // failure to propagate as a C++ exception through the Windows callback.
+    try {
+        context->dependent_modules.push_back(module);
+    } catch (...) {
+        ReleaseSRWLockExclusive(&context->dependent_modules_lock);
+        return false;
+    }
+    ReleaseSRWLockExclusive(&context->dependent_modules_lock);
+    return true;
 }
 
 ModulePathContext* FindModulePathContext(
@@ -1873,10 +1887,19 @@ bool RecordLoadedModuleIfWithinGameRoot(
 
 void PatchCapturedDependencyImports(ModulePathContext* context) {
     if (!context) return;
-    for (HMODULE& slot : context->dependent_modules) {
-        HMODULE dependency = reinterpret_cast<HMODULE>(
-            InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(&slot), nullptr, nullptr));
+
+    std::vector<HMODULE> dependencies;
+    AcquireSRWLockShared(&context->dependent_modules_lock);
+    try {
+        dependencies = context->dependent_modules;
+    } catch (...) {
+        ReleaseSRWLockShared(&context->dependent_modules_lock);
+        Log("could not snapshot the module dependency list for import patching.");
+        return;
+    }
+    ReleaseSRWLockShared(&context->dependent_modules_lock);
+
+    for (HMODULE dependency : dependencies) {
         if (!dependency || dependency == context->module ||
             !IsModuleStillLoaded(dependency))
             continue;
@@ -1957,10 +1980,18 @@ void RestoreModulePathImports(ModulePathContext* context) {
         else
             vcsml_iat::DiscardModule(context->module, context->patches);
     }
-    for (HMODULE& slot : context->dependent_modules) {
-        HMODULE dependency = reinterpret_cast<HMODULE>(
-            InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(&slot), nullptr, nullptr));
+    std::vector<HMODULE> dependencies;
+    AcquireSRWLockShared(&context->dependent_modules_lock);
+    try {
+        dependencies = context->dependent_modules;
+    } catch (...) {
+        ReleaseSRWLockShared(&context->dependent_modules_lock);
+        Log("could not snapshot the module dependency list for import restoration.");
+        return;
+    }
+    ReleaseSRWLockShared(&context->dependent_modules_lock);
+
+    for (HMODULE dependency : dependencies) {
         if (!dependency || dependency == context->module) continue;
         if (IsModuleStillLoaded(dependency))
             vcsml_iat::RestoreModule(dependency, context->patches);

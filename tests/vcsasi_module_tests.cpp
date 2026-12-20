@@ -419,6 +419,114 @@ void TestDynamicDependencyDllPathContext(
     RemoveDirectoryA(root.c_str());
 }
 
+void TestInstallAndUninstallNativeModule(
+    const char* parent_fixture_source, const char* dependency_fixture_source) {
+    Require(parent_fixture_source && dependency_fixture_source,
+        "The native module install fixture paths were not supplied by the test runner.");
+
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate a native module install test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the native module install test directory.");
+
+    const std::string root = std::string(temp_name) + "\\";
+    const std::string modloader_directory = root + "modloader";
+    const std::string mods_directory = modloader_directory + "\\mods";
+    const std::string module_directory = mods_directory + "\\sample";
+    Require(CreateDirectoryA(modloader_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(mods_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_directory.c_str(), nullptr) != FALSE,
+        "Could not create the native module install directory hierarchy.");
+
+    const std::string parent_path =
+        module_directory + "\\vcsasi_parent_fixture.asi";
+    const std::string dependency_path =
+        module_directory + "\\vcsasi_dependency_fixture.dll";
+    Require(CopyFileA(parent_fixture_source, parent_path.c_str(), FALSE) != FALSE &&
+        CopyFileA(dependency_fixture_source, dependency_path.c_str(), FALSE) != FALSE,
+        "Could not copy native module install fixtures.");
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory),
+        "Could not save the current directory for native module installation.");
+    const std::string previous_game_root = g_game_root;
+    const std::size_t previous_loaded_count = g_loaded_modules.size();
+    g_game_root = root;
+
+    modloader_mod_t mod{};
+    mod.id = 0x5643534D4Cull;
+    modloader_file_t file{};
+    file.buffer = parent_path.c_str();
+    file.pos_eos = static_cast<std::uint8_t>(parent_path.size());
+    file.pos_filedir = static_cast<std::uint8_t>(
+        parent_path.find_last_of("\\/") + 1);
+    file.hash = 0xA51A51A5u;
+    file.parent = &mod;
+    LARGE_INTEGER file_size{};
+    HANDLE parent_file = CreateFileA(parent_path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(parent_file != INVALID_HANDLE_VALUE &&
+        GetFileSizeEx(parent_file, &file_size) != FALSE,
+        "Could not read the native module fixture size.");
+    CloseHandle(parent_file);
+    file.size = static_cast<std::uint64_t>(file_size.QuadPart);
+
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
+        "The native ASI fixture was not claimed by std.vcsasi.");
+    Require(InstallFile(nullptr, &file) == 0,
+        "std.vcsasi failed to install a valid native x64 ASI module.");
+    Require(g_loaded_modules.size() == previous_loaded_count + 1,
+        "The native ASI module was not retained in the loader's installed-module list.");
+
+    HMODULE parent = GetModuleHandleA("vcsasi_parent_fixture.asi");
+    HMODULE dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
+    Require(parent != nullptr && dependency != nullptr,
+        "The native ASI module or its imported dependency was not loaded.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The imported dependency's DllMain did not run from the mod directory.");
+
+    Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not switch to the game root before the native module runtime probe.");
+    using ParentProbeFn = BOOL (WINAPI *)(void);
+    const auto parent_probe = reinterpret_cast<ParentProbeFn>(
+        GetProcAddress(parent, "VcsasiParentProbe"));
+    Require(parent_probe && parent_probe() != FALSE,
+        "The installed native ASI could not call its imported dependency.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The installed dependency's runtime file operation was not redirected to the mod directory.");
+    Require(GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "The installed dependency wrote its runtime file into the game root instead of the mod directory.");
+
+    Require(UninstallFile(nullptr, &file) == 0,
+        "std.vcsasi failed to uninstall the native x64 ASI module.");
+    Require(g_loaded_modules.size() == previous_loaded_count,
+        "The native ASI module remained in the loader's installed-module list after uninstall.");
+    Require(GetModuleHandleA("vcsasi_parent_fixture.asi") == nullptr &&
+        GetModuleHandleA("vcsasi_dependency_fixture.dll") == nullptr,
+        "The native ASI module or its dependency remained loaded after uninstall.");
+
+    g_game_root = previous_game_root;
+    Require(SetCurrentDirectoryA(previous_directory) != FALSE,
+        "Could not restore the current directory after native module installation.");
+
+    DeleteFileA((module_directory + "\\dllmain.marker").c_str());
+    DeleteFileA((module_directory + "\\runtime.marker").c_str());
+    DeleteFileA(parent_path.c_str());
+    DeleteFileA(dependency_path.c_str());
+    RemoveDirectoryA(module_directory.c_str());
+    RemoveDirectoryA(mods_directory.c_str());
+    RemoveDirectoryA(modloader_directory.c_str());
+    RemoveDirectoryA(temp_name);
+}
+
 void TestBridgeGameFilePathUsesVcsfsResolver() {
     modloader_plugin_t* previous_plugin = g_plugin;
     const std::string previous_game_root = g_game_root;
@@ -767,6 +875,7 @@ int main(int argc, char** argv) {
         TestGetModuleFileNameCompatibility();
         TestDependencyModuleTrackingAndImportOwnership();
         TestDynamicDependencyDllPathContext(argv[1], argv[2]);
+        TestInstallAndUninstallNativeModule(argv[1], argv[2]);
         TestBridgeGameFilePathUsesVcsfsResolver();
         TestCrtPathRedirectsUseModuleTranslationDirectory();
         TestPathRedirectAssignmentsRemainConditional();

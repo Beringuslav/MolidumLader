@@ -640,7 +640,8 @@ bool ResolveWorkerGamePathA(
             translation_directory, requested, resolved))
         return true;
     const bool trace_module_probe = requested &&
-        std::strstr(requested, "bridge_module_probe.txt") != nullptr;
+        (std::strstr(requested, "bridge_module_probe.txt") != nullptr ||
+         std::strstr(requested, "bridge_d3dx_save_probe") != nullptr);
     if (trace_module_probe) {
         char trace[2048] = {};
         sprintf_s(trace, sizeof(trace),
@@ -1926,7 +1927,20 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
         FindOriginalImport(caller_module, "D3DXSaveSurfaceToFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
+    if (path && std::strstr(path, "bridge_d3dx_save_probe")) {
+        char trace[2048] = {};
+        sprintf_s(trace, sizeof(trace),
+            "bridge D3DX save input=[%s] translation=[%s]",
+            path, translation_directory.c_str());
+        HostLog(trace);
+    }
     if (BuildWorkerModuleCandidateA(translation_directory, path, resolved)) {
+        if (path && std::strstr(path, "bridge_d3dx_save_probe")) {
+            char trace[2048] = {};
+            sprintf_s(trace, sizeof(trace), "bridge D3DX save output=[%s]",
+                resolved.c_str());
+            HostLog(trace);
+        }
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
     }

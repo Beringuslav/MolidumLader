@@ -376,7 +376,7 @@ void TestVcsPluginDllRecognition(
         modloader_file_t file{};
         file.buffer = absolute_path;
         file.pos_eos = static_cast<std::uint8_t>(length);
-        const char* separator = std::strrchr(absolute_path, '\\\\');
+        const char* separator = std::strrchr(absolute_path, '\\');
         const char* alternate = std::strrchr(absolute_path, '/');
         if (!separator || (alternate && alternate > separator)) separator = alternate;
         Require(separator != nullptr, "The absolute DLL fixture path has no directory separator.");

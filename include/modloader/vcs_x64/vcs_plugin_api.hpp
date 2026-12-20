@@ -17,9 +17,11 @@ constexpr std::uint32_t SelectApiVersion(
     bool has_version_export,
     std::uint32_t exported_version,
     bool has_sidecar,
-    std::uint32_t sidecar_version) noexcept {
+    std::uint32_t sidecar_version,
+    std::uint32_t known_legacy_version = 0) noexcept {
     return has_version_export ? exported_version :
-        (has_sidecar ? sidecar_version : kApiVersion3);
+        (has_sidecar ? sidecar_version :
+            (known_legacy_version != 0 ? known_legacy_version : kApiVersion3));
 }
 
 struct Context {

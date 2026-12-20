@@ -27,6 +27,10 @@ void TestApiVersionSelection() {
         "An explicit sidecar must allow legacy API v3 plugins without a query export.");
     Require(SelectApiVersion(false, 0, true, 99) == 99,
         "An unsupported sidecar version must remain unsupported.");
+    Require(SelectApiVersion(false, 0, false, 0, VCSPLUGIN_API_V2) == VCSPLUGIN_API_V2,
+        "A known legacy plugin profile must select API v2 when no explicit marker exists.");
+    Require(SelectApiVersion(false, 0, true, VCSPLUGIN_API_V3, VCSPLUGIN_API_V2) == VCSPLUGIN_API_V3,
+        "An explicit sidecar must override a built-in legacy plugin profile.");
 }
 
 void TestApiV2(const char* path) {

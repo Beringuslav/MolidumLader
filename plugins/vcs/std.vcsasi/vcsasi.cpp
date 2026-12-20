@@ -3606,14 +3606,26 @@ std::uint32_t GetVcsPluginApiVersion(
             "VCSPLUGIN", "ApiVersion", static_cast<int>(VCSPLUGIN_API_V3),
             sidecar.c_str()))
         : 0;
+    const std::size_t separator = module_path.find_last_of("\\/");
+    const std::string filename = separator == std::string::npos
+        ? module_path : module_path.substr(separator + 1);
+    // SkyGfx-VCS 0.10.0 is built against the upstream API v2 header and
+    // validates ctx->api_version == 2. It has no version-query export, so
+    // recognize its public DLL name as a compatibility profile. An explicit
+    // sidecar remains authoritative and can override this profile.
+    const std::uint32_t known_legacy_version =
+        LowerAscii(filename) == "skygfx.dll" ? VCSPLUGIN_API_V2 : 0;
     const std::uint32_t selected = vcsml_vcs_plugin::SelectApiVersion(
-        false, 0, has_sidecar, sidecar_version);
-    if (!has_sidecar) {
-        Log("no VCSPLUGIN API version marker; selecting documented default API v3: %s",
-            module_path.c_str());
-    } else {
+        false, 0, has_sidecar, sidecar_version, known_legacy_version);
+    if (has_sidecar) {
         Log("selected VCSPLUGIN API v%lu from sidecar: %s",
             static_cast<unsigned long>(selected), module_path.c_str());
+    } else if (known_legacy_version != 0) {
+        Log("recognized SkyGfx-VCS compatibility profile; selecting API v2: %s",
+            module_path.c_str());
+    } else {
+        Log("no VCSPLUGIN API version marker; selecting documented default API v3: %s",
+            module_path.c_str());
     }
     return selected;
 }

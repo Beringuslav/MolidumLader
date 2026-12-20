@@ -25,16 +25,17 @@ Selection therefore follows this order:
 
 1. If the DLL exports the optional Molidum extension `VCSPLUGIN_GetApiVersion()` returning `2` or `3`, that value is used.
 2. Otherwise, `std.vcsasi` reads the sidecar file `<plugin-dll-path>.vcsplugin.ini`, section `[VCSPLUGIN]`, key `ApiVersion`.
-3. If neither is present, the default is API v3.
+3. Otherwise, the built-in compatibility profile recognizes the official `SkyGfx.dll` from **SkyGfx-VCS 0.10.0** as API v2. That release is built against the upstream API v2 header and validates `ctx->api_version == 2`.
+4. If no explicit marker or known profile is present, the documented default is API v3.
 
-For a v2 plugin such as SkyGfx-VCS, place this sidecar next to the DLL. For example, for `SkyGfx.dll`:
+The SkyGfx profile avoids requiring a manually created sidecar for the official plugin filename. An explicit sidecar still takes precedence, so a different build can override the built-in profile. For other v2 plugins, place this sidecar next to the DLL. For example, for `OtherPlugin.dll`:
 
 ```ini
 [VCSPLUGIN]
 ApiVersion=2
 ```
 
-Name the file `SkyGfx.dll.vcsplugin.ini`. Do not edit the plugin DLL or its source just to change the selected calling convention.
+Name the file `OtherPlugin.dll.vcsplugin.ini`. Do not edit the plugin DLL or its source just to change the selected calling convention.
 
 ## Lifetime and unload safety
 

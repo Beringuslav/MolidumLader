@@ -43,7 +43,7 @@ Name the file `OtherPlugin.dll.vcsplugin.ini`. Do not edit the plugin DLL or its
 
 The public VCS plugin API does not define a standard shutdown callback. A plugin may install engine hooks whose targets point into its own code. Consequently, API v2/v3 modules are pinned until game-process exit. The `std.vcsasi` host module is pinned as well, so dependency notifications and path-redirect callbacks cannot point into an unloaded host. Mod removal, profile changes, or a Mod Loader reinstall do not call `FreeLibrary` on these modules and do not initialize them a second time. A restart is required to apply removal or replacement.
 
-Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path. DLLs loaded as dependencies of a plugin remain associated with the owning module's path context and are tracked by the existing dependency notification mechanism.
+Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path. DLLs loaded as dependencies of a plugin remain associated with the owning module's path context and are tracked by the dependency notification mechanism. If the parent ASI is removed while another loaded module still references one of its dependencies, the path context is retained until that dependency unloads; this prevents the still-loaded dependency's IAT redirects from outliving their context.
 
 ## x86 boundary
 

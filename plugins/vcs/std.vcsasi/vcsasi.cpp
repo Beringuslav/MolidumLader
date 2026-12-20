@@ -48,10 +48,14 @@ struct ModulePathContext {
     std::wstring full_path_wide;
     std::wstring game_root_wide;
     std::string module_name;
-    // Track every in-root dependency loaded by this module. The original
-    // fixed 32-entry table silently stopped applying path compatibility to
-    // larger plugin dependency trees.
-    std::vector<HMODULE> dependent_modules;
+    // Track every in-root dependency loaded by this module, together with
+    // its full path so an unloaded module handle cannot be mistaken for a
+    // different DLL later mapped at the same address.
+    struct DependentModule {
+        HMODULE module = nullptr;
+        std::wstring full_path;
+    };
+    std::vector<DependentModule> dependent_modules;
     SRWLOCK dependent_modules_lock = SRWLOCK_INIT;
     volatile LONG loading = 1;
     bool imports_patched = false;
@@ -133,6 +137,8 @@ modloader_plugin_t* g_plugin = nullptr;
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
+std::vector<ModulePathContext*> g_orphaned_module_path_contexts;
+SRWLOCK g_orphaned_module_path_contexts_lock = SRWLOCK_INIT;
 struct AsiSearchDirectory { std::string identity; std::string translation_directory; };
 std::vector<AsiSearchDirectory> g_asi_search_directories;
 SRWLOCK g_asi_search_directories_lock = SRWLOCK_INIT;
@@ -417,33 +423,83 @@ bool IsIncompatibleModule(const std::string& key, std::uint64_t size) {
 }
 
 
+bool IsModuleStillLoaded(HMODULE module);
+bool IsSameLoadedModulePath(HMODULE module, const std::wstring& expected_path);
+
 bool ContextOwnsModule(const ModulePathContext* context, HMODULE module) {
     if (!context || !module) return false;
-    if (context->module == module) return true;
+    if (context->module == module) {
+        return context->full_path_wide.empty() ||
+            IsSameLoadedModulePath(module, context->full_path_wide);
+    }
 
     auto* mutable_context = const_cast<ModulePathContext*>(context);
+    std::wstring expected_path;
+    bool found_module = false;
     AcquireSRWLockShared(&mutable_context->dependent_modules_lock);
-    const bool owns = std::find(context->dependent_modules.begin(),
-        context->dependent_modules.end(), module) != context->dependent_modules.end();
+    const auto found = std::find_if(context->dependent_modules.begin(),
+        context->dependent_modules.end(),
+        [module](const ModulePathContext::DependentModule& entry) {
+            return entry.module == module;
+        });
+    if (found != context->dependent_modules.end()) {
+        found_module = true;
+        try {
+            expected_path = found->full_path;
+        } catch (...) {
+            ReleaseSRWLockShared(&mutable_context->dependent_modules_lock);
+            return false;
+        }
+    }
     ReleaseSRWLockShared(&mutable_context->dependent_modules_lock);
-    return owns;
+    if (!found_module) return false;
+    return expected_path.empty() || IsSameLoadedModulePath(module, expected_path);
 }
 
-bool RecordDependentModule(ModulePathContext* context, HMODULE module) {
+bool RecordDependentModule(
+    ModulePathContext* context, HMODULE module,
+    const wchar_t* full_path = nullptr, std::size_t full_path_length = 0) {
     if (!context || !module) return false;
 
+    std::wstring resolved_path;
+    try {
+        if (full_path && full_path_length) {
+            resolved_path.assign(full_path, full_path_length);
+        } else {
+            std::vector<wchar_t> path(32768);
+            const DWORD length = GetModuleFileNameW(
+                module, path.data(), static_cast<DWORD>(path.size()));
+            if (length && length < path.size())
+                resolved_path.assign(path.data(), length);
+        }
+    } catch (...) {
+        // DLL notifications run inside the loader. Never allow an allocation
+        // failure to propagate as a C++ exception through the Windows callback.
+        return false;
+    }
+
     AcquireSRWLockExclusive(&context->dependent_modules_lock);
-    const auto found = std::find(context->dependent_modules.begin(),
-        context->dependent_modules.end(), module);
+    const auto found = std::find_if(context->dependent_modules.begin(),
+        context->dependent_modules.end(),
+        [module](const ModulePathContext::DependentModule& entry) {
+            return entry.module == module;
+        });
     if (found != context->dependent_modules.end()) {
+        if (!resolved_path.empty()) {
+            try {
+                found->full_path = std::move(resolved_path);
+            } catch (...) {
+                ReleaseSRWLockExclusive(&context->dependent_modules_lock);
+                return false;
+            }
+        }
         ReleaseSRWLockExclusive(&context->dependent_modules_lock);
         return true;
     }
 
-    // DLL notifications run inside the loader. Never allow an allocation
-    // failure to propagate as a C++ exception through the Windows callback.
     try {
-        context->dependent_modules.push_back(module);
+        context->dependent_modules.push_back(
+            ModulePathContext::DependentModule{module, std::move(resolved_path)});
     } catch (...) {
         ReleaseSRWLockExclusive(&context->dependent_modules_lock);
         return false;
@@ -452,6 +508,18 @@ bool RecordDependentModule(ModulePathContext* context, HMODULE module) {
     return true;
 }
 
+void RemoveDependentModule(ModulePathContext* context, HMODULE module) {
+    if (!context || !module) return;
+    AcquireSRWLockExclusive(&context->dependent_modules_lock);
+    context->dependent_modules.erase(
+        std::remove_if(context->dependent_modules.begin(),
+            context->dependent_modules.end(),
+            [module](const ModulePathContext::DependentModule& entry) {
+                return entry.module == module;
+            }),
+        context->dependent_modules.end());
+    ReleaseSRWLockExclusive(&context->dependent_modules_lock);
+}
 ModulePathContext* FindModulePathContext(
     const void* caller_address, HMODULE* caller_module_out = nullptr) {
     if (!caller_address) return nullptr;
@@ -608,7 +676,8 @@ void SetModulePathContextModule(ModulePathContext* context, HMODULE module) {
     AcquireSRWLockExclusive(&g_module_path_context_lock);
     context->module = module;
     ReleaseSRWLockExclusive(&g_module_path_context_lock);
-    RecordDependentModule(context, module);
+    RecordDependentModule(context, module,
+        context->full_path_wide.c_str(), context->full_path_wide.size());
 }
 
 __declspec(noinline) DWORD WINAPI RedirectGetModuleFileNameA(
@@ -2899,7 +2968,8 @@ VOID CALLBACK OnModuleDllNotification(
     // Dependencies are recorded here and patched after LoadLibraryEx returns.
     if (vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
             full_name->Buffer, path_length, context->game_root_wide) &&
-        RecordDependentModule(context, loaded_module)) {
+        RecordDependentModule(context, loaded_module,
+            full_name->Buffer, path_length)) {
         // Extend the original early-import interception to in-root dependencies
         // so their DllMain sees the same path translation context.
         PatchModulePathImports(context, loaded_module, true);
@@ -2942,6 +3012,17 @@ bool IsModuleStillLoaded(HMODULE module) {
         reinterpret_cast<LPCSTR>(module), &current) != FALSE && current == module;
 }
 
+bool IsSameLoadedModulePath(HMODULE module, const std::wstring& expected_path) {
+    if (!module || expected_path.empty() || !IsModuleStillLoaded(module))
+        return false;
+    std::vector<wchar_t> path(32768);
+    const DWORD length = GetModuleFileNameW(
+        module, path.data(), static_cast<DWORD>(path.size()));
+    return length != 0 && length < path.size() &&
+        vcsml_module_path::MatchesLoaderNotificationPath(
+            path.data(), length, expected_path);
+}
+
 
 bool RecordLoadedModuleIfWithinGameRoot(
     ModulePathContext* context, HMODULE module) {
@@ -2953,13 +3034,13 @@ bool RecordLoadedModuleIfWithinGameRoot(
         !vcsml_module_path::IsLoaderNotificationPathWithinDirectory(
             path.data(), length, context->game_root_wide))
         return false;
-    return RecordDependentModule(context, module);
+    return RecordDependentModule(context, module, path.data(), length);
 }
 
 void PatchCapturedDependencyImports(ModulePathContext* context) {
     if (!context) return;
 
-    std::vector<HMODULE> dependencies;
+    std::vector<ModulePathContext::DependentModule> dependencies;
     AcquireSRWLockShared(&context->dependent_modules_lock);
     try {
         dependencies = context->dependent_modules;
@@ -2970,13 +3051,16 @@ void PatchCapturedDependencyImports(ModulePathContext* context) {
     }
     ReleaseSRWLockShared(&context->dependent_modules_lock);
 
-    for (HMODULE dependency : dependencies) {
-        if (!dependency || dependency == context->module ||
-            !IsModuleStillLoaded(dependency))
+    for (const auto& dependency : dependencies) {
+        if (!dependency.module || dependency.module == context->module)
             continue;
-        if (!PatchModulePathImports(context, dependency, true))
+        const bool still_loaded = dependency.full_path.empty()
+            ? IsModuleStillLoaded(dependency.module)
+            : IsSameLoadedModulePath(dependency.module, dependency.full_path);
+        if (!still_loaded) continue;
+        if (!PatchModulePathImports(context, dependency.module, true))
             Log("could not patch path imports in dependency module %p",
-                static_cast<void*>(dependency));
+                static_cast<void*>(dependency.module));
     }
 }
 
@@ -3052,7 +3136,7 @@ void RestoreModulePathImports(ModulePathContext* context) {
         else
             vcsml_iat::DiscardModule(context->module, context->patches);
     }
-    std::vector<HMODULE> dependencies;
+    std::vector<ModulePathContext::DependentModule> dependencies;
     AcquireSRWLockShared(&context->dependent_modules_lock);
     try {
         dependencies = context->dependent_modules;
@@ -3063,12 +3147,91 @@ void RestoreModulePathImports(ModulePathContext* context) {
     }
     ReleaseSRWLockShared(&context->dependent_modules_lock);
 
-    for (HMODULE dependency : dependencies) {
-        if (!dependency || dependency == context->module) continue;
-        if (IsModuleStillLoaded(dependency))
-            vcsml_iat::RestoreModule(dependency, context->patches);
+    for (const auto& dependency : dependencies) {
+        if (!dependency.module || dependency.module == context->module) continue;
+        const bool still_loaded = dependency.full_path.empty()
+            ? IsModuleStillLoaded(dependency.module)
+            : IsSameLoadedModulePath(dependency.module, dependency.full_path);
+        if (still_loaded)
+            vcsml_iat::RestoreModule(dependency.module, context->patches);
         else
-            vcsml_iat::DiscardModule(dependency, context->patches);
+            vcsml_iat::DiscardModule(dependency.module, context->patches);
+    }
+}
+
+bool HasLiveModulesInPathContext(ModulePathContext* context) {
+    if (!context) return false;
+    if (context->module) {
+        const bool primary_live = context->full_path_wide.empty()
+            ? IsModuleStillLoaded(context->module)
+            : IsSameLoadedModulePath(context->module, context->full_path_wide);
+        if (primary_live) return true;
+    }
+
+    std::vector<ModulePathContext::DependentModule> dependencies;
+    AcquireSRWLockShared(&context->dependent_modules_lock);
+    try {
+        dependencies = context->dependent_modules;
+    } catch (...) {
+        ReleaseSRWLockShared(&context->dependent_modules_lock);
+        return true; // Retain the context rather than risk dangling IAT redirects.
+    }
+    ReleaseSRWLockShared(&context->dependent_modules_lock);
+
+    for (const auto& dependency : dependencies) {
+        if (!dependency.module || dependency.module == context->module) continue;
+        const bool still_loaded = dependency.full_path.empty()
+            ? IsModuleStillLoaded(dependency.module)
+            : IsSameLoadedModulePath(dependency.module, dependency.full_path);
+        if (still_loaded) return true;
+    }
+    return false;
+}
+
+bool RetainOrphanedModulePathContext(ModulePathContext* context) {
+    if (!context) return false;
+    if (!PinStdVcsasiUntilProcessExit()) {
+        Log("could not pin std.vcsasi while a dependency still uses its path redirects.");
+        return false;
+    }
+    AcquireSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
+    try {
+        g_orphaned_module_path_contexts.push_back(context);
+    } catch (...) {
+        ReleaseSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
+        // Keep the context registered and intentionally leak it until process
+        // exit; removing it would leave live dependency IATs without a context.
+        Log("could not track an orphaned module path context; retaining it until process exit.");
+        return true;
+    }
+    ReleaseSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
+    return true;
+}
+
+void PruneOrphanedModulePathContexts() {
+    std::vector<ModulePathContext*> contexts;
+    AcquireSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
+    for (auto it = g_orphaned_module_path_contexts.begin();
+         it != g_orphaned_module_path_contexts.end();) {
+        if (!HasLiveModulesInPathContext(*it)) {
+            try {
+                contexts.push_back(*it);
+            } catch (...) {
+                ++it;
+                continue;
+            }
+            it = g_orphaned_module_path_contexts.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
+
+    for (ModulePathContext* context : contexts) {
+        if (!context) continue;
+        RestoreModulePathImports(context);
+        UnregisterModulePathContext(context);
+        delete context;
     }
 }
 
@@ -3077,14 +3240,30 @@ bool ReleaseLoadedModule(LoadedModule& entry) {
         Log("FreeLibrary failed while unloading mod module.");
         return false;
     }
-    if (entry.path_context)
-        RestoreModulePathImports(entry.path_context);
     if (entry.path_context) {
-        UnregisterModulePathContext(entry.path_context);
-        delete entry.path_context;
+        ModulePathContext* context = entry.path_context;
+        if (HasLiveModulesInPathContext(context)) {
+            if (context->module &&
+                !(context->full_path_wide.empty()
+                    ? IsModuleStillLoaded(context->module)
+                    : IsSameLoadedModulePath(context->module, context->full_path_wide))) {
+                RemoveDependentModule(context, context->module);
+                context->module = nullptr;
+            }
+            if (!RetainOrphanedModulePathContext(context)) {
+                RestoreModulePathImports(context);
+                UnregisterModulePathContext(context);
+                delete context;
+            }
+        } else {
+            RestoreModulePathImports(context);
+            UnregisterModulePathContext(context);
+            delete context;
+        }
         entry.path_context = nullptr;
     }
     entry.handle = nullptr;
+    PruneOrphanedModulePathContexts();
     return true;
 }
 

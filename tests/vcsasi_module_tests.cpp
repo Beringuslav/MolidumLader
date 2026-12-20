@@ -988,6 +988,143 @@ void TestDynamicDependencyDllPathContext(
     RemoveDirectoryA(root.c_str());
 }
 
+void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
+    const char* parent_fixture_source, const char* dependency_fixture_source) {
+    Require(parent_fixture_source && dependency_fixture_source,
+        "The shared dependency fixture paths were not supplied by the test runner.");
+
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate a shared dependency test directory.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the shared dependency test directory.");
+
+    const std::string root = std::string(temp_name) + "\\";
+    const std::string mods = root + "mods";
+    const std::string dir_a = mods + "\\owner_a";
+    const std::string dir_b = mods + "\\owner_b";
+    Require(CreateDirectoryA(mods.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(dir_a.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(dir_b.c_str(), nullptr) != FALSE,
+        "Could not create shared dependency module directories.");
+
+    const std::string parent_a_path = dir_a + "\\vcsasi_parent_a.dll";
+    const std::string parent_b_path = dir_b + "\\vcsasi_parent_b.dll";
+    const std::string dependency_path = dir_a + "\\vcsasi_dependency_fixture.dll";
+    Require(CopyFileA(parent_fixture_source, parent_a_path.c_str(), FALSE) != FALSE &&
+        CopyFileA(parent_fixture_source, parent_b_path.c_str(), FALSE) != FALSE &&
+        CopyFileA(dependency_fixture_source, dependency_path.c_str(), FALSE) != FALSE,
+        "Could not create both parents and their shared dependency.");
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory),
+        "Could not save the current directory for shared dependency testing.");
+
+    auto prepare_context = [&](ModulePathContext& context,
+        const std::string& module_path, const std::string& module_directory) {
+        context.game_root = root;
+        context.translation_directory = module_directory;
+        context.module_name = GetFileName(module_path);
+        context.patches.reserve(4096);
+        std::wstring root_wide;
+        std::wstring module_wide;
+        Require(vcsml_module_path::ToWide(root, root_wide) &&
+            vcsml_module_path::FullPathW(root_wide, context.game_root_wide) &&
+            vcsml_module_path::ToWide(module_path, module_wide) &&
+            vcsml_module_path::FullPathW(module_wide, context.full_path_wide),
+            "Could not normalize a shared dependency module path.");
+        RegisterModulePathContext(&context);
+    };
+
+    auto load_parent = [&](ModulePathContext& context,
+        const std::string& module_path, const std::string& module_directory) {
+        prepare_context(context, module_path, module_directory);
+        Require(SetCurrentDirectoryA(module_directory.c_str()) != FALSE,
+            "Could not set a parent module directory before loading.");
+        HMODULE module = nullptr;
+        {
+            ScopedDllNotification notification(&context);
+            Require(notification.IsActive(),
+                "Windows DLL-load notifications are unavailable for shared dependency testing.");
+            module = LoadLibraryExA(
+                vcsml_module_path::ExtendedLengthPathA(module_path).c_str(),
+                nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        }
+        Require(module != nullptr,
+            "A parent DLL could not load while another parent shared its dependency.");
+        InterlockedExchange(&context.loading, 0);
+        if (!context.module) SetModulePathContextModule(&context, module);
+        PatchCapturedDependencyImports(&context);
+        context.imports_patched = PatchModulePathImports(&context, module, true);
+        Require(context.imports_patched,
+            "A shared dependency parent did not receive its import redirects.");
+        return module;
+    };
+
+    ModulePathContext* context_a = new ModulePathContext();
+    ModulePathContext* context_b = new ModulePathContext();
+    HMODULE parent_a = load_parent(*context_a, parent_a_path, dir_a);
+    HMODULE dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
+    Require(dependency && ContextOwnsModule(context_a, dependency),
+        "The first parent did not own its loaded dependency path context.");
+
+    HMODULE parent_b = load_parent(*context_b, parent_b_path, dir_b);
+    Require(GetModuleHandleA("vcsasi_dependency_fixture.dll") == dependency,
+        "The second parent did not reuse the already loaded dependency module.");
+
+    using ParentProbeFn = BOOL (WINAPI *)(void);
+    const auto parent_b_probe = reinterpret_cast<ParentProbeFn>(
+        GetProcAddress(parent_b, "VcsasiParentProbe"));
+    Require(parent_b_probe != nullptr,
+        "The second parent fixture did not export its dependency probe.");
+
+    DeleteFileA((dir_a + "\\runtime.marker").c_str());
+    DeleteFileA((root + "runtime.marker").c_str());
+
+    LoadedModule owner_a{
+        "shared-dependency-owner-a", parent_a, context_a, false, false};
+    Require(ReleaseLoadedModule(owner_a),
+        "The first parent could not be unloaded while the second still referenced its dependency.");
+    Require(owner_a.path_context == nullptr &&
+        ContextOwnsModule(context_a, dependency),
+        "The first owner's path context was not retained for its still-loaded dependency.");
+
+    Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not switch to the game root for the shared dependency runtime probe.");
+    Require(parent_b_probe() != FALSE,
+        "The second parent could not call the shared dependency after the first parent unloaded.");
+    Require(GetFileAttributesA((dir_a + "\\runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "The shared dependency lost its original owner's path translation after that owner unloaded.");
+
+    LoadedModule owner_b{
+        "shared-dependency-owner-b", parent_b, context_b, false, false};
+    Require(ReleaseLoadedModule(owner_b),
+        "The second parent could not be unloaded after using the shared dependency.");
+    Require(!IsModuleStillLoaded(dependency) &&
+        !ContextOwnsModule(context_a, dependency),
+        "The orphaned path context still claimed the dependency after its final unload.");
+    Require(g_orphaned_module_path_contexts.empty(),
+        "The orphaned path context was not pruned after its last dependency unloaded.");
+
+    Require(SetCurrentDirectoryA(previous_directory) != FALSE,
+        "Could not restore the current directory after shared dependency testing.");
+    DeleteFileA((dir_a + "\\dllmain.marker").c_str());
+    DeleteFileA((dir_a + "\\runtime.marker").c_str());
+    DeleteFileA(parent_a_path.c_str());
+    DeleteFileA(parent_b_path.c_str());
+    DeleteFileA(dependency_path.c_str());
+    RemoveDirectoryA(dir_a.c_str());
+    RemoveDirectoryA(dir_b.c_str());
+    RemoveDirectoryA(mods.c_str());
+    RemoveDirectoryA(root.c_str());
+}
+
 void TestInstallAndUninstallNativeModule(
     const char* parent_fixture_source, const char* dependency_fixture_source) {
     Require(parent_fixture_source && dependency_fixture_source,
@@ -2127,6 +2264,8 @@ int main(int argc, char** argv) {
         TestDependencyModuleTrackingAndImportOwnership();
         std::cout << "[native module tests] TestDynamicDependencyDllPathContext(argv[1], argv[2]);" << std::endl;
         TestDynamicDependencyDllPathContext(argv[1], argv[2]);
+        std::cout << "[native module tests] TestSharedDependencyPathContextSurvivesFirstOwnerUnload(argv[1], argv[2]);" << std::endl;
+        TestSharedDependencyPathContextSurvivesFirstOwnerUnload(argv[1], argv[2]);
         std::cout << "[native module tests] TestInstallAndUninstallNativeModule(argv[1], argv[2]);" << std::endl;
         TestInstallAndUninstallNativeModule(argv[1], argv[2]);
         std::cout << "[native module tests] TestBridgeResponseWritesSerializeAndRetryBackpressure();" << std::endl;

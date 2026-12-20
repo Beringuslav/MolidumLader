@@ -269,6 +269,89 @@ void TestLoadLibraryFallbackPathRules() {
     RemoveDirectoryA(root.c_str());
 }
 
+void TestMainExecutableOrderedPathFallback() {
+    char temp_path[MAX_PATH] = {};
+    char temp_name[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "vcs", 0, temp_name) != 0,
+        "Could not allocate the main-executable path fallback fixture.");
+    DeleteFileA(temp_name);
+    Require(CreateDirectoryA(temp_name, nullptr) != FALSE,
+        "Could not create the main-executable path fallback fixture.");
+
+    const std::string root = std::string(temp_name) + "\\";
+    const std::string mods = root + "mods";
+    const std::string first = mods + "\\first";
+    const std::string second = mods + "\\second";
+    Require(CreateDirectoryA(mods.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(first.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(second.c_str(), nullptr) != FALSE,
+        "Could not create the main-executable mod search directories.");
+
+    const auto write_file = [](const std::string& path, const char* contents) {
+        std::ofstream output(path, std::ios::binary);
+        output << contents;
+        Require(output.good(), "Could not write a main-executable path fallback fixture.");
+    };
+    write_file(root + "root-first.txt", "game-root");
+    write_file(first + "\\root-first.txt", "first-mod");
+    write_file(second + "\\root-first.txt", "second-mod");
+    write_file(first + "\\shared.ini", "first-priority");
+    write_file(second + "\\shared.ini", "second-priority");
+
+    char previous_directory[MAX_PATH] = {};
+    const DWORD previous_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
+    Require(previous_length != 0 && previous_length < sizeof(previous_directory) &&
+        SetCurrentDirectoryA(root.c_str()) != FALSE,
+        "Could not set the main-executable fallback fixture as the current directory.");
+
+    ModulePathContext context{};
+    context.main_executable = true;
+    context.game_root = root;
+    context.translation_directory = root;
+    InterlockedExchange(&context.loading, 0);
+
+    const std::string first_identity = "test-main-exe-first";
+    const std::string second_identity = "test-main-exe-second";
+    Require(RegisterAsiSearchDirectory(first_identity, first) &&
+        RegisterAsiSearchDirectory(second_identity, second),
+        "Could not register the ordered ASI resource-search directories.");
+
+    std::string resolved;
+    Require(ResolveExistingPathA(&context, "root-first.txt", resolved) &&
+        resolved == root + "root-first.txt",
+        "Main-executable fallback did not prefer a file in the game root.");
+    Require(ResolveExistingPathA(&context, "shared.ini", resolved) &&
+        resolved == first + "\\shared.ini",
+        "Main-executable fallback did not prefer the first loaded ASI directory.");
+
+    std::wstring wide_resolved;
+    Require(ResolveExistingPathW(&context, L"shared.ini", wide_resolved),
+        "Wide main-executable fallback did not find an ASI resource.");
+    std::wstring expected_wide;
+    Require(vcsml_module_path::ToWide(first + "\\shared.ini", expected_wide) &&
+        _wcsicmp(wide_resolved.c_str(), expected_wide.c_str()) == 0,
+        "Wide main-executable fallback did not preserve the ASI search order.");
+
+    UnregisterAsiSearchDirectory(first_identity);
+    Require(ResolveExistingPathA(&context, "shared.ini", resolved) &&
+        resolved == second + "\\shared.ini",
+        "Removing the first ASI directory did not expose the next loaded override.");
+    UnregisterAsiSearchDirectory(second_identity);
+
+    SetCurrentDirectoryA(previous_directory);
+    DeleteFileA((root + "root-first.txt").c_str());
+    DeleteFileA((first + "\\root-first.txt").c_str());
+    DeleteFileA((second + "\\root-first.txt").c_str());
+    DeleteFileA((first + "\\shared.ini").c_str());
+    DeleteFileA((second + "\\shared.ini").c_str());
+    RemoveDirectoryA(first.c_str());
+    RemoveDirectoryA(second.c_str());
+    RemoveDirectoryA(mods.c_str());
+    RemoveDirectoryA(root.c_str());
+}
+
 void TestLoadLibraryOriginalPathPrecedesModFallback() {
     const char original_path[] = "plugins\\helper.dll";
     const char fallback_path[] = "mods\\sample\\helper.dll";
@@ -1627,6 +1710,8 @@ int main(int argc, char** argv) {
         TestCleoModuleBehaviour();
         std::cout << "[native module tests] TestLoadLibraryFallbackPathRules();" << std::endl;
         TestLoadLibraryFallbackPathRules();
+        std::cout << "[native module tests] TestMainExecutableOrderedPathFallback();" << std::endl;
+        TestMainExecutableOrderedPathFallback();
         std::cout << "[native module tests] TestLoadLibraryOriginalPathPrecedesModFallback();" << std::endl;
         TestLoadLibraryOriginalPathPrecedesModFallback();
         std::cout << "[native module tests] TestOriginalD3D9ProxyDuplicateSemantics();" << std::endl;

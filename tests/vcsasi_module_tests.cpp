@@ -1411,6 +1411,28 @@ void TestBridgeWorkerStopRetainsTimedOutState() {
         "A fully stopped bridge worker remained in the tracked worker list.");
 }
 
+void TestShutdownRetainsUnstoppedBridgeWorker() {
+    HANDLE process_signal = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    Require(process_signal != nullptr,
+        "Could not create the synthetic bridge-process wait handle.");
+
+    auto* worker = new BridgeWorker();
+    worker->identity = "bridge-shutdown-timeout-regression";
+    worker->process = process_signal;
+    worker->pipe = INVALID_HANDLE_VALUE;
+    g_bridge_workers.push_back(worker);
+
+    OnShutdown(nullptr);
+    Require(g_bridge_workers.size() == 1 && g_bridge_workers.front() == worker,
+        "OnShutdown removed a bridge worker before its process had stopped.");
+
+    Require(SetEvent(process_signal) != FALSE,
+        "Could not signal the synthetic bridge process handle.");
+    OnShutdown(nullptr);
+    Require(g_bridge_workers.empty(),
+        "OnShutdown did not clean up the retained worker after it stopped.");
+}
+
 void TestBridgeGameFilePathUsesVcsfsResolver() {
     modloader_plugin_t* previous_plugin = g_plugin;
     const std::string previous_game_root = g_game_root;
@@ -1806,6 +1828,8 @@ int main(int argc, char** argv) {
         TestUserProcessMemoryRangeValidation();
         std::cout << "[native module tests] TestRelativePathValidation();" << std::endl;
         TestRelativePathValidation();
+        std::cout << "[native module tests] TestShutdownRetainsUnstoppedBridgeWorker();" << std::endl;
+        TestShutdownRetainsUnstoppedBridgeWorker();
         std::cout << "VCS native module tests passed.\n";
         return 0;
     } catch (const std::exception& error) {

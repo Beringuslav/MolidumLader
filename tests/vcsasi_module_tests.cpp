@@ -894,6 +894,17 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CreateFileA wrote into the game root.");
 
+    const auto dynamic_wide_winapi_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicWinApiWideProbe"));
+    Require(dynamic_wide_winapi_probe && dynamic_wide_winapi_probe() != FALSE,
+        "The native ASI could not resolve and call CreateFileW dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-runtime-wide.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CreateFileW was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-runtime-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CreateFileW wrote into the game root.");
+
     std::cout << "[native module tests] dynamic CRT probe start" << std::endl;
     const auto dynamic_crt_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtProbe"));
@@ -906,6 +917,17 @@ void TestInstallAndUninstallNativeModule(
     Require(GetFileAttributesA(
         (root + "dynamic-crt.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CRT fopen wrote into the game root.");
+
+    const auto dynamic_wide_crt_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWideProbe"));
+    Require(dynamic_wide_crt_probe && dynamic_wide_crt_probe() != FALSE,
+        "The native ASI could not resolve and call _wfopen dynamically.");
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-crt-wide.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved _wfopen was not redirected to the mod directory.");
+    Require(GetFileAttributesA(
+        (root + "dynamic-crt-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved _wfopen wrote into the game root.");
 
     Require(UninstallFile(nullptr, &file) == 0,
         "std.vcsasi failed to uninstall the native x64 ASI module.");

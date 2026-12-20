@@ -191,6 +191,7 @@ GetProcAddressFn g_original_get_proc_address = nullptr;
 bool PatchLoadedGameModules();
 bool PatchModulePathImports(HMODULE module);
 void RestoreModuleImportPatches(HMODULE module);
+FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol);
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
 

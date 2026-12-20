@@ -251,6 +251,22 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         IsSpecialTranslationParent(g_module_path);
     const char expected_probe_byte =
         special_translation_parent ? 'r' : 'm';
+    // Exercise path translation when both GetProcAddress and the CRT open
+    // function are resolved dynamically rather than through the static IAT.
+    HMODULE crt_module = GetModuleHandleA("ucrtbase.dll");
+    if (!crt_module) crt_module = GetModuleHandleA("msvcrt.dll");
+    if (!crt_module) return 90;
+    using DynamicOpenFn = int (__cdecl *)(LPCSTR, int, ...);
+    auto dynamic_open = reinterpret_cast<DynamicOpenFn>(
+        GetProcAddress(crt_module, "_open"));
+    if (!dynamic_open) return 91;
+    const int dynamic_fd = dynamic_open("bridge_module_probe.txt", _O_RDONLY);
+    if (dynamic_fd < 0) return 92;
+    char dynamic_byte = 0;
+    const int dynamic_read = _read(dynamic_fd, &dynamic_byte, 1);
+    _close(dynamic_fd);
+    if (dynamic_read != 1 || dynamic_byte != expected_probe_byte) return 93;
+
     const char* expected_profile =
         special_translation_parent ? "root-profile" : "module-profile";
     const wchar_t* expected_profile_w =
@@ -333,22 +349,6 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)
         return 32;
-
-    // Exercise path translation when both GetProcAddress and the CRT open
-    // function are resolved dynamically rather than through the static IAT.
-    HMODULE crt_module = GetModuleHandleA("ucrtbase.dll");
-    if (!crt_module) crt_module = GetModuleHandleA("msvcrt.dll");
-    if (!crt_module) return 90;
-    using DynamicOpenFn = int (__cdecl *)(LPCSTR, int, ...);
-    auto dynamic_open = reinterpret_cast<DynamicOpenFn>(
-        GetProcAddress(crt_module, "_open"));
-    if (!dynamic_open) return 91;
-    const int dynamic_fd = dynamic_open("bridge_module_probe.txt", _O_RDONLY);
-    if (dynamic_fd < 0) return 92;
-    char dynamic_byte = 0;
-    const int dynamic_read = _read(dynamic_fd, &dynamic_byte, 1);
-    _close(dynamic_fd);
-    if (dynamic_read != 1 || dynamic_byte != expected_probe_byte) return 93;
 
 
     HANDLE module_path_file = CreateFileA("bridge_module_probe.txt",

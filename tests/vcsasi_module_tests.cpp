@@ -186,6 +186,15 @@ void TestCleoModuleBehaviour() {
         "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
 }
 
+void TestOriginalD3D9ProxyDuplicateSemantics() {
+    Require(!ShouldRejectDuplicateModuleName("d3d9.dll") &&
+        !ShouldRejectDuplicateModuleName("D3D9.DLL"),
+        "The original std.asi Direct3D 9 proxy duplicate-load exception was lost.");
+    Require(ShouldRejectDuplicateModuleName("visual.asi") &&
+        ShouldRejectDuplicateModuleName("helper.dll"),
+        "The Direct3D 9 exception incorrectly disabled ordinary duplicate-module checks.");
+}
+
 void TestOriginalModuleExtensionFiltering() {
     Require(IsModuleExtension("mods\\plugins\\visual.asi"),
         "An ASI plugin extension was rejected.");
@@ -1083,6 +1092,8 @@ int main(int argc, char** argv) {
         TestOriginalBehaviourOverrideSemantics();
         std::cout << "[native module tests] TestCleoModuleBehaviour();" << std::endl;
         TestCleoModuleBehaviour();
+        std::cout << "[native module tests] TestOriginalD3D9ProxyDuplicateSemantics();" << std::endl;
+        TestOriginalD3D9ProxyDuplicateSemantics();
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;
         TestOriginalModuleExtensionFiltering();
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;

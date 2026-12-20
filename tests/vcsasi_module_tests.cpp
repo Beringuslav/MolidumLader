@@ -2250,6 +2250,10 @@ void TestOriginalPathRedirectSymbolCoverage() {
         "Could not locate the x86 worker import redirect table.");
     const std::string worker_redirects =
         worker_contents.substr(worker_begin, worker_end - worker_begin);
+    Require(worker_redirects.find("\"GetProcAddress\"") != std::string::npos &&
+            worker_contents.find("RedirectGetProcAddress") != std::string::npos &&
+            worker_contents.find("RecordDynamicImport") != std::string::npos,
+        "The x86 worker dynamic GetProcAddress path hook is missing.");
     const char* x86_crt_symbols[] = {
         "_open", "_wopen", "_sopen", "_wsopen", "_stat", "_wstat",
         "_stat64", "_wstat64", "_findfirst", "_wfindfirst",

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdarg>
 #include <fcntl.h>
 #include <cstring>
 #include <string>
@@ -45,6 +46,9 @@ std::string g_translation_directory;
 std::string g_windows_directory;
 std::vector<vcsml_iat::Patch> g_import_patches;
 SRWLOCK g_import_patches_lock = SRWLOCK_INIT;
+struct DynamicImport { HMODULE module = nullptr; std::string symbol; ULONG_PTR original = 0; };
+std::vector<DynamicImport> g_dynamic_imports;
+SRWLOCK g_dynamic_imports_lock = SRWLOCK_INIT;
 
 struct ModulePathContext { HMODULE module = nullptr; std::string translation_directory; };
 std::vector<ModulePathContext> g_module_path_contexts;
@@ -125,6 +129,7 @@ using LoadLibraryWFn = HMODULE (WINAPI*)(LPCWSTR);
 using LoadLibraryExAFn = HMODULE (WINAPI*)(LPCSTR, HANDLE, DWORD);
 using LoadLibraryExWFn = HMODULE (WINAPI*)(LPCWSTR, HANDLE, DWORD);
 using FreeLibraryFn = BOOL (WINAPI*)(HMODULE);
+using GetProcAddressFn = FARPROC (WINAPI*)(HMODULE, LPCSTR);
 using D3DCompileFromFileFn = HRESULT (WINAPI*)(
     LPCWSTR, const void*, void*, LPCSTR, LPCSTR, UINT, UINT, void*, void*);
 using D3DReadFileToBlobFn = HRESULT (WINAPI*)(LPCWSTR, void*);
@@ -181,6 +186,7 @@ LoadLibraryWFn g_original_load_library_w = nullptr;
 LoadLibraryExAFn g_original_load_library_ex_a = nullptr;
 LoadLibraryExWFn g_original_load_library_ex_w = nullptr;
 FreeLibraryFn g_original_free_library = nullptr;
+GetProcAddressFn g_original_get_proc_address = nullptr;
 
 bool PatchLoadedGameModules();
 bool PatchModulePathImports(HMODULE module);
@@ -470,9 +476,59 @@ bool GetCallerModule(
     return true;
 }
 
+bool DynamicSymbolMatches(const std::string& imported, const char* requested) {
+    if (!requested) return false;
+    if (imported == requested) return true;
+    const char* name = imported.c_str();
+    if (name[0] == '_') ++name;
+    const std::size_t length = std::strlen(requested);
+    return std::strncmp(name, requested, length) == 0 && name[length] == '@';
+}
+
+bool RecordDynamicImport(HMODULE module, const char* symbol, ULONG_PTR original) {
+    if (!module || !symbol || !original) return false;
+    AcquireSRWLockExclusive(&g_dynamic_imports_lock);
+    for (auto it = g_dynamic_imports.rbegin(); it != g_dynamic_imports.rend(); ++it) {
+        if (it->module == module && it->symbol == symbol) {
+            it->original = original;
+            ReleaseSRWLockExclusive(&g_dynamic_imports_lock);
+            return true;
+        }
+    }
+    bool stored = false;
+    try {
+        g_dynamic_imports.push_back({module, symbol, original});
+        stored = true;
+    } catch (...) {
+        // Never return a path wrapper unless its original function is retained.
+    }
+    ReleaseSRWLockExclusive(&g_dynamic_imports_lock);
+    return stored;
+}
+
+void RemoveDynamicImportsForModule(HMODULE module) {
+    if (!module) return;
+    AcquireSRWLockExclusive(&g_dynamic_imports_lock);
+    g_dynamic_imports.erase(
+        std::remove_if(g_dynamic_imports.begin(), g_dynamic_imports.end(),
+            [module](const DynamicImport& item) { return item.module == module; }),
+        g_dynamic_imports.end());
+    ReleaseSRWLockExclusive(&g_dynamic_imports_lock);
+}
+
 ULONG_PTR FindOriginalImport(HMODULE module, const char* symbol) {
     if (!module || !symbol) return 0;
     ULONG_PTR original = 0;
+    AcquireSRWLockShared(&g_dynamic_imports_lock);
+    for (auto it = g_dynamic_imports.rbegin(); it != g_dynamic_imports.rend(); ++it) {
+        if (it->module == module && DynamicSymbolMatches(it->symbol, symbol)) {
+            original = it->original;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_dynamic_imports_lock);
+    if (original) return original;
+
     const std::size_t symbol_length = std::strlen(symbol);
     AcquireSRWLockShared(&g_import_patches_lock);
     for (auto it = g_import_patches.rbegin(); it != g_import_patches.rend(); ++it) {
@@ -498,12 +554,16 @@ void RestoreModuleImportPatches(HMODULE module) {
     AcquireSRWLockExclusive(&g_import_patches_lock);
     vcsml_iat::RestoreModule(module, g_import_patches);
     ReleaseSRWLockExclusive(&g_import_patches_lock);
+    RemoveDynamicImportsForModule(module);
 }
 
 void RestoreAllImportPatches() {
     AcquireSRWLockExclusive(&g_import_patches_lock);
     vcsml_iat::Restore(g_import_patches);
     ReleaseSRWLockExclusive(&g_import_patches_lock);
+    AcquireSRWLockExclusive(&g_dynamic_imports_lock);
+    g_dynamic_imports.clear();
+    ReleaseSRWLockExclusive(&g_dynamic_imports_lock);
 }
 
 bool GetGameRelativePathA(const char* requested, std::string& relative) {
@@ -2439,6 +2499,8 @@ __declspec(noinline) BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
 void InitializeOriginalPathFunctions() {
     HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
     if (!kernel32) return;
+    g_original_get_proc_address = reinterpret_cast<GetProcAddressFn>(
+        GetProcAddress(kernel32, "GetProcAddress"));
     g_original_get_file_attributes_a = reinterpret_cast<GetFileAttributesAFn>(
         GetProcAddress(kernel32, "GetFileAttributesA"));
     g_original_get_file_attributes_w = reinterpret_cast<GetFileAttributesWFn>(
@@ -2598,10 +2660,207 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
     return original(blob, path, overwrite);
 }
 
+
+std::string GetModuleBaseNameA(HMODULE module) {
+    if (!module) return {};
+    char path[32768] = {};
+    const DWORD length = GetModuleFileNameExA(
+        GetCurrentProcess(), module, path, static_cast<DWORD>(sizeof(path)));
+    if (!length || length >= sizeof(path)) return {};
+    const char* leaf = std::strrchr(path, '\\');
+    const char* alternate = std::strrchr(path, '/');
+    if (!leaf || (alternate && alternate > leaf)) leaf = alternate;
+    return leaf ? std::string(leaf + 1) : std::string(path);
+}
+
+ULONG_PTR FindDynamicPathRedirect(const char* symbol, const std::string& owner_name) {
+    if (!symbol || owner_name.empty()) return 0;
+    struct ImportRedirect { const char* symbol; ULONG_PTR replacement; };
+    const bool win32_owner = _stricmp(owner_name.c_str(), "kernel32.dll") == 0 ||
+        _stricmp(owner_name.c_str(), "kernelbase.dll") == 0;
+    const bool crt_owner = _stricmp(owner_name.c_str(), "ucrtbase.dll") == 0 ||
+        _stricmp(owner_name.c_str(), "msvcrt.dll") == 0 ||
+        _strnicmp(owner_name.c_str(), "api-ms-win-crt-", 15) == 0;
+    const bool d3dx_owner = _strnicmp(owner_name.c_str(), "d3dx9_", 6) == 0;
+    const bool d3dcompiler_owner = _strnicmp(owner_name.c_str(), "d3dcompiler_", 12) == 0;
+    const bool bass_owner = _stricmp(owner_name.c_str(), "bass.dll") == 0;
+
+    if (win32_owner) {
+        const ImportRedirect redirects[] = {
+            {"GetProcAddress", reinterpret_cast<ULONG_PTR>(&RedirectGetProcAddress)},
+            {"GetModuleFileNameA", reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameA)},
+            {"GetModuleFileNameW", reinterpret_cast<ULONG_PTR>(&RedirectGetModuleFileNameW)},
+            {"SetCurrentDirectoryA", reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryA)},
+            {"SetCurrentDirectoryW", reinterpret_cast<ULONG_PTR>(&RedirectSetCurrentDirectoryW)},
+            {"CreateFileA", reinterpret_cast<ULONG_PTR>(&RedirectCreateFileA)},
+            {"CreateFileW", reinterpret_cast<ULONG_PTR>(&RedirectCreateFileW)},
+            {"DeleteFileA", reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileA)},
+            {"DeleteFileW", reinterpret_cast<ULONG_PTR>(&RedirectDeleteFileW)},
+            {"CopyFileA", reinterpret_cast<ULONG_PTR>(&RedirectCopyFileA)},
+            {"CopyFileW", reinterpret_cast<ULONG_PTR>(&RedirectCopyFileW)},
+            {"MoveFileA", reinterpret_cast<ULONG_PTR>(&RedirectMoveFileA)},
+            {"MoveFileW", reinterpret_cast<ULONG_PTR>(&RedirectMoveFileW)},
+            {"MoveFileExA", reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExA)},
+            {"MoveFileExW", reinterpret_cast<ULONG_PTR>(&RedirectMoveFileExW)},
+            {"FindFirstFileA", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileA)},
+            {"FindFirstFileW", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileW)},
+            {"FindFirstFileExA", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExA)},
+            {"FindFirstFileExW", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstFileExW)},
+            {"CreateDirectoryA", reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryA)},
+            {"CreateDirectoryW", reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryW)},
+            {"CreateDirectoryExA", reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryExA)},
+            {"CreateDirectoryExW", reinterpret_cast<ULONG_PTR>(&RedirectCreateDirectoryExW)},
+            {"GetFileAttributesA", reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesA)},
+            {"GetFileAttributesW", reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesW)},
+            {"GetFileAttributesExA", reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesExA)},
+            {"GetFileAttributesExW", reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesExW)},
+            {"LoadLibraryA", reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryA)},
+            {"LoadLibraryW", reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryW)},
+            {"LoadLibraryExA", reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExA)},
+            {"LoadLibraryExW", reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExW)},
+            {"GetPrivateProfileIntA", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntA)},
+            {"GetPrivateProfileIntW", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileIntW)},
+            {"GetPrivateProfileSectionA", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionA)},
+            {"GetPrivateProfileSectionW", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionW)},
+            {"GetPrivateProfileSectionNamesA", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesA)},
+            {"GetPrivateProfileSectionNamesW", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileSectionNamesW)},
+            {"GetPrivateProfileStringA", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringA)},
+            {"GetPrivateProfileStringW", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStringW)},
+            {"GetPrivateProfileStructA", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructA)},
+            {"GetPrivateProfileStructW", reinterpret_cast<ULONG_PTR>(&RedirectGetPrivateProfileStructW)},
+            {"WritePrivateProfileSectionA", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionA)},
+            {"WritePrivateProfileSectionW", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileSectionW)},
+            {"WritePrivateProfileStringA", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringA)},
+            {"WritePrivateProfileStringW", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStringW)},
+            {"WritePrivateProfileStructA", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructA)},
+            {"WritePrivateProfileStructW", reinterpret_cast<ULONG_PTR>(&RedirectWritePrivateProfileStructW)}
+        };
+        for (const ImportRedirect& redirect : redirects)
+            if (std::strcmp(symbol, redirect.symbol) == 0) return redirect.replacement;
+    }
+    if (crt_owner) {
+        const ImportRedirect redirects[] = {
+            {"_access", reinterpret_cast<ULONG_PTR>(&RedirectAccess)},
+            {"_waccess", reinterpret_cast<ULONG_PTR>(&RedirectWaccess)},
+            {"_open", reinterpret_cast<ULONG_PTR>(&RedirectOpen)},
+            {"_wopen", reinterpret_cast<ULONG_PTR>(&RedirectWopen)},
+            {"_sopen", reinterpret_cast<ULONG_PTR>(&RedirectSopen)},
+            {"_wsopen", reinterpret_cast<ULONG_PTR>(&RedirectWsopen)},
+            {"_stat", reinterpret_cast<ULONG_PTR>(&RedirectStat)},
+            {"_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat)},
+            {"_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64)},
+            {"_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64)},
+            {"_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst)},
+            {"_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst)},
+            {"_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64)},
+            {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
+            {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
+            {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
+            {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
+            {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
+            {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
+            {"_wmkdir", reinterpret_cast<ULONG_PTR>(&RedirectWmkdir)},
+            {"_rmdir", reinterpret_cast<ULONG_PTR>(&RedirectRmdir)},
+            {"_wrmdir", reinterpret_cast<ULONG_PTR>(&RedirectWrmdir)},
+            {"fopen", reinterpret_cast<ULONG_PTR>(&RedirectFopen)},
+            {"freopen", reinterpret_cast<ULONG_PTR>(&RedirectFreopen)},
+            {"fopen_s", reinterpret_cast<ULONG_PTR>(&RedirectFopenS)},
+            {"freopen_s", reinterpret_cast<ULONG_PTR>(&RedirectFreopenS)},
+            {"rename", reinterpret_cast<ULONG_PTR>(&RedirectRename)},
+            {"remove", reinterpret_cast<ULONG_PTR>(&RedirectRemove)},
+            {"_wfopen", reinterpret_cast<ULONG_PTR>(&RedirectWfopen)},
+            {"_wfreopen", reinterpret_cast<ULONG_PTR>(&RedirectWfreopen)},
+            {"_wfopen_s", reinterpret_cast<ULONG_PTR>(&RedirectWfopenS)},
+            {"_wfreopen_s", reinterpret_cast<ULONG_PTR>(&RedirectWfreopenS)},
+            {"_wrename", reinterpret_cast<ULONG_PTR>(&RedirectWrename)},
+            {"_wremove", reinterpret_cast<ULONG_PTR>(&RedirectWremove)}
+        };
+        for (const ImportRedirect& redirect : redirects)
+            if (std::strcmp(symbol, redirect.symbol) == 0) return redirect.replacement;
+    }
+    if (d3dx_owner) {
+        const ImportRedirect redirects[] = {
+            {"D3DXCreateTextureFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA)},
+            {"D3DXCreateTextureFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW)},
+            {"D3DXCompileShaderFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA)},
+            {"D3DXCompileShaderFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW)},
+            {"D3DXAssembleShaderFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA)},
+            {"D3DXAssembleShaderFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW)},
+            {"D3DXCreateVolumeTextureFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA)},
+            {"D3DXCreateVolumeTextureFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW)},
+            {"D3DXCreateCubeTextureFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA)},
+            {"D3DXCreateCubeTextureFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW)},
+            {"D3DXLoadMeshFromXA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA)},
+            {"D3DXLoadMeshFromXW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW)},
+            {"D3DXCreateEffectFromFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA)},
+            {"D3DXCreateEffectFromFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW)},
+            {"D3DXSaveSurfaceToFileA", reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA)},
+            {"D3DXSaveSurfaceToFileW", reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW)}
+        };
+        for (const ImportRedirect& redirect : redirects)
+            if (std::strcmp(symbol, redirect.symbol) == 0) return redirect.replacement;
+    }
+    if (d3dcompiler_owner) {
+        const ImportRedirect redirects[] = {
+            {"D3DCompileFromFile", reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile)},
+            {"D3DReadFileToBlob", reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob)},
+            {"D3DWriteBlobToFile", reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile)}
+        };
+        for (const ImportRedirect& redirect : redirects)
+            if (std::strcmp(symbol, redirect.symbol) == 0) return redirect.replacement;
+    }
+    if (bass_owner) {
+        const ImportRedirect redirects[] = {
+            {"BASS_StreamCreateFile", reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile)},
+            {"BASS_MusicLoad", reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad)},
+            {"BASS_SampleLoad", reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad)}
+        };
+        for (const ImportRedirect& redirect : redirects)
+            if (std::strcmp(symbol, redirect.symbol) == 0) return redirect.replacement;
+    }
+    return 0;
+}
+
+__declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol) {
+    if (!g_original_get_proc_address) return nullptr;
+    FARPROC original = g_original_get_proc_address(module, symbol);
+    if (!original || !symbol ||
+        reinterpret_cast<ULONG_PTR>(symbol) <= 0xFFFFu)
+        return original;
+
+    HMODULE caller_module = nullptr;
+    std::string translation_directory;
+    if (!GetCallerModule(_ReturnAddress(), caller_module, translation_directory))
+        return original;
+
+    HMODULE owner_module = nullptr;
+    const DWORD owner_flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    if (!GetModuleHandleExA(owner_flags,
+            reinterpret_cast<LPCSTR>(original), &owner_module))
+        return original;
+
+    const std::string owner_name = GetModuleBaseNameA(owner_module);
+    const std::string requested_module_name = GetModuleBaseNameA(module);
+    ULONG_PTR replacement = FindDynamicPathRedirect(symbol, owner_name);
+    if (!replacement)
+        replacement = FindDynamicPathRedirect(symbol, requested_module_name);
+    if (!replacement) return original;
+
+    if (!RecordDynamicImport(caller_module, symbol,
+            reinterpret_cast<ULONG_PTR>(original)))
+        return original;
+    return reinterpret_cast<FARPROC>(replacement);
+}
+
 bool PatchModulePathImports(HMODULE module) {
     if (!module) return false;
     AcquireSRWLockExclusive(&g_import_patches_lock);
     bool ok = true;
+    if (g_original_get_proc_address)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetProcAddress",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetProcAddress),
+            g_import_patches) && ok;
     if (g_original_get_file_attributes_a)
         ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesA",
             reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesA),

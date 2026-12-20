@@ -729,46 +729,99 @@ __declspec(noinline) BOOL WINAPI RedirectGetFileAttributesExW(
     return ::GetFileAttributesExW(path, level, information);
 }
 
+template <typename PathType, typename LoadFunction, typename ResolveFunction>
+HMODULE LoadLibraryWithPathFallback(
+    PathType original_path, LoadFunction&& load, ResolveFunction&& resolve) {
+    // LINK/2012 std.asi first asks Windows to load exactly the path supplied by
+    // the plugin. Only a failed original lookup may fall back to the mod folder.
+    HMODULE loaded = load(original_path);
+    if (loaded || !original_path) return loaded;
+
+    const DWORD original_error = GetLastError();
+    PathType fallback_path = nullptr;
+    if (!resolve(fallback_path) || !fallback_path) {
+        SetLastError(original_error);
+        return nullptr;
+    }
+    return load(fallback_path);
+}
+
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
-        return LoadLibraryAWithModuleContext(
-            context, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
-    return LoadLibraryAWithModuleContext(context, path);
+    std::string candidate;
+    return LoadLibraryWithPathFallback<LPCSTR>(path,
+        [context](LPCSTR requested) {
+            return LoadLibraryAWithModuleContext(context, requested);
+        },
+        [context, path, &resolved, &candidate](LPCSTR& fallback) {
+            if (!CanTranslatePathA(context, path) ||
+                !vcsml_module_path::ResolveExistingA(
+                    context->game_root, context->translation_directory, path, resolved))
+                return false;
+            candidate = vcsml_module_path::ExtendedLengthPathA(resolved);
+            fallback = candidate.c_str();
+            return true;
+        });
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
-        return LoadLibraryWWithModuleContext(
-            context, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
-    return LoadLibraryWWithModuleContext(context, path);
+    std::wstring candidate;
+    return LoadLibraryWithPathFallback<LPCWSTR>(path,
+        [context](LPCWSTR requested) {
+            return LoadLibraryWWithModuleContext(context, requested);
+        },
+        [context, path, &resolved, &candidate](LPCWSTR& fallback) {
+            if (!CanTranslatePathW(context, path) ||
+                !vcsml_module_path::ResolveExistingW(
+                    context->game_root, context->translation_directory, path, resolved))
+                return false;
+            candidate = vcsml_module_path::ExtendedLengthPathW(resolved);
+            fallback = candidate.c_str();
+            return true;
+        });
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExA(
     LPCSTR path, HANDLE file, DWORD flags) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(
-            context->game_root, context->translation_directory, path, resolved))
-        return LoadLibraryExAWithModuleContext(
-            context, vcsml_module_path::ExtendedLengthPathA(resolved).c_str(), file, flags);
-    return LoadLibraryExAWithModuleContext(context, path, file, flags);
+    std::string candidate;
+    return LoadLibraryWithPathFallback<LPCSTR>(path,
+        [context, file, flags](LPCSTR requested) {
+            return LoadLibraryExAWithModuleContext(context, requested, file, flags);
+        },
+        [context, path, &resolved, &candidate](LPCSTR& fallback) {
+            if (!CanTranslatePathA(context, path) ||
+                !vcsml_module_path::ResolveExistingA(
+                    context->game_root, context->translation_directory, path, resolved))
+                return false;
+            candidate = vcsml_module_path::ExtendedLengthPathA(resolved);
+            fallback = candidate.c_str();
+            return true;
+        });
 }
 
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryExW(
     LPCWSTR path, HANDLE file, DWORD flags) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(
-            context->game_root, context->translation_directory, path, resolved))
-        return LoadLibraryExWWithModuleContext(
-            context, vcsml_module_path::ExtendedLengthPathW(resolved).c_str(), file, flags);
-    return LoadLibraryExWWithModuleContext(context, path, file, flags);
+    std::wstring candidate;
+    return LoadLibraryWithPathFallback<LPCWSTR>(path,
+        [context, file, flags](LPCWSTR requested) {
+            return LoadLibraryExWWithModuleContext(context, requested, file, flags);
+        },
+        [context, path, &resolved, &candidate](LPCWSTR& fallback) {
+            if (!CanTranslatePathW(context, path) ||
+                !vcsml_module_path::ResolveExistingW(
+                    context->game_root, context->translation_directory, path, resolved))
+                return false;
+            candidate = vcsml_module_path::ExtendedLengthPathW(resolved);
+            fallback = candidate.c_str();
+            return true;
+        });
 }
 
 

@@ -231,6 +231,13 @@ BOOL WINAPI VcsasiParentDynamicCrtWstatProbe(void) {
     return stat_file && stat_file(L"dynamic-crt-wide-open.marker", &info) == 0;
 }
 
+static char g_dynamic_crt_findfirst_name[MAX_PATH] = {};
+
+extern "C" __declspec(dllexport)
+LPCSTR WINAPI VcsasiParentDynamicCrtFindFirstName(void) {
+    return g_dynamic_crt_findfirst_name;
+}
+
 extern "C" __declspec(dllexport)
 DWORD WINAPI VcsasiParentDynamicCrtFindFirstResult(void) {
     HMODULE crt = GetModuleHandleA("ucrtbase.dll");
@@ -246,6 +253,7 @@ DWORD WINAPI VcsasiParentDynamicCrtFindFirstResult(void) {
     SetLastError(ERROR_SUCCESS);
     const intptr_t handle = find_first("dynamic-crt-enum-*.marker", &data);
     if (handle == static_cast<intptr_t>(-1)) return 100 + GetLastError();
+    strncpy_s(g_dynamic_crt_findfirst_name, data.name, _TRUNCATE);
     const bool found = std::strcmp(data.name, "dynamic-crt-enum-module.marker") == 0;
     const int close_result = find_close(handle);
     if (close_result != 0) return 4;

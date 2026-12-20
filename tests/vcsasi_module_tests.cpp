@@ -107,18 +107,22 @@ void TestX86BridgeExportDetection(const char* bridge_sample_path) {
 
 void TestGetBehaviourRejectsLegacyX86WithoutBridge() {
     char temp_path[MAX_PATH] = {};
-    char temp_file[MAX_PATH] = {};
-    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
-        GetTempFileNameA(temp_path, "vcs", 0, temp_file) != 0,
-        "Could not create a temporary legacy x86 module path.");
-    const std::string path = temp_file;
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0,
+        "Could not obtain a temporary directory for the legacy x86 module test.");
     const std::string previous_root = g_game_root;
     g_game_root = temp_path;
 
-    const std::string legacy_path = CreatePeFixture(
+    const std::string fixture_path = CreatePeFixture(
         IMAGE_FILE_MACHINE_I386,
         sizeof(IMAGE_OPTIONAL_HEADER32),
         IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+    const std::size_t extension = fixture_path.find_last_of('.');
+    Require(extension != std::string::npos,
+        "The temporary x86 PE fixture has no extension.");
+    const std::string legacy_path = fixture_path.substr(0, extension) + ".asi";
+    Require(MoveFileA(fixture_path.c_str(), legacy_path.c_str()) != FALSE,
+        "Could not rename the x86 PE fixture to an ASI module path.");
+
     modloader_file_t file{};
     file.buffer = legacy_path.c_str();
     file.pos_eos = static_cast<std::uint8_t>(legacy_path.size());
@@ -131,7 +135,6 @@ void TestGetBehaviourRejectsLegacyX86WithoutBridge() {
         "A legacy x86 ASI without VCS bridge exports was incorrectly claimed by std.vcsasi.");
     g_game_root = previous_root;
     DeleteFileA(legacy_path.c_str());
-    DeleteFileA(path.c_str());
 }
 
 void TestX86PeAcceptedByBridgeClassifier() {

@@ -41,6 +41,12 @@ using InitV2 = void (__cdecl*)(const Context*);
 using InitV3 = int (__cdecl*)(const Context*);
 using GetApiVersion = std::uint32_t (__cdecl*)();
 
+inline void UpdateLoadedCount(Context& context, std::uint32_t loaded) noexcept {
+    InterlockedExchange(
+        reinterpret_cast<volatile LONG*>(&context.mods_loaded),
+        static_cast<LONG>(loaded));
+}
+
 static_assert(sizeof(void*) == 8,
     "The VCS plugin context is only used by the native x64 runtime.");
 static_assert(sizeof(Context) == 56,

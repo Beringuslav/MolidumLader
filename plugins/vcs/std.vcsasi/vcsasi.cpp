@@ -3715,7 +3715,22 @@ void InitializeVcsPlugin(
         }
     }
 
-    InterlockedIncrement(&g_vcs_plugin_loaded_count);
+    const auto loaded_count = static_cast<std::uint32_t>(
+        InterlockedIncrement(&g_vcs_plugin_loaded_count));
+    vcsml_vcs_plugin::UpdateLoadedCount(context, loaded_count);
+    // The upstream API keeps one mutable context alive for all plugins.
+    // Mod Loader retains one context per module to preserve each module's
+    // selected ABI version, so propagate the shared live count to every
+    // previously initialized VCSPLUGIN context.
+    for (const LoadedModule& loaded : g_loaded_modules) {
+        if (!loaded.path_context) continue;
+        VCSPLUGIN_Context& previous = loaded.path_context->vcs_plugin_context;
+        if (previous.struct_size != sizeof(VCSPLUGIN_Context) ||
+            (previous.api_version != VCSPLUGIN_API_V2 &&
+             previous.api_version != VCSPLUGIN_API_V3))
+            continue;
+        vcsml_vcs_plugin::UpdateLoadedCount(previous, loaded_count);
+    }
     Log("initialized VCSPLUGIN API v%lu: %s",
         static_cast<unsigned long>(api_version), module_path.c_str());
 }

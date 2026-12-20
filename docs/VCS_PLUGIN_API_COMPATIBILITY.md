@@ -13,7 +13,7 @@ The public `VCSPLUGIN_Context` layout is defined in `include/modloader/vcs_x64/v
 | v2 | `void (__cdecl *)(const VCSPLUGIN_Context*)` | Returning normally completes the v2 call; v2 has no return value. |
 | v3 | `int (__cdecl *)(const VCSPLUGIN_Context*)` | `1` means success; every other result means failure. |
 
-The context contains the actual main executable module handle, its loaded image base and `SizeOfImage`, the FNV-1a 64-bit hash of the executable file on disk, version-resource fields, and Mod Loader plugin counters. The current VCS executable has no version resource, so both version fields are zero. `mods_total` is based on the VCS API DLL candidates discovered by the Mod Loader scan; `mods_loaded` counts successful API initializations.
+The context contains the actual main executable module handle, its loaded image base and `SizeOfImage`, the FNV-1a 64-bit hash of the executable file on disk, version-resource fields, and Mod Loader plugin counters. The current VCS executable has no version resource, so both version fields are zero. `mods_total` is based on the VCS API DLL candidates discovered by the Mod Loader scan; `mods_loaded` counts successful API initializations. Because plugins such as the upstream `modlist.dll` retain the context pointer and read the counter later, `std.vcsasi` propagates each successful initialization count to all retained VCSPLUGIN contexts, while preserving each module's selected API version.
 
 The hash is calculated from the actual executable file returned by `GetModuleFileNameA(GetModuleHandle(nullptr), ...)`, not from a guessed build identifier.
 

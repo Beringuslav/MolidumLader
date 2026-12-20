@@ -13,6 +13,17 @@ void Require(bool condition, const char* message) {
 using GetApiVersionFn = std::uint32_t (__cdecl*)();
 using GetStateFn = int (__cdecl*)(VCSPLUGIN_Context*);
 
+void TestLoadedCountUpdates() {
+    VCSPLUGIN_Context first{};
+    VCSPLUGIN_Context second{};
+    vcsml_vcs_plugin::UpdateLoadedCount(first, 1);
+    vcsml_vcs_plugin::UpdateLoadedCount(second, 2);
+    vcsml_vcs_plugin::UpdateLoadedCount(first, 5);
+    vcsml_vcs_plugin::UpdateLoadedCount(second, 5);
+    Require(first.mods_loaded == 5 && second.mods_loaded == 5,
+        "Previously initialized plugin contexts must observe the live loaded-plugin count.");
+}
+
 void TestApiVersionSelection() {
     using vcsml_vcs_plugin::SelectApiVersion;
     Require(SelectApiVersion(false, 0, false, 0) == VCSPLUGIN_API_V3,
@@ -109,6 +120,7 @@ int main(int argc, char** argv) {
         Require(sizeof(void*) == 8, "VCS plugin API ABI tests must run as x64.");
         Require(argc == 3, "Expected API v2 and API v3 fixture DLL paths.");
         TestApiVersionSelection();
+        TestLoadedCountUpdates();
         TestApiV2(argv[1]);
         TestApiV3(argv[2]);
         std::cout << "VCS plugin API v2/v3 ABI tests passed.\n";

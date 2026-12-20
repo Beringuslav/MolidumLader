@@ -2479,8 +2479,15 @@ __declspec(noinline) FARPROC WINAPI RedirectGetProcAddress(
         return original;
 
     const std::string owner_name = GetModuleBaseNameA(owner_module);
-    const ULONG_PTR replacement =
-        FindDynamicPathRedirect(symbol, owner_name);
+    const std::string requested_module_name = GetModuleBaseNameA(module);
+    ULONG_PTR replacement = FindDynamicPathRedirect(symbol, owner_name);
+    // CRT exports such as _findfirst64 may be forwarded by the UCRT to an
+    // API-set implementation module. Preserve the importer's requested
+    // contract as a second authoritative classification source instead of
+    // losing the CRT adapter merely because the final code address belongs
+    // to an API-set host.
+    if (!replacement)
+        replacement = FindDynamicPathRedirect(symbol, requested_module_name);
     if (!replacement) return original;
 
     if (!RecordDynamicImport(context, caller_module, symbol,

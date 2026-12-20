@@ -353,6 +353,47 @@ void TestOriginalD3D9ProxyDuplicateSemantics() {
         "The Direct3D 9 exception incorrectly disabled ordinary duplicate-module checks.");
 }
 
+void TestVcsPluginDllRecognition(
+    const char* api_v2_path, const char* api_v3_path,
+    const char* ordinary_dependency_path) {
+    Require(api_v2_path && api_v2_path[0] &&
+        api_v3_path && api_v3_path[0] &&
+        ordinary_dependency_path && ordinary_dependency_path[0],
+        "The VCS plugin DLL fixture paths were not supplied.");
+
+    Require(HasVcsPluginInitExport(api_v2_path),
+        "The API v2 DLL export preflight did not find VCSPLUGIN_Init.");
+    Require(HasVcsPluginInitExport(api_v3_path),
+        "The API v3 DLL export preflight did not find VCSPLUGIN_Init.");
+    Require(!HasVcsPluginInitExport(ordinary_dependency_path),
+        "An ordinary dependency DLL was incorrectly classified as a VCS plugin.");
+
+    const auto behaviour_for_path = [](const char* path) {
+        char absolute_path[MAX_PATH] = {};
+        const DWORD length = GetFullPathNameA(path, MAX_PATH, absolute_path, nullptr);
+        Require(length != 0 && length < MAX_PATH,
+            "Could not normalize a VCS plugin DLL fixture path.");
+        modloader_file_t file{};
+        file.buffer = absolute_path;
+        file.pos_eos = static_cast<std::uint8_t>(length);
+        const char* separator = std::strrchr(absolute_path, '\\\\');
+        const char* alternate = std::strrchr(absolute_path, '/');
+        if (!separator || (alternate && alternate > separator)) separator = alternate;
+        Require(separator != nullptr, "The absolute DLL fixture path has no directory separator.");
+        file.pos_filedir = static_cast<std::uint8_t>(separator + 1 - absolute_path);
+        file.hash = 0xA51A51A5u;
+        file.size = 1024;
+        return GetBehaviour(nullptr, &file);
+    };
+
+    Require(behaviour_for_path(api_v2_path) == MODLOADER_BEHAVIOUR_YES,
+        "A native x64 API v2 plugin DLL was not claimed by std.vcsasi.");
+    Require(behaviour_for_path(api_v3_path) == MODLOADER_BEHAVIOUR_YES,
+        "A native x64 API v3 plugin DLL was not claimed by std.vcsasi.");
+    Require(behaviour_for_path(ordinary_dependency_path) == MODLOADER_BEHAVIOUR_NO,
+        "An ordinary x64 dependency DLL was incorrectly claimed by std.vcsasi.");
+}
+
 void TestOriginalModuleExtensionFiltering() {
     Require(IsModuleExtension("mods\\plugins\\visual.asi"),
         "An ASI plugin extension was rejected.");
@@ -360,8 +401,8 @@ void TestOriginalModuleExtensionFiltering() {
         "A CLEO plugin extension was rejected.");
     Require(IsModuleExtension("mods\\d3d9.dll"),
         "The original Direct3D 9 proxy DLL was rejected.");
-    Require(!IsModuleExtension("mods\\helper.dll"),
-        "An arbitrary DLL was incorrectly claimed as an original std.asi plugin.");
+    Require(IsModuleExtension("mods\\helper.dll"),
+        "A DLL candidate was not passed to the named-export eligibility check.");
     Require(!IsModuleExtension("mods\\scripts\\mission.cs"),
         "A CLEO script was incorrectly treated as a native module.");
     Require(!IsModuleExtension("mods\\scripts\\mission.cs3"),
@@ -1262,7 +1303,7 @@ void TestRelativePathValidation() {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc == 5, "Expected parent, dependency, x86 bridge sample and path-stub DLL fixture paths.");
+        Require(argc == 7, "Expected parent, dependency, x86 bridge sample, path-stub and VCS plugin API DLL fixture paths.");
         std::cout << "[native module tests] TestAmd64PeAccepted();" << std::endl;
         TestAmd64PeAccepted();
         std::cout << "[native module tests] TestX86PeRejected();" << std::endl;
@@ -1289,6 +1330,8 @@ int main(int argc, char** argv) {
         TestOriginalD3D9ProxyDuplicateSemantics();
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;
         TestOriginalModuleExtensionFiltering();
+        std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);" << std::endl;
+        TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;
         TestOriginalIncompatibleAsiBinaryChecks();
         std::cout << "[native module tests] TestGetModuleFileNameCompatibility();" << std::endl;

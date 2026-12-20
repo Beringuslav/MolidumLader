@@ -277,7 +277,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 ValidateCommittedRange(module_request.address, module_request.size, false)) {
                 response.resize(module_request.size);
                 SIZE_T read = 0;
-                if (!ReadProcessMemory(GetCurrentProcess(),
+                if (!::ReadProcessMemory(GetCurrentProcess(),
                         reinterpret_cast<const void*>(static_cast<uintptr_t>(module_request.address)),
                         response.data(), module_request.size, &read) || read != module_request.size)
                     response.clear();
@@ -319,7 +319,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 ValidateCommittedRange(memory_request.address, memory_request.size, false)) {
                 response.resize(memory_request.size);
                 SIZE_T read = 0;
-                if (!ReadProcessMemory(GetCurrentProcess(),
+                if (!::ReadProcessMemory(GetCurrentProcess(),
                         reinterpret_cast<const void*>(static_cast<uintptr_t>(memory_request.address)),
                         response.data(), memory_request.size, &read) ||
                     read != memory_request.size)

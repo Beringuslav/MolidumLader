@@ -11,6 +11,7 @@
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
+#include <modloader/vcsfs_shared_api.hpp>
 #include "vcs_ide_merge.hpp"
 #include "vcs_gxt_overlay.hpp"
 #include "vcs_extended_data_merge.hpp"
@@ -970,6 +971,7 @@ void DiscoverOnDiskArchivePairs() {
 }
 
 modloader_plugin_t* g_plugin = nullptr;
+modloader_shdata_t* g_bridge_resolver_shared_data = nullptr;
 TargetProfile g_target;
 bool g_started = false;
 
@@ -5051,6 +5053,23 @@ bool FindOverlayPathA(LPCSTR input, std::string& mod_path) {
     return !mod_path.empty();
 }
 
+uint32_t __cdecl ResolveGamePathForBridge(
+    const char* relative_path, char* output_path, uint32_t output_capacity) {
+    if (!relative_path || !relative_path[0] || !output_path || output_capacity == 0)
+        return 0;
+
+    std::string selected_path;
+    if (!FindOverlayPathA(relative_path, selected_path))
+        return 0;
+
+    const std::string extended_path = ExtendedLengthPathA(selected_path);
+    if (extended_path.empty() || extended_path.size() >= output_capacity)
+        return 0;
+
+    std::memcpy(output_path, extended_path.c_str(), extended_path.size() + 1);
+    return 1;
+}
+
 void* __cdecl HookBinkOpen(LPCSTR file_name, unsigned int flags) {
     const BinkOpenFn original = g_bink_open_original;
     if (!original) return nullptr;
@@ -5511,6 +5530,18 @@ int OnStartup(modloader_plugin_t* data) {
             " game IAT hooks installed (including ReadFile verification and optional attributes).";
         data->loader->Log(message.c_str());
     }
+    if (data->loader->CreateSharedData) {
+        g_bridge_resolver_shared_data =
+            data->loader->CreateSharedData(VCSML_VCSFS_RESOLVE_GAME_PATH_SHARED_DATA);
+        if (g_bridge_resolver_shared_data) {
+            g_bridge_resolver_shared_data->type = MODLOADER_SHDATA_FUNCTION;
+            g_bridge_resolver_shared_data->f =
+                reinterpret_cast<void*>(&ResolveGamePathForBridge);
+            LogVcsfs("std.vcsfs: shared game-path resolver registered for x86 bridge file reads.");
+        } else {
+            LogVcsfs("std.vcsfs: shared game-path resolver registration failed; bridge will use game-root fallback.");
+        }
+    }
     return 0;
 }
 
@@ -5596,6 +5627,11 @@ int OnShutdown(modloader_plugin_t* data) {
     g_data_states.clear();
     ReleaseSRWLockExclusive(&g_data_lock);
 
+    if (g_bridge_resolver_shared_data && data && data->loader &&
+        data->loader->DeleteSharedData) {
+        data->loader->DeleteSharedData(g_bridge_resolver_shared_data);
+    }
+    g_bridge_resolver_shared_data = nullptr;
     g_started = false;
     g_plugin = nullptr;
     if (!okay && data && data->loader && data->loader->Log)

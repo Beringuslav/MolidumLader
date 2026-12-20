@@ -276,6 +276,65 @@ void TestDependencyModuleTrackingAndImportOwnership() {
         "A dependency resolved another module's original import target.");
 }
 
+modloader_shdata_t g_test_vcsfs_shared_data{};
+
+uint32_t __cdecl MockVcsfsResolveGamePath(
+    const char* relative_path, char* output_path, uint32_t output_capacity) {
+    static const char expected[] = "C:\\VCSMods\\selected\\probe.txd";
+    if (!relative_path || std::strcmp(relative_path, "models\\bridge_probe.txd") != 0 ||
+        !output_path || sizeof(expected) > output_capacity)
+        return 0;
+    std::memcpy(output_path, expected, sizeof(expected));
+    return 1;
+}
+
+modloader_shdata_t* MockFindVcsfsSharedData(const char* name) {
+    if (!name || std::strcmp(
+            name, VCSML_VCSFS_RESOLVE_GAME_PATH_SHARED_DATA) != 0)
+        return nullptr;
+    return &g_test_vcsfs_shared_data;
+}
+
+void TestBridgeGameFilePathUsesVcsfsResolver() {
+    modloader_plugin_t* previous_plugin = g_plugin;
+    const std::string previous_game_root = g_game_root;
+    char current_directory[MAX_PATH] = {};
+    const DWORD current_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    Require(current_length != 0 && current_length < sizeof(current_directory),
+        "Could not obtain current directory for bridge resolver test.");
+
+    g_game_root = current_directory;
+    if (g_game_root.back() != '\\' && g_game_root.back() != '/')
+        g_game_root.push_back('\\');
+
+    modloader_t loader{};
+    loader.FindSharedData = &MockFindVcsfsSharedData;
+    modloader_plugin_t plugin{};
+    plugin.loader = &loader;
+    g_plugin = &plugin;
+    g_test_vcsfs_shared_data = {};
+    g_test_vcsfs_shared_data.type = MODLOADER_SHDATA_FUNCTION;
+    g_test_vcsfs_shared_data.f =
+        reinterpret_cast<void*>(&MockVcsfsResolveGamePath);
+
+    std::string resolved;
+    Require(ResolveBridgeGameFilePath("models\\bridge_probe.txd", resolved) &&
+        resolved == "C:\\VCSMods\\selected\\probe.txd",
+        "The bridge did not prefer the file selected by std.vcsfs.");
+
+    loader.FindSharedData = nullptr;
+    Require(ResolveBridgeGameFilePath("models\\bridge_probe.txd", resolved) &&
+        resolved == g_game_root + "models\\bridge_probe.txd",
+        "The bridge did not preserve the game-root fallback when VCSFS is unavailable.");
+
+    Require(!ResolveBridgeGameFilePath("..\\outside.txt", resolved),
+        "The bridge accepted a path traversal outside the game root.");
+
+    g_plugin = previous_plugin;
+    g_game_root = previous_game_root;
+}
+
 void TestPathRedirectAssignmentsRemainConditional() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
@@ -347,6 +406,7 @@ int main() {
         TestOriginalIncompatibleAsiBinaryChecks();
         TestGetModuleFileNameCompatibility();
         TestDependencyModuleTrackingAndImportOwnership();
+        TestBridgeGameFilePathUsesVcsfsResolver();
         TestPathRedirectAssignmentsRemainConditional();
         TestUserProcessMemoryRangeValidation();
         TestRelativePathValidation();

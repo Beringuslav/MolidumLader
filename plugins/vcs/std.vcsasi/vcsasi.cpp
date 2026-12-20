@@ -9,6 +9,7 @@
 #include <modloader/modloader.h>
 #pragma warning(pop)
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
+#include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 
@@ -2130,6 +2131,38 @@ bool BuildSafeGamePath(const std::string& relative, std::string& full_path) {
     return true;
 }
 
+bool ResolveVcsfsOverlayPath(const std::string& relative, std::string& resolved_path) {
+    if (!g_plugin || !g_plugin->loader || !g_plugin->loader->FindSharedData)
+        return false;
+
+    modloader_shdata_t* shared = g_plugin->loader->FindSharedData(
+        VCSML_VCSFS_RESOLVE_GAME_PATH_SHARED_DATA);
+    if (!shared || shared->type != MODLOADER_SHDATA_FUNCTION || !shared->f)
+        return false;
+
+    const auto resolver =
+        reinterpret_cast<VCSML_VcsfsResolveGamePathFn>(shared->f);
+    std::vector<char> buffer(32768, '\0');
+    if (!resolver(relative.c_str(), buffer.data(),
+            static_cast<uint32_t>(buffer.size())))
+        return false;
+
+    buffer.back() = '\0';
+    resolved_path.assign(buffer.data());
+    return !resolved_path.empty();
+}
+
+bool ResolveBridgeGameFilePath(
+    const std::string& relative, std::string& full_path) {
+    if (!BuildSafeGamePath(relative, full_path))
+        return false;
+
+    std::string overlay_path;
+    if (ResolveVcsfsOverlayPath(relative, overlay_path))
+        full_path = std::move(overlay_path);
+    return true;
+}
+
 bool BuildSafeModulePath(const BridgeWorker* worker, const std::string& relative,
                          std::string& full_path) {
     if (!worker || worker->module_path.empty()) return false;
@@ -2403,7 +2436,7 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                 payload.back() = 0;
                 std::string relative(reinterpret_cast<const char*>(payload.data()));
                 std::string full_path;
-                if (BuildSafeGamePath(relative, full_path)) {
+                if (ResolveBridgeGameFilePath(relative, full_path)) {
                     HANDLE file = CreateFileA(vcsml_module_path::ExtendedLengthPathA(full_path).c_str(), GENERIC_READ,
                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);

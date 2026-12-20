@@ -2547,6 +2547,28 @@ void TestDirectorylessIndexRebuiltAfterDatRefresh() {
 }
 
 
+void TestBridgeResolverReturnsSelectedLooseOverlay() {
+    g_overlay.clear();
+    const std::string key = "models\\bridge_probe.txd";
+    OverlayEntry overlay;
+    overlay.full_path =
+        g_game_path + "mods\\bridge_resolver\\models\\bridge_probe.txd";
+    overlay.mod_name = "BridgeResolver";
+    overlay.mod_id = 9901;
+    overlay.priority = 75;
+    AddOverlayCandidate(g_overlay, key, overlay);
+
+    char output[32768] = {};
+    Require(ResolveGamePathForBridge(key.c_str(), output, sizeof(output)) != 0,
+        "The bridge resolver did not expose the selected loose-file overlay.");
+    Require(std::string(output) == ExtendedLengthPathA(overlay.full_path),
+        "The bridge resolver returned a path different from the VCSFS overlay winner.");
+    Require(ResolveGamePathForBridge("..\\outside.txt", output, sizeof(output)) == 0,
+        "The bridge resolver accepted a path outside the game root.");
+
+    g_overlay.clear();
+}
+
 void TestStockArchiveDiscoveryFromVcsDat() {
     ClearDataDiscoveredArchiveSpecsForTests();
     Require(EnsureDirectoryA(g_game_path + "data"),
@@ -3162,6 +3184,7 @@ int main() {
         TestResourceRouting();
         TestDirectorylessVcsImgIsNotTreatedAsImgV1Pair();
         TestDirectorylessIndexRebuiltAfterDatRefresh();
+        TestBridgeResolverReturnsSelectedLooseOverlay();
         TestStockArchiveDiscoveryFromVcsDat();
         TestCleoScriptsRemainDistinctFromGenericInstallation();
     TestStandardMoviesFxAndSpritesRouting();

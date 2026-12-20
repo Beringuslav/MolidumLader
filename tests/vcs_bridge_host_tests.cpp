@@ -163,9 +163,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             return false;
 
         std::vector<unsigned char> response;
-        std::fprintf(stderr, "bridge host request type=%u size=%u payload=%s\\n",
-            request.type, request.payload_size,
-            payload.empty() ? "" : reinterpret_cast<const char*>(payload.data()));
         switch (request.type) {
         case Log:
             if (!payload.empty()) {

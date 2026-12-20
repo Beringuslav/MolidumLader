@@ -173,15 +173,15 @@ void TestLongPathResolution(const std::string& root) {
 }
 
 void TestOrderedMainExecutableFallback(const std::string& root) {
-    const std::string first_mod = root + "\\\\mods\\\\first";
-    const std::string second_mod = root + "\\\\mods\\\\second";
-    Require(MakeDirectory(root + "\\\\mods"),
+    const std::string first_mod = root + "\\mods\\first";
+    const std::string second_mod = root + "\\mods\\second";
+    Require(MakeDirectory(root + "\\mods"),
         "Could not create ordered-search fixture root.");
     Require(MakeDirectory(first_mod) && MakeDirectory(second_mod),
         "Could not create ordered-search fixture directories.");
 
-    const std::string first_file = first_mod + "\\\\shared.ini";
-    const std::string second_file = second_mod + "\\\\shared.ini";
+    const std::string first_file = first_mod + "\\shared.ini";
+    const std::string second_file = second_mod + "\\shared.ini";
     WriteFileContents(first_file, "first-priority");
     WriteFileContents(second_file, "second-priority");
 
@@ -212,7 +212,7 @@ void TestOrderedMainExecutableFallback(const std::string& root) {
     DeleteFileA(second_file.c_str());
     RemoveDirectoryA(first_mod.c_str());
     RemoveDirectoryA(second_mod.c_str());
-    RemoveDirectoryA((root + "\\\\mods").c_str());
+    RemoveDirectoryA((root + "\\mods").c_str());
 }
 
 void TestSpecialDirectories(const std::string& root) {

@@ -266,9 +266,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         case ResolveGameFilePath: {
             if (payload.empty()) return false;
             payload.back() = 0;
-            if (std::strcmp(
-                    reinterpret_cast<const char*>(payload.data()),
-                    "bridge_resolve_probe.txt") != 0)
+            const char* requested =
+                reinterpret_cast<const char*>(payload.data());
+            if (std::strcmp(requested, "bridge_dependency_probe.txt") == 0)
+                break; // No game-root overlay: the worker must use its ASI context.
+            if (std::strcmp(requested, "bridge_resolve_probe.txt") != 0)
                 return false;
             const std::string resolved_path =
                 FullPath((game_root + "\\\\bridge_resolve_probe.txt").c_str());
@@ -535,9 +537,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     if (!module_probe_ok || module_probe_written != sizeof(module_probe_data) - 1)
         return 18;
 
-    // std.asi translates resources for scripts/plugins/mss modules one level
-    // above the module directory. Keep a same-name game-root fixture to test
-    // that translation separately from the module-file RPC service.
+    // Use a non-special mod directory so the sample's resources resolve beside
+    // the ASI. A same-name game-root file verifies module-local precedence.
     const std::string root_module_probe_path =
         std::string(game_root) + "\\bridge_module_probe.txt";
     HANDLE root_module_probe = CreateFileA(root_module_probe_path.c_str(),

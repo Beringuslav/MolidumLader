@@ -286,6 +286,37 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!dynamic_win32_ok || dynamic_win32_read != 1 ||
         dynamic_win32_byte != expected_probe_byte) return 96;
 
+    // Exercise dynamic CRT metadata and directory-enumeration imports. Keep
+    // phase markers so an IPC failure identifies the exact native CRT call.
+    host->log("bridge sample: resolving dynamic CRT _stat64");
+    using DynamicStat64Fn = int (__cdecl *)(LPCSTR, struct _stat64*);
+    auto dynamic_stat64 = reinterpret_cast<DynamicStat64Fn>(
+        GetProcAddress(crt_module, "_stat64"));
+    if (!dynamic_stat64) return 97;
+    host->log("bridge sample: invoking dynamic CRT _stat64");
+    struct _stat64 dynamic_stat{};
+    const int dynamic_stat_result =
+        dynamic_stat64("bridge_module_probe.txt", &dynamic_stat);
+    host->log("bridge sample: dynamic CRT _stat64 returned");
+    if (dynamic_stat_result != 0 ||
+        dynamic_stat.st_size != static_cast<__int64>(std::strlen("module-local-ok")))
+        return 98;
+
+    host->log("bridge sample: resolving dynamic CRT _findfirst");
+    using DynamicFindFirstFn = intptr_t (__cdecl *)(LPCSTR, struct _finddata_t*);
+    auto dynamic_find_first = reinterpret_cast<DynamicFindFirstFn>(
+        GetProcAddress(crt_module, "_findfirst"));
+    if (!dynamic_find_first) return 99;
+    host->log("bridge sample: invoking dynamic CRT _findfirst");
+    struct _finddata_t dynamic_find_data{};
+    const intptr_t dynamic_find_handle =
+        dynamic_find_first("bridge_module_probe.txt", &dynamic_find_data);
+    host->log("bridge sample: dynamic CRT _findfirst returned");
+    if (dynamic_find_handle == static_cast<intptr_t>(-1)) return 100;
+    _findclose(dynamic_find_handle);
+    if (std::strcmp(dynamic_find_data.name, "bridge_module_probe.txt") != 0)
+        return 101;
+
     const char* expected_profile =
         special_translation_parent ? "root-profile" : "module-profile";
     const wchar_t* expected_profile_w =

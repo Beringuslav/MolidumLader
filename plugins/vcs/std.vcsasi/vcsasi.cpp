@@ -1504,17 +1504,33 @@ __declspec(noinline) int __cdecl RedirectWaccess(LPCWSTR path, int mode) {
     return original(path, mode);
 }
 
-__declspec(noinline) void* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
+__declspec(noinline) FILE* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
-    using Function = void* (__cdecl *)(LPCSTR, LPCSTR);
+    using Function = FILE* (__cdecl *)(LPCSTR, LPCSTR);
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "fopen"));
     if (!original) return nullptr;
+
     std::string resolved;
-    if (CanTranslatePathA(context, path) && vcsml_module_path::ResolveExistingA(context->game_root, context->translation_directory, path, resolved)) {
-        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
-        path = resolved.c_str();
+    if (CanTranslatePathA(context, path)) {
+        const char* effective_mode = mode ? mode : "r";
+        const bool creates_or_replaces = effective_mode[0] == 'w' ||
+            effective_mode[0] == 'a';
+        const DWORD disposition = effective_mode[0] == 'w'
+            ? CREATE_ALWAYS
+            : (effective_mode[0] == 'a' ? OPEN_ALWAYS : OPEN_EXISTING);
+        const bool mapped = creates_or_replaces
+            ? vcsml_module_path::ResolveCreatePathA(
+                context->game_root, context->translation_directory,
+                path, disposition, resolved)
+            : vcsml_module_path::ResolveExistingA(
+                context->game_root, context->translation_directory,
+                path, resolved);
+        if (mapped) {
+            resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+            path = resolved.c_str();
         }
+    }
     return original(path, mode);
 }
 
@@ -1599,17 +1615,33 @@ __declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
     return original(path);
 }
 
-__declspec(noinline) void* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
+__declspec(noinline) FILE* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
-    using Function = void* (__cdecl *)(LPCWSTR, LPCWSTR);
+    using Function = FILE* (__cdecl *)(LPCWSTR, LPCWSTR);
     Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfopen"));
     if (!original) return nullptr;
+
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && vcsml_module_path::ResolveExistingW(context->game_root, context->translation_directory, path, resolved)) {
-        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
-        path = resolved.c_str();
+    if (CanTranslatePathW(context, path)) {
+        const wchar_t* effective_mode = mode ? mode : L"r";
+        const bool creates_or_replaces = effective_mode[0] == L'w' ||
+            effective_mode[0] == L'a';
+        const DWORD disposition = effective_mode[0] == L'w'
+            ? CREATE_ALWAYS
+            : (effective_mode[0] == L'a' ? OPEN_ALWAYS : OPEN_EXISTING);
+        const bool mapped = creates_or_replaces
+            ? vcsml_module_path::ResolveCreatePathW(
+                context->game_root, context->translation_directory,
+                path, disposition, resolved)
+            : vcsml_module_path::ResolveExistingW(
+                context->game_root, context->translation_directory,
+                path, resolved);
+        if (mapped) {
+            resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+            path = resolved.c_str();
         }
+    }
     return original(path, mode);
 }
 

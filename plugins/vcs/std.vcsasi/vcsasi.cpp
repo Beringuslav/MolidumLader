@@ -2739,10 +2739,6 @@ bool InitializeVcsPlugin(
     HMODULE module, ModulePathContext* path_context,
     const std::string& module_path, bool& succeeded) {
     succeeded = false;
-    if (!PinStdVcsasiUntilProcessExit()) {
-        Log("could not pin std.vcsasi while a VCSPLUGIN module is resident.");
-        return false;
-    }
     FARPROC entry = GetProcAddress(module, "VCSPLUGIN_Init");
     if (!entry || !BuildVcsPluginContext(path_context)) {
         Log("VCSPLUGIN module has no usable init export or game context: %s",
@@ -2752,6 +2748,16 @@ bool InitializeVcsPlugin(
 
     const std::uint32_t api_version =
         GetVcsPluginApiVersion(module, module_path);
+    if (api_version != VCSPLUGIN_API_V2 && api_version != VCSPLUGIN_API_V3) {
+        Log("unsupported VCSPLUGIN API version %lu (expected 2 or 3): %s",
+            static_cast<unsigned long>(api_version), module_path.c_str());
+        return false;
+    }
+    if (!PinStdVcsasiUntilProcessExit()) {
+        Log("could not pin std.vcsasi while a VCSPLUGIN module is resident.");
+        return false;
+    }
+
     VCSPLUGIN_Context& context = path_context->vcs_plugin_context;
     context.api_version = api_version;
 
@@ -2776,10 +2782,6 @@ bool InitializeVcsPlugin(
                 result, module_path.c_str());
             return true; // API has no standardized shutdown callback.
         }
-    } else {
-        Log("unsupported VCSPLUGIN API version %lu (expected 2 or 3): %s",
-            static_cast<unsigned long>(api_version), module_path.c_str());
-        return false;
     }
 
     if (succeeded) {

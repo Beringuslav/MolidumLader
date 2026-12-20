@@ -145,7 +145,7 @@ volatile LONG g_vcs_plugin_loaded_count = 0;
 HMODULE g_std_vcsasi_process_pin = nullptr;
 std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
-void StopVcsPluginLoaderThread();
+bool StopVcsPluginLoaderThread();
 
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;

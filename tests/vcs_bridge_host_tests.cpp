@@ -274,13 +274,13 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             const std::string normalized_requested(requested);
             std::string requested_game_path;
             if (_stricmp(normalized_requested.c_str(), "bridge_resolve_probe.txt") == 0) {
-                requested_game_path = game_root + "\\\\bridge_resolve_probe.txt";
+                requested_game_path = game_root + "\\bridge_resolve_probe.txt";
             } else if (_stricmp(normalized_requested.c_str(), "bridge_root_only_cwd") == 0) {
-                requested_game_path = game_root + "\\\\bridge_root_only_cwd";
+                requested_game_path = game_root + "\\bridge_root_only_cwd";
             } else if (_stricmp(normalized_requested.c_str(),
-                    "bridge_root_only_cwd\\\\bridge_root_only_probe.txt") == 0) {
+                    "bridge_root_only_cwd\\bridge_root_only_probe.txt") == 0) {
                 requested_game_path =
-                    game_root + "\\\\bridge_root_only_cwd\\\\bridge_root_only_probe.txt";
+                    game_root + "\\bridge_root_only_cwd\\bridge_root_only_probe.txt";
             } else {
                 std::fprintf(stderr, "Unhandled bridge game-path request: [%s] (length=%zu).\\n",
                     requested, std::strlen(requested));

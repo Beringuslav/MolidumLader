@@ -12,6 +12,12 @@ extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCompileShaderFromFileA(
     LPCSTR path, const void* defines, void* include, LPCSTR entry,
     LPCSTR target, DWORD flags, void* shader, void* errors, void* constants);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXLoadMeshFromXA(
+    LPCSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXLoadMeshFromXW(
+    LPCWSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh);
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileA(
     LPCSTR path, DWORD format, void* surface, const void* palette, const void* rect);
 extern "C" __declspec(dllimport) HRESULT WINAPI D3DXSaveSurfaceToFileW(
@@ -297,6 +303,18 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (static_cast<unsigned>(d3dx_shader_result) !=
         static_cast<unsigned char>(expected_probe_byte))
         return 46;
+    const HRESULT d3dx_mesh_a_result = D3DXLoadMeshFromXA(
+        "bridge_module_probe.txt", 0, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr);
+    if (static_cast<unsigned>(d3dx_mesh_a_result) !=
+        static_cast<unsigned char>(expected_probe_byte))
+        return 69;
+    const HRESULT d3dx_mesh_w_result = D3DXLoadMeshFromXW(
+        L"bridge_module_probe.txt", 0, nullptr, nullptr, nullptr,
+        nullptr, nullptr, nullptr);
+    if (static_cast<unsigned>(d3dx_mesh_w_result) !=
+        static_cast<unsigned char>(expected_probe_byte))
+        return 70;
     if (BASS_MusicLoad(FALSE, "bridge_module_probe.txt",
             0, 0, 0, 44100) != static_cast<unsigned char>(expected_probe_byte))
         return 47;

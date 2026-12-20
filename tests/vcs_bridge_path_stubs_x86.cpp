@@ -138,6 +138,32 @@ extern "C" __declspec(dllexport) HRESULT WINAPI D3DWriteBlobToFile(
     return WriteMarkerW(path) ? S_OK : E_FAIL;
 }
 
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DXLoadMeshFromXA(
+    LPCSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh) {
+    (void)options;
+    (void)device;
+    (void)adjacency;
+    (void)materials;
+    (void)effect_instances;
+    (void)material_count;
+    (void)mesh;
+    return static_cast<HRESULT>(ReadFirstByte(path));
+}
+
+extern "C" __declspec(dllexport) HRESULT WINAPI D3DXLoadMeshFromXW(
+    LPCWSTR path, DWORD options, void* device, void* adjacency,
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh) {
+    (void)options;
+    (void)device;
+    (void)adjacency;
+    (void)materials;
+    (void)effect_instances;
+    (void)material_count;
+    (void)mesh;
+    return static_cast<HRESULT>(ReadFirstByteW(path));
+}
+
 extern "C" __declspec(dllexport) DWORD WINAPI BASS_MusicLoad(
     BOOL memory, const void* file, ULONGLONG offset, DWORD length,
     DWORD flags, DWORD frequency) {

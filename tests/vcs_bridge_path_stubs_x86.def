@@ -2,6 +2,8 @@ LIBRARY "vcs-bridge-path-stubs-x86"
 EXPORTS
     D3DXCreateTextureFromFileA=_D3DXCreateTextureFromFileA@12
     D3DXCompileShaderFromFileA=_D3DXCompileShaderFromFileA@36
+    D3DXLoadMeshFromXA=_D3DXLoadMeshFromXA@32
+    D3DXLoadMeshFromXW=_D3DXLoadMeshFromXW@32
     D3DXSaveSurfaceToFileA=_D3DXSaveSurfaceToFileA@20
     D3DXSaveSurfaceToFileW=_D3DXSaveSurfaceToFileW@20
     D3DCompileFromFile=_D3DCompileFromFile@36

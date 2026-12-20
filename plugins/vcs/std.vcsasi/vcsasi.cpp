@@ -1286,10 +1286,10 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateCubeTextureFromFileW(
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
     LPCSTR path, DWORD options, void* device, void* adjacency,
-    void* materials, DWORD* material_count, void* mesh) {
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
-    using Function = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, void*, void*, DWORD*, void*);
+    using Function = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, void*, void*, void*, DWORD*, void*);
     Function original = reinterpret_cast<Function>(
         FindOriginalImport(context, caller_module, "D3DXLoadMeshFromXA"));
     if (!original) return E_FAIL;
@@ -1299,15 +1299,16 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXA(
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
         }
-    return original(path, options, device, adjacency, materials, material_count, mesh);
+    return original(path, options, device, adjacency, materials,
+        effect_instances, material_count, mesh);
 }
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
     LPCWSTR path, DWORD options, void* device, void* adjacency,
-    void* materials, DWORD* material_count, void* mesh) {
+    void* materials, void* effect_instances, DWORD* material_count, void* mesh) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
-    using Function = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, void*, void*, DWORD*, void*);
+    using Function = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, void*, void*, void*, DWORD*, void*);
     Function original = reinterpret_cast<Function>(
         FindOriginalImport(context, caller_module, "D3DXLoadMeshFromXW"));
     if (!original) return E_FAIL;
@@ -1317,7 +1318,8 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXLoadMeshFromXW(
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
         }
-    return original(path, options, device, adjacency, materials, material_count, mesh);
+    return original(path, options, device, adjacency, materials,
+        effect_instances, material_count, mesh);
 }
 
 __declspec(noinline) HRESULT WINAPI RedirectD3DXCreateEffectFromFileA(

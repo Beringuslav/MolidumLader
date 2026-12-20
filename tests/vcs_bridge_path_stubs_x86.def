@@ -1,0 +1,7 @@
+LIBRARY "vcs-bridge-path-stubs-x86"
+EXPORTS
+    D3DXCreateTextureFromFileA=_D3DXCreateTextureFromFileA@12
+    D3DXCompileShaderFromFileA=_D3DXCompileShaderFromFileA@36
+    BASS_MusicLoad=_BASS_MusicLoad@28
+    BASS_SampleLoad=_BASS_SampleLoad@28
+    BASS_StreamCreateFile=_BASS_StreamCreateFile@28

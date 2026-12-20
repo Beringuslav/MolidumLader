@@ -48,7 +48,7 @@ For game-root modules and their loaded dependencies, the x86 worker applies the 
 - Module and working-directory APIs: `LoadLibraryA/W`, `LoadLibraryExA/W`, `GetModuleFileNameA/W`, `SetCurrentDirectoryA/W`, `FreeLibrary`.
 - INI profile APIs: all A/W `GetPrivateProfileInt`, `GetPrivateProfileSection`, `GetPrivateProfileSectionNames`, `GetPrivateProfileString`, `GetPrivateProfileStruct`, `WritePrivateProfileSection`, `WritePrivateProfileString`, and `WritePrivateProfileStruct` variants.
 - CRT APIs: `fopen`, `freopen`, `fopen_s`, `freopen_s`, `rename`, `remove`, and the corresponding `_w...` variants.
-- Graphics/audio path APIs: original `std.asi` D3DX file loaders, shader/effect/mesh functions, surface save functions, and `BASS_MusicLoad`, `BASS_SampleLoad`, `BASS_StreamCreateFile`.
+- Graphics/audio path APIs: original `std.asi` D3DX file loaders, shader/effect/mesh functions, surface save functions, and `BASS_MusicLoad`, `BASS_SampleLoad`, `BASS_StreamCreateFile`. The x86 integration sample imports stub D3DX/BASS exports to verify that translated paths reach these APIs.
 
 The worker resolves paths using the calling module's translation directory first, then asks the host's `resolve_game_file_path` service for the VCSFS-selected game path. This covers the original translator registrations currently ported; the separate CLEO-specific `FindNextFileA/W` and `FindClose` hooks remain deferred with CLEO integration.
 

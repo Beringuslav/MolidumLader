@@ -6,6 +6,21 @@
 #include <cstring>
 #include <cwchar>
 
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCreateTextureFromFileA(
+    void* device, LPCSTR path, void* texture);
+extern "C" __declspec(dllimport) HRESULT WINAPI D3DXCompileShaderFromFileA(
+    LPCSTR path, const void* defines, void* include, LPCSTR entry,
+    LPCSTR target, DWORD flags, void* shader, void* errors, void* constants);
+extern "C" __declspec(dllimport) DWORD WINAPI BASS_MusicLoad(
+    BOOL memory, const void* file, ULONGLONG offset, DWORD length,
+    DWORD flags, DWORD frequency);
+extern "C" __declspec(dllimport) DWORD WINAPI BASS_SampleLoad(
+    BOOL memory, const void* file, ULONGLONG offset, DWORD length,
+    DWORD max, DWORD flags);
+extern "C" __declspec(dllimport) DWORD WINAPI BASS_StreamCreateFile(
+    BOOL memory, const void* file, ULONGLONG offset,
+    ULONGLONG length, DWORD flags);
+
 static const VCSML_BridgeHostAPI* g_host = nullptr;
 static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
@@ -258,6 +273,27 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     const size_t wide_crt_read = std::fread(&wide_crt_byte, 1, 1, wide_crt_file);
     std::fclose(wide_crt_file);
     if (wide_crt_read != 1 || wide_crt_byte != expected_probe_byte) return 42;
+
+    const HRESULT d3dx_texture_result = D3DXCreateTextureFromFileA(
+        nullptr, "bridge_module_probe.txt", nullptr);
+    if (static_cast<unsigned>(d3dx_texture_result) !=
+        static_cast<unsigned char>(expected_probe_byte))
+        return 45;
+    const HRESULT d3dx_shader_result = D3DXCompileShaderFromFileA(
+        "bridge_module_probe.txt", nullptr, nullptr, "main", "ps_3_0",
+        0, nullptr, nullptr, nullptr);
+    if (static_cast<unsigned>(d3dx_shader_result) !=
+        static_cast<unsigned char>(expected_probe_byte))
+        return 46;
+    if (BASS_MusicLoad(FALSE, "bridge_module_probe.txt",
+            0, 0, 0, 44100) != static_cast<unsigned char>(expected_probe_byte))
+        return 47;
+    if (BASS_SampleLoad(FALSE, "bridge_module_probe.txt",
+            0, 0, 1, 0) != static_cast<unsigned char>(expected_probe_byte))
+        return 48;
+    if (BASS_StreamCreateFile(FALSE, "bridge_module_probe.txt",
+            0, 0, 0) != static_cast<unsigned char>(expected_probe_byte))
+        return 49;
 
     WIN32_FIND_DATAA find_data_a{};
     HANDLE find_a = FindFirstFileA("bridge_module_probe.txt", &find_data_a);

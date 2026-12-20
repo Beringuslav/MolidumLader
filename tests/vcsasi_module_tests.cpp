@@ -368,6 +368,15 @@ void TestVcsPluginDllRecognition(
     Require(!HasVcsPluginInitExport(ordinary_dependency_path),
         "An ordinary dependency DLL was incorrectly classified as a VCS plugin.");
 
+    const std::string previous_game_root = g_game_root;
+    char current_directory[MAX_PATH] = {};
+    const DWORD current_directory_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    Require(current_directory_length != 0 &&
+        current_directory_length < sizeof(current_directory),
+        "Could not obtain the game root for VCS plugin behaviour tests.");
+    g_game_root = NormalizeRoot(current_directory);
+
     const auto behaviour_for_path = [](const char* path) {
         char absolute_path[MAX_PATH] = {};
         const DWORD length = GetFullPathNameA(path, MAX_PATH, absolute_path, nullptr);
@@ -392,6 +401,7 @@ void TestVcsPluginDllRecognition(
         "A native x64 API v3 plugin DLL was not claimed by std.vcsasi.");
     Require(behaviour_for_path(ordinary_dependency_path) == MODLOADER_BEHAVIOUR_NO,
         "An ordinary x64 dependency DLL was incorrectly claimed by std.vcsasi.");
+    g_game_root = previous_game_root;
 }
 
 void TestOriginalModuleExtensionFiltering() {

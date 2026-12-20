@@ -1863,7 +1863,7 @@ std::string GetModuleBaseNameA(HMODULE module) {
                 slash == std::string::npos ? 0 : slash + 1));
         }
         if (capacity >= 32768) return {};
-        capacity = (std::min)(capacity * 2u, 32768u);
+        capacity = capacity >= 16384u ? 32768u : capacity * 2u;
     }
 }
 

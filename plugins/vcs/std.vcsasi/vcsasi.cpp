@@ -3369,29 +3369,23 @@ bool WritePipeExact(HANDLE pipe, const void* data, DWORD size,
             if (total == size) return true;
         }
 
-        if (okay) {
-            if (written == 0) {
-                SetLastError(ERROR_WRITE_FAULT);
-                return false;
-            }
-            continue;
-        }
+        DWORD error = ERROR_SUCCESS;
+        if (!okay) error = GetLastError();
 
-        const DWORD error = GetLastError();
-        // The server endpoint uses PIPE_NOWAIT. A full outbound buffer is
-        // temporary backpressure, not a broken bridge: the x86 client may
-        // still be consuming the previous response. Retry within a bound so
-        // a stalled peer cannot hang plugin shutdown indefinitely.
-        if (error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING) {
-            if (timeout_ms == 0 ||
-                static_cast<DWORD>(GetTickCount() - started) >= timeout_ms) {
-                SetLastError(ERROR_TIMEOUT);
-                return false;
-            }
-            Sleep(1);
-            continue;
+        // For a byte-type PIPE_NOWAIT server handle, WriteFile may succeed
+        // while writing zero bytes when the outbound buffer is full. A failed
+        // call can also report the same temporary backpressure. In either
+        // case the peer must be allowed to drain the pipe before retrying.
+        if (okay && written != 0) continue;
+        if (!okay && error != ERROR_NO_DATA && error != ERROR_PIPE_LISTENING)
+            return false;
+
+        if (timeout_ms == 0 ||
+            static_cast<DWORD>(GetTickCount() - started) >= timeout_ms) {
+            SetLastError(ERROR_TIMEOUT);
+            return false;
         }
-        return false;
+        Sleep(1);
     }
     return true;
 }

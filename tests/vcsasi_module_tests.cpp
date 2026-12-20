@@ -1879,6 +1879,10 @@ void TestBridgeWorkerStopRetainsTimedOutState() {
 }
 
 void TestShutdownRetainsUnstoppedBridgeWorker() {
+    const std::string previous_game_root = g_game_root;
+    const std::string retained_game_root = "C:\\VCS\\Retained\\";
+    g_game_root = retained_game_root;
+
     HANDLE completed_process_signal = CreateEventA(nullptr, TRUE, TRUE, nullptr);
     HANDLE pending_process_signal = CreateEventA(nullptr, TRUE, FALSE, nullptr);
     Require(completed_process_signal != nullptr && pending_process_signal != nullptr,
@@ -1900,12 +1904,18 @@ void TestShutdownRetainsUnstoppedBridgeWorker() {
     Require(g_bridge_workers.size() == 1 &&
         g_bridge_workers.front() == pending_worker,
         "OnShutdown stopped processing workers after one bridge worker timed out.");
+    Require(g_game_root == retained_game_root,
+        "OnShutdown cleared the game-root path while an x86 bridge worker remained resident.");
 
     Require(SetEvent(pending_process_signal) != FALSE,
         "Could not signal the synthetic pending bridge process handle.");
     OnShutdown(nullptr);
     Require(g_bridge_workers.empty(),
         "OnShutdown did not clean up the retained worker after it stopped.");
+    Require(g_game_root == retained_game_root,
+        "OnShutdown cleared the game-root path while pinned module state remained resident.");
+
+    g_game_root = previous_game_root;
 }
 
 void TestBridgeGameFilePathUsesVcsfsResolver() {

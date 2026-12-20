@@ -1329,8 +1329,12 @@ void TestInstallAndUninstallNativeModule(
         HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
             nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) return false;
+        static const char contents[] = "module-crt-enumeration-fixture";
+        DWORD written = 0;
+        const BOOL okay = WriteFile(file, contents,
+            static_cast<DWORD>(sizeof(contents) - 1), &written, nullptr);
         CloseHandle(file);
-        return true;
+        return okay != FALSE && written == sizeof(contents) - 1;
     };
     Require(create_enumeration_fixture(
         module_directory + "\\dynamic-crt-enum-module.marker") &&

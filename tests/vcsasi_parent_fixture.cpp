@@ -290,7 +290,9 @@ DWORD WINAPI VcsasiParentDynamicCrtStat64I32Result(void) {
     errno = 0;
     if (stat_file("dynamic-crt-enum-module.marker", &info) != 0)
         return 100u + static_cast<DWORD>(errno);
-    if (info.st_size <= 0) return 3;
+    if (info.st_size != static_cast<decltype(info.st_size)>(
+            std::strlen("module-crt-enumeration-fixture")))
+        return 3;
     return 0;
 }
 

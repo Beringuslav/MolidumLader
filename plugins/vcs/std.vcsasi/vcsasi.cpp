@@ -269,7 +269,7 @@ std::uint32_t GetVcsPluginCandidateCount() {
 }
 
 bool IsD3D9Proxy(const std::string& key) {
-    const std::size_t slash = key.find_last_of('\\\\');
+    const std::size_t slash = key.find_last_of('\\');
     const std::string filename = key.substr(
         slash == std::string::npos ? 0 : slash + 1);
     return filename == "d3d9.dll";
@@ -2635,7 +2635,7 @@ bool BuildVcsPluginContext(ModulePathContext* path_context) {
     MainModuleInfo image{};
     if (!game_module || !GetImageInfo(game_module, image)) return false;
 
-    std::vector<char> executable_path(32768, '\\0');
+    std::vector<char> executable_path(32768, '\0');
     const DWORD path_length = GetModuleFileNameA(
         game_module, executable_path.data(),
         static_cast<DWORD>(executable_path.size()));
@@ -2672,8 +2672,7 @@ bool QueryVcsPluginApiVersion(
     __try {
         version = query();
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = GetExceptionCode();
+    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
         return false;
     }
 }
@@ -2704,8 +2703,7 @@ bool InvokeVcsPluginInitV2(
     __try {
         reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = GetExceptionCode();
+    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
         return false;
     }
 }
@@ -2719,8 +2717,7 @@ bool InvokeVcsPluginInitV3(
     __try {
         result = reinterpret_cast<InitFn>(entry)(context);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        exception_code = GetExceptionCode();
+    } __except ((exception_code = GetExceptionCode(), EXCEPTION_EXECUTE_HANDLER)) {
         return false;
     }
 }

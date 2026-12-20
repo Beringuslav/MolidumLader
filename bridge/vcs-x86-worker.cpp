@@ -522,8 +522,10 @@ bool BuildWorkerModuleCandidateA(
             g_game_root, translation_directory, requested, candidate);
 
     std::string current_relative;
+    // Match the native x64 resolver: the current directory is relative
+    // to the game root, not to the mod's translation directory.
     if (!vcsml_module_path::CurrentDirectoryRelativeA(
-            translation_directory, current_relative))
+            g_game_root, current_relative))
         return false;
 
     std::string joined = translation_directory;
@@ -565,8 +567,9 @@ bool BuildWorkerModuleCandidateW(
             g_game_root, translation_directory, requested, candidate);
 
     std::wstring current_relative;
+    // Keep wide-path resolution identical to the native x64 resolver.
     if (!vcsml_module_path::CurrentDirectoryRelativeW(
-            translation_directory, current_relative))
+            g_game_root, current_relative))
         return false;
     std::wstring translation_wide, root_wide, full;
     if (!vcsml_module_path::ToWide(translation_directory, translation_wide) ||

@@ -1234,6 +1234,15 @@ void TestInstallAndUninstallX86BridgeModule(
     write_text(module_directory + "\\bridge_profile.ini",
         "[bridge]\r\npath=module-profile\r\n");
 
+    const std::string root_cwd_probe_directory = root + "bridge_cwd_probe";
+    const std::string module_cwd_probe_directory =
+        module_directory + "\\bridge_cwd_probe";
+    Require(CreateDirectoryA(root_cwd_probe_directory.c_str(), nullptr) != FALSE &&
+        CreateDirectoryA(module_cwd_probe_directory.c_str(), nullptr) != FALSE,
+        "Could not create game-root-relative bridge path fixtures.");
+    write_text(root_cwd_probe_directory + "\\bridge_cwd_probe.txt", "r");
+    write_text(module_cwd_probe_directory + "\\bridge_cwd_probe.txt", "m");
+
     char previous_directory[MAX_PATH] = {};
     const DWORD previous_length = GetCurrentDirectoryA(
         static_cast<DWORD>(sizeof(previous_directory)), previous_directory);
@@ -1326,6 +1335,10 @@ void TestInstallAndUninstallX86BridgeModule(
     DeleteFileA((root + "bridge_module_probe.txt").c_str());
     DeleteFileA((root + "bridge_profile.ini").c_str());
     DeleteFileA((module_directory + "\\bridge_profile.ini").c_str());
+    DeleteFileA((root_cwd_probe_directory + "\\bridge_cwd_probe.txt").c_str());
+    DeleteFileA((module_cwd_probe_directory + "\\bridge_cwd_probe.txt").c_str());
+    RemoveDirectoryA(root_cwd_probe_directory.c_str());
+    RemoveDirectoryA(module_cwd_probe_directory.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_destination.c_str());
     RemoveDirectoryA(module_directory.c_str());

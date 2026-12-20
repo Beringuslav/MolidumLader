@@ -101,6 +101,34 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             resolved_game_path, sizeof(resolved_game_path)) ||
         GetFileAttributesA(resolved_game_path) == INVALID_FILE_ATTRIBUTES)
         return 23;
+
+    if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)
+        return 25;
+    if (GetFileAttributesA("bridge_resolve_probe.txt") == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(L"bridge_resolve_probe.txt") == INVALID_FILE_ATTRIBUTES)
+        return 26;
+
+    HANDLE resolved_file_a = CreateFileA("bridge_resolve_probe.txt",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (resolved_file_a == INVALID_HANDLE_VALUE) return 27;
+    char first_byte_a = 0;
+    DWORD bytes_read_a = 0;
+    const BOOL read_a = ReadFile(resolved_file_a, &first_byte_a, 1,
+        &bytes_read_a, nullptr);
+    CloseHandle(resolved_file_a);
+    if (!read_a || bytes_read_a != 1 || first_byte_a != 'r') return 28;
+
+    HANDLE resolved_file_w = CreateFileW(L"bridge_resolve_probe.txt",
+        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (resolved_file_w == INVALID_HANDLE_VALUE) return 29;
+    char first_byte_w = 0;
+    DWORD bytes_read_w = 0;
+    const BOOL read_w = ReadFile(resolved_file_w, &first_byte_w, 1,
+        &bytes_read_w, nullptr);
+    CloseHandle(resolved_file_w);
+    if (!read_w || bytes_read_w != 1 || first_byte_w != 'r') return 30;
     if (host->write_module_file("bridge_resolve_path_probe.txt",
             resolved_game_path,
             static_cast<uint32_t>(std::strlen(resolved_game_path))) !=

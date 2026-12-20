@@ -3,7 +3,9 @@
 
 #include <Windows.h>
 #include <shellapi.h>
+#include <TlHelp32.h>
 #include <modloader/vcs_x64/module_path.hpp>
+#include <modloader/vcs_bridge/iat_patch.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -30,6 +32,35 @@ HMODULE g_module = nullptr;
 std::string g_module_path;
 VCSML_BridgeTickFn g_tick = nullptr;
 VCSML_BridgeShutdownFn g_shutdown = nullptr;
+
+std::string g_game_root;
+std::string g_translation_directory;
+std::vector<vcsml_iat::Patch> g_import_patches;
+
+using GetFileAttributesAFn = DWORD (WINAPI*)(LPCSTR);
+using GetFileAttributesWFn = DWORD (WINAPI*)(LPCWSTR);
+using CreateFileAFn = HANDLE (WINAPI*)(LPCSTR, DWORD, DWORD,
+    LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using CreateFileWFn = HANDLE (WINAPI*)(LPCWSTR, DWORD, DWORD,
+    LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using LoadLibraryAFn = HMODULE (WINAPI*)(LPCSTR);
+using LoadLibraryWFn = HMODULE (WINAPI*)(LPCWSTR);
+using LoadLibraryExAFn = HMODULE (WINAPI*)(LPCSTR, HANDLE, DWORD);
+using LoadLibraryExWFn = HMODULE (WINAPI*)(LPCWSTR, HANDLE, DWORD);
+using FreeLibraryFn = BOOL (WINAPI*)(HMODULE);
+
+GetFileAttributesAFn g_original_get_file_attributes_a = nullptr;
+GetFileAttributesWFn g_original_get_file_attributes_w = nullptr;
+CreateFileAFn g_original_create_file_a = nullptr;
+CreateFileWFn g_original_create_file_w = nullptr;
+LoadLibraryAFn g_original_load_library_a = nullptr;
+LoadLibraryWFn g_original_load_library_w = nullptr;
+LoadLibraryExAFn g_original_load_library_ex_a = nullptr;
+LoadLibraryExWFn g_original_load_library_ex_w = nullptr;
+FreeLibraryFn g_original_free_library = nullptr;
+
+bool PatchLoadedGameModules();
+bool PatchModulePathImports(HMODULE module);
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
     auto* cursor = static_cast<unsigned char*>(data);
@@ -140,6 +171,381 @@ uint32_t __cdecl HostResolveGameFilePath(const char* relative_path,
 
     std::memcpy(output_path, response.data(), response.size());
     return static_cast<uint32_t>(response.size() - 1);
+}
+
+
+bool WideToAnsi(const wchar_t* input, std::string& output) {
+    output.clear();
+    if (!input || !input[0]) return false;
+    const int required = WideCharToMultiByte(
+        CP_ACP, 0, input, -1, nullptr, 0, nullptr, nullptr);
+    if (required <= 1) return false;
+    std::vector<char> buffer(static_cast<std::size_t>(required));
+    if (!WideCharToMultiByte(CP_ACP, 0, input, -1,
+            buffer.data(), required, nullptr, nullptr))
+        return false;
+    output.assign(buffer.data());
+    return true;
+}
+
+bool GetGameRelativePathA(const char* requested, std::string& relative) {
+    relative.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested);
+    if (!vcsml_module_path::IsAbsolute(normalized)) {
+        std::string current_relative;
+        if (!vcsml_module_path::CurrentDirectoryRelativeA(
+                g_translation_directory, current_relative) &&
+            !vcsml_module_path::CurrentDirectoryRelativeA(
+                g_game_root, current_relative))
+            return false;
+        relative = normalized;
+        return true;
+    }
+
+    std::string full_path;
+    std::string root;
+    if (!vcsml_module_path::FullPathA(normalized, full_path) ||
+        !vcsml_module_path::FullPathA(g_game_root, root) ||
+        !vcsml_module_path::IsWithinRoot(full_path, root))
+        return false;
+
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    if (full_path.size() <= root.size() ||
+        full_path[root.size()] != '\\')
+        return false;
+    relative = full_path.substr(root.size() + 1);
+    return !relative.empty();
+}
+
+bool BuildWorkerModuleCandidateA(const char* requested, std::string& candidate) {
+    candidate.clear();
+    if (!requested || !requested[0]) return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested);
+    if (vcsml_module_path::IsAbsolute(normalized))
+        return vcsml_module_path::BuildAbsoluteCandidateA(
+            g_game_root, g_translation_directory, requested, candidate);
+
+    std::string current_relative;
+    if (!vcsml_module_path::CurrentDirectoryRelativeA(
+            g_translation_directory, current_relative) &&
+        !vcsml_module_path::CurrentDirectoryRelativeA(
+            g_game_root, current_relative))
+        return false;
+
+    std::string joined = g_translation_directory;
+    if (!joined.empty() && joined.back() != '\\') joined.push_back('\\');
+    if (!current_relative.empty()) {
+        joined += current_relative;
+        joined.push_back('\\');
+    }
+    joined += normalized;
+
+    std::string full;
+    if (!vcsml_module_path::FullPathA(joined, full) ||
+        !vcsml_module_path::IsWithinRoot(full, g_game_root))
+        return false;
+    candidate = std::move(full);
+    return true;
+}
+
+bool ResolveWorkerGamePathA(const char* requested, std::string& resolved) {
+    resolved.clear();
+    std::string module_candidate;
+    if (BuildWorkerModuleCandidateA(requested, module_candidate) &&
+        vcsml_module_path::GetPathAttributesA(module_candidate) !=
+            INVALID_FILE_ATTRIBUTES) {
+        resolved = std::move(module_candidate);
+        return true;
+    }
+
+    std::string relative;
+    if (!GetGameRelativePathA(requested, relative)) return false;
+    char host_path[32768] = {};
+    if (!HostResolveGameFilePath(relative.c_str(), host_path,
+            static_cast<uint32_t>(sizeof(host_path))))
+        return false;
+    resolved.assign(host_path);
+    return !resolved.empty();
+}
+
+bool ResolveWorkerGamePathW(const wchar_t* requested, std::wstring& resolved) {
+    resolved.clear();
+    std::string ansi_requested;
+    if (!WideToAnsi(requested, ansi_requested)) return false;
+    std::string ansi_resolved;
+    if (!ResolveWorkerGamePathA(ansi_requested.c_str(), ansi_resolved))
+        return false;
+    return vcsml_module_path::ToWide(ansi_resolved, resolved);
+}
+
+bool ResolveWorkerLoadLibraryFallbackA(
+    const char* requested, std::string& resolved) {
+    if (!requested || !requested[0]) return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested);
+    if (vcsml_module_path::IsAbsolute(normalized) &&
+        vcsml_module_path::GetPathAttributesA(requested) !=
+            INVALID_FILE_ATTRIBUTES)
+        return false;
+    return ResolveWorkerGamePathA(requested, resolved);
+}
+
+bool ResolveWorkerLoadLibraryFallbackW(
+    const wchar_t* requested, std::wstring& resolved) {
+    if (!requested || !requested[0]) return false;
+    const std::wstring value(requested);
+    const bool absolute =
+        (value.size() >= 2 && value[0] == L'\\' && value[1] == L'\\') ||
+        (value.size() >= 3 && value[1] == L':' &&
+            (value[2] == L'\\' || value[2] == L'/')) ||
+        value[0] == L'\\' || value[0] == L'/';
+    if (absolute && vcsml_module_path::GetPathAttributesW(value) !=
+            INVALID_FILE_ATTRIBUTES)
+        return false;
+    return ResolveWorkerGamePathW(requested, resolved);
+}
+
+bool ResolveWorkerCreatePathA(
+    const char* requested, DWORD disposition, std::string& resolved) {
+    if (disposition == OPEN_EXISTING || disposition == TRUNCATE_EXISTING)
+        return ResolveWorkerGamePathA(requested, resolved);
+
+    std::string candidate;
+    if (!BuildWorkerModuleCandidateA(requested, candidate)) return false;
+    const std::string normalized =
+        vcsml_module_path::NormalizeSeparators(requested ? requested : "");
+    const bool absolute = vcsml_module_path::IsAbsolute(normalized);
+    if (absolute &&
+        vcsml_module_path::GetPathAttributesA(candidate) == INVALID_FILE_ATTRIBUTES &&
+        vcsml_module_path::GetPathAttributesA(requested) != INVALID_FILE_ATTRIBUTES)
+        return false;
+    resolved = std::move(candidate);
+    return true;
+}
+
+bool ResolveWorkerCreatePathW(
+    const wchar_t* requested, DWORD disposition, std::wstring& resolved) {
+    std::string ansi_requested;
+    if (!WideToAnsi(requested, ansi_requested)) return false;
+    std::string ansi_resolved;
+    if (!ResolveWorkerCreatePathA(
+            ansi_requested.c_str(), disposition, ansi_resolved))
+        return false;
+    return vcsml_module_path::ToWide(ansi_resolved, resolved);
+}
+
+DWORD WINAPI RedirectGetFileAttributesA(LPCSTR path) {
+    if (!g_original_get_file_attributes_a) return INVALID_FILE_ATTRIBUTES;
+    std::string resolved;
+    if (ResolveWorkerGamePathA(path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_get_file_attributes_a(extended.c_str());
+    }
+    return g_original_get_file_attributes_a(path);
+}
+
+DWORD WINAPI RedirectGetFileAttributesW(LPCWSTR path) {
+    if (!g_original_get_file_attributes_w) return INVALID_FILE_ATTRIBUTES;
+    std::wstring resolved;
+    if (ResolveWorkerGamePathW(path, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_get_file_attributes_w(extended.c_str());
+    }
+    return g_original_get_file_attributes_w(path);
+}
+
+HANDLE WINAPI RedirectCreateFileA(
+    LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
+    DWORD disposition, DWORD flags, HANDLE template_file) {
+    if (!g_original_create_file_a) return INVALID_HANDLE_VALUE;
+    std::string resolved;
+    if (ResolveWorkerCreatePathA(path, disposition, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        return g_original_create_file_a(extended.c_str(), access, share,
+            security, disposition, flags, template_file);
+    }
+    return g_original_create_file_a(
+        path, access, share, security, disposition, flags, template_file);
+}
+
+HANDLE WINAPI RedirectCreateFileW(
+    LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
+    DWORD disposition, DWORD flags, HANDLE template_file) {
+    if (!g_original_create_file_w) return INVALID_HANDLE_VALUE;
+    std::wstring resolved;
+    if (ResolveWorkerCreatePathW(path, disposition, resolved)) {
+        const std::wstring extended =
+            vcsml_module_path::ExtendedLengthPathW(resolved);
+        return g_original_create_file_w(extended.c_str(), access, share,
+            security, disposition, flags, template_file);
+    }
+    return g_original_create_file_w(
+        path, access, share, security, disposition, flags, template_file);
+}
+
+HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
+    if (!g_original_load_library_a) return nullptr;
+    HMODULE loaded = g_original_load_library_a(path);
+    if (!loaded) {
+        std::string resolved;
+        if (ResolveWorkerLoadLibraryFallbackA(path, resolved)) {
+            const std::string extended =
+                vcsml_module_path::ExtendedLengthPathA(resolved);
+            loaded = g_original_load_library_a(extended.c_str());
+        }
+    }
+    if (loaded) PatchLoadedGameModules();
+    return loaded;
+}
+
+HMODULE WINAPI RedirectLoadLibraryW(LPCWSTR path) {
+    if (!g_original_load_library_w) return nullptr;
+    HMODULE loaded = g_original_load_library_w(path);
+    if (!loaded) {
+        std::wstring resolved;
+        if (ResolveWorkerLoadLibraryFallbackW(path, resolved)) {
+            const std::wstring extended =
+                vcsml_module_path::ExtendedLengthPathW(resolved);
+            loaded = g_original_load_library_w(extended.c_str());
+        }
+    }
+    if (loaded) PatchLoadedGameModules();
+    return loaded;
+}
+
+HMODULE WINAPI RedirectLoadLibraryExA(
+    LPCSTR path, HANDLE file, DWORD flags) {
+    if (!g_original_load_library_ex_a) return nullptr;
+    HMODULE loaded = g_original_load_library_ex_a(path, file, flags);
+    if (!loaded) {
+        std::string resolved;
+        if (ResolveWorkerLoadLibraryFallbackA(path, resolved)) {
+            const std::string extended =
+                vcsml_module_path::ExtendedLengthPathA(resolved);
+            loaded = g_original_load_library_ex_a(
+                extended.c_str(), file, flags);
+        }
+    }
+    if (loaded) PatchLoadedGameModules();
+    return loaded;
+}
+
+HMODULE WINAPI RedirectLoadLibraryExW(
+    LPCWSTR path, HANDLE file, DWORD flags) {
+    if (!g_original_load_library_ex_w) return nullptr;
+    HMODULE loaded = g_original_load_library_ex_w(path, file, flags);
+    if (!loaded) {
+        std::wstring resolved;
+        if (ResolveWorkerLoadLibraryFallbackW(path, resolved)) {
+            const std::wstring extended =
+                vcsml_module_path::ExtendedLengthPathW(resolved);
+            loaded = g_original_load_library_ex_w(
+                extended.c_str(), file, flags);
+        }
+    }
+    if (loaded) PatchLoadedGameModules();
+    return loaded;
+}
+
+BOOL WINAPI RedirectFreeLibrary(HMODULE module) {
+    if (!g_original_free_library) return FALSE;
+    if (module && module != g_module)
+        vcsml_iat::RestoreModule(module, g_import_patches);
+    const BOOL result = g_original_free_library(module);
+    if (module && module != g_module) PatchLoadedGameModules();
+    return result;
+}
+
+void InitializeOriginalPathFunctions() {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return;
+    g_original_get_file_attributes_a = reinterpret_cast<GetFileAttributesAFn>(
+        GetProcAddress(kernel32, "GetFileAttributesA"));
+    g_original_get_file_attributes_w = reinterpret_cast<GetFileAttributesWFn>(
+        GetProcAddress(kernel32, "GetFileAttributesW"));
+    g_original_create_file_a = reinterpret_cast<CreateFileAFn>(
+        GetProcAddress(kernel32, "CreateFileA"));
+    g_original_create_file_w = reinterpret_cast<CreateFileWFn>(
+        GetProcAddress(kernel32, "CreateFileW"));
+    g_original_load_library_a = reinterpret_cast<LoadLibraryAFn>(
+        GetProcAddress(kernel32, "LoadLibraryA"));
+    g_original_load_library_w = reinterpret_cast<LoadLibraryWFn>(
+        GetProcAddress(kernel32, "LoadLibraryW"));
+    g_original_load_library_ex_a = reinterpret_cast<LoadLibraryExAFn>(
+        GetProcAddress(kernel32, "LoadLibraryExA"));
+    g_original_load_library_ex_w = reinterpret_cast<LoadLibraryExWFn>(
+        GetProcAddress(kernel32, "LoadLibraryExW"));
+    g_original_free_library = reinterpret_cast<FreeLibraryFn>(
+        GetProcAddress(kernel32, "FreeLibrary"));
+}
+
+bool PatchModulePathImports(HMODULE module) {
+    if (!module) return false;
+    bool ok = true;
+    if (g_original_get_file_attributes_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesA",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesA),
+            g_import_patches) && ok;
+    if (g_original_get_file_attributes_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "GetFileAttributesW",
+            reinterpret_cast<ULONG_PTR>(&RedirectGetFileAttributesW),
+            g_import_patches) && ok;
+    if (g_original_create_file_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectCreateFileA),
+            g_import_patches) && ok;
+    if (g_original_create_file_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "CreateFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectCreateFileW),
+            g_import_patches) && ok;
+    if (g_original_load_library_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryA",
+            reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryA),
+            g_import_patches) && ok;
+    if (g_original_load_library_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryW",
+            reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryW),
+            g_import_patches) && ok;
+    if (g_original_load_library_ex_a)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryExA",
+            reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExA),
+            g_import_patches) && ok;
+    if (g_original_load_library_ex_w)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "LoadLibraryExW",
+            reinterpret_cast<ULONG_PTR>(&RedirectLoadLibraryExW),
+            g_import_patches) && ok;
+    if (g_original_free_library)
+        ok = vcsml_iat::ApplyAnyLibrary(module, "FreeLibrary",
+            reinterpret_cast<ULONG_PTR>(&RedirectFreeLibrary),
+            g_import_patches) && ok;
+    return ok;
+}
+
+bool PatchLoadedGameModules() {
+    HANDLE snapshot = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+
+    MODULEENTRY32A entry{};
+    entry.dwSize = sizeof(entry);
+    BOOL found = Module32FirstA(snapshot, &entry);
+    while (found) {
+        if (entry.hModule != GetModuleHandleA(nullptr) &&
+            vcsml_module_path::IsWithinRoot(entry.szExePath, g_game_root)) {
+            if (!PatchModulePathImports(entry.hModule)) {
+                HostLog("x86 bridge: one game-root module had an invalid or unpatchable import table.");
+            }
+        }
+        found = Module32NextA(snapshot, &entry);
+    }
+    CloseHandle(snapshot);
+    return true;
 }
 
 FARPROC FindBridgeExport(HMODULE module, const char* name) {
@@ -379,6 +785,18 @@ int Run(const char* pipe_name, const char* module_path) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
 
+    char game_root_buffer[32768] = {};
+    if (!HostGetGameRoot(game_root_buffer,
+            static_cast<uint32_t>(sizeof(game_root_buffer)))) {
+        send_ready_error(ERROR_PATH_NOT_FOUND);
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+        return 17;
+    }
+    g_game_root.assign(game_root_buffer);
+    g_translation_directory = translation_directory;
+    InitializeOriginalPathFunctions();
+
     if (!ProbeBridgeExports(module_path)) {
         send_ready_error(ERROR_PROC_NOT_FOUND);
         CloseHandle(g_pipe);
@@ -393,6 +811,11 @@ int Run(const char* pipe_name, const char* module_path) {
         g_pipe = INVALID_HANDLE_VALUE;
         return 14;
     }
+
+    // Patch the plugin and its game-root dependencies before bridge
+    // initialization starts issuing Win32/CRT file operations.
+    if (!PatchLoadedGameModules())
+        HostLog("x86 bridge: could not enumerate game-root modules for path import patching.");
 
     auto initialize = reinterpret_cast<VCSML_BridgeInitializeFn>(
         FindBridgeExport(g_module, VCSML_BRIDGE_EXPORT_INITIALIZE));
@@ -427,6 +850,7 @@ int Run(const char* pipe_name, const char* module_path) {
         const DWORD error = GetLastError();
         init_result = static_cast<int>(error ? error : ERROR_PATH_NOT_FOUND);
     } else {
+        PatchLoadedGameModules();
         initialize_called = true;
         init_result = initialize(&host);
     }
@@ -434,6 +858,7 @@ int Run(const char* pipe_name, const char* module_path) {
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
         if (initialize_called && g_shutdown) g_shutdown();
+        vcsml_iat::Restore(g_import_patches);
         FreeLibrary(g_module);
         g_module = nullptr;
         CloseHandle(g_pipe);
@@ -459,6 +884,7 @@ int Run(const char* pipe_name, const char* module_path) {
     }
 
     if (g_shutdown) g_shutdown();
+    vcsml_iat::Restore(g_import_patches);
     if (g_module) FreeLibrary(g_module);
     g_module = nullptr;
     CloseHandle(g_pipe);

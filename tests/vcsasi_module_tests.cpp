@@ -315,6 +315,19 @@ void TestDependencyModuleTrackingAndImportOwnership() {
         ContextOwnsModule(&context, dependency),
         "The module context did not recognize both its primary module and dependency.");
 
+    // A module may load a dependency tree larger than the old fixed 32-slot
+    // table. Every in-root dependency must retain the parent's path context.
+    for (std::uintptr_t index = 0; index < 96; ++index) {
+        HMODULE extra = reinterpret_cast<HMODULE>(
+            static_cast<std::uintptr_t>(0x10000) + index * 0x100);
+        Require(RecordDependentModule(&context, extra),
+            "A dependency beyond the former 32-module limit was not registered.");
+        Require(ContextOwnsModule(&context, extra),
+            "A dependency beyond the former 32-module limit lost its path context.");
+    }
+    Require(context.dependent_modules.size() == 97,
+        "Dependency registration did not remain unique and dynamically sized.");
+
     const char* symbol = "D3DXCreateTextureFromFileA";
     context.patches.push_back(vcsml_iat::Patch{
         primary, nullptr, 0x1111, 0x2222, symbol});

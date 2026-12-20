@@ -1842,6 +1842,82 @@ __declspec(noinline) int __cdecl RedirectWrmdir(LPCWSTR path) {
     return original(path);
 }
 
+intptr_t RedirectFindFirstAImpl(
+    ModulePathContext* context, HMODULE caller_module, const char* symbol,
+    LPCSTR path, void* find_data) {
+    using Function = intptr_t (__cdecl *)(LPCSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, symbol));
+    if (!original) return static_cast<intptr_t>(-1);
+
+    std::string candidate;
+    if (CanTranslatePathA(context, path) &&
+        vcsml_module_path::BuildSearchPatternA(
+            context->game_root, context->translation_directory, path, candidate)) {
+        candidate = vcsml_module_path::ExtendedLengthPathA(candidate);
+        const intptr_t translated = original(candidate.c_str(), find_data);
+        if (translated != static_cast<intptr_t>(-1))
+            return translated;
+    }
+    return original(path, find_data);
+}
+
+intptr_t RedirectFindFirstWImpl(
+    ModulePathContext* context, HMODULE caller_module, const char* symbol,
+    LPCWSTR path, void* find_data) {
+    using Function = intptr_t (__cdecl *)(LPCWSTR, void*);
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, symbol));
+    if (!original) return static_cast<intptr_t>(-1);
+
+    std::wstring candidate;
+    if (CanTranslatePathW(context, path) &&
+        vcsml_module_path::BuildSearchPatternW(
+            context->game_root, context->translation_directory, path, candidate)) {
+        candidate = vcsml_module_path::ExtendedLengthPathW(candidate);
+        const intptr_t translated = original(candidate.c_str(), find_data);
+        if (translated != static_cast<intptr_t>(-1))
+            return translated;
+    }
+    return original(path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectFindFirst(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirst", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirst(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectFindFirst64(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirst64", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirst64(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst64", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectFindFirstI64(LPCSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstAImpl(context, caller_module, "_findfirsti64", path, find_data);
+}
+
+__declspec(noinline) intptr_t __cdecl RedirectWfindFirstI64(LPCWSTR path, void* find_data) {
+    HMODULE caller_module = nullptr;
+    ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
+    return RedirectFindFirstWImpl(context, caller_module, "_wfindfirsti64", path, find_data);
+}
+
 __declspec(noinline) FILE* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
@@ -2284,6 +2360,12 @@ ULONG_PTR FindDynamicPathRedirect(
         {"_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat)},
         {"_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64)},
         {"_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64)},
+        {"_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst)},
+        {"_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst)},
+        {"_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64)},
+        {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
+        {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
+        {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
         {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
         {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
         {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},
@@ -2298,6 +2380,12 @@ ULONG_PTR FindDynamicPathRedirect(
             {"_wstat", reinterpret_cast<ULONG_PTR>(&RedirectWstat)},
             {"_stat64", reinterpret_cast<ULONG_PTR>(&RedirectStat64)},
             {"_wstat64", reinterpret_cast<ULONG_PTR>(&RedirectWstat64)},
+            {"_findfirst", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst)},
+            {"_wfindfirst", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst)},
+            {"_findfirst64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirst64)},
+            {"_wfindfirst64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirst64)},
+            {"_findfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectFindFirstI64)},
+            {"_wfindfirsti64", reinterpret_cast<ULONG_PTR>(&RedirectWfindFirstI64)},
             {"_unlink", reinterpret_cast<ULONG_PTR>(&RedirectUnlink)},
             {"_wunlink", reinterpret_cast<ULONG_PTR>(&RedirectWunlink)},
             {"_mkdir", reinterpret_cast<ULONG_PTR>(&RedirectMkdir)},

@@ -974,10 +974,17 @@ void TestInstallAndUninstallNativeModule(
         create_enumeration_fixture(root + "dynamic-crt-wide-enum-root.marker"),
         "Could not create CRT enumeration path fixtures.");
 
+    using ParentDiagnosticFn = DWORD (WINAPI *)(void);
+    const auto dynamic_crt_findfirst_result = reinterpret_cast<ParentDiagnosticFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstResult"));
+    const DWORD dynamic_crt_findfirst_code = dynamic_crt_findfirst_result
+        ? dynamic_crt_findfirst_result() : 0xFFFFFFFFu;
+    std::cout << "[native module tests] dynamic CRT _findfirst result="
+        << dynamic_crt_findfirst_code << std::endl;
     const auto dynamic_crt_findfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstProbe"));
     Require(dynamic_crt_findfirst_probe && dynamic_crt_findfirst_probe() != FALSE,
-        "Dynamically resolved CRT _findfirst64 did not enumerate the module-local match.");
+        "Dynamically resolved CRT _findfirst did not enumerate the module-local match.");
     const auto dynamic_crt_wfindfirst_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtWFindFirstProbe"));
     Require(dynamic_crt_wfindfirst_probe && dynamic_crt_wfindfirst_probe() != FALSE,

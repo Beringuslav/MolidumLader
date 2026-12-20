@@ -162,6 +162,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             !ReadExact(pipe, payload.data(), request.payload_size))
             return false;
 
+        std::fprintf(stderr, "bridge request type=%u size=%u\\n",
+            request.type, request.payload_size);
         std::vector<unsigned char> response;
         switch (request.type) {
         case Log:
@@ -476,6 +478,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             }
 
         default:
+            std::fprintf(stderr, "unexpected bridge request type=%u\\n", request.type);
             return false;
         }
 

@@ -4673,6 +4673,76 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     return MODLOADER_BEHAVIOUR_YES;
 }
 
+struct VcsPluginLoadRequest {
+    ModulePathContext* path_context = nullptr;
+    const std::string* module_path = nullptr;
+    HMODULE module = nullptr;
+    DWORD load_error = ERROR_SUCCESS;
+    bool initialization_completed = false;
+};
+
+DWORD WINAPI LoadVcsPluginModuleWorker(LPVOID parameter) {
+    auto* request = static_cast<VcsPluginLoadRequest*>(parameter);
+    if (!request || !request->path_context || !request->module_path)
+        return ERROR_INVALID_PARAMETER;
+
+    {
+        ScopedDllNotification notification(request->path_context);
+        SetLastError(ERROR_SUCCESS);
+        // Match gtavcs20-plugin-loader: use the default DLL search order and
+        // keep the game's current directory. The Mod Loader's caller-scoped
+        // import redirects still provide module-local file compatibility.
+        request->module = LoadLibraryExA(
+            vcsml_module_path::ExtendedLengthPathA(*request->module_path).c_str(),
+            nullptr, 0);
+        if (!request->module) {
+            request->load_error = GetLastError();
+            return 1;
+        }
+    }
+
+    if (!request->path_context->module)
+        SetModulePathContextModule(request->path_context, request->module);
+    PatchCapturedDependencyImports(request->path_context);
+    request->path_context->imports_patched = PatchModulePathImports(
+        request->path_context, request->module, true);
+    if (!request->path_context->imports_patched)
+        Log("VCSPLUGIN module loaded without complete Win32 path redirects: %s",
+            request->module_path->c_str());
+
+    InitializeVcsPlugin(request->module, request->path_context,
+        *request->module_path, request->initialization_completed);
+    return 0;
+}
+
+bool LoadVcsPluginModuleOnWorker(
+    ModulePathContext* path_context, const std::string& module_path,
+    HMODULE& module, bool& initialization_completed, DWORD& load_error) {
+    VcsPluginLoadRequest request{};
+    request.path_context = path_context;
+    request.module_path = &module_path;
+
+    HANDLE worker = CreateThread(
+        nullptr, 0, &LoadVcsPluginModuleWorker, &request, 0, nullptr);
+    if (!worker) {
+        load_error = GetLastError();
+        return false;
+    }
+
+    const DWORD wait_result = WaitForSingleObject(worker, INFINITE);
+    if (wait_result != WAIT_OBJECT_0) {
+        load_error = GetLastError();
+        CloseHandle(worker);
+        return false;
+    }
+    CloseHandle(worker);
+
+    module = request.module;
+    initialization_completed = request.initialization_completed;
+    load_error = request.load_error;
+    return module != nullptr;
+}
+
 int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
     std::string full_path;
@@ -4761,55 +4831,67 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     RegisterModulePathContext(path_context);
 
     HMODULE module = nullptr;
-    bool working_directory_ready = false;
-    {
-        ScopedDllNotification notification(path_context);
+    bool working_directory_ready = true;
+    bool initialization_completed = !is_vcs_plugin_api;
+    DWORD load_error = ERROR_SUCCESS;
+
+    if (is_vcs_plugin_api) {
+        // The upstream VCS plugin loader performs LoadLibraryA and
+        // VCSPLUGIN_Init on its own worker thread, without changing the
+        // process current directory or altering the default DLL search path.
+        if (!LoadVcsPluginModuleOnWorker(path_context, full_path,
+                module, initialization_completed, load_error)) {
+            InterlockedExchange(&path_context->loading, 0);
+            RestoreModulePathImports(path_context);
+            UnregisterModulePathContext(path_context);
+            delete path_context;
+            Log("failed to load VCSPLUGIN module on worker thread %s (Win32 error 0x%08lX).",
+                full_path.c_str(), static_cast<unsigned long>(load_error));
+            return 1;
+        }
+    } else {
         {
+            ScopedDllNotification notification(path_context);
             ScopedCurrentDirectory current_directory(module_directory);
             working_directory_ready = current_directory.IsActive();
             if (working_directory_ready) {
                 SetLastError(ERROR_SUCCESS);
                 module = LoadLibraryExA(
-                    vcsml_module_path::ExtendedLengthPathA(full_path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+                    vcsml_module_path::ExtendedLengthPathA(full_path).c_str(),
+                    nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
             }
+        }
+        if (module) {
+            if (!path_context->module) SetModulePathContextModule(path_context, module);
+            PatchCapturedDependencyImports(path_context);
+            // Reapply after LoadLibrary in case this Windows build performs
+            // import resolution after the LdrRegisterDllNotification callback.
+            path_context->imports_patched = PatchModulePathImports(path_context, module, true);
+            if (!path_context->imports_patched)
+                Log("native module loaded without complete Win32 path redirects: %s",
+                    full_path.c_str());
         }
     }
     InterlockedExchange(&path_context->loading, 0);
 
     if (!working_directory_ready) {
+        RestoreModulePathImports(path_context);
         UnregisterModulePathContext(path_context);
         delete path_context;
         Log("failed to set the module working directory: %s", module_directory.c_str());
         return 1;
     }
     if (!module) {
-        const DWORD error = GetLastError();
+        if (load_error == ERROR_SUCCESS) load_error = GetLastError();
         RestoreModulePathImports(path_context);
         UnregisterModulePathContext(path_context);
         delete path_context;
         Log("failed to load native x64 module %s (Win32 error 0x%08lX).",
-            full_path.c_str(), static_cast<unsigned long>(error));
+            full_path.c_str(), static_cast<unsigned long>(load_error));
         return 1;
     }
 
-    if (!path_context->module) SetModulePathContextModule(path_context, module);
-    PatchCapturedDependencyImports(path_context);
-    // Reapply after LoadLibrary in case this Windows build performs import
-    // resolution after the LdrRegisterDllNotification callback.
-    path_context->imports_patched = PatchModulePathImports(path_context, module, true);
-    if (!path_context->imports_patched)
-        Log("native module loaded without complete Win32 path redirects: %s",
-            full_path.c_str());
-
-    bool initialization_completed = !is_vcs_plugin_api;
     const bool pin_until_process_exit = is_vcs_plugin_api;
-    if (is_vcs_plugin_api) {
-        // Pin both the API module and its host before invoking DllMain/init:
-        // neither the public API nor arbitrary DllMain code has a safe unload
-        // contract, and either may already have installed process-wide hooks.
-        InitializeVcsPlugin(module, path_context, full_path,
-            initialization_completed);
-    }
 
     g_loaded_modules.push_back(LoadedModule{
         identity, module, path_context,

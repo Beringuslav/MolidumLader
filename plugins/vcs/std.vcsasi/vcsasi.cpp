@@ -4649,10 +4649,11 @@ int OnStartup(modloader_plugin_t* data) {
 int OnShutdown(modloader_plugin_t*) {
 
     bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
-    while (!g_bridge_workers.empty()) {
-        BridgeWorker* worker = g_bridge_workers.back();
+    for (std::size_t index = g_bridge_workers.size(); index > 0; --index) {
+        const std::size_t slot = index - 1;
+        BridgeWorker* worker = g_bridge_workers[slot];
         if (!worker) {
-            g_bridge_workers.pop_back();
+            g_bridge_workers.erase(g_bridge_workers.begin() + slot);
             continue;
         }
         const std::string identity = worker->identity;
@@ -4660,9 +4661,9 @@ int OnShutdown(modloader_plugin_t*) {
             keep_process_resident = true;
             Log("x86 bridge worker remains tracked because shutdown is incomplete: %s",
                 identity.c_str());
-            break;
+            continue;
         }
-        g_bridge_workers.pop_back();
+        g_bridge_workers.erase(g_bridge_workers.begin() + slot);
         UnregisterAsiSearchDirectory(identity);
     }
     if (!g_bridge_workers.empty()) {

@@ -232,8 +232,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         IsCurrentDirectoryTranslationDirectory(g_module_path);
     if (!g_init_translation_directory_active) return 12;
 
-    // Leave the plugin's translation directory as the process CWD. Every
-    // path test below must still resolve against this module's own directory.
+    // Leave the game's root as the process CWD. Every path test below
+    // must still resolve against this module's own translation directory.
     ScopedCurrentDirectory restore_directory;
     if (!restore_directory.Set(g_game_root)) return 31;
 

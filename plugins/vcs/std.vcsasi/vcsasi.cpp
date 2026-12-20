@@ -2837,11 +2837,30 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     hello_response.version = kVersion;
     hello_response.type = vcsml_bridge::Hello | kResponseBit;
     hello_response.request_id = hello.request_id;
-    if (!WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response)) ||
-        WaitForSingleObject(worker->ready_event, 5000) != WAIT_OBJECT_0 ||
-        worker->ready_status != 0) {
-        Log("x86 module does not implement the VCS-ModLoader bridge ABI or failed initialization: %s",
-            module_path.c_str());
+    if (!WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response))) {
+        Log("failed to complete the x86 bridge handshake: %s", module_path.c_str());
+        StopBridgeWorker(worker);
+        return false;
+    }
+
+    const DWORD ready_wait = WaitForSingleObject(worker->ready_event, 5000);
+    if (ready_wait != WAIT_OBJECT_0) {
+        Log("x86 bridge worker did not complete module initialization (wait result 0x%08lX): %s",
+            static_cast<unsigned long>(ready_wait), module_path.c_str());
+        StopBridgeWorker(worker);
+        return false;
+    }
+
+    if (worker->ready_status != 0) {
+        if (worker->ready_status == ERROR_PROC_NOT_FOUND) {
+            Log("x86 module rejected: it does not export the VCS-ModLoader bridge ABI "
+                "(VCSML_BridgeInitialize/Tick/Shutdown). A legacy GTA III/VC/SA ASI "
+                "cannot be hosted transparently in a separate x86 process; it needs "
+                "a VCS x64 port or a dedicated x64 adapter: %s", module_path.c_str());
+        } else {
+            Log("x86 bridge module initialization failed (Win32/status 0x%08lX): %s",
+                static_cast<unsigned long>(worker->ready_status), module_path.c_str());
+        }
         StopBridgeWorker(worker);
         return false;
     }

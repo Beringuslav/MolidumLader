@@ -27,7 +27,7 @@ void TestApiV2(const char* path) {
 
     VCSPLUGIN_Context context{};
     context.api_version = VCSPLUGIN_API_V2;
-    context.struct_size = sizeof(context);
+    context.struct_size = static_cast<std::uint32_t>(sizeof(context));
     context.base = 0x0000000140000000ull;
     context.image_size = 0x2609000;
     context.module = reinterpret_cast<HMODULE>(context.base);
@@ -60,7 +60,7 @@ void TestApiV3(const char* path) {
 
     VCSPLUGIN_Context context{};
     context.api_version = VCSPLUGIN_API_V3;
-    context.struct_size = sizeof(context);
+    context.struct_size = static_cast<std::uint32_t>(sizeof(context));
     context.base = 0x0000000140000000ull;
     context.image_size = 0x2609000;
     context.module = reinterpret_cast<HMODULE>(context.base);

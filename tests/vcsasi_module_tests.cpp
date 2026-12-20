@@ -186,6 +186,65 @@ void TestCleoModuleBehaviour() {
         "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
 }
 
+void TestLoadLibraryOriginalPathPrecedesModFallback() {
+    const char original_path[] = "plugins\\\\helper.dll";
+    const char fallback_path[] = "mods\\\\sample\\\\helper.dll";
+    HMODULE expected_module = reinterpret_cast<HMODULE>(static_cast<std::uintptr_t>(1));
+
+    int load_calls = 0;
+    int resolve_calls = 0;
+    HMODULE loaded = LoadLibraryWithPathFallback<LPCSTR>(original_path,
+        [&](LPCSTR path) -> HMODULE {
+            ++load_calls;
+            Require(path == original_path,
+                "The original LoadLibrary path was not attempted first.");
+            return expected_module;
+        },
+        [&](LPCSTR& fallback) {
+            ++resolve_calls;
+            fallback = fallback_path;
+            return true;
+        });
+    Require(loaded == expected_module && load_calls == 1 && resolve_calls == 0,
+        "A successful original LoadLibrary lookup incorrectly preferred or attempted a mod fallback.");
+
+    load_calls = 0;
+    resolve_calls = 0;
+    loaded = LoadLibraryWithPathFallback<LPCSTR>(original_path,
+        [&](LPCSTR path) -> HMODULE {
+            ++load_calls;
+            if (load_calls == 1) {
+                Require(path == original_path,
+                    "The original LoadLibrary path was not attempted before fallback.");
+                SetLastError(ERROR_MOD_NOT_FOUND);
+                return nullptr;
+            }
+            Require(path == fallback_path,
+                "The translated mod-folder path was not used after the original lookup failed.");
+            return expected_module;
+        },
+        [&](LPCSTR& fallback) {
+            ++resolve_calls;
+            fallback = fallback_path;
+            return true;
+        });
+    Require(loaded == expected_module && load_calls == 2 && resolve_calls == 1,
+        "LoadLibrary did not retry the translated mod path after the original lookup failed.");
+
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    load_calls = 0;
+    loaded = LoadLibraryWithPathFallback<LPCSTR>(original_path,
+        [&](LPCSTR) -> HMODULE {
+            ++load_calls;
+            SetLastError(ERROR_MOD_NOT_FOUND);
+            return nullptr;
+        },
+        [&](LPCSTR&) { return false; });
+    Require(loaded == nullptr && load_calls == 1 &&
+        GetLastError() == ERROR_MOD_NOT_FOUND,
+        "A missing translated fallback did not preserve the original LoadLibrary failure.");
+}
+
 void TestOriginalD3D9ProxyDuplicateSemantics() {
     Require(!ShouldRejectDuplicateModuleName("d3d9.dll") &&
         !ShouldRejectDuplicateModuleName("D3D9.DLL"),
@@ -1092,6 +1151,8 @@ int main(int argc, char** argv) {
         TestOriginalBehaviourOverrideSemantics();
         std::cout << "[native module tests] TestCleoModuleBehaviour();" << std::endl;
         TestCleoModuleBehaviour();
+        std::cout << "[native module tests] TestLoadLibraryOriginalPathPrecedesModFallback();" << std::endl;
+        TestLoadLibraryOriginalPathPrecedesModFallback();
         std::cout << "[native module tests] TestOriginalD3D9ProxyDuplicateSemantics();" << std::endl;
         TestOriginalD3D9ProxyDuplicateSemantics();
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;

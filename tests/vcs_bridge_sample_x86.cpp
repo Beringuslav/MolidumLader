@@ -52,6 +52,28 @@ bool IsCurrentDirectoryPath(const char* expected_path) {
     return _stricmp(current_directory, expected) == 0;
 }
 
+bool IsSpecialTranslationParent(const char* module_path) {
+    if (!module_path) return false;
+    const char* file_separator = std::strrchr(module_path, '\\');
+    const char* alternate_separator = std::strrchr(module_path, '/');
+    if (!file_separator || (alternate_separator && alternate_separator > file_separator))
+        file_separator = alternate_separator;
+    if (!file_separator) return false;
+
+    const char* parent_start = file_separator;
+    while (parent_start > module_path &&
+        parent_start[-1] != '\\' && parent_start[-1] != '/')
+        --parent_start;
+    const std::size_t parent_length =
+        static_cast<std::size_t>(file_separator - parent_start);
+    return (parent_length == 7 &&
+            _strnicmp(parent_start, "scripts", parent_length) == 0) ||
+        (parent_length == 7 &&
+            _strnicmp(parent_start, "plugins", parent_length) == 0) ||
+        (parent_length == 3 &&
+            _strnicmp(parent_start, "mss", parent_length) == 0);
+}
+
 bool IsCurrentDirectoryTranslationDirectory(const char* module_path) {
     if (!module_path || !module_path[0]) return false;
     char expected[MAX_PATH] = {};
@@ -164,6 +186,14 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         return 8;
 
     strncpy_s(g_module_path, module_path, _TRUNCATE);
+    const bool special_translation_parent =
+        IsSpecialTranslationParent(g_module_path);
+    const char expected_probe_byte =
+        special_translation_parent ? 'r' : 'm';
+    const char* expected_profile =
+        special_translation_parent ? "root-profile" : "module-profile";
+    const wchar_t* expected_profile_w =
+        special_translation_parent ? L"root-profile" : L"module-profile";
     g_init_translation_directory_active =
         IsCurrentDirectoryTranslationDirectory(g_module_path);
     if (!g_init_translation_directory_active) return 12;
@@ -187,7 +217,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         &module_path_first_byte, 1, &module_path_bytes, nullptr);
     CloseHandle(module_path_file);
     if (!module_path_read || module_path_bytes != 1 ||
-        module_path_first_byte != 'm')
+        module_path_first_byte != expected_probe_byte)
         return 34;
 
     HANDLE module_path_file_w = CreateFileW(L"bridge_module_probe.txt",
@@ -200,19 +230,19 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         &module_path_first_byte_w, 1, &module_path_bytes_w, nullptr);
     CloseHandle(module_path_file_w);
     if (!module_path_read_w || module_path_bytes_w != 1 ||
-        module_path_first_byte_w != 'm')
+        module_path_first_byte_w != expected_probe_byte)
         return 36;
 
     char profile_a[64] = {};
     if (!GetPrivateProfileStringA("bridge", "path", "", profile_a,
             static_cast<DWORD>(sizeof(profile_a)), "bridge_profile.ini") ||
-        std::strcmp(profile_a, "module-profile") != 0)
+        std::strcmp(profile_a, expected_profile) != 0)
         return 37;
     wchar_t profile_w[64] = {};
     if (!GetPrivateProfileStringW(L"bridge", L"path", L"", profile_w,
             static_cast<DWORD>(sizeof(profile_w) / sizeof(profile_w[0])),
             L"bridge_profile.ini") ||
-        std::wcscmp(profile_w, L"module-profile") != 0)
+        std::wcscmp(profile_w, expected_profile_w) != 0)
         return 38;
 
     FILE* ansi_crt_file = std::fopen("bridge_module_probe.txt", "rb");
@@ -220,14 +250,14 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     char ansi_crt_byte = 0;
     const size_t ansi_crt_read = std::fread(&ansi_crt_byte, 1, 1, ansi_crt_file);
     std::fclose(ansi_crt_file);
-    if (ansi_crt_read != 1 || ansi_crt_byte != 'm') return 40;
+    if (ansi_crt_read != 1 || ansi_crt_byte != expected_probe_byte) return 40;
 
     FILE* wide_crt_file = _wfopen(L"bridge_module_probe.txt", L"rb");
     if (!wide_crt_file) return 41;
     char wide_crt_byte = 0;
     const size_t wide_crt_read = std::fread(&wide_crt_byte, 1, 1, wide_crt_file);
     std::fclose(wide_crt_file);
-    if (wide_crt_read != 1 || wide_crt_byte != 'm') return 42;
+    if (wide_crt_read != 1 || wide_crt_byte != expected_probe_byte) return 42;
 
     WIN32_FIND_DATAA find_data_a{};
     HANDLE find_a = FindFirstFileA("bridge_module_probe.txt", &find_data_a);

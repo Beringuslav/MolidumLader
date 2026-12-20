@@ -2875,7 +2875,11 @@ std::string QuoteCommandLineArgument(const std::string& value) {
 void StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return;
 
+    std::fprintf(stderr, "[vcsasi shutdown] enter\\n");
+    std::fflush(stderr);
     Log("x86 bridge shutdown: begin for %s.", worker->identity.c_str());
+    std::fprintf(stderr, "[vcsasi shutdown] begin log returned\\n");
+    std::fflush(stderr);
     if (worker->pipe != INVALID_HANDLE_VALUE && worker->process &&
         WaitForSingleObject(worker->process, 0) != WAIT_OBJECT_0) {
         // The server pipe was created in PIPE_NOWAIT mode. Do not call
@@ -2886,8 +2890,13 @@ void StopBridgeWorker(BridgeWorker* worker) {
         shutdown.magic = kMagic;
         shutdown.version = kVersion;
         shutdown.type = vcsml_bridge::Shutdown;
+        std::fprintf(stderr, "[vcsasi shutdown] before shutdown pipe write\\n");
+        std::fflush(stderr);
         const bool shutdown_queued =
             WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown));
+        std::fprintf(stderr, "[vcsasi shutdown] after shutdown pipe write queued=%u\\n",
+            shutdown_queued ? 1u : 0u);
+        std::fflush(stderr);
         Log("x86 bridge shutdown: command queued=%u (error=0x%08lX).",
             shutdown_queued ? 1u : 0u,
             static_cast<unsigned long>(shutdown_queued ? ERROR_SUCCESS : GetLastError()));
@@ -2895,8 +2904,13 @@ void StopBridgeWorker(BridgeWorker* worker) {
             TerminateProcess(worker->process, ERROR_CANCELLED);
     }
 
+    std::fprintf(stderr, "[vcsasi shutdown] before process wait\\n");
+    std::fflush(stderr);
     bool process_stopped = !worker->process ||
         WaitForSingleObject(worker->process, 3000) == WAIT_OBJECT_0;
+    std::fprintf(stderr, "[vcsasi shutdown] after process wait stopped=%u\\n",
+        process_stopped ? 1u : 0u);
+    std::fflush(stderr);
     Log("x86 bridge shutdown: process stopped=%u.", process_stopped ? 1u : 0u);
     if (!process_stopped && worker->process) {
         TerminateProcess(worker->process, ERROR_CANCELLED);
@@ -2905,11 +2919,21 @@ void StopBridgeWorker(BridgeWorker* worker) {
 
     // Closing the server endpoint wakes a host thread polling a nonblocking
     // pipe after the worker has exited or has been forcibly terminated.
-    if (worker->pipe != INVALID_HANDLE_VALUE)
+    if (worker->pipe != INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr, "[vcsasi shutdown] before pipe disconnect\\n");
+        std::fflush(stderr);
         DisconnectNamedPipe(worker->pipe);
+        std::fprintf(stderr, "[vcsasi shutdown] after pipe disconnect\\n");
+        std::fflush(stderr);
+    }
 
     if (worker->host_thread) {
+        std::fprintf(stderr, "[vcsasi shutdown] before host thread wait\\n");
+        std::fflush(stderr);
         DWORD thread_wait = WaitForSingleObject(worker->host_thread, 3000);
+        std::fprintf(stderr, "[vcsasi shutdown] after host thread wait result=0x%08lX\\n",
+            static_cast<unsigned long>(thread_wait));
+        std::fflush(stderr);
         if (thread_wait == WAIT_TIMEOUT) {
             CancelSynchronousIo(worker->host_thread);
             thread_wait = WaitForSingleObject(worker->host_thread, 2000);
@@ -2937,6 +2961,8 @@ void StopBridgeWorker(BridgeWorker* worker) {
         CloseHandle(worker->process);
     }
     Log("x86 bridge shutdown: complete.");
+    std::fprintf(stderr, "[vcsasi shutdown] cleanup complete\\n");
+    std::fflush(stderr);
     delete worker;
 }
 

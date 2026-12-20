@@ -1388,7 +1388,6 @@ bool ReadBridgeBackpressureExact(HANDLE pipe, void* data, DWORD size) {
 
 struct BridgeBackpressureReadRequest {
     HANDLE pipe = INVALID_HANDLE_VALUE;
-    HANDLE start_event = nullptr;
     const std::vector<unsigned char>* payload_a = nullptr;
     const std::vector<unsigned char>* payload_b = nullptr;
     std::uint32_t request_id_a = 0;
@@ -1425,7 +1424,7 @@ DWORD WINAPI ReadBridgeBackpressureResponses(void* parameter) {
             expected = request->payload_a;
         else if (response.request_id == request->request_id_b)
             expected = request->payload_b;
-        if (!expected || response.payload_size != expected->size())
+        if (!expected || response.payload_size != static_cast<DWORD>(expected->size()))
             return 1;
 
         std::vector<unsigned char> actual(response.payload_size);
@@ -1504,7 +1503,6 @@ void TestBridgeResponseWritesSerializeAndRetryBackpressure() {
     worker.pipe = server;
     BridgeBackpressureReadRequest read_request{};
     read_request.pipe = client;
-    read_request.start_event = start_event;
     read_request.payload_a = &payload_a;
     read_request.payload_b = &payload_b;
     read_request.request_id_a = request_a.request_id;
@@ -1558,6 +1556,11 @@ void TestBridgeResponseWritesSerializeAndRetryBackpressure() {
     CloseHandle(server);
     if (client != INVALID_HANDLE_VALUE) CloseHandle(client);
 
+    if (!write_a.success || !write_b.success) {
+        std::cout << "[bridge backpressure] writer errors: 0x"
+            << std::hex << write_a.error << ", 0x" << write_b.error
+            << std::dec << std::endl;
+    }
     Require(writers_wait == WAIT_OBJECT_0 && write_a.success && write_b.success,
         "Concurrent bridge responses failed under nonblocking pipe backpressure.");
     Require(reader_wait == WAIT_OBJECT_0 && read_request.success,

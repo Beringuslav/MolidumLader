@@ -852,9 +852,9 @@ void TestInstallAndUninstallX86BridgeModule(const char* bridge_sample_path) {
                 module_directory + "\\bridge_resolve_path_probe.txt";
             if (GetFileAttributesA(resolved_marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 std::ifstream resolved_file(resolved_marker, std::ios::binary);
-                const std::string resolved_text(
+                const std::string resolved_text{
                     std::istreambuf_iterator<char>(resolved_file),
-                    std::istreambuf_iterator<char>());
+                    std::istreambuf_iterator<char>()};
                 resolved_path_matches = _stricmp(
                     resolved_text.c_str(),
                     (root + "bridge_resolve_probe.txt").c_str()) == 0;

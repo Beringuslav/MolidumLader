@@ -41,8 +41,16 @@ The VCS work is separated into target-specific components:
 - `plugins/vcs/` — native x64 resource-overlay and module-loading plugins.
 - `bridge/` and `include/modloader/vcs_bridge/` — explicit IPC bridge for compatible x86 modules; this is not transparent in-process loading of arbitrary 32-bit ASI/DLL files.
 - `docs/UPSTREAM_FEATURE_PARITY_AUDIT.md` — source-backed checklist of original Mod Loader features and remaining VCS port gaps.
+- `docs/VCS_PLUGIN_API_COMPATIBILITY.md` — native x64 VCS plugin API v2/v3 ABI, context, lifetime, and compatibility details.
 
 
+
+## VCS plugin compatibility credits
+
+- [gtavcs20-plugin-loader](https://github.com/0xcds4r/gtavcs20-plugin-loader) — **cds4r**. Public VCS plugin API/context reference; upstream project is MIT-licensed.
+- [SkyGfx-VCS](https://github.com/gta191977649/SkyGfx-VCS) — **gta191977649 (Nurupo)**. API v2 compatibility target and graphics plugin reference. Its repository does not declare a license; no SkyGfx source code is included here.
+
+The implementation uses the published plugin ABI and does not bundle a second plugin loader or its proxy DLL. See [VCS plugin API compatibility](docs/VCS_PLUGIN_API_COMPATIBILITY.md) for API selection, ABI details, and lifetime rules.
 
 ## Contributions
 

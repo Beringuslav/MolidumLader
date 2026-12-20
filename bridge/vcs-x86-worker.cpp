@@ -805,6 +805,13 @@ int Run(const char* pipe_name, const char* module_path) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
 
+    if (!ProbeBridgeExports(module_path)) {
+        send_ready_error(ERROR_PROC_NOT_FOUND);
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+        return 13;
+    }
+
     char game_root_buffer[32768] = {};
     if (!HostGetGameRoot(game_root_buffer,
             static_cast<uint32_t>(sizeof(game_root_buffer)))) {
@@ -816,13 +823,6 @@ int Run(const char* pipe_name, const char* module_path) {
     g_game_root.assign(game_root_buffer);
     g_translation_directory = translation_directory;
     InitializeOriginalPathFunctions();
-
-    if (!ProbeBridgeExports(module_path)) {
-        send_ready_error(ERROR_PROC_NOT_FOUND);
-        CloseHandle(g_pipe);
-        g_pipe = INVALID_HANDLE_VALUE;
-        return 13;
-    }
 
     g_module = LoadLibraryExA(module_path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!g_module) {

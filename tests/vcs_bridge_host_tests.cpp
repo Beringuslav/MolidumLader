@@ -162,13 +162,6 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             !ReadExact(pipe, payload.data(), request.payload_size))
             return false;
 
-        std::fprintf(stderr,
-            "[bridge host] request type=%u payload_size=%u payload='%.*s'\\n",
-            static_cast<unsigned>(request.type),
-            static_cast<unsigned>(payload.size()),
-            static_cast<int>((std::min)(payload.size(), static_cast<std::size_t>(96))),
-            payload.empty() ? "" : reinterpret_cast<const char*>(payload.data()));
-
         std::vector<unsigned char> response;
         switch (request.type) {
         case Log:

@@ -3471,6 +3471,64 @@ void TestOriginalPathRedirectSymbolCoverage() {
 
 }
 
+struct RemoteHookManagerProbe {
+    volatile LONG calls = 0;
+    volatile LONG last_phase = 0;
+    volatile LONG last_result = 0;
+};
+
+void __cdecl TestRemoteHookManagerCallback(
+    void* context, uint32_t callback_id, uint64_t callback_token,
+    uint16_t policy, uint32_t phase, uint32_t original_result) {
+    auto* probe = static_cast<RemoteHookManagerProbe*>(context);
+    if (!probe || callback_id != 0xD4D4u || callback_token != 0xD4D4000000000001ull ||
+        policy != vcsml_bridge::rpc::HookPolicyAfter ||
+        phase != vcsml_bridge::rpc::HookCallbackPhaseAfter)
+        return;
+    InterlockedExchange(&probe->last_phase, static_cast<LONG>(phase));
+    InterlockedExchange(&probe->last_result, static_cast<LONG>(original_result));
+    InterlockedIncrement(&probe->calls);
+}
+
+void TestProductionRemoteHookManagerIatLifecycle() {
+    modloader::vcs_x64::RemoteHookManager manager;
+    RemoteHookManagerProbe probe{};
+    constexpr uint32_t hook_id = 0xD4D4u;
+    constexpr uint64_t hook_token = 0xD4D4000000000001ull;
+    constexpr uint32_t callback_id = 0xD4D4u;
+    constexpr uint64_t callback_token = 0xD4D4000000000001ull;
+
+    Require(manager.Install(GetModuleHandleA(nullptr), "kernel32.dll",
+            "GetTickCount", hook_id, hook_token, callback_id,
+            callback_token, vcsml_bridge::rpc::HookPolicyAfter,
+            &probe, &TestRemoteHookManagerCallback),
+        "The production remote-hook manager could not install an IAT hook in the test executable.");
+    Require(manager.ActiveCount() == 1 &&
+            manager.HasCallback(&probe, callback_id, callback_token),
+        "The production remote-hook manager did not retain the active hook registration.");
+
+    const DWORD original_result = GetTickCount();
+    Require(InterlockedCompareExchange(&probe.calls, 0, 0) == 1,
+        "The production IAT thunk did not dispatch exactly one callback.");
+    Require(static_cast<DWORD>(InterlockedCompareExchange(
+                &probe.last_result, 0, 0)) == original_result &&
+            InterlockedCompareExchange(&probe.last_phase, 0, 0) ==
+                vcsml_bridge::rpc::HookCallbackPhaseAfter,
+        "The production IAT thunk did not preserve the original result and after-phase metadata.");
+
+    Require(manager.Remove(hook_id, hook_token, &probe),
+        "The production remote-hook manager could not restore the original IAT slot.");
+    Require(manager.ActiveCount() == 0 &&
+            !manager.HasCallback(&probe, callback_id, callback_token),
+        "The production remote-hook manager retained an active registration after removal.");
+    const LONG calls_after_remove = InterlockedCompareExchange(&probe.calls, 0, 0);
+    (void)GetTickCount();
+    Require(InterlockedCompareExchange(&probe.calls, 0, 0) == calls_after_remove,
+        "The removed remote hook continued dispatching callbacks.");
+    Require(manager.HasRetainedStates(),
+        "The production remote-hook manager released retired thunk state before process exit.");
+}
+
 void TestUserProcessMemoryRangeValidation() {
     auto* memory = static_cast<unsigned char*>(VirtualAlloc(
         nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
@@ -3568,6 +3626,8 @@ int main(int argc, char** argv) {
         TestOriginalPathRedirectSymbolCoverage();
         std::cout << "[native module tests] TestDynamicPathRedirectLibraryOwnerCoverage();" << std::endl;
         TestDynamicPathRedirectLibraryOwnerCoverage();
+        std::cout << "[native module tests] TestProductionRemoteHookManagerIatLifecycle();" << std::endl;
+        TestProductionRemoteHookManagerIatLifecycle();
         std::cout << "[native module tests] TestUserProcessMemoryRangeValidation();" << std::endl;
         TestUserProcessMemoryRangeValidation();
         std::cout << "[native module tests] TestRelativePathValidation();" << std::endl;

@@ -1155,11 +1155,14 @@ uint32_t __cdecl HostInvokeService(
     const void* arguments, uint32_t arguments_size, uint16_t result_count,
     void* result, uint32_t result_capacity, uint32_t* result_size) {
     if (result_size) *result_size = 0;
+    const vcsml_bridge::rpc::ServiceSchemaDescriptor* schema =
+        vcsml_bridge::rpc::FindServiceSchema(service_id);
     if (!g_rpc_v2_active ||
         (g_rpc_features & vcsml_bridge::rpc::FeatureSemanticAdapters) == 0 ||
-        descriptor_version != vcsml_bridge::rpc::kServiceDescriptorVersion ||
-        service_id == 0 || !result_size ||
-        (arguments_size != 0 && !arguments) ||
+        !schema || descriptor_version != schema->descriptor_version ||
+        argument_count != schema->argument_count ||
+        result_count != schema->result_count ||
+        !result_size || (arguments_size != 0 && !arguments) ||
         (result_capacity != 0 && !result) ||
         arguments_size > vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::CallPrefix) ||

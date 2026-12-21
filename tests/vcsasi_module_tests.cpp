@@ -2454,7 +2454,7 @@ void TestPathRedirectOutputSemanticsMatchOriginal() {
     };
     for (const char* function : relative_only_functions) {
         const std::size_t begin = contents.find(function);
-        const std::size_t end = contents.find("\\n}", begin);
+        const std::size_t end = contents.find("\n}", begin);
         const std::string location_error =
             std::string("Could not locate path redirect: ") + function;
         Require(begin != std::string::npos && end != std::string::npos,
@@ -2474,7 +2474,7 @@ void TestPathRedirectOutputSemanticsMatchOriginal() {
     };
     for (const char* function : new_file_functions) {
         const std::size_t begin = contents.find(function);
-        const std::size_t end = contents.find("\\n}", begin);
+        const std::size_t end = contents.find("\n}", begin);
         const std::string location_error =
             std::string("Could not locate new-file redirect: ") + function;
         Require(begin != std::string::npos && end != std::string::npos,

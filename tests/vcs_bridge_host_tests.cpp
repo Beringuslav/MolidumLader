@@ -175,6 +175,354 @@ std::string Quote(const std::string& value) {
     return "\"" + value + "\"";
 }
 
+bool ReadTypedServiceField(
+    const void* data, uint32_t data_size, uint16_t expected_count,
+    uint32_t field_id, uint16_t value_type,
+    const unsigned char*& value, uint32_t& value_size) {
+    value = nullptr;
+    value_size = 0;
+    if (!vcsml_bridge::rpc::ValidateValueSequence(
+            data, data_size, expected_count))
+        return false;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    uint32_t offset = 0;
+    uint32_t expected_field = 1;
+    while (offset < data_size) {
+        vcsml_bridge::rpc::ValueHeader header{};
+        std::memcpy(&header, bytes + offset, sizeof(header));
+        offset += static_cast<uint32_t>(sizeof(header));
+        if (header.field_id != expected_field++ ||
+            header.flags != vcsml_bridge::rpc::ValueFlagNone ||
+            header.value_size > data_size - offset)
+            return false;
+        if (header.field_id == field_id) {
+            if (header.value_type != value_type) return false;
+            value = bytes + offset;
+            value_size = header.value_size;
+        }
+        offset += header.value_size;
+    }
+    return value != nullptr;
+}
+
+bool ReadTypedServiceUInt64(
+    const void* data, uint32_t data_size, uint16_t count,
+    uint32_t field_id, uint64_t& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadTypedServiceField(data, data_size, count, field_id,
+            vcsml_bridge::rpc::ValueUInt64, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
+bool ReadTypedServiceUInt32(
+    const void* data, uint32_t data_size, uint16_t count,
+    uint32_t field_id, uint32_t& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadTypedServiceField(data, data_size, count, field_id,
+            vcsml_bridge::rpc::ValueUInt32, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
+bool ReadTypedServiceString(
+    const void* data, uint32_t data_size, uint16_t count,
+    uint32_t field_id, std::string& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadTypedServiceField(data, data_size, count, field_id,
+            vcsml_bridge::rpc::ValueUtf8, bytes, size) ||
+        size == 0 || std::memchr(bytes, 0, size) != nullptr)
+        return false;
+    value.assign(reinterpret_cast<const char*>(bytes), size);
+    return true;
+}
+
+bool ReadTypedServiceBytes(
+    const void* data, uint32_t data_size, uint16_t count,
+    uint32_t field_id, const unsigned char*& bytes, uint32_t& size) {
+    return ReadTypedServiceField(data, data_size, count, field_id,
+        vcsml_bridge::rpc::ValueBytes, bytes, size);
+}
+
+bool AppendTypedServiceValue(
+    uint32_t field_id, uint16_t value_type, const void* value,
+    uint32_t value_size, std::vector<unsigned char>& output) {
+    if (value_size && !value) return false;
+    vcsml_bridge::rpc::ValueHeader header{};
+    header.field_id = field_id;
+    header.value_type = value_type;
+    header.value_size = value_size;
+    const size_t offset = output.size();
+    if (value_size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix) -
+            sizeof(header) - offset)
+        return false;
+    output.resize(offset + sizeof(header) + value_size);
+    std::memcpy(output.data() + offset, &header, sizeof(header));
+    if (value_size)
+        std::memcpy(output.data() + offset + sizeof(header), value, value_size);
+    return true;
+}
+
+bool GetTypedServiceArguments(
+    uint32_t method_id, const std::vector<unsigned char>& payload,
+    uint16_t expected_count, const unsigned char*& arguments,
+    uint32_t& argument_size) {
+    arguments = nullptr;
+    argument_size = 0;
+    if (payload.size() < sizeof(vcsml_bridge::rpc::CallPrefix))
+        return false;
+    vcsml_bridge::rpc::CallPrefix call{};
+    std::memcpy(&call, payload.data(), sizeof(call));
+    if (!vcsml_bridge::rpc::ValidateCallPrefix(call, expected_count))
+        return false;
+    argument_size = static_cast<uint32_t>(payload.size() - sizeof(call));
+    arguments = argument_size ? payload.data() + sizeof(call) : nullptr;
+    return vcsml_bridge::rpc::ValidateServiceArguments(
+        method_id, arguments, argument_size);
+}
+
+bool ResolveModuleResourcePath(
+    const std::string& module_path, const std::string& relative_path,
+    std::string& resolved_path) {
+    if (relative_path.empty() || relative_path[0] == '\\' ||
+        relative_path[0] == '/' || relative_path.find(':') != std::string::npos)
+        return false;
+    const size_t separator = module_path.find_last_of("\\/");
+    if (separator == std::string::npos) return false;
+    const std::string module_directory =
+        FullPath(module_path.substr(0, separator).c_str());
+    if (module_directory.empty()) return false;
+    std::string normalized = relative_path;
+    for (char& character : normalized)
+        if (character == '/') character = '\\';
+    resolved_path = FullPath((module_directory + "\\" + normalized).c_str());
+    if (resolved_path.empty()) return false;
+    if (_stricmp(resolved_path.c_str(), module_directory.c_str()) == 0)
+        return false;
+    return resolved_path.size() > module_directory.size() &&
+        _strnicmp(resolved_path.c_str(), module_directory.c_str(),
+            module_directory.size()) == 0 &&
+        resolved_path[module_directory.size()] == '\\';
+}
+
+bool HandleTypedServiceRequest(
+    uint32_t method_id, const std::vector<unsigned char>& payload,
+    const std::string& module_path, std::vector<unsigned char>& response) {
+    const unsigned char* arguments = nullptr;
+    uint32_t argument_size = 0;
+    uint16_t argument_count = 0;
+    switch (method_id) {
+    case vcsml_bridge::rpc::ServiceGetMainModuleInfo:
+    case vcsml_bridge::rpc::ServiceGetModulePath:
+        argument_count = 0;
+        break;
+    case vcsml_bridge::rpc::ServiceGetModuleInfo:
+    case vcsml_bridge::rpc::ServiceReadModuleFile:
+    case vcsml_bridge::rpc::ServiceQueryProcessMemory:
+        argument_count = 1;
+        break;
+    case vcsml_bridge::rpc::ServiceWriteModuleFile:
+    case vcsml_bridge::rpc::ServiceReadProcessMemory:
+    case vcsml_bridge::rpc::ServiceWriteProcessMemory:
+    case vcsml_bridge::rpc::ServiceReadMainMemory:
+    case vcsml_bridge::rpc::ServiceWriteMainMemory:
+        argument_count = 2;
+        break;
+    case vcsml_bridge::rpc::ServiceReadModuleMemory:
+    case vcsml_bridge::rpc::ServiceWriteModuleMemory:
+        argument_count = 3;
+        break;
+    default:
+        return false;
+    }
+    if (!GetTypedServiceArguments(method_id, payload, argument_count,
+            arguments, argument_size))
+        return false;
+
+    switch (method_id) {
+    case vcsml_bridge::rpc::ServiceGetMainModuleInfo: {
+        MainModuleInfo info{};
+        return GetMainImageInfo(info) &&
+            AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt64,
+                &info.base_address, sizeof(info.base_address), response) &&
+            AppendTypedServiceValue(2, vcsml_bridge::rpc::ValueUInt64,
+                &info.image_size, sizeof(info.image_size), response);
+    }
+    case vcsml_bridge::rpc::ServiceGetModulePath:
+        return AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUtf8,
+            module_path.data(), static_cast<uint32_t>(module_path.size()), response);
+    case vcsml_bridge::rpc::ServiceGetModuleInfo: {
+        std::string name;
+        MainModuleInfo info{};
+        return ReadTypedServiceString(arguments, argument_size, 1, 1, name) &&
+            GetLoadedModuleInfo(name.c_str(), info) &&
+            AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt64,
+                &info.base_address, sizeof(info.base_address), response) &&
+            AppendTypedServiceValue(2, vcsml_bridge::rpc::ValueUInt64,
+                &info.image_size, sizeof(info.image_size), response);
+    }
+    case vcsml_bridge::rpc::ServiceReadModuleFile: {
+        std::string relative_path, full_path;
+        if (!ReadTypedServiceString(arguments, argument_size, 1, 1, relative_path) ||
+            !ResolveModuleResourcePath(module_path, relative_path, full_path))
+            return false;
+        HANDLE file = CreateFileA(full_path.c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER length{};
+        if (!GetFileSizeEx(file, &length) || length.QuadPart < 0 ||
+            length.QuadPart > 4096) {
+            CloseHandle(file);
+            return false;
+        }
+        std::vector<unsigned char> bytes(static_cast<size_t>(length.QuadPart));
+        DWORD read = 0;
+        const bool okay = bytes.empty() ||
+            (ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()),
+                &read, nullptr) && read == bytes.size());
+        CloseHandle(file);
+        return okay && AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueBytes,
+            bytes.empty() ? nullptr : bytes.data(),
+            static_cast<uint32_t>(bytes.size()), response);
+    }
+    case vcsml_bridge::rpc::ServiceWriteModuleFile: {
+        std::string relative_path, full_path;
+        const unsigned char* bytes = nullptr;
+        uint32_t size = 0;
+        if (!ReadTypedServiceString(arguments, argument_size, 2, 1, relative_path) ||
+            !ReadTypedServiceBytes(arguments, argument_size, 2, 2, bytes, size) ||
+            !ResolveModuleResourcePath(module_path, relative_path, full_path))
+            return false;
+        HANDLE file = CreateFileA(full_path.c_str(), GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const bool okay = size == 0 ||
+            (WriteFile(file, bytes, size, &written, nullptr) && written == size);
+        CloseHandle(file);
+        return okay && AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &size, sizeof(size), response);
+    }
+    case vcsml_bridge::rpc::ServiceQueryProcessMemory: {
+        uint64_t address = 0;
+        if (!ReadTypedServiceUInt64(arguments, argument_size, 1, 1, address) ||
+            !ValidateUserProcessRange(address, 1))
+            return false;
+        MEMORY_BASIC_INFORMATION memory{};
+        if (VirtualQuery(reinterpret_cast<const void*>(
+                static_cast<uintptr_t>(address)), &memory, sizeof(memory)) != sizeof(memory))
+            return false;
+        const uint64_t base = static_cast<uint64_t>(
+            reinterpret_cast<uintptr_t>(memory.BaseAddress));
+        const uint64_t region_size = static_cast<uint64_t>(memory.RegionSize);
+        const uint32_t state = memory.State;
+        const uint32_t protect = memory.Protect;
+        const uint32_t type = memory.Type;
+        return AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt64,
+                &base, sizeof(base), response) &&
+            AppendTypedServiceValue(2, vcsml_bridge::rpc::ValueUInt64,
+                &region_size, sizeof(region_size), response) &&
+            AppendTypedServiceValue(3, vcsml_bridge::rpc::ValueUInt32,
+                &state, sizeof(state), response) &&
+            AppendTypedServiceValue(4, vcsml_bridge::rpc::ValueUInt32,
+                &protect, sizeof(protect), response) &&
+            AppendTypedServiceValue(5, vcsml_bridge::rpc::ValueUInt32,
+                &type, sizeof(type), response);
+    }
+    case vcsml_bridge::rpc::ServiceReadProcessMemory:
+    case vcsml_bridge::rpc::ServiceReadMainMemory:
+    case vcsml_bridge::rpc::ServiceReadModuleMemory: {
+        uint64_t address = 0, module_base = 0;
+        uint32_t size = 0;
+        if (method_id == vcsml_bridge::rpc::ServiceReadModuleMemory) {
+            if (!ReadTypedServiceUInt64(arguments, argument_size, 3, 1, module_base) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 3, 2, address) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 3, 3, size))
+                return false;
+        } else if (!ReadTypedServiceUInt64(arguments, argument_size, 2, 1, address) ||
+                   !ReadTypedServiceUInt32(arguments, argument_size, 2, 2, size)) {
+            return false;
+        }
+        if (size == 0 || size > 4096) return false;
+        if (method_id == vcsml_bridge::rpc::ServiceReadProcessMemory) {
+            if (!ValidateUserProcessRange(address, size) ||
+                !ValidateCommittedRange(address, size, false))
+                return false;
+        } else if (method_id == vcsml_bridge::rpc::ServiceReadMainMemory) {
+            MainModuleInfo info{};
+            if (!GetMainImageInfo(info) ||
+                !ValidateMainRange(info, address, size) ||
+                !ValidateCommittedRange(address, size, false))
+                return false;
+        } else if (!ValidateLoadedModuleRange(module_base, address, size) ||
+                   !ValidateCommittedRange(address, size, false)) {
+            return false;
+        }
+        std::vector<unsigned char> bytes(size);
+        SIZE_T read = 0;
+        if (!::ReadProcessMemory(GetCurrentProcess(),
+                reinterpret_cast<const void*>(static_cast<uintptr_t>(address)),
+                bytes.data(), size, &read) || read != size)
+            return false;
+        return AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueBytes,
+            bytes.data(), size, response);
+    }
+    case vcsml_bridge::rpc::ServiceWriteProcessMemory:
+    case vcsml_bridge::rpc::ServiceWriteMainMemory:
+    case vcsml_bridge::rpc::ServiceWriteModuleMemory: {
+        uint64_t address = 0, module_base = 0;
+        const unsigned char* bytes = nullptr;
+        uint32_t size = 0;
+        if (method_id == vcsml_bridge::rpc::ServiceWriteModuleMemory) {
+            if (!ReadTypedServiceUInt64(arguments, argument_size, 3, 1, module_base) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 3, 2, address) ||
+                !ReadTypedServiceBytes(arguments, argument_size, 3, 3, bytes, size))
+                return false;
+        } else if (!ReadTypedServiceUInt64(arguments, argument_size, 2, 1, address) ||
+                   !ReadTypedServiceBytes(arguments, argument_size, 2, 2, bytes, size)) {
+            return false;
+        }
+        if (size == 0 || size > 4096) return false;
+        if (method_id == vcsml_bridge::rpc::ServiceWriteProcessMemory) {
+            if (!ValidateUserProcessRange(address, size) ||
+                !ValidateCommittedRange(address, size, true))
+                return false;
+        } else if (method_id == vcsml_bridge::rpc::ServiceWriteMainMemory) {
+            MainModuleInfo info{};
+            if (!GetMainImageInfo(info) ||
+                !ValidateMainRange(info, address, size) ||
+                !ValidateCommittedRange(address, size, true))
+                return false;
+        } else if (!ValidateLoadedModuleRange(module_base, address, size) ||
+                   !ValidateCommittedRange(address, size, true)) {
+            return false;
+        }
+        void* destination = reinterpret_cast<void*>(static_cast<uintptr_t>(address));
+        DWORD old_protection = 0;
+        if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection))
+            return false;
+        std::memcpy(destination, bytes, size);
+        FlushInstructionCache(GetCurrentProcess(), destination, size);
+        DWORD ignored = 0;
+        const bool restored = VirtualProtect(destination, size, old_protection, &ignored) != FALSE;
+        const uint32_t written = restored ? size : 0;
+        return restored && AppendTypedServiceValue(1,
+            vcsml_bridge::rpc::ValueUInt32, &written, sizeof(written), response);
+    }
+    default:
+        return false;
+    }
+}
+
 bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                      const std::string& module_path, bool& rpc_v2_active,
                      bool expect_rpc_cancel, bool& rpc_cancel_observed) {
@@ -632,6 +980,23 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     resolved.data(), resolved.size());
             break;
         }
+
+        case vcsml_bridge::rpc::ServiceGetMainModuleInfo:
+        case vcsml_bridge::rpc::ServiceGetModulePath:
+        case vcsml_bridge::rpc::ServiceGetModuleInfo:
+        case vcsml_bridge::rpc::ServiceReadModuleFile:
+        case vcsml_bridge::rpc::ServiceWriteModuleFile:
+        case vcsml_bridge::rpc::ServiceQueryProcessMemory:
+        case vcsml_bridge::rpc::ServiceReadProcessMemory:
+        case vcsml_bridge::rpc::ServiceWriteProcessMemory:
+        case vcsml_bridge::rpc::ServiceReadMainMemory:
+        case vcsml_bridge::rpc::ServiceWriteMainMemory:
+        case vcsml_bridge::rpc::ServiceReadModuleMemory:
+        case vcsml_bridge::rpc::ServiceWriteModuleMemory:
+            if (!using_rpc_v2 || !HandleTypedServiceRequest(
+                    request.type, payload, module_path, response))
+                return false;
+            break;
 
         case vcsml_bridge::rpc::ServiceReadGameFile: {
             if (!using_rpc_v2 ||

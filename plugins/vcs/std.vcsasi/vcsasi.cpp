@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <deque>
 #include <cerrno>
 #include <cstdarg>
 #include <direct.h>
@@ -112,6 +113,12 @@ struct BridgeCallbackRegistration {
     uint16_t flags = 0;
 };
 
+struct BridgeHookCallbackNotification {
+    BridgeCallbackRegistration registration;
+    uint16_t argument_count = 0;
+    std::vector<unsigned char> arguments;
+};
+
 struct BridgeWorker {
     std::string identity;
     HANDLE pipe = INVALID_HANDLE_VALUE;
@@ -130,6 +137,9 @@ struct BridgeWorker {
     volatile LONG64 callback_invocation_counter = 0;
     std::vector<BridgeCallbackRegistration> callback_registrations;
     SRWLOCK callback_lock = SRWLOCK_INIT;
+    std::deque<BridgeHookCallbackNotification> hook_notification_queue;
+    SRWLOCK hook_notification_queue_lock = SRWLOCK_INIT;
+    volatile LONG64 hook_notifications_dropped = 0;
     SRWLOCK pipe_write_lock = SRWLOCK_INIT;
 };
 
@@ -169,6 +179,7 @@ volatile LONG g_vcs_plugin_loaded_count = 0;
 HMODULE g_std_vcsasi_process_pin = nullptr;
 std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
+bool TryDispatchQueuedRemoteHookNotification(BridgeWorker* worker);
 bool StopVcsPluginLoaderThread();
 bool PinStdVcsasiUntilProcessExit();
 void __cdecl NotifyRemoteHookCallback(
@@ -3731,7 +3742,8 @@ std::string MakeIdentity(const modloader_file_t* file, const std::string& key) {
 
 using namespace vcsml_bridge;
 
-bool ReadPipeExact(HANDLE pipe, void* data, DWORD size) {
+bool ReadPipeExact(HANDLE pipe, void* data, DWORD size,
+                   BridgeWorker* notification_worker = nullptr) {
     auto* cursor = static_cast<unsigned char*>(data);
     DWORD total = 0;
     while (total < size) {
@@ -3742,6 +3754,9 @@ bool ReadPipeExact(HANDLE pipe, void* data, DWORD size) {
             // ConnectNamedPipe can be polled. An idle pipe is not a disconnect:
             // keep the host RPC thread alive until the peer sends data or closes.
             if (error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING) {
+                if (total == 0 && notification_worker &&
+                    TryDispatchQueuedRemoteHookNotification(notification_worker))
+                    continue;
                 Sleep(1);
                 continue;
             }
@@ -5026,6 +5041,11 @@ bool ProcessBridgeRpcRequest(
                     } else if (hook_request.max_argument_size >
                             callback_registration.max_argument_size) {
                         rpc_status = vcsml_bridge::rpc::StatusOutOfRange;
+                    } else if ((callback_registration.flags &
+                            vcsml_bridge::rpc::CallbackFlagDropIfBusy) == 0) {
+                        // Hook callbacks are nonblocking notifications. Require
+                        // explicit permission to drop them under queue pressure.
+                        rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
                     } else {
                         HMODULE target_module = GetModuleHandleA(target_name.c_str());
                         if (!target_module) {
@@ -5296,46 +5316,86 @@ void __cdecl NotifyRemoteHookCallback(
         found = true;
     }
     ReleaseSRWLockShared(&worker->callback_lock);
-    if (!found) return;
+    if (!found || (registration.flags &
+            vcsml_bridge::rpc::CallbackFlagDropIfBusy) == 0)
+        return;
 
+    const uint32_t expected_phase =
+        policy == vcsml_bridge::rpc::HookPolicyBefore
+        ? vcsml_bridge::rpc::HookCallbackPhaseBefore
+        : vcsml_bridge::rpc::HookCallbackPhaseAfter;
+    if (phase != expected_phase) return;
+
+    BridgeHookCallbackNotification notification{};
+    notification.registration = registration;
+    notification.argument_count =
+        policy == vcsml_bridge::rpc::HookPolicyBefore ? 1u : 2u;
     const vcsml_bridge::rpc::ValueHeader phase_header{
         1, vcsml_bridge::rpc::ValueUInt32,
         vcsml_bridge::rpc::ValueFlagNone, sizeof(phase)};
     const vcsml_bridge::rpc::ValueHeader result_header{
         2, vcsml_bridge::rpc::ValueUInt32,
         vcsml_bridge::rpc::ValueFlagNone, sizeof(original_result)};
-    const uint32_t argument_count =
-        policy == vcsml_bridge::rpc::HookPolicyBefore ? 1u : 2u;
-    const uint32_t argument_size = argument_count == 1
+    const uint32_t argument_size = notification.argument_count == 1
         ? static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase))
         : static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase) +
             sizeof(result_header) + sizeof(original_result));
-    std::vector<unsigned char> arguments;
     try {
-        arguments.resize(argument_size);
+        notification.arguments.resize(argument_size);
     } catch (...) {
+        InterlockedIncrement64(&worker->hook_notifications_dropped);
         return;
     }
-    std::memcpy(arguments.data(), &phase_header, sizeof(phase_header));
-    std::memcpy(arguments.data() + sizeof(phase_header), &phase, sizeof(phase));
-    if (argument_count == 2) {
+    std::memcpy(notification.arguments.data(), &phase_header, sizeof(phase_header));
+    std::memcpy(notification.arguments.data() + sizeof(phase_header),
+        &phase, sizeof(phase));
+    if (notification.argument_count == 2) {
         const std::size_t result_offset = sizeof(phase_header) + sizeof(phase);
-        std::memcpy(arguments.data() + result_offset, &result_header,
-            sizeof(result_header));
-        std::memcpy(arguments.data() + result_offset + sizeof(result_header),
+        std::memcpy(notification.arguments.data() + result_offset,
+            &result_header, sizeof(result_header));
+        std::memcpy(notification.arguments.data() + result_offset + sizeof(result_header),
             &original_result, sizeof(original_result));
     }
-
     if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
             vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
             vcsml_bridge::rpc::kHookSignatureVersion,
-            policy, arguments.data(), argument_size))
+            policy, notification.arguments.data(), argument_size))
         return;
 
+    bool queued = false;
+    AcquireSRWLockExclusive(&worker->hook_notification_queue_lock);
+    if (worker->hook_notification_queue.size() < 256) {
+        try {
+            worker->hook_notification_queue.push_back(std::move(notification));
+            queued = true;
+        } catch (...) { queued = false; }
+    }
+    ReleaseSRWLockExclusive(&worker->hook_notification_queue_lock);
+    if (!queued)
+        InterlockedIncrement64(&worker->hook_notifications_dropped);
+}
+
+bool TryDispatchQueuedRemoteHookNotification(BridgeWorker* worker) {
+    if (!worker) return false;
+    BridgeHookCallbackNotification notification{};
+    bool have_notification = false;
+    AcquireSRWLockExclusive(&worker->hook_notification_queue_lock);
+    if (!worker->hook_notification_queue.empty()) {
+        notification = std::move(worker->hook_notification_queue.front());
+        worker->hook_notification_queue.pop_front();
+        have_notification = true;
+    }
+    ReleaseSRWLockExclusive(&worker->hook_notification_queue_lock);
+    if (!have_notification) return false;
+
     std::vector<unsigned char> ignored_result;
-    InvokeBridgeCallbackWithArguments(worker, registration, 
-        static_cast<uint16_t>(argument_count), arguments.data(), argument_size,
-        0, false, nullptr, ignored_result);
+    if (!InvokeBridgeCallbackWithArguments(worker, notification.registration,
+            notification.argument_count, notification.arguments.data(),
+            static_cast<uint32_t>(notification.arguments.size()),
+            0, false, nullptr, ignored_result))
+        Log("remote hook event delivery failed for %s.",
+            worker->identity.c_str());
+    return true;
 }
 
 vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
@@ -5381,7 +5441,7 @@ bool BridgeRpcHostLoop(BridgeWorker* worker) {
     if (!worker || worker->pipe == INVALID_HANDLE_VALUE) return false;
     for (;;) {
         vcsml_bridge::rpc::MessageHeader request{};
-        if (!ReadPipeExact(worker->pipe, &request, sizeof(request)) ||
+        if (!ReadPipeExact(worker->pipe, &request, sizeof(request), worker) ||
             !vcsml_bridge::rpc::ValidateHeader(request,
                 vcsml_bridge::rpc::kDefaultMaxPayload))
             return false;

@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $RepositoryRoot = (Resolve-Path $RepositoryRoot).Path
 $BuildDirectory = Join-Path $RepositoryRoot "build"
 $OutputDirectory = Join-Path $BuildDirectory "vcs-x86-bridge-integration"
-$ModuleDirectory = Join-Path $OutputDirectory "modloader\bridge_test"
+$ModuleDirectory = Join-Path $OutputDirectory "modloader\mods\bridge_test"
 $GameRootDirectory = Join-Path $OutputDirectory "game-root"
 
 function Assert-X86PeImage([string]$Path) {
@@ -77,7 +77,7 @@ x86 worker executable.
 1. Close GTA VCS.
 2. Merge the "modloader" directory from this fixture into the game's existing
    game-root\modloader directory. The module will be installed as:
-   modloader\bridge_test\bridge_sample_x86.dll
+   modloader\mods\bridge_test\bridge_sample_x86.dll
 3. Copy the CONTENTS of this fixture's "game-root" directory into the actual
    game installation root. Back up same-name files before replacing them.
 4. Start GTA VCS 20th Anniversary Edition x64 and let it reach the main menu.
@@ -94,7 +94,7 @@ process/main-image memory access. It loads bridge_dependency_x86.dll beside
 itself by default; no environment variable is required for that test.
 
 The sample writes additional bridge_* probe files while running. After saving
-the log, remove the dedicated game-root\modloader\bridge_test directory and
+the log, remove the dedicated game-root\modloader\mods\bridge_test directory and
 the fixture input files copied from "game-root". Also remove generated
 bridge_d3dx_save_probe_*.bin and bridge_d3d_write_probe.bin files if present.
 

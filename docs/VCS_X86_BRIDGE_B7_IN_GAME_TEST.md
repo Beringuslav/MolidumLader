@@ -21,10 +21,10 @@ below is performed and its runtime log is reviewed.
 The workflow uploads an artifact named
 vcs-x86-bridge-integration-fixture. It contains:
 
-- modloader/bridge_test/bridge_sample_x86.dll — bridge-aware x86 sample;
-- modloader/bridge_test/vcs-bridge-path-stubs-x86.dll — test-only x86
+- modloader/mods/bridge_test/bridge_sample_x86.dll — bridge-aware x86 sample;
+- modloader/mods/bridge_test/vcs-bridge-path-stubs-x86.dll — test-only x86
   D3DX/D3DCompiler/BASS path API stubs imported by the sample;
-- modloader/bridge_test/bridge_dependency_x86.dll — dependency used by the
+- modloader/mods/bridge_test/bridge_dependency_x86.dll — dependency used by the
   sample's LoadLibrary path tests;
 - module-local probe files and profile data;
 - a game-root/ directory containing corresponding root-level probe files
@@ -78,7 +78,7 @@ partial startup message as a pass.
 
 ## Cleanup
 
-After capturing the log, remove the dedicated modloader/bridge_test directory,
+After capturing the log, remove the dedicated modloader/mods/bridge_test directory,
 the fixture input files copied from game-root/, and generated root-level
 bridge_d3dx_save_probe_*.bin / bridge_d3d_write_probe.bin files. Do not delete
 unrelated user files with similar names.

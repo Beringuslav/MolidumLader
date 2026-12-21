@@ -2431,6 +2431,14 @@ void TestInstallAndUninstallX86BridgeModule(
     bool worker_stopped = true;
     bool shutdown_marker_exists = true;
     bool crash_cleanup_ok = true;
+    bool dll_install_ok = false;
+    bool dll_worker_created = false;
+    bool dll_worker_stopped = false;
+    bool dll_write_probe_exists = false;
+    bool dll_resolved_path_matches = false;
+    int dll_uninstall_result = 1;
+    bool dll_shutdown_marker_exists = false;
+    std::string dll_shutdown_text;
     std::string shutdown_text;
     int shutdown_result = 1;
 
@@ -2560,6 +2568,70 @@ void TestInstallAndUninstallX86BridgeModule(
                 if (!cycle_install_ok || cycle_uninstall_result != 0)
                     break;
             }
+
+            // The same bridge ABI must work when the x86 module is presented
+            // as a standalone DLL, not only as an ASI entry point.
+            const std::string dll_module_path =
+                module_directory + "\\bridge_sample_x86.dll";
+            Require(CopyFileA(bridge_sample_path, dll_module_path.c_str(), FALSE) != FALSE,
+                "Could not copy the x86 bridge sample as a standalone DLL.");
+            file.buffer = dll_module_path.c_str();
+            file.pos_eos = static_cast<std::uint8_t>(dll_module_path.size());
+            file.pos_filedir = static_cast<std::uint8_t>(
+                dll_module_path.find_last_of("\\\\/") + 1);
+            const int dll_behaviour = GetBehaviour(nullptr, &file);
+            if (dll_behaviour == MODLOADER_BEHAVIOUR_YES) {
+                DeleteFileA((module_directory + "\\bridge_write_probe.txt").c_str());
+                DeleteFileA((module_directory + "\\bridge_resolve_path_probe.txt").c_str());
+                DeleteFileA((module_directory + "\\bridge_shutdown_probe.txt").c_str());
+                HANDLE hook_activity_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                Require(hook_activity_stop != nullptr,
+                    "Could not create host activity for the x86 DLL hook probe.");
+                HANDLE hook_activity_thread = CreateThread(nullptr, 0,
+                    [](void* parameter) -> DWORD {
+                        HANDLE stop = static_cast<HANDLE>(parameter);
+                        while (WaitForSingleObject(stop, 1) == WAIT_TIMEOUT)
+                            (void)GetTickCount();
+                        return 0;
+                    }, hook_activity_stop, 0, nullptr);
+                Require(hook_activity_thread != nullptr,
+                    "Could not start host activity for the x86 DLL remote-hook probe.");
+                dll_install_ok = InstallFile(nullptr, &file) == 0;
+                SetEvent(hook_activity_stop);
+                const DWORD hook_activity_wait =
+                    WaitForSingleObject(hook_activity_thread, 5000);
+                CloseHandle(hook_activity_thread);
+                CloseHandle(hook_activity_stop);
+                Require(hook_activity_wait == WAIT_OBJECT_0,
+                    "The host activity thread did not stop after x86 DLL installation.");
+                dll_worker_created = g_bridge_workers.size() == 1;
+                dll_write_probe_exists = GetFileAttributesA(
+                    (module_directory + "\\bridge_write_probe.txt").c_str()) !=
+                    INVALID_FILE_ATTRIBUTES;
+                const std::string dll_resolved_marker =
+                    module_directory + "\\bridge_resolve_path_probe.txt";
+                if (GetFileAttributesA(dll_resolved_marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream resolved_file(dll_resolved_marker, std::ios::binary);
+                    const std::string resolved_text{
+                        std::istreambuf_iterator<char>(resolved_file),
+                        std::istreambuf_iterator<char>()};
+                    dll_resolved_path_matches = _stricmp(
+                        resolved_text.c_str(),
+                        (root + "bridge_resolve_probe.txt").c_str()) == 0;
+                }
+                dll_uninstall_result = UninstallFile(nullptr, &file);
+                dll_worker_stopped = g_bridge_workers.empty();
+                dll_shutdown_marker_exists = GetFileAttributesA(
+                    (module_directory + "\\bridge_shutdown_probe.txt").c_str()) !=
+                    INVALID_FILE_ATTRIBUTES;
+                if (dll_shutdown_marker_exists) {
+                    std::ifstream shutdown_file(
+                        module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
+                    dll_shutdown_text.assign(
+                        std::istreambuf_iterator<char>(shutdown_file),
+                        std::istreambuf_iterator<char>());
+                }
+            }
         }
         shutdown_result = OnShutdown(&plugin);
     }
@@ -2608,6 +2680,14 @@ void TestInstallAndUninstallX86BridgeModule(
         "The x86 bridge host did not safely retire a worker that crashed after initialization.");
     Require(shutdown_marker_exists && shutdown_text == "shutdown-ok",
         "The x86 bridge shutdown callback did not retain the module translation directory.");
+    Require(dll_install_ok && dll_worker_created && dll_worker_stopped,
+        "A standalone x86 bridge DLL did not complete its worker lifecycle.");
+    Require(dll_uninstall_result == 0,
+        "std.vcsasi failed to uninstall the standalone x86 bridge DLL.");
+    Require(dll_write_probe_exists && dll_resolved_path_matches,
+        "The standalone x86 bridge DLL did not retain module-local and VCSFS path behavior.");
+    Require(dll_shutdown_marker_exists && dll_shutdown_text == "shutdown-ok",
+        "The standalone x86 bridge DLL did not receive its shutdown callback.");
     Require(shutdown_result == 0,
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
 }

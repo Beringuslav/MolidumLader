@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 using namespace vcsml_bridge::rpc;
 
@@ -539,6 +540,93 @@ bool TestServiceSchemas() {
     return true;
 }
 
+
+bool BuildSchemaTestSequence(
+    const ValueFieldSchema* fields, uint16_t count,
+    std::vector<unsigned char>& output) {
+    output.clear();
+    if (count != 0 && !fields) return false;
+    for (uint16_t i = 0; i < count; ++i) {
+        const ValueFieldSchema& field = fields[i];
+        const uint32_t value_size = field.min_size;
+        std::vector<unsigned char> value(value_size, 0);
+        if (field.value_type == ValueUtf8)
+            std::fill(value.begin(), value.end(), static_cast<unsigned char>('x'));
+
+        ValueHeader header{};
+        header.field_id = static_cast<uint32_t>(i) + 1;
+        header.value_type = field.value_type;
+        header.flags = ValueFlagNone;
+        header.value_size = value_size;
+        const unsigned char* header_bytes =
+            reinterpret_cast<const unsigned char*>(&header);
+        output.insert(output.end(), header_bytes,
+            header_bytes + sizeof(header));
+        output.insert(output.end(), value.begin(), value.end());
+    }
+    return true;
+}
+
+bool TestEveryRegisteredServiceSchema() {
+    for (const ServiceSchemaDescriptor& schema : kServiceSchemas) {
+        std::vector<unsigned char> arguments;
+        if (!BuildSchemaTestSequence(schema.argument_fields,
+                schema.argument_count, arguments) ||
+            !Check(ValidateServiceArguments(schema.service_id,
+                    arguments.empty() ? nullptr : arguments.data(),
+                    static_cast<uint32_t>(arguments.size())),
+                "registered service must accept a sequence matching its argument descriptor"))
+            return false;
+
+        std::vector<unsigned char> results;
+        if (!BuildSchemaTestSequence(schema.result_fields,
+                schema.result_count, results) ||
+            !Check(ValidateServiceResults(schema.service_id,
+                    results.empty() ? nullptr : results.data(),
+                    static_cast<uint32_t>(results.size())),
+                "registered service must accept a sequence matching its result descriptor"))
+            return false;
+
+        if (schema.argument_count != 0) {
+            std::vector<unsigned char> invalid = arguments;
+            ValueHeader first{};
+            std::memcpy(&first, invalid.data(), sizeof(first));
+            first.flags = ValueFlagOptional;
+            std::memcpy(invalid.data(), &first, sizeof(first));
+            if (!Check(!ValidateServiceArguments(schema.service_id,
+                    invalid.data(), static_cast<uint32_t>(invalid.size())),
+                    "registered service must reject unsupported argument flags"))
+                return false;
+            invalid = arguments;
+            invalid.pop_back();
+            if (!Check(!ValidateServiceArguments(schema.service_id,
+                    invalid.data(), static_cast<uint32_t>(invalid.size())),
+                    "registered service must reject truncated argument values"))
+                return false;
+        }
+
+        if (schema.result_count != 0) {
+            std::vector<unsigned char> invalid = results;
+            ValueHeader first{};
+            std::memcpy(&first, invalid.data(), sizeof(first));
+            first.value_type = first.value_type == ValueUInt32
+                ? ValueUInt64 : ValueUInt32;
+            std::memcpy(invalid.data(), &first, sizeof(first));
+            if (!Check(!ValidateServiceResults(schema.service_id,
+                    invalid.data(), static_cast<uint32_t>(invalid.size())),
+                    "registered service must reject result type mismatches"))
+                return false;
+            invalid = results;
+            invalid.pop_back();
+            if (!Check(!ValidateServiceResults(schema.service_id,
+                    invalid.data(), static_cast<uint32_t>(invalid.size())),
+                    "registered service must reject truncated result values"))
+                return false;
+        }
+    }
+    return true;
+}
+
 bool TestTypedValues() {
     unsigned char buffer[sizeof(ValueHeader) + 4 +
                          sizeof(ValueHeader) + 3] = {};
@@ -580,7 +668,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestServiceSchemas() || !TestServiceCallPrefix() ||
+        !TestTypedValues() || !TestServiceSchemas() ||
+        !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");

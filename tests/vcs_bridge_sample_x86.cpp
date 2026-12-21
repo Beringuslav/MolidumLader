@@ -51,6 +51,8 @@ static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
 static volatile LONG g_callback_probe_completed = 0;
 static uint64_t g_callback_registration_token = 0;
+static HANDLE g_callback_probe_entered_event = nullptr;
+static volatile LONG g_callback_unregister_result = -1;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -212,6 +214,18 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
     return valid;
 }
 
+DWORD WINAPI CallbackUnregisterProbeThread(void*) {
+    if (!g_callback_probe_entered_event ||
+        WaitForSingleObject(g_callback_probe_entered_event, 5000) != WAIT_OBJECT_0) {
+        InterlockedExchange(&g_callback_unregister_result, 0);
+        return 1;
+    }
+    const bool unregistered = g_host && g_host->unregister_callback &&
+        g_host->unregister_callback(0xB3B3u, g_callback_registration_token) != 0;
+    InterlockedExchange(&g_callback_unregister_result, unregistered ? 1 : 0);
+    return unregistered ? 0u : 1u;
+}
+
 int __cdecl BridgeCallbackRegistrationProbe(
     uint32_t callback_id, const void* arguments, uint32_t arguments_size,
     void* result, uint32_t result_capacity, uint32_t* result_size) {
@@ -239,6 +253,8 @@ int __cdecl BridgeCallbackRegistrationProbe(
     if (g_host->unregister_callback(
             callback_id, g_callback_registration_token) != 0)
         return 0;
+    if (!g_callback_probe_entered_event || !SetEvent(g_callback_probe_entered_event))
+        return 0;
     char root[MAX_PATH] = {};
     if (!g_host->get_game_root(root, sizeof(root)) ||
         _stricmp(root, g_game_root) != 0)
@@ -247,6 +263,10 @@ int __cdecl BridgeCallbackRegistrationProbe(
     const uint32_t encoded_size = static_cast<uint32_t>(
         sizeof(vcsml_bridge::rpc::ValueHeader)) + length;
     if (encoded_size > result_capacity) return 0;
+    // Keep the callback active long enough for the independent plugin thread
+    // to issue unregister; the host must acknowledge removal while this call
+    // is still in flight, and the worker must wait for this callback to drain.
+    Sleep(250);
     vcsml_bridge::rpc::ValueHeader root_value{};
     root_value.field_id = 1;
     root_value.value_type = vcsml_bridge::rpc::ValueUtf8;
@@ -304,21 +324,41 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
                 sizeof(uint32_t)),
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0))
         return 122;
-    if (callback_api_available)
-        g_callback_registration_token = callback_token;
-
-    char file_data[64] = {};
-    const uint32_t file_size = g_host->read_game_file(
-        "bridge_probe.txt", file_data, sizeof(file_data));
-    const char expected[] = "bridge-test-ok";
-    if (file_size != sizeof(expected) - 1 ||
-        std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
-        return 3;
-
     if (callback_api_available) {
-        if (InterlockedCompareExchange(&g_callback_probe_completed, 0, 0) != 1)
+        g_callback_registration_token = callback_token;
+        g_callback_probe_entered_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!g_callback_probe_entered_event) return 123;
+        HANDLE unregister_thread = CreateThread(nullptr, 0,
+            CallbackUnregisterProbeThread, nullptr, 0, nullptr);
+        if (!unregister_thread) {
+            CloseHandle(g_callback_probe_entered_event);
+            g_callback_probe_entered_event = nullptr;
             return 124;
-        if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
+        }
+
+        char file_data[64] = {};
+        const uint32_t file_size = g_host->read_game_file(
+            "bridge_probe.txt", file_data, sizeof(file_data));
+        const DWORD unregister_wait = WaitForSingleObject(unregister_thread, 5000);
+        CloseHandle(unregister_thread);
+        CloseHandle(g_callback_probe_entered_event);
+        g_callback_probe_entered_event = nullptr;
+        if (unregister_wait != WAIT_OBJECT_0 ||
+            InterlockedCompareExchange(&g_callback_unregister_result, -1, -1) != 1)
+            return 125;
+        const char expected[] = "bridge-test-ok";
+        if (file_size != sizeof(expected) - 1 ||
+            std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
+            return 3;
+        if (InterlockedCompareExchange(&g_callback_probe_completed, 0, 0) != 1)
+            return 126;
+    } else {
+        const uint32_t file_size = g_host->read_game_file(
+            "bridge_probe.txt", file_data, sizeof(file_data));
+        const char expected[] = "bridge-test-ok";
+        if (file_size != sizeof(expected) - 1 ||
+            std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
+            return 3;
     }
 
     if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +

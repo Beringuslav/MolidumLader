@@ -332,14 +332,30 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     if (incoming.payload_size &&
                         !ReadExact(pipe, nested.data(), incoming.payload_size))
                         return false;
-                    if (incoming.method_id != GetGameRoot || !nested.empty())
-                        return false;
-                    std::vector<unsigned char> root(game_root.begin(), game_root.end());
-                    root.push_back(0);
-                    if (!RespondRpc(pipe, incoming, root.data(),
-                            static_cast<DWORD>(root.size())))
-                        return false;
-                    continue;
+                    if (incoming.method_id == GetGameRoot && nested.empty()) {
+                        std::vector<unsigned char> root(game_root.begin(), game_root.end());
+                        root.push_back(0);
+                        if (!RespondRpc(pipe, incoming, root.data(),
+                                static_cast<DWORD>(root.size())))
+                            return false;
+                        continue;
+                    }
+                    if (incoming.method_id ==
+                            vcsml_bridge::rpc::MethodUnregisterCallback &&
+                        nested.size() ==
+                            sizeof(vcsml_bridge::rpc::CallbackUnregistrationRequest)) {
+                        vcsml_bridge::rpc::CallbackUnregistrationRequest unregistration{};
+                        std::memcpy(&unregistration, nested.data(), sizeof(unregistration));
+                        if (!callback_registered ||
+                            !vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration) ||
+                            unregistration.callback_id != event.callback_id ||
+                            unregistration.registration_token != callback_token ||
+                            !RespondRpc(pipe, incoming, nullptr, 0))
+                            return false;
+                        callback_registered = false;
+                        continue;
+                    }
+                    return false;
                 }
                 if (incoming.message_kind == vcsml_bridge::rpc::Cancel) {
                     if (incoming.payload_size != 0) return false;
@@ -382,7 +398,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         callback_response.data() + result_offset +
                         sizeof(vcsml_bridge::rpc::ValueHeader)),
                     root_value.value_size);
-                if (callback_result != game_root)
+                if (callback_result != game_root || callback_registered)
                     return false;
                 callback_complete = true;
             }

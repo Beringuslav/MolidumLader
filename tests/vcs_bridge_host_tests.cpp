@@ -395,9 +395,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 arguments, sizeof(arguments));
             if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
                     registration.signature_id, registration.signature_version,
-                    registration.policy, arguments,\n                    static_cast<uint32_t>(sizeof(arguments))) ||
+                    registration.policy, arguments,
+                    static_cast<uint32_t>(sizeof(arguments))) ||
                 !vcsml_bridge::rpc::ValidateCallbackEventFrame(
-                    event_header, event, arguments, sizeof(arguments)) ||
+                    event_header, event, arguments,
+                    static_cast<uint32_t>(sizeof(arguments))) ||
                 !WriteExact(pipe, &event_header, sizeof(event_header)) ||
                 !WriteExact(pipe, event_payload.data(),
                     static_cast<DWORD>(event_payload.size())))

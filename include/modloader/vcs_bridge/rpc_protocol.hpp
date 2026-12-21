@@ -90,6 +90,19 @@ enum NegotiationResult : uint32_t {
     NegotiationMissingRequiredFeature = 3
 };
 
+enum CallbackMethod : uint32_t {
+    MethodRegisterCallback = 0x1000u,
+    MethodUnregisterCallback = 0x1001u,
+    MethodCallbackResult = 0x1002u
+};
+
+enum CallbackFlags : uint16_t {
+    CallbackFlagNone = 0,
+    CallbackFlagThreadSafe = 1u << 0
+};
+static const uint16_t kKnownCallbackFlags = CallbackFlagThreadSafe;
+static const uint16_t kCallbackDescriptorVersion = 1u;
+
 #pragma pack(push, 1)
 struct MessageHeader {
     uint32_t magic;
@@ -143,6 +156,41 @@ struct ValueHeader {
     uint16_t flags;
     uint32_t value_size;
 };
+
+struct CallbackRegistrationRequest {
+    uint32_t callback_id;
+    uint16_t descriptor_version;
+    uint16_t flags;
+    uint32_t max_argument_size;
+    uint32_t reserved;
+};
+
+struct CallbackUnregistrationRequest {
+    uint64_t registration_token;
+    uint32_t callback_id;
+    uint32_t reserved;
+};
+
+struct CallbackRegistrationResult {
+    uint64_t registration_token;
+};
+
+struct CallbackEventPrefix {
+    uint64_t registration_token;
+    uint32_t callback_id;
+    uint16_t argument_count;
+    uint16_t flags;
+    uint32_t arguments_size;
+    uint32_t reserved;
+};
+
+struct CallbackResultPrefix {
+    uint64_t registration_token;
+    uint32_t callback_id;
+    uint32_t status;
+    uint32_t result_size;
+    uint32_t reserved;
+};
 #pragma pack(pop)
 
 static_assert(sizeof(MessageHeader) == 40, "RPC v2 message header layout mismatch");
@@ -153,6 +201,17 @@ static_assert(sizeof(NegotiatedProtocol) == 20, "RPC v2 negotiated protocol layo
 static_assert(sizeof(CallPrefix) == 8, "RPC v2 call prefix layout mismatch");
 static_assert(sizeof(ResponsePrefix) == 16, "RPC v2 response prefix layout mismatch");
 static_assert(sizeof(ValueHeader) == 12, "RPC v2 value header layout mismatch");
+static_assert(sizeof(CallbackRegistrationRequest) == 16,
+    "RPC callback registration layout mismatch");
+static_assert(sizeof(CallbackUnregistrationRequest) == 16,
+    "RPC callback unregistration layout mismatch");
+static_assert(sizeof(CallbackRegistrationResult) == 8,
+    "RPC callback registration result layout mismatch");
+static_assert(sizeof(CallbackEventPrefix) == 24,
+    "RPC callback event layout mismatch");
+static_assert(sizeof(CallbackResultPrefix) == 24,
+    "RPC callback result layout mismatch");
+
 
 inline bool IsKnownMessageKind(uint32_t kind) {
     return kind >= Hello && kind <= ProtocolError;
@@ -225,6 +284,22 @@ inline NegotiationResult Negotiate(
     return NegotiationSuccess;
 }
 
+inline bool ValidateCallbackRegistration(
+    const CallbackRegistrationRequest& request) {
+    return request.callback_id != 0 &&
+        request.descriptor_version == kCallbackDescriptorVersion &&
+        (request.flags & ~kKnownCallbackFlags) == 0 &&
+        request.max_argument_size <= kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(CallbackEventPrefix)) &&
+        request.reserved == 0;
+}
+
+inline bool ValidateCallbackUnregistration(
+    const CallbackUnregistrationRequest& request) {
+    return request.registration_token != 0 &&
+        request.callback_id != 0 && request.reserved == 0;
+}
+
 inline bool ValidateValueSequence(
     const void* bytes, uint32_t byte_count, uint16_t expected_count) {
     if (byte_count != 0 && bytes == nullptr)
@@ -254,6 +329,18 @@ inline bool ValidateValueSequence(
     }
 
     return offset == byte_count && count == expected_count;
+}
+
+inline bool ValidateCallbackEvent(
+    const CallbackEventPrefix& event, const void* arguments,
+    uint32_t payload_size) {
+    if (event.registration_token == 0 || event.callback_id == 0 ||
+        event.flags != 0 || event.reserved != 0 ||
+        event.arguments_size != payload_size ||
+        (event.arguments_size != 0 && arguments == nullptr))
+        return false;
+    return ValidateValueSequence(arguments, event.arguments_size,
+        event.argument_count);
 }
 
 } // namespace rpc

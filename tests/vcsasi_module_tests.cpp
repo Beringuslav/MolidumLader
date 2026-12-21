@@ -1320,6 +1320,36 @@ void TestInstallAndUninstallNativeModule(
         }
     }
 
+
+    const std::string existing_directory = root + "absolute-existing-dir";
+    const std::string template_directory = root + "absolute-template-dir";
+    const std::string new_directory = root + "absolute-new-dir";
+    const std::string new_ex_directory = root + "absolute-new-ex-dir";
+    Require(CreateDirectoryA(existing_directory.c_str(), nullptr) != FALSE &&
+            CreateDirectoryA(template_directory.c_str(), nullptr) != FALSE,
+        "Could not prepare absolute directory fixtures for dynamic WinAPI tests.");
+    const auto dynamic_directory_probe = reinterpret_cast<DWORD (WINAPI *)(
+        LPCSTR, LPCSTR, LPCSTR, LPCSTR)>(
+            GetProcAddress(parent, "VcsasiParentDynamicWinApiDirectoryProbe"));
+    const DWORD directory_status = dynamic_directory_probe
+        ? dynamic_directory_probe(existing_directory.c_str(), new_directory.c_str(),
+            template_directory.c_str(), new_ex_directory.c_str()) : MAXDWORD;
+    std::cout << "[native module tests] dynamic absolute directory status="
+        << directory_status << std::endl;
+    Require(directory_status == 0,
+        "Dynamically resolved ANSI CreateDirectory/CreateDirectoryEx failed; see stage code.");
+    Require(GetFileAttributesA((module_directory + "\\absolute-new-dir").c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA((module_directory + "\\absolute-new-ex-dir").c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(new_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(new_ex_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA((module_directory + "\\absolute-existing-dir").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(existing_directory.c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Absolute ANSI directory paths were not redirected with correct existing/new path semantics.");
+    RemoveDirectoryA((module_directory + "\\absolute-new-dir").c_str());
+    RemoveDirectoryA((module_directory + "\\absolute-new-ex-dir").c_str());
+    RemoveDirectoryA(existing_directory.c_str());
+    RemoveDirectoryA(template_directory.c_str());
+
     const auto dynamic_winapi_wide_extended_probe = reinterpret_cast<ParentStatusProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicWinApiWideExtendedProbe"));
     const DWORD dynamic_winapi_wide_status = dynamic_winapi_wide_extended_probe
@@ -1328,6 +1358,44 @@ void TestInstallAndUninstallNativeModule(
         << dynamic_winapi_wide_status << std::endl;
     Require(dynamic_winapi_wide_status == 0,
         "Dynamically resolved wide WinAPI extended probe failed; see logged stage code.");
+    std::wstring existing_wide_directory, template_wide_directory;
+    std::wstring new_wide_directory, new_wide_ex_directory;
+    Require(vcsml_module_path::ToWide(root + "absolute-wide-existing-dir", existing_wide_directory) &&
+            vcsml_module_path::ToWide(root + "absolute-wide-template-dir", template_wide_directory) &&
+            vcsml_module_path::ToWide(root + "absolute-wide-new-dir", new_wide_directory) &&
+            vcsml_module_path::ToWide(root + "absolute-wide-new-ex-dir", new_wide_ex_directory),
+        "Could not convert absolute wide directory test paths.");
+    Require(CreateDirectoryW(existing_wide_directory.c_str(), nullptr) != FALSE &&
+            CreateDirectoryW(template_wide_directory.c_str(), nullptr) != FALSE,
+        "Could not prepare absolute wide directory fixtures for dynamic WinAPI tests.");
+    const auto dynamic_wide_directory_probe = reinterpret_cast<DWORD (WINAPI *)(
+        LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR)>(
+            GetProcAddress(parent, "VcsasiParentDynamicWinApiWideDirectoryProbe"));
+    const DWORD wide_directory_status = dynamic_wide_directory_probe
+        ? dynamic_wide_directory_probe(existing_wide_directory.c_str(), new_wide_directory.c_str(),
+            template_wide_directory.c_str(), new_wide_ex_directory.c_str()) : MAXDWORD;
+    std::cout << "[native module tests] dynamic absolute wide directory status="
+        << wide_directory_status << std::endl;
+    Require(wide_directory_status == 0,
+        "Dynamically resolved wide CreateDirectory/CreateDirectoryEx failed; see stage code.");
+    std::wstring module_wide_new_directory, module_wide_new_ex_directory;
+    std::wstring module_wide_existing_directory;
+    Require(vcsml_module_path::ToWide(module_directory + "\\absolute-wide-new-dir", module_wide_new_directory) &&
+            vcsml_module_path::ToWide(module_directory + "\\absolute-wide-new-ex-dir", module_wide_new_ex_directory) &&
+            vcsml_module_path::ToWide(module_directory + "\\absolute-wide-existing-dir", module_wide_existing_directory),
+        "Could not convert module directory paths for wide output-path assertions.");
+    Require(GetFileAttributesW(module_wide_new_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(module_wide_new_ex_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(new_wide_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(new_wide_ex_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(module_wide_existing_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(existing_wide_directory.c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Absolute wide directory paths were not redirected with correct existing/new path semantics.");
+    RemoveDirectoryW(module_wide_new_directory.c_str());
+    RemoveDirectoryW(module_wide_new_ex_directory.c_str());
+    RemoveDirectoryW(existing_wide_directory.c_str());
+    RemoveDirectoryW(template_wide_directory.c_str());
+
     Require(GetFileAttributesA(
         (module_directory + "\\dynamic-winapi-wide.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
         GetFileAttributesA((root + "dynamic-winapi-wide.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
@@ -2371,6 +2439,34 @@ void TestCrtPathRedirectsUseModuleTranslationDirectory() {
     RemoveDirectoryA(root.c_str());
 }
 
+void TestOutputPathRedirectUsesOutputCandidate() {
+    std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
+    Require(source.good(),
+        "Could not open std.vcsasi source for output-path redirect coverage checks.");
+    const std::string contents(
+        (std::istreambuf_iterator<char>(source)),
+        std::istreambuf_iterator<char>());
+    const char* output_functions[] = {
+        "RedirectCreateDirectoryA(", "RedirectCreateDirectoryW(",
+        "RedirectCreateDirectoryExA(", "RedirectCreateDirectoryExW(",
+        "RedirectD3DXSaveSurfaceToFileA(", "RedirectD3DXSaveSurfaceToFileW(",
+        "RedirectD3DWriteBlobToFile("
+    };
+    for (const char* function : output_functions) {
+        const std::size_t begin = contents.find(function);
+        const std::size_t end = contents.find("\\n}", begin);
+        const std::string location_error =
+            std::string("Could not locate output path redirect: ") + function;
+        Require(begin != std::string::npos && end != std::string::npos,
+            location_error.c_str());
+        const std::string body = contents.substr(begin, end - begin);
+        const std::string helper_error =
+            std::string("Output API does not preserve existing absolute paths and translate new ones: ") + function;
+        Require(body.find("BuildOutputCandidate") != std::string::npos,
+            helper_error.c_str());
+    }
+}
+
 void TestPathRedirectAssignmentsRemainConditional() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
@@ -2625,7 +2721,8 @@ int main(int argc, char** argv) {
         std::cout << "[native module tests] TestCrtPathRedirectsUseModuleTranslationDirectory();" << std::endl;
         TestCrtPathRedirectsUseModuleTranslationDirectory();
         std::cout << "[native module tests] TestPathRedirectAssignmentsRemainConditional();" << std::endl;
-        TestPathRedirectAssignmentsRemainConditional();
+        TestOutputPathRedirectUsesOutputCandidate();
+    TestPathRedirectAssignmentsRemainConditional();
         std::cout << "[native module tests] TestOriginalPathRedirectSymbolCoverage();" << std::endl;
         TestOriginalPathRedirectSymbolCoverage();
         std::cout << "[native module tests] TestUserProcessMemoryRangeValidation();" << std::endl;

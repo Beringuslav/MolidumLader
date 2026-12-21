@@ -591,3 +591,44 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
     return 0;
 }
 
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicWinApiDirectoryProbe(
+    LPCSTR existing_path, LPCSTR new_path,
+    LPCSTR template_path, LPCSTR new_ex_path) {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return 1;
+    using CreateDirectoryAFn = BOOL (WINAPI*)(LPCSTR, LPSECURITY_ATTRIBUTES);
+    using CreateDirectoryExAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPSECURITY_ATTRIBUTES);
+    auto create_directory = reinterpret_cast<CreateDirectoryAFn>(
+        GetProcAddress(kernel32, "CreateDirectoryA"));
+    auto create_directory_ex = reinterpret_cast<CreateDirectoryExAFn>(
+        GetProcAddress(kernel32, "CreateDirectoryExA"));
+    if (!create_directory || !create_directory_ex) return 2;
+    SetLastError(ERROR_SUCCESS);
+    if (create_directory(existing_path, nullptr) != FALSE ||
+        GetLastError() != ERROR_ALREADY_EXISTS) return 3;
+    if (create_directory(new_path, nullptr) == FALSE) return 4;
+    if (create_directory_ex(template_path, new_ex_path, nullptr) == FALSE) return 5;
+    return 0;
+}
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicWinApiWideDirectoryProbe(
+    LPCWSTR existing_path, LPCWSTR new_path,
+    LPCWSTR template_path, LPCWSTR new_ex_path) {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return 101;
+    using CreateDirectoryWFn = BOOL (WINAPI*)(LPCWSTR, LPSECURITY_ATTRIBUTES);
+    using CreateDirectoryExWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPSECURITY_ATTRIBUTES);
+    auto create_directory = reinterpret_cast<CreateDirectoryWFn>(
+        GetProcAddress(kernel32, "CreateDirectoryW"));
+    auto create_directory_ex = reinterpret_cast<CreateDirectoryExWFn>(
+        GetProcAddress(kernel32, "CreateDirectoryExW"));
+    if (!create_directory || !create_directory_ex) return 102;
+    SetLastError(ERROR_SUCCESS);
+    if (create_directory(existing_path, nullptr) != FALSE ||
+        GetLastError() != ERROR_ALREADY_EXISTS) return 103;
+    if (create_directory(new_path, nullptr) == FALSE) return 104;
+    if (create_directory_ex(template_path, new_ex_path, nullptr) == FALSE) return 105;
+    return 0;
+}

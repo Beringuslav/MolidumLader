@@ -1259,7 +1259,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryA(
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string candidate;
     if (context && !IsModuleLoading(context) &&
-        vcsml_module_path::BuildCandidateA(
+        vcsml_module_path::BuildOutputCandidateA(
             context->game_root, context->translation_directory, path, candidate))
         return ::CreateDirectoryA(vcsml_module_path::ExtendedLengthPathA(candidate).c_str(), security);
     return ::CreateDirectoryA(path, security);
@@ -1270,7 +1270,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryW(
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring candidate;
     if (context && !IsModuleLoading(context) &&
-        vcsml_module_path::BuildCandidateW(
+        vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, path, candidate))
         return ::CreateDirectoryW(vcsml_module_path::ExtendedLengthPathW(candidate).c_str(), security);
     return ::CreateDirectoryW(path, security);
@@ -1288,7 +1288,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExA(
             ResolveExistingPathA(context, template_path, resolved_template))
             actual_template = resolved_template.c_str();
         if (!IsModuleLoading(context) &&
-            vcsml_module_path::BuildCandidateA(context->game_root,
+            vcsml_module_path::BuildOutputCandidateA(context->game_root,
                 context->translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
@@ -1312,7 +1312,7 @@ __declspec(noinline) BOOL WINAPI RedirectCreateDirectoryExW(
             ResolveExistingPathW(context, template_path, resolved_template))
             actual_template = resolved_template.c_str();
         if (!IsModuleLoading(context) &&
-            vcsml_module_path::BuildCandidateW(context->game_root,
+            vcsml_module_path::BuildOutputCandidateW(context->game_root,
                 context->translation_directory, new_path, resolved_new))
             actual_new = resolved_new.c_str();
     }
@@ -1798,7 +1798,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileA(
         FindOriginalImport(context, caller_module, "D3DXSaveSurfaceToFileA"));
     if (!original) return E_FAIL;
     std::string resolved;
-    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateA(
+    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateA(
             context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
@@ -1815,7 +1815,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DXSaveSurfaceToFileW(
         FindOriginalImport(context, caller_module, "D3DXSaveSurfaceToFileW"));
     if (!original) return E_FAIL;
     std::wstring resolved;
-    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
+    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
@@ -2544,7 +2544,7 @@ __declspec(noinline) HRESULT WINAPI RedirectD3DWriteBlobToFile(
         FindOriginalImport(context, caller_module, "D3DWriteBlobToFile"));
     if (!original) return E_FAIL;
     std::wstring resolved;
-    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildCandidateW(
+    if (context && !IsModuleLoading(context) && vcsml_module_path::BuildOutputCandidateW(
             context->game_root, context->translation_directory, path, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();

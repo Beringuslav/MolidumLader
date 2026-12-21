@@ -2465,6 +2465,23 @@ void TestOriginalPathRedirectSymbolCoverage() {
             std::string("The original path redirect symbol is missing: ") + symbol;
         Require(redirects.find(quoted) != std::string::npos, error.c_str());
     }
+
+    const std::size_t dynamic_begin =
+        contents.find("ULONG_PTR FindDynamicPathRedirect(");
+    const std::size_t dynamic_end = contents.find(
+        "__declspec(noinline) FARPROC WINAPI RedirectGetProcAddress",
+        dynamic_begin);
+    Require(dynamic_begin != std::string::npos &&
+            dynamic_end != std::string::npos && dynamic_end > dynamic_begin,
+        "Could not locate the dynamic GetProcAddress redirect tables.");
+    const std::string dynamic_redirects =
+        contents.substr(dynamic_begin, dynamic_end - dynamic_begin);
+    for (const char* symbol : required_symbols) {
+        const std::string quoted = std::string("\"") + symbol + "\"";
+        const std::string error =
+            std::string("The dynamic GetProcAddress path redirect symbol is missing: ") + symbol;
+        Require(dynamic_redirects.find(quoted) != std::string::npos, error.c_str());
+    }
     std::ifstream worker_source("bridge/vcs-x86-worker.cpp");
     Require(worker_source.good(),
         "Could not open x86 worker source for CRT path API coverage checks.");

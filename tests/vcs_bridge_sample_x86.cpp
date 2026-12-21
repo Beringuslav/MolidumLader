@@ -48,6 +48,7 @@ static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
+static volatile LONG g_callback_probe_completed = 0;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -210,9 +211,36 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
 }
 
 int __cdecl BridgeCallbackRegistrationProbe(
-    uint32_t, const void*, uint32_t, void*, uint32_t, uint32_t* result_size) {
+    uint32_t callback_id, const void* arguments, uint32_t arguments_size,
+    void* result, uint32_t result_capacity, uint32_t* result_size) {
     if (result_size) *result_size = 0;
-    return 0;
+    if (callback_id != 0xB3B3u || !arguments ||
+        arguments_size != sizeof(vcsml_bridge::rpc::ValueHeader) +
+            sizeof(uint32_t) || !result || !result_size)
+        return 0;
+    vcsml_bridge::rpc::ValueHeader marker_value{};
+    std::memcpy(&marker_value, arguments, sizeof(marker_value));
+    if (marker_value.field_id != 1 ||
+        marker_value.value_type != vcsml_bridge::rpc::ValueUInt32 ||
+        marker_value.flags != vcsml_bridge::rpc::ValueFlagNone ||
+        marker_value.value_size != sizeof(uint32_t))
+        return 0;
+    uint32_t marker = 0;
+    std::memcpy(&marker,
+        static_cast<const unsigned char*>(arguments) + sizeof(marker_value),
+        sizeof(marker));
+    if (marker != 0xC0B3C0DEu || !g_host || !g_host->get_game_root)
+        return 0;
+    char root[MAX_PATH] = {};
+    if (!g_host->get_game_root(root, sizeof(root)) ||
+        _stricmp(root, g_game_root) != 0)
+        return 0;
+    const uint32_t length = static_cast<uint32_t>(std::strlen(root));
+    if (length > result_capacity) return 0;
+    std::memcpy(result, root, length);
+    *result_size = length;
+    InterlockedExchange(&g_callback_probe_completed, 1);
+    return 1;
 }
 
 extern "C" __declspec(dllexport)
@@ -244,11 +272,11 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         !host->register_callback || !host->unregister_callback)
         return 121;
     uint64_t callback_token = 0;
-    if (!host->register_callback(0xB3B3u, 0, 0,
+    if (!host->register_callback(0xB3B3u, 0,
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ValueHeader) +
+                sizeof(uint32_t)),
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0)
         return 122;
-    if (!host->unregister_callback(0xB3B3u, callback_token)) return 123;
-
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(
         "bridge_probe.txt", file_data, sizeof(file_data));
@@ -256,6 +284,9 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (file_size != sizeof(expected) - 1 ||
         std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
         return 3;
+    if (InterlockedCompareExchange(&g_callback_probe_completed, 0, 0) != 1)
+        return 124;
+    if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
 
     if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +
             sizeof(host->resolve_game_file_path) ||

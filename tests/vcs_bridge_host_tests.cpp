@@ -172,6 +172,9 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                      const std::string& module_path, bool& rpc_v2_active) {
     bool got_ready = false;
     bool shutdown_injected = false;
+    bool callback_registered = false;
+    bool callback_invoked = false;
+    uint64_t callback_token = 0;
 
     while (!got_ready) {
         MessageHeader request{};
@@ -249,6 +252,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             vcsml_bridge::rpc::CallbackRegistrationResult result{};
             result.registration_token = 0xB3B3000000000000ull |
                 static_cast<uint64_t>(registration.callback_id);
+            callback_registered = true;
+            callback_token = result.registration_token;
             if (!send_response(&result, sizeof(result))) return false;
             continue;
         }
@@ -259,13 +264,115 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             vcsml_bridge::rpc::CallbackUnregistrationRequest unregistration{};
             std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
             if (!vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration) ||
+                unregistration.registration_token != callback_token ||
                 unregistration.registration_token !=
                     (0xB3B3000000000000ull |
-                     static_cast<uint64_t>(unregistration.callback_id)))
+                     static_cast<uint64_t>(unregistration.callback_id)) ||
+                !callback_invoked)
                 return false;
             if (!send_response(nullptr, 0)) return false;
+            callback_registered = false;
             continue;
         }
+        if (using_rpc_v2 && request.type == ReadGameFile &&
+            callback_registered && !callback_invoked) {
+            // Exercise a real host-to-worker callback. The callback itself
+            // performs GetGameRoot, so the host must service nested RPC while
+            // waiting for the correlated callback RESPONSE.
+            const uint32_t marker = 0xC0B3C0DEu;
+            vcsml_bridge::rpc::CallbackEventPrefix event{};
+            event.registration_token = callback_token;
+            event.callback_id = 0xB3B3u;
+            event.argument_count = 1;
+            vcsml_bridge::rpc::ValueHeader marker_value{};
+            marker_value.field_id = 1;
+            marker_value.value_type = vcsml_bridge::rpc::ValueUInt32;
+            marker_value.value_size = sizeof(marker);
+            event.arguments_size = static_cast<uint32_t>(
+                sizeof(marker_value) + sizeof(marker));
+            std::vector<unsigned char> event_payload(
+                sizeof(event) + event.arguments_size);
+            std::memcpy(event_payload.data(), &event, sizeof(event));
+            std::memcpy(event_payload.data() + sizeof(event),
+                &marker_value, sizeof(marker_value));
+            std::memcpy(event_payload.data() + sizeof(event) + sizeof(marker_value),
+                &marker, sizeof(marker));
+
+            vcsml_bridge::rpc::MessageHeader event_header{};
+            event_header.magic = vcsml_bridge::rpc::kMagic;
+            event_header.major = vcsml_bridge::rpc::kMajorVersion;
+            event_header.minor = vcsml_bridge::rpc::kMinorVersion;
+            event_header.header_size = static_cast<uint32_t>(sizeof(event_header));
+            event_header.message_kind = vcsml_bridge::rpc::Event;
+            event_header.payload_size = static_cast<uint32_t>(event_payload.size());
+            event_header.request_id = 0x800000000000B3B3ull;
+            event_header.method_id = event.callback_id;
+            std::vector<unsigned char> typed_arguments(
+                sizeof(marker_value) + sizeof(marker));
+            std::memcpy(typed_arguments.data(), &marker_value, sizeof(marker_value));
+            std::memcpy(typed_arguments.data() + sizeof(marker_value),
+                &marker, sizeof(marker));
+            if (!vcsml_bridge::rpc::ValidateCallbackEventFrame(event_header,
+                    event, typed_arguments.data(),
+                    static_cast<uint32_t>(typed_arguments.size())) ||
+                !WriteExact(pipe, &event_header, sizeof(event_header)) ||
+                !WriteExact(pipe, event_payload.data(),
+                    static_cast<DWORD>(event_payload.size())))
+                return false;
+
+            bool callback_complete = false;
+            while (!callback_complete) {
+                vcsml_bridge::rpc::MessageHeader incoming{};
+                if (!ReadExact(pipe, &incoming, sizeof(incoming)) ||
+                    !vcsml_bridge::rpc::ValidateHeader(incoming,
+                        vcsml_bridge::rpc::kDefaultMaxPayload))
+                    return false;
+                if (incoming.message_kind == vcsml_bridge::rpc::Request) {
+                    std::vector<unsigned char> nested(incoming.payload_size);
+                    if (incoming.payload_size &&
+                        !ReadExact(pipe, nested.data(), incoming.payload_size))
+                        return false;
+                    if (incoming.method_id != GetGameRoot || !nested.empty())
+                        return false;
+                    std::vector<unsigned char> root(game_root.begin(), game_root.end());
+                    root.push_back(0);
+                    if (!RespondRpc(pipe, incoming, root.data(),
+                            static_cast<DWORD>(root.size())))
+                        return false;
+                    continue;
+                }
+                if (incoming.message_kind == vcsml_bridge::rpc::Cancel) {
+                    if (incoming.payload_size != 0) return false;
+                    continue;
+                }
+                if (incoming.message_kind != vcsml_bridge::rpc::Response ||
+                    incoming.request_id != event_header.request_id ||
+                    incoming.method_id != event.callback_id ||
+                    incoming.payload_size < sizeof(vcsml_bridge::rpc::ResponsePrefix))
+                    return false;
+                std::vector<unsigned char> callback_response(incoming.payload_size);
+                if (!ReadExact(pipe, callback_response.data(), incoming.payload_size))
+                    return false;
+                vcsml_bridge::rpc::ResponsePrefix callback_status{};
+                std::memcpy(&callback_status, callback_response.data(),
+                    sizeof(callback_status));
+                const size_t result_offset = sizeof(callback_status) +
+                    callback_status.diagnostic_size;
+                if (callback_status.status != vcsml_bridge::rpc::StatusSuccess ||
+                    callback_status.diagnostic_size >
+                        callback_response.size() - sizeof(callback_status) ||
+                    result_offset > callback_response.size())
+                    return false;
+                const std::string callback_result(
+                    reinterpret_cast<const char*>(callback_response.data() + result_offset),
+                    callback_response.size() - result_offset);
+                if (callback_result != game_root)
+                    return false;
+                callback_complete = true;
+            }
+            callback_invoked = true;
+        }
+
         switch (request.type) {
         case Log:
             if (!payload.empty()) {

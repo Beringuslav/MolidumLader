@@ -1165,6 +1165,14 @@ void TestInstallAndUninstallNativeModule(
     Require(parent_fixture_source && dependency_fixture_source,
         "The native module install fixture paths were not supplied by the test runner.");
 
+    char absolute_parent_fixture[MAX_PATH] = {};
+    char absolute_dependency_fixture[MAX_PATH] = {};
+    Require(GetFullPathNameA(parent_fixture_source, MAX_PATH,
+                absolute_parent_fixture, nullptr) != 0 &&
+            GetFullPathNameA(dependency_fixture_source, MAX_PATH,
+                absolute_dependency_fixture, nullptr) != 0,
+        "Could not resolve absolute native module fixture paths.");
+
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
     Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
@@ -1489,8 +1497,8 @@ void TestInstallAndUninstallNativeModule(
         second_directory + "\\vcsasi_parent_second.asi";
     const std::string second_dependency_path =
         second_directory + "\\vcsasi_dependency_fixture.dll";
-    Require(CopyFileA(parent_fixture_source, second_parent_path.c_str(), FALSE) != FALSE &&
-            CopyFileA(dependency_fixture_source, second_dependency_path.c_str(), FALSE) != FALSE,
+    Require(CopyFileA(absolute_parent_fixture, second_parent_path.c_str(), FALSE) != FALSE &&
+            CopyFileA(absolute_dependency_fixture, second_dependency_path.c_str(), FALSE) != FALSE,
         "Could not copy the second native plugin fixtures.");
     modloader_mod_t second_mod{};
     second_mod.id = mod.id + 1;
@@ -1521,7 +1529,7 @@ void TestInstallAndUninstallNativeModule(
         "Could not create the duplicate-name conflict directory.");
     const std::string conflict_path =
         conflict_directory + "\\vcsasi_parent_fixture.asi";
-    Require(CopyFileA(parent_fixture_source, conflict_path.c_str(), FALSE) != FALSE,
+    Require(CopyFileA(absolute_parent_fixture, conflict_path.c_str(), FALSE) != FALSE,
         "Could not copy the duplicate-name native plugin fixture.");
     modloader_mod_t conflict_mod{};
     conflict_mod.id = mod.id + 2;
@@ -1582,6 +1590,13 @@ void TestInstallAndUninstallNativeModule(
     DeleteFileA((root + "dynamic-crt-wide-enum-root.marker").c_str());
     RemoveDirectoryA((module_directory + "\\dynamic-crt-dir").c_str());
     DeleteFileA(shader_path.c_str());
+    DeleteFileA((second_directory + "\\dllmain.marker").c_str());
+    DeleteFileA((second_directory + "\\runtime.marker").c_str());
+    DeleteFileA(second_parent_path.c_str());
+    DeleteFileA(second_dependency_path.c_str());
+    DeleteFileA(conflict_path.c_str());
+    RemoveDirectoryA(second_directory.c_str());
+    RemoveDirectoryA(conflict_directory.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());

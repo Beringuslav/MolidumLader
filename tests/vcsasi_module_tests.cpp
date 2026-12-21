@@ -1067,6 +1067,51 @@ void TestDynamicDependencyDllPathContext(
             GetFileAttributesA(graphics_root_input.c_str()) != INVALID_FILE_ATTRIBUTES,
         "The dynamic graphics/audio path probes modified or removed their input fixtures.");
 
+    std::wstring graphics_module_input_wide, graphics_output_path_wide;
+    const std::string graphics_output_path = module_directory + "\\dynamic-owner-output.dds";
+    Require(vcsml_module_path::ToWide(graphics_module_input, graphics_module_input_wide) &&
+            vcsml_module_path::ToWide(graphics_output_path, graphics_output_path_wide),
+        "Could not convert D3DX wide-path fixture names.");
+    char d3dx_ansi_observed[8][MAX_PATH] = {};
+    wchar_t d3dx_wide_observed[8][MAX_PATH] = {};
+    using DynamicD3DXProbeAllFn = DWORD (WINAPI *)(
+        LPCSTR, LPCSTR, LPCWSTR, LPCSTR, LPCWSTR,
+        LPSTR, DWORD, LPWSTR, DWORD);
+    const auto d3dx_probe_all = reinterpret_cast<DynamicD3DXProbeAllFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicD3DXProbeAll"));
+    const DWORD d3dx_all_status = d3dx_probe_all
+        ? d3dx_probe_all(d3dx_module_path.c_str(), graphics_input_name.c_str(),
+            graphics_module_input_wide.c_str(), "dynamic-owner-output.dds",
+            graphics_output_path_wide.c_str(), &d3dx_ansi_observed[0][0],
+            static_cast<DWORD>(sizeof(d3dx_ansi_observed)),
+            &d3dx_wide_observed[0][0],
+            static_cast<DWORD>(sizeof(d3dx_wide_observed) / sizeof(wchar_t)))
+        : MAXDWORD;
+    std::cout << "[native module tests] dynamic D3DX A/W family status="
+        << d3dx_all_status << std::endl;
+    Require(d3dx_all_status == 0,
+        "One or more dynamically resolved D3DX A/W path functions failed; see stage code.");
+    const std::string expected_d3dx_ansi_input =
+        vcsml_module_path::NormalizeSeparators(
+            vcsml_module_path::ExtendedLengthPathA(graphics_module_input));
+    const std::string expected_d3dx_ansi_output =
+        vcsml_module_path::NormalizeSeparators(
+            vcsml_module_path::ExtendedLengthPathA(graphics_output_path));
+    const std::wstring expected_d3dx_wide_input =
+        vcsml_module_path::ExtendedLengthPathW(graphics_module_input_wide);
+    const std::wstring expected_d3dx_wide_output =
+        vcsml_module_path::ExtendedLengthPathW(graphics_output_path_wide);
+    for (DWORD i = 0; i < 8; ++i) {
+        const std::string expected_a = i == 7
+            ? expected_d3dx_ansi_output : expected_d3dx_ansi_input;
+        const std::wstring expected_w = i == 7
+            ? expected_d3dx_wide_output : expected_d3dx_wide_input;
+        Require(vcsml_module_path::NormalizeSeparators(d3dx_ansi_observed[i]) == expected_a,
+            "A dynamically resolved D3DX ANSI path function did not use the correct mod path.");
+        Require(std::wstring(d3dx_wide_observed[i]) == expected_w,
+            "A dynamically resolved D3DX wide path function did not use the correct mod path.");
+    }
+
     Require(GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "The dependency runtime file was incorrectly created in the game root.");
 

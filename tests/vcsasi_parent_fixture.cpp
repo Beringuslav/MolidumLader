@@ -35,6 +35,250 @@ LPCSTR WINAPI VcsasiFixtureGetD3DXPath(void) {
     return g_vcsasi_fixture_d3dx_path;
 }
 
+static char g_vcsasi_fixture_d3dx_ansi_path[MAX_PATH] = {};
+static wchar_t g_vcsasi_fixture_d3dx_wide_path[MAX_PATH] = {};
+
+static HRESULT VcsasiFixtureRecordD3DXAnsiPath(LPCSTR path) {
+    if (!path || !path[0]) return E_INVALIDARG;
+    return strncpy_s(g_vcsasi_fixture_d3dx_ansi_path, path, _TRUNCATE) == 0
+        ? S_OK : E_FAIL;
+}
+
+static HRESULT VcsasiFixtureRecordD3DXWidePath(LPCWSTR path) {
+    if (!path || !path[0]) return E_INVALIDARG;
+    return wcsncpy_s(g_vcsasi_fixture_d3dx_wide_path, path, _TRUNCATE) == 0
+        ? S_OK : E_FAIL;
+}
+
+extern "C" __declspec(dllexport)
+LPCSTR WINAPI VcsasiFixtureGetLastD3DXAnsiPath(void) {
+    return g_vcsasi_fixture_d3dx_ansi_path;
+}
+
+extern "C" __declspec(dllexport)
+LPCWSTR WINAPI VcsasiFixtureGetLastD3DXWidePath(void) {
+    return g_vcsasi_fixture_d3dx_wide_path;
+}
+
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateTextureFromFileA(void*, LPCSTR path, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateTextureFromFileW(void*, LPCWSTR path, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCompileShaderFromFileA(
+    LPCSTR path, const void*, void*, LPCSTR, LPCSTR, DWORD, void*, void*, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCompileShaderFromFileW(
+    LPCWSTR path, const void*, void*, LPCWSTR, LPCWSTR, DWORD, void*, void*, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXAssembleShaderFromFileA(LPCSTR path, void*, DWORD, void*, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXAssembleShaderFromFileW(LPCWSTR path, void*, DWORD, void*, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateVolumeTextureFromFileA(void*, LPCSTR path, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateVolumeTextureFromFileW(void*, LPCWSTR path, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateCubeTextureFromFileA(void*, LPCSTR path, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateCubeTextureFromFileW(void*, LPCWSTR path, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXLoadMeshFromXA(
+    LPCSTR path, DWORD, void*, void*, void*, void*, DWORD*, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXLoadMeshFromXW(
+    LPCWSTR path, DWORD, void*, void*, void*, void*, DWORD*, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateEffectFromFileA(
+    void*, LPCSTR path, const void*, void*, DWORD, void*, void*, void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXCreateEffectFromFileW(
+    void*, LPCWSTR path, const void*, void*, DWORD, void*, void*, void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXSaveSurfaceToFileA(
+    LPCSTR path, DWORD, void*, const void*, const void*) {
+    return VcsasiFixtureRecordD3DXAnsiPath(path);
+}
+extern "C" __declspec(dllexport)
+HRESULT WINAPI D3DXSaveSurfaceToFileW(
+    LPCWSTR path, DWORD, void*, const void*, const void*) {
+    return VcsasiFixtureRecordD3DXWidePath(path);
+}
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicD3DXProbeAll(
+    LPCSTR module_path, LPCSTR input_path, LPCWSTR input_path_wide,
+    LPCSTR output_path, LPCWSTR output_path_wide,
+    LPSTR observed_ansi, DWORD observed_ansi_chars,
+    LPWSTR observed_wide, DWORD observed_wide_chars) {
+    const DWORD required_chars = 8u * MAX_PATH;
+    if (!module_path || !input_path || !input_path_wide ||
+        !output_path || !output_path_wide || !observed_ansi ||
+        observed_ansi_chars < required_chars || !observed_wide ||
+        observed_wide_chars < required_chars)
+        return 1;
+
+    HMODULE d3dx = LoadLibraryA(module_path);
+    if (!d3dx) return 2;
+    using GetAnsiPathFn = LPCSTR (WINAPI *)(void);
+    using GetWidePathFn = LPCWSTR (WINAPI *)(void);
+    auto get_ansi_path = reinterpret_cast<GetAnsiPathFn>(
+        GetProcAddress(d3dx, "VcsasiFixtureGetLastD3DXAnsiPath"));
+    auto get_wide_path = reinterpret_cast<GetWidePathFn>(
+        GetProcAddress(d3dx, "VcsasiFixtureGetLastD3DXWidePath"));
+    if (!get_ansi_path || !get_wide_path) return 3;
+
+    const char* ansi_symbols[] = {
+        "D3DXCreateTextureFromFileA", "D3DXCompileShaderFromFileA",
+        "D3DXAssembleShaderFromFileA", "D3DXCreateVolumeTextureFromFileA",
+        "D3DXCreateCubeTextureFromFileA", "D3DXLoadMeshFromXA",
+        "D3DXCreateEffectFromFileA", "D3DXSaveSurfaceToFileA"
+    };
+    for (DWORD i = 0; i < _countof(ansi_symbols); ++i) {
+        FARPROC address = GetProcAddress(d3dx, ansi_symbols[i]);
+        if (!address) return 10u + i;
+        const LPCSTR path = i == 7 ? output_path : input_path;
+        HRESULT result = E_FAIL;
+        switch (i) {
+        case 0: case 3: case 4: {
+            using Fn = HRESULT (WINAPI *)(void*, LPCSTR, void*);
+            result = reinterpret_cast<Fn>(address)(nullptr, path, nullptr);
+            break;
+        }
+        case 1: {
+            using Fn = HRESULT (WINAPI *)(LPCSTR, const void*, void*,
+                LPCSTR, LPCSTR, DWORD, void*, void*, void*);
+            result = reinterpret_cast<Fn>(address)(
+                path, nullptr, nullptr, "main", "ps_2_0", 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        case 2: {
+            using Fn = HRESULT (WINAPI *)(LPCSTR, void*, DWORD, void*, void*);
+            result = reinterpret_cast<Fn>(address)(path, nullptr, 0, nullptr, nullptr);
+            break;
+        }
+        case 5: {
+            using Fn = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, void*, void*,
+                void*, DWORD*, void*);
+            DWORD material_count = 0;
+            result = reinterpret_cast<Fn>(address)(
+                path, 0, nullptr, nullptr, nullptr, nullptr, &material_count, nullptr);
+            break;
+        }
+        case 6: {
+            using Fn = HRESULT (WINAPI *)(void*, LPCSTR, const void*, void*,
+                DWORD, void*, void*, void*);
+            result = reinterpret_cast<Fn>(address)(
+                nullptr, path, nullptr, nullptr, 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        case 7: {
+            using Fn = HRESULT (WINAPI *)(LPCSTR, DWORD, void*, const void*, const void*);
+            result = reinterpret_cast<Fn>(address)(path, 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        }
+        if (FAILED(result)) return 30u + i;
+        const LPCSTR observed = get_ansi_path();
+        if (!observed || strncpy_s(observed_ansi + i * MAX_PATH,
+                MAX_PATH, observed, _TRUNCATE) != 0)
+            return 50u + i;
+    }
+
+    const wchar_t* wide_symbols[] = {
+        L"D3DXCreateTextureFromFileW", L"D3DXCompileShaderFromFileW",
+        L"D3DXAssembleShaderFromFileW", L"D3DXCreateVolumeTextureFromFileW",
+        L"D3DXCreateCubeTextureFromFileW", L"D3DXLoadMeshFromXW",
+        L"D3DXCreateEffectFromFileW", L"D3DXSaveSurfaceToFileW"
+    };
+    for (DWORD i = 0; i < _countof(wide_symbols); ++i) {
+        char symbol[64] = {};
+        if (WideCharToMultiByte(CP_ACP, 0, wide_symbols[i], -1,
+                symbol, static_cast<int>(sizeof(symbol)), nullptr, nullptr) == 0)
+            return 70u + i;
+        FARPROC address = GetProcAddress(d3dx, symbol);
+        if (!address) return 80u + i;
+        const LPCWSTR path = i == 7 ? output_path_wide : input_path_wide;
+        HRESULT result = E_FAIL;
+        switch (i) {
+        case 0: case 3: case 4: {
+            using Fn = HRESULT (WINAPI *)(void*, LPCWSTR, void*);
+            result = reinterpret_cast<Fn>(address)(nullptr, path, nullptr);
+            break;
+        }
+        case 1: {
+            using Fn = HRESULT (WINAPI *)(LPCWSTR, const void*, void*,
+                LPCWSTR, LPCWSTR, DWORD, void*, void*, void*);
+            result = reinterpret_cast<Fn>(address)(
+                path, nullptr, nullptr, L"main", L"ps_2_0", 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        case 2: {
+            using Fn = HRESULT (WINAPI *)(LPCWSTR, void*, DWORD, void*, void*);
+            result = reinterpret_cast<Fn>(address)(path, nullptr, 0, nullptr, nullptr);
+            break;
+        }
+        case 5: {
+            using Fn = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, void*, void*,
+                void*, DWORD*, void*);
+            DWORD material_count = 0;
+            result = reinterpret_cast<Fn>(address)(
+                path, 0, nullptr, nullptr, nullptr, nullptr, &material_count, nullptr);
+            break;
+        }
+        case 6: {
+            using Fn = HRESULT (WINAPI *)(void*, LPCWSTR, const void*, void*,
+                DWORD, void*, void*, void*);
+            result = reinterpret_cast<Fn>(address)(
+                nullptr, path, nullptr, nullptr, 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        case 7: {
+            using Fn = HRESULT (WINAPI *)(LPCWSTR, DWORD, void*, const void*, const void*);
+            result = reinterpret_cast<Fn>(address)(path, 0, nullptr, nullptr, nullptr);
+            break;
+        }
+        }
+        if (FAILED(result)) return 100u + i;
+        const LPCWSTR observed = get_wide_path();
+        if (!observed || wcsncpy_s(observed_wide + i * MAX_PATH,
+                MAX_PATH, observed, _TRUNCATE) != 0)
+            return 120u + i;
+    }
+
+    FreeLibrary(d3dx);
+    return 0;
+}
+
+
 extern "C" __declspec(dllexport)
 DWORD WINAPI BASS_StreamCreateFile(
     BOOL memory, const void* file, ULONGLONG, ULONGLONG, DWORD) {

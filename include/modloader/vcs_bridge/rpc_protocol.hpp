@@ -100,6 +100,30 @@ enum ServiceMethod : uint32_t {
     ServiceResolveGameFilePath = 0x2001u,
     ServiceReadGameFile = 0x2002u
 };
+
+enum HookMethod : uint32_t {
+    MethodRegisterHook = 0x1100u,
+    MethodUnregisterHook = 0x1101u
+};
+
+enum HookKind : uint16_t {
+    HookKindIat = 1u,
+    HookKindInline = 2u
+};
+
+enum HookPolicy : uint16_t {
+    HookPolicyBefore = 1u,
+    HookPolicyAfter = 2u,
+    HookPolicyReplace = 3u
+};
+
+enum HookCallingConvention : uint16_t {
+    HookCallingConventionWin64 = 1u
+};
+
+static const uint16_t kHookDescriptorVersion = 1u;
+static const uint32_t kMaxHookModuleName = 260u;
+static const uint32_t kMaxHookSymbolName = 512u;
 static const uint16_t kServiceDescriptorVersion = 1u;
 
 enum CallbackFlags : uint16_t {
@@ -204,6 +228,36 @@ struct CallbackEventPrefix {
     uint32_t reserved;
 };
 
+// Hook registration is data-only. The trailing payload is the exact
+// concatenation of target module name, optional imported module name (IAT),
+// and symbol name; strings are bounded printable ASCII without terminators.
+struct HookRegistrationRequest {
+    uint32_t hook_id;
+    uint16_t descriptor_version;
+    uint16_t hook_kind;
+    uint16_t policy;
+    uint16_t calling_convention;
+    uint32_t callback_id;
+    uint16_t target_module_size;
+    uint16_t import_module_size;
+    uint16_t symbol_size;
+    uint16_t flags;
+    uint32_t max_argument_size;
+    uint32_t max_result_size;
+    uint64_t callback_registration_token;
+    uint32_t reserved;
+};
+
+struct HookUnregistrationRequest {
+    uint64_t hook_registration_token;
+    uint32_t hook_id;
+    uint32_t reserved;
+};
+
+struct HookRegistrationResult {
+    uint64_t hook_registration_token;
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(MessageHeader) == 40, "RPC v2 message header layout mismatch");
@@ -222,6 +276,12 @@ static_assert(sizeof(CallbackRegistrationResult) == 8,
     "RPC callback registration result layout mismatch");
 static_assert(sizeof(CallbackEventPrefix) == 24,
     "RPC callback event layout mismatch");
+static_assert(sizeof(HookRegistrationRequest) == 40,
+    "RPC hook registration layout mismatch");
+static_assert(sizeof(HookUnregistrationRequest) == 16,
+    "RPC hook unregistration layout mismatch");
+static_assert(sizeof(HookRegistrationResult) == 8,
+    "RPC hook registration result layout mismatch");
 
 
 inline bool IsKnownMessageKind(uint32_t kind) {
@@ -321,6 +381,78 @@ inline bool ValidateCallbackUnregistration(
     const CallbackUnregistrationRequest& request) {
     return request.registration_token != 0 &&
         request.callback_id != 0 && request.reserved == 0;
+}
+
+inline bool IsHookNameByteValid(unsigned char value) {
+    return value >= 0x21u && value <= 0x7eu;
+}
+
+inline bool ValidateHookName(
+    const unsigned char* value, uint32_t length, uint32_t maximum,
+    bool module_name) {
+    if (!value || length == 0 || length > maximum) return false;
+    for (uint32_t i = 0; i < length; ++i) {
+        if (!IsHookNameByteValid(value[i])) return false;
+        if (module_name && (value[i] == '/' || value[i] == '\\\\' ||
+                value[i] == ':')) return false;
+    }
+    return true;
+}
+
+inline bool ValidateHookRegistration(
+    const HookRegistrationRequest& request,
+    const void* trailing_names, uint32_t trailing_size) {
+    const uint32_t expected_size =
+        static_cast<uint32_t>(request.target_module_size) +
+        static_cast<uint32_t>(request.import_module_size) +
+        static_cast<uint32_t>(request.symbol_size);
+    if (request.hook_id == 0 ||
+        request.descriptor_version != kHookDescriptorVersion ||
+        (request.hook_kind != HookKindIat &&
+            request.hook_kind != HookKindInline) ||
+        (request.policy != HookPolicyBefore &&
+            request.policy != HookPolicyAfter &&
+            request.policy != HookPolicyReplace) ||
+        request.calling_convention != HookCallingConventionWin64 ||
+        request.callback_id == 0 ||
+        request.callback_registration_token == 0 ||
+        request.target_module_size == 0 ||
+        request.target_module_size > kMaxHookModuleName ||
+        request.import_module_size > kMaxHookModuleName ||
+        request.symbol_size == 0 ||
+        request.symbol_size > kMaxHookSymbolName ||
+        request.flags != 0 || request.reserved != 0 ||
+        (request.hook_kind == HookKindIat && request.import_module_size == 0) ||
+        (request.hook_kind == HookKindInline && request.import_module_size != 0) ||
+        expected_size != trailing_size ||
+        trailing_size > kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(HookRegistrationRequest)) ||
+        request.max_argument_size > kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(CallbackEventPrefix)) ||
+        request.max_result_size > kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(ResponsePrefix)))
+        return false;
+    if (!trailing_names) return false;
+    const unsigned char* names =
+        static_cast<const unsigned char*>(trailing_names);
+    const unsigned char* target_module = names;
+    const unsigned char* import_module =
+        target_module + request.target_module_size;
+    const unsigned char* symbol =
+        import_module + request.import_module_size;
+    return ValidateHookName(target_module, request.target_module_size,
+            kMaxHookModuleName, true) &&
+        (request.import_module_size == 0 ||
+            ValidateHookName(import_module, request.import_module_size,
+                kMaxHookModuleName, true)) &&
+        ValidateHookName(symbol, request.symbol_size,
+            kMaxHookSymbolName, false);
+}
+
+inline bool ValidateHookUnregistration(
+    const HookUnregistrationRequest& request) {
+    return request.hook_registration_token != 0 &&
+        request.hook_id != 0 && request.reserved == 0;
 }
 
 inline bool ValidateValueSequence(

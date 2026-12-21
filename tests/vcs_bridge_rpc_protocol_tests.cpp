@@ -232,6 +232,67 @@ bool TestCallbackWireContract() {
     return true;
 }
 
+bool TestHookWireContract() {
+    HookRegistrationRequest request{};
+    request.hook_id = 11;
+    request.descriptor_version = kHookDescriptorVersion;
+    request.hook_kind = HookKindIat;
+    request.policy = HookPolicyBefore;
+    request.calling_convention = HookCallingConventionWin64;
+    request.callback_id = 7;
+    request.target_module_size = 9;
+    request.import_module_size = 9;
+    request.symbol_size = 12;
+    request.max_argument_size = 256;
+    request.max_result_size = 64;
+    request.callback_registration_token = 0x12345678u;
+    const char names[] = "vcs.exe\0kernel32.dll\0CreateFileW";
+    if (!Check(ValidateHookRegistration(request, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "valid IAT hook descriptor should pass")) return false;
+
+    HookRegistrationRequest invalid = request;
+    invalid.hook_kind = HookKindInline;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "inline hook must not carry an imported-module name")) return false;
+    invalid = request;
+    invalid.calling_convention = 2;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "unknown x64 calling convention must be rejected")) return false;
+    invalid = request;
+    invalid.callback_registration_token = 0;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "hook registration requires a live callback token")) return false;
+    invalid = request;
+    invalid.flags = 1;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "unknown hook flags must be rejected")) return false;
+    invalid = request;
+    invalid.target_module_size = 0;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "empty target module must be rejected")) return false;
+    invalid = request;
+    invalid.import_module_size = 0;
+    if (!Check(!ValidateHookRegistration(invalid, names,
+            static_cast<uint32_t>(sizeof(names) - 1)),
+            "IAT hook requires an imported module identity")) return false;
+
+    HookUnregistrationRequest unregister_request{};
+    unregister_request.hook_registration_token = 0x987654321ull;
+    unregister_request.hook_id = request.hook_id;
+    if (!Check(ValidateHookUnregistration(unregister_request),
+            "valid hook unregistration should pass")) return false;
+    unregister_request.hook_registration_token = 0;
+    if (!Check(!ValidateHookUnregistration(unregister_request),
+            "zero hook token must be rejected")) return false;
+    return true;
+}
+
 bool TestTypedValues() {
     unsigned char buffer[sizeof(ValueHeader) + 4 +
                          sizeof(ValueHeader) + 3] = {};
@@ -274,7 +335,7 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
         !TestTypedValues() || !TestServiceCallPrefix() ||
-        !TestCallbackWireContract())
+        !TestCallbackWireContract() || !TestHookWireContract())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");
     return 0;

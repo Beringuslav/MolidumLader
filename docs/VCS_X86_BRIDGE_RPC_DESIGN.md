@@ -228,3 +228,12 @@ Implementation is split into independently testable changes. Each commit must pa
 9. B7 — integration: validate representative bridge-aware x86 modules and document unsupported legacy assumptions for Etap C.
 
 The stage is complete only when these tests pass and the bridge features work in the actual VCS x64 process. A successful compile or smoke test alone is insufficient.
+
+
+## B5a — remote hook wire contract
+
+The first B5 substep defines a versioned, data-only registration contract for hooks. A request identifies the target module, optional imported module for IAT hooks, symbol, hook kind, explicit Win64 calling convention, before/after/replace policy, callback ID, and the callback registration token. Names are bounded printable ASCII and are transmitted as a length-delimited concatenation without pointers or native function addresses. IAT descriptors require an imported-module identity; inline descriptors forbid it. Unregistration uses an opaque host-issued hook token.
+
+The protocol validator rejects unknown kinds, policies, calling conventions and flags; empty or oversized names; path-bearing module identities; inconsistent IAT/inline fields; missing callback capabilities; nonzero reserved fields; and mismatched payload lengths. The x86 and x64 protocol test builds validate the same wire layout. This is only the wire-contract milestone: the production host does not advertise FeatureRemoteHooks, and no hook is installed by this contract alone.
+
+The existing x64 inline helper is not yet a safe general trampoline engine: it copies displaced bytes verbatim and does not decode or relocate relative branches, calls, or RIP-relative operands. Its current tests verify byte copying and jump layout, not execution of relocated instructions. B5 runtime must therefore use a decoder/relocator or restrict supported prologues through a real instruction-boundary validator before enabling inline hooks. No arbitrary x86 callback address may be used as an x64 detour.

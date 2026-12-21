@@ -122,6 +122,7 @@ struct BridgeWorker {
     std::string module_path;
     bool initialized = false;
     volatile LONG rpc_v2_enabled = 0;
+    volatile LONG shutdown_requested = 0;
     uint64_t rpc_features = 0;
     volatile LONG64 callback_token_counter = 0;
     volatile LONG64 callback_invocation_counter = 0;
@@ -4980,7 +4981,18 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
                 break;
             worker->rpc_features = negotiated.features;
             InterlockedExchange(&worker->rpc_v2_enabled, 1);
-            return BridgeRpcHostLoop(worker) ? 0u : 1u;
+            const bool rpc_loop_ok = BridgeRpcHostLoop(worker);
+            if (!rpc_loop_ok &&
+                InterlockedCompareExchange(&worker->shutdown_requested, 0, 0) == 0 &&
+                worker->process) {
+                // A failed callback delivery or malformed RPC frame must not
+                // leave an x86 worker running without its x64 host dispatcher.
+                // Give a peer already unwinding a short grace period, then
+                // terminate it rather than retaining a disconnected worker.
+                if (WaitForSingleObject(worker->process, 3000) == WAIT_TIMEOUT)
+                    TerminateProcess(worker->process, ERROR_BROKEN_PIPE);
+            }
+            return rpc_loop_ok ? 0u : 1u;
         }
 
         std::vector<unsigned char> response_payload;
@@ -5021,6 +5033,7 @@ void RetainBridgeWorker(BridgeWorker* worker) {
 
 bool StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return true;
+    InterlockedExchange(&worker->shutdown_requested, 1);
 
     std::fprintf(stderr, "[vcsasi shutdown] enter\\n");
     std::fflush(stderr);

@@ -305,6 +305,7 @@ void SignalRpcPendingEmptyLocked() {
 }
 
 void FailAllRpcRequests(uint32_t status) {
+    InterlockedExchange(&g_shutdown_requested, 1);
     AcquireSRWLockExclusive(&g_rpc_pending_lock);
     InterlockedExchange(&g_rpc_closing, 1);
     for (auto& entry : g_rpc_pending) {

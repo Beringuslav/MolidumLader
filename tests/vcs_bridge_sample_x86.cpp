@@ -329,6 +329,39 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             return 128;
     }
 
+    if (invoke_service_present) {
+        const char read_path[] = "bridge_probe.txt";
+        vcsml_bridge::rpc::ValueHeader read_argument{};
+        read_argument.field_id = 1;
+        read_argument.value_type = vcsml_bridge::rpc::ValueUtf8;
+        read_argument.value_size = sizeof(read_path) - 1;
+        unsigned char read_arguments[sizeof(read_argument) + sizeof(read_path) - 1] = {};
+        std::memcpy(read_arguments, &read_argument, sizeof(read_argument));
+        std::memcpy(read_arguments + sizeof(read_argument),
+            read_path, sizeof(read_path) - 1);
+        unsigned char read_result[sizeof(vcsml_bridge::rpc::ValueHeader) + 64] = {};
+        uint32_t read_result_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadGameFile,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
+                read_arguments, sizeof(read_arguments), 1,
+                read_result, sizeof(read_result), &read_result_size) ||
+            !vcsml_bridge::rpc::ValidateValueSequence(
+                read_result, read_result_size, 1) ||
+            read_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+            return 131;
+        vcsml_bridge::rpc::ValueHeader read_value{};
+        std::memcpy(&read_value, read_result, sizeof(read_value));
+        const char expected_file[] = "bridge-test-ok";
+        if (read_value.field_id != 1 ||
+            read_value.value_type != vcsml_bridge::rpc::ValueBytes ||
+            read_value.value_size != read_result_size -
+                sizeof(vcsml_bridge::rpc::ValueHeader) ||
+            read_value.value_size != sizeof(expected_file) - 1 ||
+            std::memcmp(read_result + sizeof(read_value),
+                expected_file, sizeof(expected_file) - 1) != 0)
+            return 132;
+    }
+
     const bool callback_api_present =
         host->size >= offsetof(VCSML_BridgeHostAPI, unregister_callback) +
             sizeof(host->unregister_callback);

@@ -275,7 +275,9 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             callback_registered = false;
             continue;
         }
-        if (using_rpc_v2 && request.type == ReadGameFile &&
+        if (using_rpc_v2 &&
+            (request.type == ReadGameFile ||
+             request.type == vcsml_bridge::rpc::ServiceReadGameFile) &&
             callback_registered && !callback_invoked) {
             // Exercise a real host-to-worker callback. The callback itself
             // performs GetGameRoot, so the host must service nested RPC while
@@ -488,6 +490,72 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             if (!resolved.empty())
                 std::memcpy(response.data() + sizeof(resolved_header),
                     resolved.data(), resolved.size());
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceReadGameFile: {
+            if (!using_rpc_v2 ||
+                payload.size() < sizeof(vcsml_bridge::rpc::CallPrefix) +
+                    sizeof(vcsml_bridge::rpc::ValueHeader))
+                return false;
+            vcsml_bridge::rpc::CallPrefix call{};
+            std::memcpy(&call, payload.data(), sizeof(call));
+            if (!vcsml_bridge::rpc::ValidateCallPrefix(call, 1))
+                return false;
+            const unsigned char* argument_bytes =
+                payload.data() + sizeof(call);
+            const uint32_t argument_size = static_cast<uint32_t>(
+                payload.size() - sizeof(call));
+            if (!vcsml_bridge::rpc::ValidateValueSequence(
+                    argument_bytes, argument_size, 1))
+                return false;
+            vcsml_bridge::rpc::ValueHeader path_value{};
+            std::memcpy(&path_value, argument_bytes, sizeof(path_value));
+            if (path_value.field_id != 1 ||
+                path_value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+                path_value.flags != vcsml_bridge::rpc::ValueFlagNone ||
+                path_value.value_size != argument_size - sizeof(path_value) ||
+                path_value.value_size == 0 ||
+                std::memchr(argument_bytes + sizeof(path_value), 0,
+                    path_value.value_size) != nullptr)
+                return false;
+            const std::string requested(reinterpret_cast<const char*>(
+                argument_bytes + sizeof(path_value)), path_value.value_size);
+            const std::string root_full = FullPath(game_root.c_str());
+            const std::string full_path = FullPath(
+                (root_full + "\\" + requested).c_str());
+            if (root_full.empty() || full_path.empty() ||
+                full_path.size() <= root_full.size() ||
+                _strnicmp(full_path.c_str(), root_full.c_str(),
+                    root_full.size()) != 0 ||
+                full_path[root_full.size()] != '\\')
+                return false;
+            HANDLE file = CreateFileA(full_path.c_str(), GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE) return false;
+            LARGE_INTEGER file_size{};
+            if (!GetFileSizeEx(file, &file_size) || file_size.QuadPart < 0 ||
+                file_size.QuadPart > 4096) {
+                CloseHandle(file);
+                return false;
+            }
+            std::vector<unsigned char> bytes(static_cast<size_t>(file_size.QuadPart));
+            DWORD read = 0;
+            const bool okay = bytes.empty() ||
+                (ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()),
+                    &read, nullptr) && read == bytes.size());
+            CloseHandle(file);
+            if (!okay) return false;
+            vcsml_bridge::rpc::ValueHeader result_value{};
+            result_value.field_id = 1;
+            result_value.value_type = vcsml_bridge::rpc::ValueBytes;
+            result_value.value_size = static_cast<uint32_t>(bytes.size());
+            response.resize(sizeof(result_value) + bytes.size());
+            std::memcpy(response.data(), &result_value, sizeof(result_value));
+            if (!bytes.empty())
+                std::memcpy(response.data() + sizeof(result_value),
+                    bytes.data(), bytes.size());
             break;
         }
 

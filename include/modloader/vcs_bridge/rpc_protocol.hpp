@@ -97,7 +97,8 @@ enum CallbackMethod : uint32_t {
 
 enum ServiceMethod : uint32_t {
     ServiceGetGameRoot = 0x2000u,
-    ServiceResolveGameFilePath = 0x2001u
+    ServiceResolveGameFilePath = 0x2001u,
+    ServiceReadGameFile = 0x2002u
 };
 static const uint16_t kServiceDescriptorVersion = 1u;
 

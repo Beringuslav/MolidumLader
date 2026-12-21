@@ -4711,6 +4711,77 @@ bool BridgeRpcServiceResolveGameFilePath(
     return true;
 }
 
+bool BridgeRpcServiceReadGameFile(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    if (!arguments || argument_size < sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    vcsml_bridge::rpc::ValueHeader value{};
+    std::memcpy(&value, arguments, sizeof(value));
+    if (value.field_id != 1 || value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+        value.flags != vcsml_bridge::rpc::ValueFlagNone ||
+        value.value_size != argument_size - sizeof(value) ||
+        value.value_size == 0 ||
+        std::memchr(static_cast<const unsigned char*>(arguments) + sizeof(value),
+            0, value.value_size) != nullptr) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    const std::string relative(
+        reinterpret_cast<const char*>(
+            static_cast<const unsigned char*>(arguments) + sizeof(value)),
+        value.value_size);
+    std::string full_path;
+    if (!ResolveBridgeGameFilePath(relative, full_path)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    HANDLE file = CreateFileA(
+        vcsml_module_path::ExtendedLengthPathA(full_path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 ||
+        static_cast<ULONGLONG>(size.QuadPart) >
+            vcsml_bridge::rpc::kDefaultMaxPayload -
+                sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        CloseHandle(file);
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    std::vector<unsigned char> bytes;
+    try {
+        bytes.resize(static_cast<size_t>(size.QuadPart));
+    } catch (...) {
+        CloseHandle(file);
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    DWORD read = 0;
+    const bool read_ok = bytes.empty() ||
+        (ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()),
+            &read, nullptr) && read == bytes.size());
+    CloseHandle(file);
+    if (!read_ok) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueBytes,
+            bytes.empty() ? nullptr : bytes.data(),
+            static_cast<uint32_t>(bytes.size()), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 struct BridgeRpcServiceDescriptor {
     uint32_t service_id;
     uint16_t descriptor_version;
@@ -4728,7 +4799,12 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         &BridgeRpcServiceGetGameRoot},
     {vcsml_bridge::rpc::ServiceResolveGameFilePath,
         vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 1, 2048, 32768,
-        &BridgeRpcServiceResolveGameFilePath}
+        &BridgeRpcServiceResolveGameFilePath},
+    {vcsml_bridge::rpc::ServiceReadGameFile,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 1, 2048,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix),
+        &BridgeRpcServiceReadGameFile}
 };
 
 bool DispatchBridgeRpcService(
@@ -5038,6 +5114,30 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     return offer;
 }
 
+bool IsBridgeServiceReadGameFileCall(
+    const std::vector<unsigned char>& payload) {
+    if (payload.size() < sizeof(vcsml_bridge::rpc::CallPrefix) +
+            sizeof(vcsml_bridge::rpc::ValueHeader))
+        return false;
+    vcsml_bridge::rpc::CallPrefix call{};
+    std::memcpy(&call, payload.data(), sizeof(call));
+    if (!vcsml_bridge::rpc::ValidateCallPrefix(call, 1))
+        return false;
+    const unsigned char* arguments = payload.data() + sizeof(call);
+    const uint32_t argument_size = static_cast<uint32_t>(
+        payload.size() - sizeof(call));
+    if (!vcsml_bridge::rpc::ValidateValueSequence(arguments, argument_size, 1))
+        return false;
+    vcsml_bridge::rpc::ValueHeader value{};
+    std::memcpy(&value, arguments, sizeof(value));
+    return value.field_id == 1 &&
+        value.value_type == vcsml_bridge::rpc::ValueUtf8 &&
+        value.flags == vcsml_bridge::rpc::ValueFlagNone &&
+        value.value_size == argument_size - sizeof(value) &&
+        value.value_size != 0 &&
+        std::memchr(arguments + sizeof(value), 0, value.value_size) == nullptr;
+}
+
 bool BridgeRpcHostLoop(BridgeWorker* worker) {
     if (!worker || worker->pipe == INVALID_HANDLE_VALUE) return false;
     for (;;) {
@@ -5061,8 +5161,13 @@ bool BridgeRpcHostLoop(BridgeWorker* worker) {
         // ReadGameFile is the first production event source. Deliver it before
         // servicing the request so the callback can use nested host services
         // while the plugin's calling thread waits for this response.
-        if (request.method_id == vcsml_bridge::ReadGameFile &&
-            payload.size() > 1 && payload.back() == 0) {
+        const bool legacy_file_read =
+            request.method_id == vcsml_bridge::ReadGameFile &&
+            payload.size() > 1 && payload.back() == 0;
+        const bool typed_file_read =
+            request.method_id == vcsml_bridge::rpc::ServiceReadGameFile &&
+            IsBridgeServiceReadGameFileCall(payload);
+        if (legacy_file_read || typed_file_read) {
             std::vector<BridgeCallbackRegistration> callbacks;
             AcquireSRWLockShared(&worker->callback_lock);
             try {

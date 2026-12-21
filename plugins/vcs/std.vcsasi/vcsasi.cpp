@@ -4998,29 +4998,31 @@ bool ProcessBridgeRpcRequest(
     return true;
 }
 
-bool InvokeBridgeCallback(
+bool InvokeBridgeCallbackWithArguments(
     BridgeWorker* worker, const BridgeCallbackRegistration& registration,
-    uint32_t event_kind) {
-    if (!IsBridgeCallbackRegistered(worker, registration))
-        return true;
+    uint16_t argument_count, const void* arguments, uint32_t argument_size,
+    vcsml_bridge::rpc::ResponsePrefix* result_prefix,
+    std::vector<unsigned char>& result) {
+    result.clear();
+    if (result_prefix) *result_prefix = {};
+    if (!worker || (argument_size != 0 && !arguments) ||
+        argument_size > registration.max_argument_size ||
+        argument_size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::CallbackEventPrefix)) ||
+        !IsBridgeCallbackRegistered(worker, registration))
+        return false;
 
-    const vcsml_bridge::rpc::ValueHeader argument_header{
-        1, vcsml_bridge::rpc::ValueUInt32,
-        vcsml_bridge::rpc::ValueFlagNone, sizeof(event_kind)};
     vcsml_bridge::rpc::CallbackEventPrefix event{};
     event.registration_token = registration.token;
     event.callback_id = registration.callback_id;
-    event.argument_count = 1;
-    event.arguments_size = static_cast<uint32_t>(
-        sizeof(argument_header) + sizeof(event_kind));
+    event.argument_count = argument_count;
+    event.arguments_size = argument_size;
 
     std::vector<unsigned char> event_payload(
-        sizeof(event) + event.arguments_size);
+        sizeof(event) + static_cast<size_t>(argument_size));
     std::memcpy(event_payload.data(), &event, sizeof(event));
-    std::memcpy(event_payload.data() + sizeof(event),
-        &argument_header, sizeof(argument_header));
-    std::memcpy(event_payload.data() + sizeof(event) + sizeof(argument_header),
-        &event_kind, sizeof(event_kind));
+    if (argument_size)
+        std::memcpy(event_payload.data() + sizeof(event), arguments, argument_size);
 
     vcsml_bridge::rpc::MessageHeader event_header{};
     event_header.magic = vcsml_bridge::rpc::kMagic;
@@ -5037,7 +5039,8 @@ bool InvokeBridgeCallback(
     event_header.method_id = registration.callback_id;
 
     if (!vcsml_bridge::rpc::ValidateCallbackEventFrame(event_header, event,
-            event_payload.data() + sizeof(event), event.arguments_size))
+            argument_size ? event_payload.data() + sizeof(event) : nullptr,
+            argument_size))
         return false;
     {
         ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
@@ -5075,9 +5078,14 @@ bool InvokeBridgeCallback(
                 return false;
             vcsml_bridge::rpc::ResponsePrefix prefix{};
             std::memcpy(&prefix, response.data(), sizeof(prefix));
-            if (prefix.status > vcsml_bridge::rpc::StatusUnsupportedFeature ||
-                prefix.diagnostic_size > response.size() - sizeof(prefix))
+            const uint32_t body_size = static_cast<uint32_t>(
+                response.size() - sizeof(prefix));
+            if (!vcsml_bridge::rpc::ValidateCallbackResponse(prefix, body_size) ||
+                prefix.status != vcsml_bridge::rpc::StatusSuccess)
                 return false;
+            const size_t result_offset = sizeof(prefix) + prefix.diagnostic_size;
+            result.assign(response.begin() + result_offset, response.end());
+            if (result_prefix) *result_prefix = prefix;
             return true;
         }
 
@@ -5098,6 +5106,20 @@ bool InvokeBridgeCallback(
                 nested_payload, nested_keep_running) || !nested_keep_running)
             return false;
     }
+}
+
+bool InvokeBridgeCallback(
+    BridgeWorker* worker, const BridgeCallbackRegistration& registration,
+    uint32_t event_kind) {
+    const vcsml_bridge::rpc::ValueHeader argument_header{
+        1, vcsml_bridge::rpc::ValueUInt32,
+        vcsml_bridge::rpc::ValueFlagNone, sizeof(event_kind)};
+    unsigned char arguments[sizeof(argument_header) + sizeof(event_kind)]{};
+    std::memcpy(arguments, &argument_header, sizeof(argument_header));
+    std::memcpy(arguments + sizeof(argument_header), &event_kind, sizeof(event_kind));
+    std::vector<unsigned char> ignored_result;
+    return InvokeBridgeCallbackWithArguments(worker, registration, 1,
+        arguments, static_cast<uint32_t>(sizeof(arguments)), nullptr, ignored_result);
 }
 
 vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {

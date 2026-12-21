@@ -229,6 +229,26 @@ bool TestCallbackWireContract() {
     shutdown.flags = HeaderFlagControl;
     if (!Check(ValidateHeader(shutdown, kDefaultMaxPayload),
             "empty shutdown control event must remain valid")) return false;
+
+    ResponsePrefix callback_response{};
+    callback_response.status = StatusSuccess;
+    if (!Check(ValidateCallbackResponse(callback_response, 4),
+            "successful callback response with a four-byte result should pass"))
+        return false;
+    callback_response.diagnostic_size = 5;
+    if (!Check(!ValidateCallbackResponse(callback_response, 4),
+            "callback diagnostic length beyond the response body must fail"))
+        return false;
+    callback_response.diagnostic_size = 0;
+    callback_response.flags = 1;
+    if (!Check(!ValidateCallbackResponse(callback_response, 4),
+            "unknown callback response flags must fail"))
+        return false;
+    callback_response.flags = 0;
+    callback_response.status = StatusUnsupportedFeature + 1;
+    if (!Check(!ValidateCallbackResponse(callback_response, 4),
+            "unknown callback response status must fail"))
+        return false;
     return true;
 }
 

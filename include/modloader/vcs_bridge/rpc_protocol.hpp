@@ -389,6 +389,13 @@ inline bool ValidateCallbackUnregistration(
         request.callback_id != 0 && request.reserved == 0;
 }
 
+inline bool ValidateCallbackResponse(
+    const ResponsePrefix& prefix, uint32_t body_size) {
+    return prefix.status <= StatusUnsupportedFeature &&
+        prefix.flags == 0 &&
+        prefix.diagnostic_size <= body_size;
+}
+
 inline bool IsHookNameByteValid(unsigned char value) {
     return value >= 0x21u && value <= 0x7eu;
 }

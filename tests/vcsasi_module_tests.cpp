@@ -1176,6 +1176,51 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
 }
 
 
+
+void TestDynamicCrtAccessStatAndWideDirectoryRedirects(
+    HMODULE parent, const std::string& root, const std::string& module_directory) {
+    using ParentStatusProbeFn = DWORD (WINAPI *)(void);
+    const auto access_stat_probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtAccessStatProbe"));
+    const DWORD access_stat_status = access_stat_probe
+        ? access_stat_probe() : 0xFFFFFFFFu;
+    std::cout << "[native module tests] dynamic CRT access/stat operations="
+        << access_stat_status << std::endl;
+    Require((access_stat_status & 0x80000000u) == 0 && access_stat_status >= 8,
+        "Dynamic CRT _access/_waccess or stat-family path operations failed.");
+
+    const auto mkdir_probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWideMkdirProbe"));
+    const DWORD mkdir_status = mkdir_probe ? mkdir_probe() : MAXDWORD;
+    Require(mkdir_status == 0,
+        "Dynamically resolved CRT _wmkdir did not create its module-local directory.");
+    const std::string module_directory_path =
+        module_directory + "\\dynamic-crt-wide-dir";
+    const std::string root_directory_path = root + "dynamic-crt-wide-dir";
+    Require(GetFileAttributesA(module_directory_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(root_directory_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved CRT _wmkdir created its directory outside the module folder.");
+
+    const std::string module_file_path =
+        module_directory_path + "\\wide.marker";
+    HANDLE file = CreateFileA(module_file_path.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(file != INVALID_HANDLE_VALUE,
+        "Could not create the wide CRT unlink fixture inside the module directory.");
+    CloseHandle(file);
+
+    const auto unlink_rmdir_probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtWideUnlinkRmdirProbe"));
+    const DWORD unlink_rmdir_status = unlink_rmdir_probe
+        ? unlink_rmdir_probe() : MAXDWORD;
+    Require(unlink_rmdir_status == 0,
+        "Dynamically resolved CRT _wunlink/_wrmdir did not remove the module-local file and directory.");
+    Require(GetFileAttributesA(module_file_path.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(module_directory_path.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(root_directory_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Wide CRT unlink/rmdir left files behind or touched the game-root directory.");
+}
+
 void TestDynamicCrtStreamCreateRedirects(HMODULE parent,
     const std::string& root, const std::string& module_directory) {
     using ParentStatusProbeFn = DWORD (WINAPI *)(void);
@@ -1394,6 +1439,7 @@ void TestInstallAndUninstallNativeModule(
         "The native ASI module or its imported dependency was not loaded.");
     TestDynamicGetProcAddressRedirectSymbolCoverage(parent);
     TestDynamicCrtStreamCreateRedirects(parent, root, module_directory);
+    TestDynamicCrtAccessStatAndWideDirectoryRedirects(parent, root, module_directory);
     Require(GetFileAttributesA(
         (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "The imported dependency's DllMain did not run from the mod directory.");

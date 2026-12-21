@@ -702,3 +702,89 @@ DWORD WINAPI VcsasiParentDynamicCrtStreamCreateProbe(void) {
     if (fclose(stream) != 0) return 18;
     return 0;
 }
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtAccessStatProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 0x80000001u;
+
+    DWORD checked = 0;
+    using AccessFn = int (__cdecl *)(const char*, int);
+    using WaccessFn = int (__cdecl *)(const wchar_t*, int);
+    auto access_file = reinterpret_cast<AccessFn>(
+        GetProcAddress(crt, "_access"));
+    if (access_file) {
+        if (access_file("dynamic-crt-enum-module.marker", 0) != 0)
+            return 0x80000002u;
+        ++checked;
+    }
+    auto waccess_file = reinterpret_cast<WaccessFn>(
+        GetProcAddress(crt, "_waccess"));
+    if (waccess_file) {
+        if (waccess_file(L"dynamic-crt-wide-enum-module.marker", 0) != 0)
+            return 0x80000003u;
+        ++checked;
+    }
+
+    const char* ansi_stat_symbols[] = {
+        "_stat", "_stat32", "_stat32i64", "_stat64i32", "_stat64", "_stati64"
+    };
+    const wchar_t* wide_stat_paths[] = {
+        L"dynamic-crt-wide-enum-module.marker"
+    };
+    const char* ansi_path = "dynamic-crt-enum-module.marker";
+    alignas(16) unsigned char stat_buffer[512] = {};
+    for (const char* symbol : ansi_stat_symbols) {
+        using StatFn = int (__cdecl *)(const char*, void*);
+        auto stat_file = reinterpret_cast<StatFn>(GetProcAddress(crt, symbol));
+        if (!stat_file) continue;
+        std::memset(stat_buffer, 0, sizeof(stat_buffer));
+        if (stat_file(ansi_path, stat_buffer) != 0)
+            return 0x80000010u + checked;
+        ++checked;
+    }
+
+    const char* wide_stat_symbols[] = {
+        "_wstat", "_wstat32", "_wstat32i64", "_wstat64i32", "_wstat64", "_wstati64"
+    };
+    for (const char* symbol : wide_stat_symbols) {
+        using WstatFn = int (__cdecl *)(const wchar_t*, void*);
+        auto stat_file = reinterpret_cast<WstatFn>(GetProcAddress(crt, symbol));
+        if (!stat_file) continue;
+        std::memset(stat_buffer, 0, sizeof(stat_buffer));
+        if (stat_file(wide_stat_paths[0], stat_buffer) != 0)
+            return 0x80000020u + checked;
+        ++checked;
+    }
+    return checked;
+}
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtWideMkdirProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 1;
+    using MkdirFn = int (__cdecl *)(const wchar_t*);
+    auto make_directory = reinterpret_cast<MkdirFn>(
+        GetProcAddress(crt, "_wmkdir"));
+    if (!make_directory) return 2;
+    return make_directory(L"dynamic-crt-wide-dir") == 0 ? 0 : 3;
+}
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtWideUnlinkRmdirProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 1;
+    using UnlinkFn = int (__cdecl *)(const wchar_t*);
+    using RmdirFn = int (__cdecl *)(const wchar_t*);
+    auto unlink_file = reinterpret_cast<UnlinkFn>(
+        GetProcAddress(crt, "_wunlink"));
+    auto remove_directory = reinterpret_cast<RmdirFn>(
+        GetProcAddress(crt, "_wrmdir"));
+    if (!unlink_file || !remove_directory) return 2;
+    if (unlink_file(L"dynamic-crt-wide-dir\\wide.marker") != 0) return 3;
+    if (remove_directory(L"dynamic-crt-wide-dir") != 0) return 4;
+    return 0;
+}

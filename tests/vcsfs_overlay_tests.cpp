@@ -1912,6 +1912,23 @@ void TestVcsExtendedDataMergeCache() {
             merged.find("1 0 0 0 0 0 0 0 0") == std::string::npos,
         "The VCS SURFACEAUDIO.DAT cache did not apply the higher-priority keyed record.");
 
+    // Extended standard data is not a README: valid mod files may exceed the
+    // README parser's historical 60 KB safety bound.
+    std::string large_overlay;
+    for (int i = 0; i < 5000; ++i) {
+        large_overlay += "SURFACE_" + std::to_string(i) +
+            " 1 0 0 0 0 0 0 0 0\\n";
+    }
+    Require(large_overlay.size() > 60000,
+        "The large extended-data fixture did not exceed the README size limit.");
+    WriteText(mod_path, large_overlay);
+    InvalidateExtendedDataCachePaths();
+    Require(FindOverlayPathA("data\\\\surfaceaudio.dat", redirected_path),
+        "The VCS surface-audio merger rejected a valid extended data overlay larger than 60 KB.");
+    const std::string large_merged = ReadText(redirected_path);
+    Require(large_merged.find("SURFACE_4999 ") != std::string::npos,
+        "The VCS surface-audio merger silently dropped records from a large mod data file.");
+
     RemoveNamedFileCandidate(
         g_named_file_overlays, "surfaceaudio.dat", overlay.mod_id);
     InvalidateExtendedDataCachePaths();

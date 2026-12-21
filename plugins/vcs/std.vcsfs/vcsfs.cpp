@@ -1471,17 +1471,20 @@ bool IsReadmeTextPath(const std::string& key) {
         _stricmp(key.c_str() + dot + 1, "txt") == 0;
 }
 
-bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
+bool ReadTextFileA(
+    const std::string& full_path, std::string& content,
+    std::uint64_t maximum_bytes) {
     std::ifstream input(ExtendedLengthPathA(full_path), std::ios::binary);
     if (!input) return false;
 
     input.seekg(0, std::ios::end);
     const std::streamoff length = input.tellg();
-    if (length <= 0 || length > 60000) return false;
+    if (length <= 0 || static_cast<std::uint64_t>(length) > maximum_bytes)
+        return false;
     input.seekg(0, std::ios::beg);
 
     std::string bytes(static_cast<std::size_t>(length), '\0');
-    input.read(&bytes[0], length);
+    input.read(&bytes[0], static_cast<std::streamsize>(length));
     if (!input) return false;
 
     if (bytes.size() >= 3 &&
@@ -1528,6 +1531,18 @@ bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
 
     content = std::move(bytes);
     return true;
+}
+
+bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
+    // README files are intentionally bounded; extended game data files use
+    // the larger reader below and must not inherit this 60 KB limit.
+    return ReadTextFileA(full_path, content, 60000);
+}
+
+bool ReadExtendedDataTextFile(
+    const std::string& full_path, std::string& content) {
+    constexpr std::uint64_t kMaximumExtendedDataBytes = 64ull * 1024ull * 1024ull;
+    return ReadTextFileA(full_path, content, kMaximumExtendedDataBytes);
 }
 
 bool ParseReadmeDatDirectives(
@@ -3886,11 +3901,11 @@ bool FindExtendedDataMergeCachePathA(
 
     std::vector<std::string> sources;
     std::string source_text;
-    if (IsRegularFileA(base_path) && ReadReadmeTextFile(base_path, source_text))
+    if (IsRegularFileA(base_path) && ReadExtendedDataTextFile(base_path, source_text))
         sources.push_back(source_text);
     for (const OverlayEntry& overlay : overlays) {
         source_text.clear();
-        if (ReadReadmeTextFile(overlay.full_path, source_text))
+        if (ReadExtendedDataTextFile(overlay.full_path, source_text))
             sources.push_back(source_text);
     }
     if (sources.empty()) {

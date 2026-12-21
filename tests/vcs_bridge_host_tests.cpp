@@ -237,7 +237,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             local_offer.supported_features =
                 vcsml_bridge::rpc::FeatureRequestMultiplexing |
                 vcsml_bridge::rpc::FeatureCallbacks |
-                vcsml_bridge::rpc::FeatureRemoteHooks;
+                vcsml_bridge::rpc::FeatureRemoteHooks |
+                vcsml_bridge::rpc::FeatureSemanticAdapters;
             local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
             vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
             if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
@@ -545,7 +546,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     return false;
                 rpc_cancel_observed = true;
                 std::fprintf(stderr,
-                    "[host] verified RPC CANCEL for request=%llu\\n",
+                    "[host] verified RPC CANCEL for request=%llu\n",
                     static_cast<unsigned long long>(cancel.request_id));
                 continue;
             }
@@ -1071,6 +1072,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         "Bridge sample reached Ready with an incomplete callback/hook lifecycle.\n");
                     return false;
                 }
+                if (expect_rpc_cancel && !rpc_cancel_observed) {
+                    std::fprintf(stderr,
+                        "Bridge sample reached Ready without the expected RPC CANCEL frame.\\n");
+                    return false;
+                }
                 got_ready = true;
                 return true;
             }
@@ -1441,7 +1447,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     host_rpc_offer.supported_features =
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
         vcsml_bridge::rpc::FeatureCallbacks |
-        vcsml_bridge::rpc::FeatureRemoteHooks;
+        vcsml_bridge::rpc::FeatureRemoteHooks |
+        vcsml_bridge::rpc::FeatureSemanticAdapters;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = offer_rpc_v2
         ? static_cast<uint32_t>(sizeof(host_rpc_offer)) : 0;

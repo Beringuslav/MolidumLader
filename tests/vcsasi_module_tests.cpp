@@ -1218,10 +1218,6 @@ void TestDynamicDependencyDllPathContext(
     DeleteFileA(bass_module_path.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
-    DeleteFileA(dllmain_dependency_path.c_str());
-    DeleteFileA((module_directory + "\\vcsasi_late_dependency_fixture.dll").c_str());
-    DeleteFileA(dllmain_marker_module.c_str());
-    DeleteFileA(dllmain_dynamic_marker_module.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(root.c_str());
@@ -2327,6 +2323,12 @@ void TestInstallAndUninstallNativeModule(
     RemoveDirectoryA(conflict_directory.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
+    DeleteFileA(dllmain_dependency_path.c_str());
+    DeleteFileA((module_directory + "\\vcsasi_late_dependency_fixture.dll").c_str());
+    DeleteFileA(dllmain_marker_root.c_str());
+    DeleteFileA(dllmain_marker_module.c_str());
+    DeleteFileA(dllmain_dynamic_marker_root.c_str());
+    DeleteFileA(dllmain_dynamic_marker_module.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(modloader_directory.c_str());

@@ -3873,8 +3873,6 @@ bool ProbeBridgeExports(const char* path) {
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_INITIALIZE) != nullptr &&
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_TICK) != nullptr &&
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_SHUTDOWN) != nullptr;
-    HostLog(valid ? "bridge trace: probe exports valid" :
-        "bridge trace: probe exports missing");
 
     FreeLibrary(probe);
     return valid;

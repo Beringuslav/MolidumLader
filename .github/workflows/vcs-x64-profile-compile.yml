@@ -153,8 +153,27 @@ jobs:
         run: |
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_bridge_host_tests.cpp /I include /link /OUT:build\vcs_bridge_host_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 bridge host test compilation failed." }
-          build\vcs_bridge_host_tests.exe build\vcs-x86-worker.exe build\vcs-bridge-sample-x86.dll build\vcs-bridge-legacy-x86.dll build\vcs-bridge-path-stubs-x86.dll build\vcs-bridge-dependency-x86.dll
-          if ($LASTEXITCODE -ne 0) { throw "x86 bridge IPC smoke test failed." }
+          $stdoutLog = "build\vcs_bridge_host_tests.stdout.log"
+          $stderrLog = "build\vcs_bridge_host_tests.stderr.log"
+          Remove-Item $stdoutLog, $stderrLog -Force -ErrorAction SilentlyContinue
+          $arguments = @(
+            "build\vcs-x86-worker.exe",
+            "build\vcs-bridge-sample-x86.dll",
+            "build\vcs-bridge-legacy-x86.dll",
+            "build\vcs-bridge-path-stubs-x86.dll",
+            "build\vcs-bridge-dependency-x86.dll"
+          )
+          $testProcess = Start-Process -FilePath "build\vcs_bridge_host_tests.exe" -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+          if (-not $testProcess.WaitForExit(230000)) {
+            & taskkill.exe /PID $testProcess.Id /T /F | Out-Null
+            $testProcess.WaitForExit()
+            if (Test-Path $stdoutLog) { Write-Host "----- IPC stdout -----"; Get-Content $stdoutLog }
+            if (Test-Path $stderrLog) { Write-Host "----- IPC stderr -----"; Get-Content $stderrLog }
+            throw "x86 bridge IPC smoke test timed out after 230 seconds (process tree terminated)."
+          }
+          if (Test-Path $stdoutLog) { Write-Host "----- IPC stdout -----"; Get-Content $stdoutLog }
+          if (Test-Path $stderrLog) { Write-Host "----- IPC stderr -----"; Get-Content $stderrLog }
+          if ($testProcess.ExitCode -ne 0) { throw "x86 bridge IPC smoke test failed with exit code $($testProcess.ExitCode)." }
       - name: Build and run x64 IAT patch tests
         shell: pwsh
         run: |

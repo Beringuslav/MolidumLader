@@ -99,7 +99,19 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeUnregisterCallbackFn unregister_callback;
     // Optional RPC v2 descriptor-based host service registry.
     VCSML_BridgeInvokeServiceFn invoke_service;
+    // Optional RPC v2 remote-hook registration; available only when negotiated.
+    VCSML_BridgeRegisterHookFn register_hook;
+    VCSML_BridgeUnregisterHookFn unregister_hook;
 } VCSML_BridgeHostAPI;
+
+typedef uint32_t (__cdecl *VCSML_BridgeRegisterHookFn)(
+    uint32_t hook_id, uint16_t hook_kind, uint16_t policy,
+    uint32_t signature_id, uint16_t signature_version,
+    const char* target_module, const char* import_module, const char* symbol,
+    uint32_t callback_id, uint64_t callback_registration_token,
+    uint32_t max_argument_size, uint64_t* hook_registration_token);
+typedef uint32_t (__cdecl *VCSML_BridgeUnregisterHookFn)(
+    uint32_t hook_id, uint64_t hook_registration_token);
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
 typedef void (__cdecl *VCSML_BridgeTickFn)(void);

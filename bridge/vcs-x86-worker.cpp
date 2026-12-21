@@ -1037,6 +1037,107 @@ uint32_t __cdecl HostUnregisterCallback(
     }
 }
 
+bool GetBoundedHookStringLength(
+    const char* value, uint32_t maximum, uint16_t& length) {
+    length = 0;
+    if (!value) return false;
+    while (length <= maximum && value[length] != 0) ++length;
+    return length != 0 && length <= maximum;
+}
+
+uint32_t __cdecl HostRegisterHook(
+    uint32_t hook_id, uint16_t hook_kind, uint16_t policy,
+    uint32_t signature_id, uint16_t signature_version,
+    const char* target_module, const char* import_module, const char* symbol,
+    uint32_t callback_id, uint64_t callback_registration_token,
+    uint32_t max_argument_size, uint64_t* hook_registration_token) {
+    if (hook_registration_token) *hook_registration_token = 0;
+    if (!g_rpc_v2_active ||
+        (g_rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) == 0 ||
+        !hook_registration_token || callback_id == 0 ||
+        callback_registration_token == 0)
+        return 0;
+
+    vcsml_bridge::rpc::HookRegistrationRequest request{};
+    request.hook_id = hook_id;
+    request.descriptor_version = vcsml_bridge::rpc::kHookDescriptorVersion;
+    request.hook_kind = hook_kind;
+    request.policy = policy;
+    request.calling_convention = vcsml_bridge::rpc::HookCallingConventionWin64;
+    request.signature_id = signature_id;
+    request.signature_version = signature_version;
+    request.callback_id = callback_id;
+    request.max_argument_size = max_argument_size;
+    request.max_result_size = 0;
+    request.callback_registration_token = callback_registration_token;
+
+    uint16_t target_size = 0;
+    uint16_t import_size = 0;
+    uint16_t symbol_size = 0;
+    if (!GetBoundedHookStringLength(target_module,
+            vcsml_bridge::rpc::kMaxHookModuleName, target_size) ||
+        !GetBoundedHookStringLength(symbol,
+            vcsml_bridge::rpc::kMaxHookSymbolName, symbol_size))
+        return 0;
+    if (import_module &&
+        !GetBoundedHookStringLength(import_module,
+            vcsml_bridge::rpc::kMaxHookModuleName, import_size))
+        return 0;
+    request.target_module_size = target_size;
+    request.import_module_size = import_size;
+    request.symbol_size = symbol_size;
+
+    AcquireSRWLockShared(&g_callback_handlers_lock);
+    const auto callback = g_callback_handlers.find(callback_id);
+    const bool callback_matches = callback != g_callback_handlers.end() &&
+        callback->second.registration_token == callback_registration_token;
+    ReleaseSRWLockShared(&g_callback_handlers_lock);
+    if (!callback_matches) return 0;
+
+    const uint32_t names_size = static_cast<uint32_t>(target_size) +
+        static_cast<uint32_t>(import_size) + static_cast<uint32_t>(symbol_size);
+    std::vector<unsigned char> payload;
+    try {
+        payload.resize(sizeof(request) + names_size);
+    } catch (...) {
+        return 0;
+    }
+    std::memcpy(payload.data(), &request, sizeof(request));
+    unsigned char* names = payload.data() + sizeof(request);
+    std::memcpy(names, target_module, target_size);
+    if (import_size)
+        std::memcpy(names + target_size, import_module, import_size);
+    std::memcpy(names + target_size + import_size, symbol, symbol_size);
+    if (!vcsml_bridge::rpc::ValidateHookRegistration(
+            request, names, names_size))
+        return 0;
+
+    std::vector<unsigned char> response;
+    if (!SendRpcMessage(vcsml_bridge::rpc::MethodRegisterHook,
+            payload.data(), static_cast<uint32_t>(payload.size()), response) ||
+        response.size() != sizeof(vcsml_bridge::rpc::HookRegistrationResult))
+        return 0;
+    vcsml_bridge::rpc::HookRegistrationResult result{};
+    std::memcpy(&result, response.data(), sizeof(result));
+    if (result.hook_registration_token == 0) return 0;
+    *hook_registration_token = result.hook_registration_token;
+    return 1;
+}
+
+uint32_t __cdecl HostUnregisterHook(
+    uint32_t hook_id, uint64_t hook_registration_token) {
+    if (!g_rpc_v2_active ||
+        (g_rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) == 0 ||
+        hook_id == 0 || hook_registration_token == 0)
+        return 0;
+    vcsml_bridge::rpc::HookUnregistrationRequest request{};
+    request.hook_registration_token = hook_registration_token;
+    request.hook_id = hook_id;
+    std::vector<unsigned char> response;
+    return SendRpcMessage(vcsml_bridge::rpc::MethodUnregisterHook,
+        &request, sizeof(request), response) && response.empty() ? 1u : 0u;
+}
+
 uint32_t __cdecl HostInvokeService(
     uint32_t service_id, uint16_t descriptor_version, uint16_t argument_count,
     const void* arguments, uint32_t arguments_size, uint16_t result_count,
@@ -4485,6 +4586,10 @@ int Run(const char* pipe_name, const char* module_path) {
     }
     if (g_rpc_v2_active)
         host.invoke_service = &HostInvokeService;
+    if ((g_rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) != 0) {
+        host.register_hook = &HostRegisterHook;
+        host.unregister_hook = &HostUnregisterHook;
+    }
 
     bool initialize_called = false;
     int init_result = 0;

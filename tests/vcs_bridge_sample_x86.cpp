@@ -306,6 +306,16 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     const bool invoke_service_present =
         host->size >= offsetof(VCSML_BridgeHostAPI, invoke_service) +
             sizeof(host->invoke_service) && host->invoke_service;
+    const bool remote_hooks_fields_present =
+        host->size >= offsetof(VCSML_BridgeHostAPI, unregister_hook) +
+            sizeof(host->unregister_hook);
+    if (remote_hooks_fields_present &&
+        ((host->register_hook == nullptr) != (host->unregister_hook == nullptr)))
+        return 22;
+    if (remote_hooks_fields_present &&
+        (host->register_hook || host->unregister_hook))
+        return 23; // Incomplete production hook execution must remain unavailable.
+
     if (invoke_service_present) {
         unsigned char service_result[sizeof(vcsml_bridge::rpc::ValueHeader) + MAX_PATH] = {};
         uint32_t service_result_size = 0;

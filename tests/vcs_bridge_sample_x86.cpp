@@ -317,6 +317,39 @@ int __cdecl BridgeRemoteHookCallbackProbe(
     return SetEvent(g_remote_hook_callback_event) ? 1 : 0;
 }
 
+
+bool FindTypedResultField(
+    const void* data, uint32_t data_size, uint16_t expected_count,
+    uint32_t field_id, uint16_t expected_type,
+    const unsigned char*& value, uint32_t& value_size) {
+    value = nullptr;
+    value_size = 0;
+    if (!vcsml_bridge::rpc::ValidateValueSequence(
+            data, data_size, expected_count))
+        return false;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    uint32_t offset = 0;
+    uint32_t expected_field_id = 1;
+    bool found = false;
+    while (offset < data_size) {
+        vcsml_bridge::rpc::ValueHeader header{};
+        std::memcpy(&header, bytes + offset, sizeof(header));
+        offset += static_cast<uint32_t>(sizeof(header));
+        if (header.field_id != expected_field_id++ ||
+            header.flags != vcsml_bridge::rpc::ValueFlagNone)
+            return false;
+        if (header.field_id == field_id) {
+            if (header.value_type != expected_type)
+                return false;
+            value = bytes + offset;
+            value_size = header.value_size;
+            found = true;
+        }
+        offset += header.value_size;
+    }
+    return found && offset == data_size;
+}
+
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
@@ -408,6 +441,173 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             std::memcmp(read_result + sizeof(read_value),
                 expected_file, sizeof(expected_file) - 1) != 0)
             return 132;
+    }
+
+
+    if (invoke_service_present) {
+        unsigned char module_info_result[
+            2u * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t))] = {};
+        uint32_t module_info_result_size = 0;
+        const unsigned char* base_value = nullptr;
+        const unsigned char* image_size_value = nullptr;
+        uint32_t base_value_size = 0;
+        uint32_t image_size_value_size = 0;
+        uint64_t typed_base = 0;
+        uint64_t typed_image_size = 0;
+        uint64_t legacy_base = 0;
+        uint64_t legacy_image_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceGetMainModuleInfo,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 0,
+                nullptr, 0, 2, module_info_result, sizeof(module_info_result),
+                &module_info_result_size) ||
+            !FindTypedResultField(module_info_result, module_info_result_size,
+                2, 1, vcsml_bridge::rpc::ValueUInt64,
+                base_value, base_value_size) ||
+            base_value_size != sizeof(typed_base) ||
+            !FindTypedResultField(module_info_result, module_info_result_size,
+                2, 2, vcsml_bridge::rpc::ValueUInt64,
+                image_size_value, image_size_value_size) ||
+            image_size_value_size != sizeof(typed_image_size) ||
+            !g_host->get_main_module_info(&legacy_base, &legacy_image_size))
+            return 138;
+        std::memcpy(&typed_base, base_value, sizeof(typed_base));
+        std::memcpy(&typed_image_size, image_size_value, sizeof(typed_image_size));
+        if (typed_base != legacy_base || typed_image_size != legacy_image_size)
+            return 139;
+    }
+
+    if (invoke_service_present) {
+        char legacy_module_path[MAX_PATH] = {};
+        if (!g_host->get_module_path(legacy_module_path, sizeof(legacy_module_path)))
+            return 140;
+        unsigned char module_path_result[
+            sizeof(vcsml_bridge::rpc::ValueHeader) + MAX_PATH] = {};
+        uint32_t module_path_result_size = 0;
+        const unsigned char* path_value = nullptr;
+        uint32_t path_value_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceGetModulePath,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 0,
+                nullptr, 0, 1, module_path_result, sizeof(module_path_result),
+                &module_path_result_size) ||
+            !FindTypedResultField(module_path_result, module_path_result_size,
+                1, 1, vcsml_bridge::rpc::ValueUtf8,
+                path_value, path_value_size) ||
+            path_value_size != std::strlen(legacy_module_path) ||
+            std::memcmp(path_value, legacy_module_path, path_value_size) != 0)
+            return 141;
+    }
+
+    if (invoke_service_present) {
+        const char module_name[] = "kernel32.dll";
+        vcsml_bridge::rpc::ValueHeader module_argument{};
+        module_argument.field_id = 1;
+        module_argument.value_type = vcsml_bridge::rpc::ValueUtf8;
+        module_argument.value_size = sizeof(module_name) - 1;
+        unsigned char module_arguments[
+            sizeof(module_argument) + sizeof(module_name) - 1] = {};
+        std::memcpy(module_arguments, &module_argument, sizeof(module_argument));
+        std::memcpy(module_arguments + sizeof(module_argument),
+            module_name, sizeof(module_name) - 1);
+        unsigned char module_info_result[
+            2u * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t))] = {};
+        uint32_t module_info_result_size = 0;
+        const unsigned char* base_value = nullptr;
+        const unsigned char* size_value = nullptr;
+        uint32_t base_value_size = 0;
+        uint32_t size_value_size = 0;
+        uint64_t typed_base = 0;
+        uint64_t typed_size = 0;
+        uint64_t legacy_base = 0;
+        uint64_t legacy_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceGetModuleInfo,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
+                module_arguments, sizeof(module_arguments), 2,
+                module_info_result, sizeof(module_info_result),
+                &module_info_result_size) ||
+            !FindTypedResultField(module_info_result, module_info_result_size,
+                2, 1, vcsml_bridge::rpc::ValueUInt64,
+                base_value, base_value_size) || base_value_size != sizeof(typed_base) ||
+            !FindTypedResultField(module_info_result, module_info_result_size,
+                2, 2, vcsml_bridge::rpc::ValueUInt64,
+                size_value, size_value_size) || size_value_size != sizeof(typed_size) ||
+            !g_host->get_module_info(module_name, &legacy_base, &legacy_size))
+            return 142;
+        std::memcpy(&typed_base, base_value, sizeof(typed_base));
+        std::memcpy(&typed_size, size_value, sizeof(typed_size));
+        if (typed_base != legacy_base || typed_size != legacy_size)
+            return 143;
+    }
+
+    if (invoke_service_present) {
+        const char module_file_path[] = "bridge_module_probe.txt";
+        vcsml_bridge::rpc::ValueHeader path_argument{};
+        path_argument.field_id = 1;
+        path_argument.value_type = vcsml_bridge::rpc::ValueUtf8;
+        path_argument.value_size = sizeof(module_file_path) - 1;
+        unsigned char arguments[
+            sizeof(path_argument) + sizeof(module_file_path) - 1] = {};
+        std::memcpy(arguments, &path_argument, sizeof(path_argument));
+        std::memcpy(arguments + sizeof(path_argument),
+            module_file_path, sizeof(module_file_path) - 1);
+        unsigned char result[sizeof(vcsml_bridge::rpc::ValueHeader) + 64] = {};
+        uint32_t result_size = 0;
+        const unsigned char* file_value = nullptr;
+        uint32_t file_value_size = 0;
+        const char expected[] = "module-local-ok";
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadModuleFile,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
+                arguments, sizeof(arguments), 1, result, sizeof(result),
+                &result_size) ||
+            !FindTypedResultField(result, result_size, 1, 1,
+                vcsml_bridge::rpc::ValueBytes, file_value, file_value_size) ||
+            file_value_size != sizeof(expected) - 1 ||
+            std::memcmp(file_value, expected, sizeof(expected) - 1) != 0)
+            return 144;
+    }
+
+    if (invoke_service_present) {
+        const char module_file_path[] = "bridge_typed_write_probe.txt";
+        const char contents[] = "typed-module-write-ok";
+        vcsml_bridge::rpc::ValueHeader path_argument{};
+        path_argument.field_id = 1;
+        path_argument.value_type = vcsml_bridge::rpc::ValueUtf8;
+        path_argument.value_size = sizeof(module_file_path) - 1;
+        vcsml_bridge::rpc::ValueHeader data_argument{};
+        data_argument.field_id = 2;
+        data_argument.value_type = vcsml_bridge::rpc::ValueBytes;
+        data_argument.value_size = sizeof(contents) - 1;
+        unsigned char arguments[
+            sizeof(path_argument) + sizeof(module_file_path) - 1 +
+            sizeof(data_argument) + sizeof(contents) - 1] = {};
+        std::size_t offset = 0;
+        std::memcpy(arguments + offset, &path_argument, sizeof(path_argument));
+        offset += sizeof(path_argument);
+        std::memcpy(arguments + offset, module_file_path, sizeof(module_file_path) - 1);
+        offset += sizeof(module_file_path) - 1;
+        std::memcpy(arguments + offset, &data_argument, sizeof(data_argument));
+        offset += sizeof(data_argument);
+        std::memcpy(arguments + offset, contents, sizeof(contents) - 1);
+        unsigned char result[sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t)] = {};
+        uint32_t result_size = 0;
+        const unsigned char* written_value = nullptr;
+        uint32_t written_value_size = 0;
+        uint32_t written = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceWriteModuleFile,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 2,
+                arguments, sizeof(arguments), 1, result, sizeof(result),
+                &result_size) ||
+            !FindTypedResultField(result, result_size, 1, 1,
+                vcsml_bridge::rpc::ValueUInt32,
+                written_value, written_value_size) ||
+            written_value_size != sizeof(written))
+            return 145;
+        std::memcpy(&written, written_value, sizeof(written));
+        char readback[64] = {};
+        if (written != sizeof(contents) - 1 ||
+            g_host->read_module_file(module_file_path, readback,
+                sizeof(readback)) != sizeof(contents) - 1 ||
+            std::memcmp(readback, contents, sizeof(contents) - 1) != 0)
+            return 146;
     }
 
     const bool callback_api_present =

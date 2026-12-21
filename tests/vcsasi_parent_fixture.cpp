@@ -23,24 +23,15 @@ static char g_vcsasi_fixture_d3dx_path[MAX_PATH] = {};
 static char g_vcsasi_fixture_bass_path[MAX_PATH] = {};
 
 extern "C" __declspec(dllexport)
-HRESULT WINAPI D3DXCreateTextureFromFileA(void*, LPCSTR path, void*) {
-    if (!path || !path[0]) return E_INVALIDARG;
-    if (strncpy_s(g_vcsasi_fixture_d3dx_path, path, _TRUNCATE) != 0)
-        return E_FAIL;
-    return S_OK;
-}
-
-extern "C" __declspec(dllexport)
 LPCSTR WINAPI VcsasiFixtureGetD3DXPath(void) {
     return g_vcsasi_fixture_d3dx_path;
 }
 
-static char g_vcsasi_fixture_d3dx_ansi_path[MAX_PATH] = {};
 static wchar_t g_vcsasi_fixture_d3dx_wide_path[MAX_PATH] = {};
 
 static HRESULT VcsasiFixtureRecordD3DXAnsiPath(LPCSTR path) {
     if (!path || !path[0]) return E_INVALIDARG;
-    return strncpy_s(g_vcsasi_fixture_d3dx_ansi_path, path, _TRUNCATE) == 0
+    return strncpy_s(g_vcsasi_fixture_d3dx_path, path, _TRUNCATE) == 0
         ? S_OK : E_FAIL;
 }
 
@@ -52,7 +43,7 @@ static HRESULT VcsasiFixtureRecordD3DXWidePath(LPCWSTR path) {
 
 extern "C" __declspec(dllexport)
 LPCSTR WINAPI VcsasiFixtureGetLastD3DXAnsiPath(void) {
-    return g_vcsasi_fixture_d3dx_ansi_path;
+    return g_vcsasi_fixture_d3dx_path;
 }
 
 extern "C" __declspec(dllexport)

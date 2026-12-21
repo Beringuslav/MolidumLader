@@ -1205,20 +1205,29 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     const std::wstring dependency_name_w(
         dependency_name.begin(), dependency_name.end());
+    host->log("bridge sample: verifying module-local LoadLibraryA dependency");
     if (!VerifyLoadedDependency(
-            LoadLibraryA(dependency_name.c_str()), dependency_full_path))
+            LoadLibraryA(dependency_name.c_str()), dependency_full_path)) {
+        host->log("bridge sample: LoadLibraryA dependency verification failed");
         return 86;
+    }
     if (!VerifyLoadedDependency(
-            LoadLibraryW(dependency_name_w.c_str()), dependency_full_path))
+            LoadLibraryW(dependency_name_w.c_str()), dependency_full_path)) {
+        host->log("bridge sample: LoadLibraryW dependency verification failed");
         return 87;
+    }
     if (!VerifyLoadedDependency(
             LoadLibraryExA(dependency_name.c_str(), nullptr, 0),
-            dependency_full_path))
+            dependency_full_path)) {
+        host->log("bridge sample: LoadLibraryExA dependency verification failed");
         return 88;
+    }
     if (!VerifyLoadedDependency(
             LoadLibraryExW(dependency_name_w.c_str(), nullptr, 0),
-            dependency_full_path))
+            dependency_full_path)) {
+        host->log("bridge sample: LoadLibraryExW dependency verification failed");
         return 89;
+    }
 
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)

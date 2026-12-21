@@ -983,6 +983,44 @@ uint32_t __cdecl HostUnregisterCallback(
     return 1;
 }
 
+uint32_t __cdecl HostInvokeService(
+    uint32_t service_id, uint16_t descriptor_version, uint16_t argument_count,
+    const void* arguments, uint32_t arguments_size, uint16_t result_count,
+    void* result, uint32_t result_capacity, uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (!g_rpc_v2_active || service_id == 0 || !result_size ||
+        (arguments_size != 0 && !arguments) ||
+        (result_capacity != 0 && !result))
+        return 0;
+
+    vcsml_bridge::rpc::CallPrefix prefix{};
+    prefix.descriptor_version = descriptor_version;
+    prefix.argument_count = argument_count;
+    prefix.call_flags = 0;
+    std::vector<unsigned char> payload;
+    try {
+        payload.resize(sizeof(prefix) + arguments_size);
+    } catch (...) {
+        return 0;
+    }
+    std::memcpy(payload.data(), &prefix, sizeof(prefix));
+    if (arguments_size)
+        std::memcpy(payload.data() + sizeof(prefix), arguments, arguments_size);
+
+    std::vector<unsigned char> response;
+    if (!SendRpcMessage(service_id, payload.data(),
+            static_cast<uint32_t>(payload.size()), response) ||
+        response.size() > result_capacity ||
+        !vcsml_bridge::rpc::ValidateValueSequence(
+            response.empty() ? nullptr : response.data(),
+            static_cast<uint32_t>(response.size()), result_count))
+        return 0;
+    if (!response.empty())
+        std::memcpy(result, response.data(), response.size());
+    *result_size = static_cast<uint32_t>(response.size());
+    return 1;
+}
+
 bool WideToAnsi(const wchar_t* input, std::string& output) {
     output.clear();
     if (!input || !input[0]) return false;
@@ -4386,6 +4424,8 @@ int Run(const char* pipe_name, const char* module_path) {
         host.register_callback = &HostRegisterCallback;
         host.unregister_callback = &HostUnregisterCallback;
     }
+    if (g_rpc_v2_active)
+        host.invoke_service = &HostInvokeService;
 
     bool initialize_called = false;
     int init_result = 0;

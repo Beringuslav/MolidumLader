@@ -95,6 +95,12 @@ enum CallbackMethod : uint32_t {
     MethodUnregisterCallback = 0x1001u
 };
 
+enum ServiceMethod : uint32_t {
+    ServiceGetGameRoot = 0x2000u,
+    ServiceResolveGameFilePath = 0x2001u
+};
+static const uint16_t kServiceDescriptorVersion = 1u;
+
 enum CallbackFlags : uint16_t {
     CallbackFlagNone = 0,
     CallbackFlagThreadSafe = 1u << 0,
@@ -147,6 +153,13 @@ struct CallPrefix {
     uint16_t argument_count;
     uint32_t call_flags;
 };
+
+inline bool ValidateCallPrefix(
+    const CallPrefix& call, uint16_t expected_argument_count) {
+    return call.descriptor_version == kServiceDescriptorVersion &&
+        call.argument_count == expected_argument_count &&
+        call.call_flags == 0;
+}
 
 struct ResponsePrefix {
     uint32_t status;

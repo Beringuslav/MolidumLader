@@ -407,6 +407,26 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         switch (request.type) {
+        case vcsml_bridge::rpc::ServiceGetGameRoot: {
+            if (!using_rpc_v2 ||
+                payload.size() != sizeof(vcsml_bridge::rpc::CallPrefix))
+                return false;
+            vcsml_bridge::rpc::CallPrefix call{};
+            std::memcpy(&call, payload.data(), sizeof(call));
+            if (!vcsml_bridge::rpc::ValidateCallPrefix(call, 0))
+                return false;
+            vcsml_bridge::rpc::ValueHeader root_value{};
+            root_value.field_id = 1;
+            root_value.value_type = vcsml_bridge::rpc::ValueUtf8;
+            root_value.value_size = static_cast<uint32_t>(game_root.size());
+            response.resize(sizeof(root_value) + game_root.size());
+            std::memcpy(response.data(), &root_value, sizeof(root_value));
+            if (!game_root.empty())
+                std::memcpy(response.data() + sizeof(root_value),
+                    game_root.data(), game_root.size());
+            break;
+        }
+
         case Log:
             if (!payload.empty()) {
                 payload.back() = 0;

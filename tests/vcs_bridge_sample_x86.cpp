@@ -303,6 +303,32 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     if (!VerifyConcurrentRpcCalls()) return 120;
 
+    const bool invoke_service_present =
+        host->size >= offsetof(VCSML_BridgeHostAPI, invoke_service) +
+            sizeof(host->invoke_service) && host->invoke_service;
+    if (invoke_service_present) {
+        unsigned char service_result[sizeof(vcsml_bridge::rpc::ValueHeader) + MAX_PATH] = {};
+        uint32_t service_result_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceGetGameRoot,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 0,
+                nullptr, 0, 1, service_result, sizeof(service_result),
+                &service_result_size) ||
+            !vcsml_bridge::rpc::ValidateValueSequence(
+                service_result, service_result_size, 1) ||
+            service_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+            return 127;
+        vcsml_bridge::rpc::ValueHeader service_root_value{};
+        std::memcpy(&service_root_value, service_result, sizeof(service_root_value));
+        if (service_root_value.field_id != 1 ||
+            service_root_value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+            service_root_value.value_size != service_result_size -
+                sizeof(vcsml_bridge::rpc::ValueHeader) ||
+            service_root_value.value_size != std::strlen(g_game_root) ||
+            std::memcmp(service_result + sizeof(service_root_value),
+                g_game_root, service_root_value.value_size) != 0)
+            return 128;
+    }
+
     const bool callback_api_present =
         host->size >= offsetof(VCSML_BridgeHostAPI, unregister_callback) +
             sizeof(host->unregister_callback);

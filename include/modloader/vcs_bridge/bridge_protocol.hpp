@@ -65,6 +65,10 @@ typedef uint32_t (__cdecl *VCSML_BridgeRegisterCallbackFn)(
     VCSML_BridgeCallbackFn callback, uint64_t* registration_token);
 typedef uint32_t (__cdecl *VCSML_BridgeUnregisterCallbackFn)(
     uint32_t callback_id, uint64_t registration_token);
+typedef uint32_t (__cdecl *VCSML_BridgeInvokeServiceFn)(
+    uint32_t service_id, uint16_t descriptor_version, uint16_t argument_count,
+    const void* arguments, uint32_t arguments_size, uint16_t result_count,
+    void* result, uint32_t result_capacity, uint32_t* result_size);
 
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
@@ -93,6 +97,8 @@ typedef struct VCSML_BridgeHostAPI {
     // Optional callback services; check size before using these fields.
     VCSML_BridgeRegisterCallbackFn register_callback;
     VCSML_BridgeUnregisterCallbackFn unregister_callback;
+    // Optional RPC v2 descriptor-based host service registry.
+    VCSML_BridgeInvokeServiceFn invoke_service;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);

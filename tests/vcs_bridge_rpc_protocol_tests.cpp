@@ -122,6 +122,20 @@ bool TestHeaderValidation() {
     return true;
 }
 
+bool TestServiceCallPrefix() {
+    CallPrefix call{};
+    call.descriptor_version = kServiceDescriptorVersion;
+    call.argument_count = 1;
+    if (!Check(ValidateCallPrefix(call, 1),
+            "valid service call prefix should pass")) return false;
+    if (!Check(!ValidateCallPrefix(call, 0),
+            "service call argument count mismatch must be rejected")) return false;
+    call.call_flags = 1;
+    if (!Check(!ValidateCallPrefix(call, 1),
+            "unknown service call flags must be rejected")) return false;
+    return true;
+}
+
 bool TestCallbackWireContract() {
     CallbackRegistrationRequest registration{};
     registration.callback_id = 7;
@@ -259,7 +273,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestCallbackWireContract())
+        !TestTypedValues() || !TestServiceCallPrefix() ||
+        !TestCallbackWireContract())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");
     return 0;

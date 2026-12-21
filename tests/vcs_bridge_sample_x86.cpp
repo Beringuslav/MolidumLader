@@ -68,8 +68,10 @@ DWORD WINAPI ConcurrentRpcProbeThread(void* parameter) {
         char root[MAX_PATH] = {};
         if (!g_host || !g_host->get_game_root(root,
                 static_cast<uint32_t>(sizeof(root))) ||
-            _stricmp(root, probe->expected_root) != 0)
+            _stricmp(root, probe->expected_root) != 0) {
             InterlockedIncrement(&probe->failures);
+            break;
+        }
     }
     return 0;
 }
@@ -87,11 +89,13 @@ bool VerifyConcurrentRpcCalls() {
         if (!threads[created]) break;
     }
     if (created != thread_count) {
-        if (created) WaitForMultipleObjects(created, threads, TRUE, 15000);
+        if (created) WaitForMultipleObjects(created, threads, TRUE, 35000);
         for (DWORD i = 0; i < created; ++i) CloseHandle(threads[i]);
         return false;
     }
-    const DWORD wait = WaitForMultipleObjects(thread_count, threads, TRUE, 15000);
+    // SendRpcMessage has a 30-second per-call bound. Allow its first failed
+    // request to unwind, then join every thread before module teardown.
+    const DWORD wait = WaitForMultipleObjects(thread_count, threads, TRUE, 35000);
     for (DWORD i = 0; i < thread_count; ++i) CloseHandle(threads[i]);
     return wait == WAIT_OBJECT_0 &&
         InterlockedCompareExchange(&probe.failures, 0, 0) == 0;

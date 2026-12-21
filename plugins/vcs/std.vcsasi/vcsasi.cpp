@@ -5820,7 +5820,10 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
         return false;
     }
 
-    const DWORD ready_wait = WaitForSingleObject(worker->ready_event, 5000);
+    // Bridge module initialization includes bounded RPC and callback probes.
+    // The per-call RPC timeout is 30 seconds; five seconds caused the host
+    // to tear down a healthy worker before its initialization could report.
+    const DWORD ready_wait = WaitForSingleObject(worker->ready_event, 45000);
     if (ready_wait != WAIT_OBJECT_0) {
         Log("x86 bridge worker did not complete module initialization (wait result 0x%08lX): %s",
             static_cast<unsigned long>(ready_wait), module_path.c_str());

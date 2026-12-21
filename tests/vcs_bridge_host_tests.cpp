@@ -177,12 +177,20 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         MessageHeader request{};
         vcsml_bridge::rpc::MessageHeader rpc_request{};
         const bool using_rpc_v2 = rpc_v2_active;
+        std::fprintf(stderr, "[host] waiting for %s request\n",
+            using_rpc_v2 ? "RPC v2" : "legacy");
         if (using_rpc_v2) {
             if (!ReadExact(pipe, &rpc_request, sizeof(rpc_request)) ||
                 !vcsml_bridge::rpc::ValidateHeader(rpc_request,
                     vcsml_bridge::rpc::kDefaultMaxPayload) ||
-                rpc_request.message_kind != vcsml_bridge::rpc::Request)
+                rpc_request.message_kind != vcsml_bridge::rpc::Request) {
+                std::fprintf(stderr, "[host] invalid/closed RPC request header\n");
                 return false;
+            }
+            std::fprintf(stderr,
+                "[host] RPC request id=%llu method=%u payload=%u\n",
+                static_cast<unsigned long long>(rpc_request.request_id),
+                rpc_request.method_id, rpc_request.payload_size);
             request.magic = kMagic;
             request.version = kVersion;
             request.type = rpc_request.method_id;
@@ -610,8 +618,11 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         if (!send_response(response.empty() ? nullptr : response.data(),
-            static_cast<DWORD>(response.size())))
+            static_cast<DWORD>(response.size()))) {
+            std::fprintf(stderr, "[host] failed response for method=%u\n", request.type);
             return false;
+        }
+        std::fprintf(stderr, "[host] response sent for method=%u\n", request.type);
     }
 
     return got_ready;
@@ -839,6 +850,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
                 ? previous_dependency_environment : nullptr);
         return 37;
     }
+    std::fprintf(stderr, "[host] launching worker: %s\n", worker.c_str());
     const BOOL process_created = CreateProcessA(worker.c_str(), command_line.data(),
         nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, game_root, &startup, &process);
     SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
@@ -855,6 +867,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     }
     CloseHandle(process.hThread);
 
+    std::fprintf(stderr, "[host] waiting for worker pipe connection; pid=%lu\n",
+        static_cast<unsigned long>(process.dwProcessId));
     const BOOL connected = ConnectNamedPipe(pipe, nullptr);
     if (!connected && GetLastError() != ERROR_PIPE_CONNECTED) {
         TerminateProcess(process.hProcess, 10);
@@ -866,6 +880,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         return 10;
     }
 
+    std::fprintf(stderr, "[host] worker pipe connected\n");
     MessageHeader hello{};
     if (!ReadExact(pipe, &hello, sizeof(hello)) ||
         hello.magic != kMagic || hello.version != kVersion ||
@@ -905,6 +920,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
     bool rpc_v2_active = false;
+    std::fprintf(stderr, "[host] HELLO received; sending RPC offer\n");
     if (!WriteExact(pipe, &hello_response, sizeof(hello_response)) ||
         !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer)) ||
         !ServiceRequests(pipe, game_root, module_path, rpc_v2_active)) {
@@ -1140,6 +1156,9 @@ bool RunLegacyX86Rejection(const char* worker, const char* legacy_module_source)
 }
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::fprintf(stderr, "[host] test process started; argc=%d\n", argc);
     if (argc != 6) return 1;
     const int smoke_result = Run(argv[1], argv[2], argv[4], argv[5]);
     if (smoke_result != 0) return smoke_result;

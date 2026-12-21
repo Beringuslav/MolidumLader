@@ -4672,7 +4672,11 @@ bool AppendBridgeTypedValue(
     header.value_type = value_type;
     header.value_size = value_size;
     const size_t offset = output.size();
-    output.resize(offset + sizeof(header) + value_size);
+    try {
+        output.resize(offset + sizeof(header) + value_size);
+    } catch (...) {
+        return false;
+    }
     std::memcpy(output.data() + offset, &header, sizeof(header));
     if (value_size)
         std::memcpy(output.data() + offset + sizeof(header), value, value_size);
@@ -4803,6 +4807,180 @@ bool BridgeRpcServiceReadGameFile(
     return true;
 }
 
+
+bool ReadBridgeTypedField(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, uint16_t expected_type,
+    const unsigned char*& value, uint32_t& value_size) {
+    value = nullptr;
+    value_size = 0;
+    if (!vcsml_bridge::rpc::ValidateValueSequence(
+            arguments, argument_size, expected_count))
+        return false;
+    const auto* bytes = static_cast<const unsigned char*>(arguments);
+    uint32_t offset = 0;
+    uint32_t expected_field_id = 1;
+    bool found = false;
+    while (offset < argument_size) {
+        vcsml_bridge::rpc::ValueHeader header{};
+        std::memcpy(&header, bytes + offset, sizeof(header));
+        offset += static_cast<uint32_t>(sizeof(header));
+        if (header.field_id != expected_field_id++ ||
+            header.flags != vcsml_bridge::rpc::ValueFlagNone)
+            return false;
+        if (header.field_id == field_id) {
+            if (header.value_type != expected_type)
+                return false;
+            value = bytes + offset;
+            value_size = header.value_size;
+            found = true;
+        }
+        offset += header.value_size;
+    }
+    return found && offset == argument_size;
+}
+
+bool ReadBridgeTypedString(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, std::string& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueUtf8, bytes, size) ||
+        size == 0 || size > 1024 || std::memchr(bytes, 0, size) != nullptr)
+        return false;
+    try {
+        value.assign(reinterpret_cast<const char*>(bytes), size);
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+bool ReadBridgeTypedBytes(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, const unsigned char*& bytes, uint32_t& size) {
+    return ReadBridgeTypedField(arguments, argument_size, expected_count,
+        field_id, vcsml_bridge::rpc::ValueBytes, bytes, size);
+}
+
+bool BridgeRpcServiceGetMainModuleInfo(
+    BridgeWorker*, const void*, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    if (argument_size != 0) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    MainModuleInfo info{};
+    if (!GetMainImageInfo(info)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt64,
+            &info.base_address, sizeof(info.base_address), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt64,
+            &info.image_size, sizeof(info.image_size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceGetModulePath(
+    BridgeWorker* worker, const void*, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    if (!worker || argument_size != 0 || worker->module_path.empty()) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUtf8,
+            worker->module_path.data(),
+            static_cast<uint32_t>(worker->module_path.size()), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceGetModuleInfo(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    std::string module_name;
+    if (!ReadBridgeTypedString(arguments, argument_size, 1, 1, module_name)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    MainModuleInfo info{};
+    if (!GetLoadedModuleInfo(module_name.c_str(), info)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt64,
+            &info.base_address, sizeof(info.base_address), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt64,
+            &info.image_size, sizeof(info.image_size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceReadModuleFile(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    std::string relative_path;
+    if (!ReadBridgeTypedString(arguments, argument_size, 1, 1, relative_path)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    std::vector<unsigned char> contents;
+    try {
+        if (!ReadModuleResource(worker, relative_path, contents)) {
+            status = vcsml_bridge::rpc::StatusNotFound;
+            return true;
+        }
+    } catch (...) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueBytes,
+            contents.empty() ? nullptr : contents.data(),
+            static_cast<uint32_t>(contents.size()), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceWriteModuleFile(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    std::string relative_path;
+    const unsigned char* contents = nullptr;
+    uint32_t contents_size = 0;
+    if (!ReadBridgeTypedString(arguments, argument_size, 2, 1, relative_path) ||
+        !ReadBridgeTypedBytes(arguments, argument_size, 2, 2,
+            contents, contents_size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (!WriteModuleResource(worker, relative_path, contents, contents_size)) {
+        status = vcsml_bridge::rpc::StatusAccessDenied;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &contents_size, sizeof(contents_size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 struct BridgeRpcServiceDescriptor {
     uint32_t service_id;
     uint16_t descriptor_version;
@@ -4825,21 +5003,49 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 1, 2048,
         vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::ResponsePrefix),
-        &BridgeRpcServiceReadGameFile}
+        &BridgeRpcServiceReadGameFile},
+    {vcsml_bridge::rpc::ServiceGetMainModuleInfo,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 2, 0, 40,
+        &BridgeRpcServiceGetMainModuleInfo},
+    {vcsml_bridge::rpc::ServiceGetModulePath,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 1, 0, 4096,
+        &BridgeRpcServiceGetModulePath},
+    {vcsml_bridge::rpc::ServiceGetModuleInfo,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 2, 2048, 40,
+        &BridgeRpcServiceGetModuleInfo},
+    {vcsml_bridge::rpc::ServiceReadModuleFile,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 1, 2048,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix),
+        &BridgeRpcServiceReadModuleFile},
+    {vcsml_bridge::rpc::ServiceWriteModuleFile,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::CallPrefix), 16,
+        &BridgeRpcServiceWriteModuleFile}
 };
+
+const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
+    uint32_t service_id) {
+    for (const BridgeRpcServiceDescriptor& candidate : kBridgeRpcServices) {
+        if (candidate.service_id == service_id)
+            return &candidate;
+    }
+    return nullptr;
+}
 
 bool DispatchBridgeRpcService(
     BridgeWorker* worker, uint32_t service_id,
     const std::vector<unsigned char>& payload,
     std::vector<unsigned char>& response, uint32_t& status) {
-    const BridgeRpcServiceDescriptor* descriptor = nullptr;
-    for (const BridgeRpcServiceDescriptor& candidate : kBridgeRpcServices) {
-        if (candidate.service_id == service_id) {
-            descriptor = &candidate;
-            break;
-        }
-    }
+    const BridgeRpcServiceDescriptor* descriptor =
+        FindBridgeRpcServiceDescriptor(service_id);
     if (!descriptor) return false;
+    if (!worker || (worker->rpc_features &
+            vcsml_bridge::rpc::FeatureSemanticAdapters) == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return true;
+    }
 
     status = vcsml_bridge::rpc::StatusInvalidArgument;
     if (payload.size() < sizeof(vcsml_bridge::rpc::CallPrefix))
@@ -4863,6 +5069,15 @@ bool DispatchBridgeRpcService(
             response, handler_status)) {
         status = vcsml_bridge::rpc::StatusHostFailure;
         response.clear();
+        return true;
+    }
+    if (handler_status != vcsml_bridge::rpc::StatusSuccess) {
+        if (!response.empty()) {
+            status = vcsml_bridge::rpc::StatusProtocolFailure;
+            response.clear();
+        } else {
+            status = handler_status;
+        }
         return true;
     }
     if (response.size() > descriptor->max_result_size) {
@@ -5105,6 +5320,12 @@ bool ProcessBridgeRpcRequest(
     }
 
     vcsml_bridge::rpc::ResponsePrefix prefix{};
+    const BridgeRpcServiceDescriptor* service_descriptor =
+        FindBridgeRpcServiceDescriptor(request.method_id);
+    if (service_descriptor) {
+        prefix.result_schema_id = service_descriptor->service_id;
+        prefix.result_schema_version = service_descriptor->descriptor_version;
+    }
     if (response_payload.size() > vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::ResponsePrefix)) {
         prefix.status = vcsml_bridge::rpc::StatusOutOfRange;
@@ -5409,7 +5630,8 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     offer.supported_features =
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
         vcsml_bridge::rpc::FeatureCallbacks |
-        vcsml_bridge::rpc::FeatureRemoteHooks;
+        vcsml_bridge::rpc::FeatureRemoteHooks |
+        vcsml_bridge::rpc::FeatureSemanticAdapters;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;

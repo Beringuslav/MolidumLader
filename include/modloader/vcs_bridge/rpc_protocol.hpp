@@ -98,8 +98,18 @@ enum CallbackMethod : uint32_t {
 enum ServiceMethod : uint32_t {
     ServiceGetGameRoot = 0x2000u,
     ServiceResolveGameFilePath = 0x2001u,
-    ServiceReadGameFile = 0x2002u
+    ServiceReadGameFile = 0x2002u,
+    ServiceGetMainModuleInfo = 0x2003u,
+    ServiceGetModulePath = 0x2004u,
+    ServiceGetModuleInfo = 0x2005u,
+    ServiceReadModuleFile = 0x2006u,
+    ServiceWriteModuleFile = 0x2007u
 };
+
+inline bool IsServiceMethod(uint32_t method_id) {
+    return method_id >= ServiceGetGameRoot &&
+        method_id <= ServiceWriteModuleFile;
+}
 
 enum HookMethod : uint32_t {
     MethodRegisterHook = 0x1100u,

@@ -447,8 +447,20 @@ DWORD WINAPI RpcReaderThread(void*) {
 
         vcsml_bridge::rpc::ResponsePrefix prefix{};
         std::memcpy(&prefix, payload.data(), sizeof(prefix));
+        const bool service_response =
+            vcsml_bridge::rpc::IsServiceMethod(header.method_id);
+        const bool service_schema_required = service_response &&
+            (g_rpc_features & vcsml_bridge::rpc::FeatureSemanticAdapters) != 0;
         if (prefix.diagnostic_size > payload.size() - sizeof(prefix) ||
-            prefix.status > vcsml_bridge::rpc::StatusUnsupportedFeature) {
+            prefix.status > vcsml_bridge::rpc::StatusUnsupportedFeature ||
+            prefix.flags != 0 ||
+            (service_schema_required &&
+                (prefix.result_schema_id != header.method_id ||
+                 prefix.result_schema_version !=
+                    vcsml_bridge::rpc::kServiceDescriptorVersion)) ||
+            (!service_response &&
+                (prefix.result_schema_id != 0 ||
+                 prefix.result_schema_version != 0))) {
             InterlockedExchange(&g_rpc_connection_failed, 1);
             FailAllRpcRequests(vcsml_bridge::rpc::StatusProtocolFailure);
             return 1;
@@ -1143,7 +1155,10 @@ uint32_t __cdecl HostInvokeService(
     const void* arguments, uint32_t arguments_size, uint16_t result_count,
     void* result, uint32_t result_capacity, uint32_t* result_size) {
     if (result_size) *result_size = 0;
-    if (!g_rpc_v2_active || service_id == 0 || !result_size ||
+    if (!g_rpc_v2_active ||
+        (g_rpc_features & vcsml_bridge::rpc::FeatureSemanticAdapters) == 0 ||
+        descriptor_version != vcsml_bridge::rpc::kServiceDescriptorVersion ||
+        service_id == 0 || !result_size ||
         (arguments_size != 0 && !arguments) ||
         (result_capacity != 0 && !result) ||
         arguments_size > vcsml_bridge::rpc::kDefaultMaxPayload -
@@ -4455,7 +4470,8 @@ int Run(const char* pipe_name, const char* module_path) {
         local_offer.supported_features =
             vcsml_bridge::rpc::FeatureRequestMultiplexing |
             vcsml_bridge::rpc::FeatureCallbacks |
-            vcsml_bridge::rpc::FeatureRemoteHooks;
+            vcsml_bridge::rpc::FeatureRemoteHooks |
+            vcsml_bridge::rpc::FeatureSemanticAdapters;
         local_offer.required_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
         local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
         vcsml_bridge::rpc::NegotiatedProtocol expected{};
@@ -4584,7 +4600,8 @@ int Run(const char* pipe_name, const char* module_path) {
         host.register_callback = &HostRegisterCallback;
         host.unregister_callback = &HostUnregisterCallback;
     }
-    if (g_rpc_v2_active)
+    if ((g_rpc_features &
+            vcsml_bridge::rpc::FeatureSemanticAdapters) != 0)
         host.invoke_service = &HostInvokeService;
     if ((g_rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) != 0) {
         host.register_hook = &HostRegisterHook;

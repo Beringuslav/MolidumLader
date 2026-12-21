@@ -318,6 +318,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     uint64_t callback_token = 0;
     const bool callback_api_available = callback_api_present &&
         host->register_callback && host->unregister_callback;
+    char file_data[64] = {};
     if (callback_api_available &&
         (!host->register_callback(0xB3B3u, 0,
             static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ValueHeader) +
@@ -336,7 +337,6 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             return 124;
         }
 
-        char file_data[64] = {};
         const uint32_t file_size = g_host->read_game_file(
             "bridge_probe.txt", file_data, sizeof(file_data));
         const DWORD unregister_wait = WaitForSingleObject(unregister_thread, 5000);

@@ -2806,6 +2806,84 @@ void TestPathRedirectAssignmentsRemainConditional() {
 
 
 
+
+void TestDynamicPathRedirectLibraryOwnerCoverage() {
+    struct ExpectedRedirect {
+        const char* owner;
+        const char* symbol;
+        ULONG_PTR replacement;
+    };
+    const ExpectedRedirect expected[] = {
+        {"d3dx9_43.dll", "D3DXCreateTextureFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileA)},
+        {"d3dx9_43.dll", "D3DXCreateTextureFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateTextureFromFileW)},
+        {"d3dx9_43.dll", "D3DXCompileShaderFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileA)},
+        {"d3dx9_43.dll", "D3DXCompileShaderFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCompileShaderFromFileW)},
+        {"d3dx9_43.dll", "D3DXAssembleShaderFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileA)},
+        {"d3dx9_43.dll", "D3DXAssembleShaderFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXAssembleShaderFromFileW)},
+        {"d3dx9_43.dll", "D3DXCreateVolumeTextureFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileA)},
+        {"d3dx9_43.dll", "D3DXCreateVolumeTextureFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateVolumeTextureFromFileW)},
+        {"d3dx9_43.dll", "D3DXCreateCubeTextureFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileA)},
+        {"d3dx9_43.dll", "D3DXCreateCubeTextureFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateCubeTextureFromFileW)},
+        {"d3dx9_43.dll", "D3DXLoadMeshFromXA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXA)},
+        {"d3dx9_43.dll", "D3DXLoadMeshFromXW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXLoadMeshFromXW)},
+        {"d3dx9_43.dll", "D3DXCreateEffectFromFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileA)},
+        {"d3dx9_43.dll", "D3DXCreateEffectFromFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXCreateEffectFromFileW)},
+        {"d3dx9_43.dll", "D3DXSaveSurfaceToFileA",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileA)},
+        {"d3dx9_43.dll", "D3DXSaveSurfaceToFileW",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DXSaveSurfaceToFileW)},
+        {"d3dcompiler_47.dll", "D3DCompileFromFile",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DCompileFromFile)},
+        {"d3dcompiler_47.dll", "D3DReadFileToBlob",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DReadFileToBlob)},
+        {"d3dcompiler_47.dll", "D3DWriteBlobToFile",
+            reinterpret_cast<ULONG_PTR>(&RedirectD3DWriteBlobToFile)},
+        {"bass.dll", "BASS_StreamCreateFile",
+            reinterpret_cast<ULONG_PTR>(&RedirectBassStreamCreateFile)},
+        {"bass.dll", "BASS_MusicLoad",
+            reinterpret_cast<ULONG_PTR>(&RedirectBassMusicLoad)},
+        {"bass.dll", "BASS_SampleLoad",
+            reinterpret_cast<ULONG_PTR>(&RedirectBassSampleLoad)}
+    };
+
+    for (const ExpectedRedirect& entry : expected) {
+        const ULONG_PTR actual =
+            FindDynamicPathRedirect(entry.symbol, entry.owner);
+        const std::string error =
+            std::string("Dynamic path redirect owner mapping is incorrect for ") +
+            entry.owner + "!" + entry.symbol;
+        Require(actual == entry.replacement, error.c_str());
+    }
+
+    Require(FindDynamicPathRedirect(
+                "D3DXCreateTextureFromFileA", "kernelbase.dll") == 0,
+        "A D3DX path redirect was incorrectly selected for KernelBase.");
+    Require(FindDynamicPathRedirect(
+                "BASS_StreamCreateFile", "d3dx9_43.dll") == 0,
+        "A BASS path redirect was incorrectly selected for D3DX.");
+    Require(FindDynamicPathRedirect(
+                "D3DXCreateTextureFromFileA", "d3dx9_43.dll") != 0,
+        "The D3DX owner prefix did not select the D3DX path redirect table.");
+    Require(FindDynamicPathRedirect(
+                "_open", "api-ms-win-crt-filesystem-l1-1-0.dll") ==
+            reinterpret_cast<ULONG_PTR>(&RedirectOpen),
+        "The API-set CRT owner did not select the CRT path redirect table.");
+}
+
 void TestOriginalPathRedirectSymbolCoverage() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
@@ -3034,6 +3112,8 @@ int main(int argc, char** argv) {
     TestPathRedirectAssignmentsRemainConditional();
         std::cout << "[native module tests] TestOriginalPathRedirectSymbolCoverage();" << std::endl;
         TestOriginalPathRedirectSymbolCoverage();
+        std::cout << "[native module tests] TestDynamicPathRedirectLibraryOwnerCoverage();" << std::endl;
+        TestDynamicPathRedirectLibraryOwnerCoverage();
         std::cout << "[native module tests] TestUserProcessMemoryRangeValidation();" << std::endl;
         TestUserProcessMemoryRangeValidation();
         std::cout << "[native module tests] TestRelativePathValidation();" << std::endl;

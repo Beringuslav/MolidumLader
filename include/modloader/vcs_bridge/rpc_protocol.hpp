@@ -359,6 +359,11 @@ inline bool ValidateHeader(const MessageHeader& header, uint32_t max_payload) {
         header.method_id == 0)
         return false;
 
+    // CANCEL identifies its target solely through request_id. This revision
+    // defines no cancellation payload, and the host dispatcher rejects one.
+    if (header.message_kind == Cancel && header.payload_size != 0)
+        return false;
+
     if ((header.message_kind == Hello || header.message_kind == Cancel ||
          header.message_kind == ProtocolError) && header.method_id != 0)
         return false;

@@ -280,3 +280,17 @@ The descriptor validator also enforces the minimum callback argument capacity
 for the selected policy: one typed `UInt32` phase field for Before and two
 typed `UInt32` fields for After. The protocol tests use `GetTickCount` as the
 matching no-argument, `UInt32`-returning example symbol.
+
+
+### Asynchronous callback notifications for host events
+
+The production ReadGameFile event source now sends a callback EVENT with
+`request_id=0`. The worker dispatches it on its callback thread and does not
+send a RESPONSE; nested host-service requests from the callback continue over
+the normal RPC request path. The host can therefore finish the originating
+file-read service without synchronously waiting for callback execution. The
+IPC smoke test now exercises this notification path, including callback
+self-unregister rejection, concurrent unregister from a second worker thread,
+and a nested GetGameRoot request. Correlated callback requests and typed
+callback results remain available in the protocol for future synchronous
+hook policies, but are not used by this notification source.

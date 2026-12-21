@@ -5001,7 +5001,7 @@ bool ProcessBridgeRpcRequest(
 bool InvokeBridgeCallbackWithArguments(
     BridgeWorker* worker, const BridgeCallbackRegistration& registration,
     uint16_t argument_count, const void* arguments, uint32_t argument_size,
-    uint32_t max_result_size,
+    uint32_t max_result_size, bool wait_for_response,
     vcsml_bridge::rpc::ResponsePrefix* result_prefix,
     std::vector<unsigned char>& result) {
     result.clear();
@@ -5038,11 +5038,14 @@ bool InvokeBridgeCallbackWithArguments(
     event_header.header_size = static_cast<uint32_t>(sizeof(event_header));
     event_header.message_kind = vcsml_bridge::rpc::Event;
     event_header.payload_size = static_cast<uint32_t>(event_payload.size());
-    event_header.request_id = static_cast<uint64_t>(
-        InterlockedIncrement64(&worker->callback_invocation_counter));
-    if (event_header.request_id == 0)
+    event_header.request_id = 0;
+    if (wait_for_response) {
         event_header.request_id = static_cast<uint64_t>(
             InterlockedIncrement64(&worker->callback_invocation_counter));
+        if (event_header.request_id == 0)
+            event_header.request_id = static_cast<uint64_t>(
+                InterlockedIncrement64(&worker->callback_invocation_counter));
+    }
     event_header.method_id = registration.callback_id;
 
     if (!vcsml_bridge::rpc::ValidateCallbackEventFrame(event_header, event,
@@ -5056,6 +5059,9 @@ bool InvokeBridgeCallbackWithArguments(
                 static_cast<DWORD>(event_payload.size()), 5000))
             return false;
     }
+    // A zero request ID is a fire-and-forget notification. The worker's
+    // callback dispatcher still executes it, but no response is expected.
+    if (!wait_for_response) return true;
 
     const DWORD timeout_ms = 30000;
     const DWORD started = GetTickCount();
@@ -5130,7 +5136,22 @@ bool InvokeBridgeCallback(
         arguments, static_cast<uint32_t>(sizeof(arguments)),
         vcsml_bridge::rpc::kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ResponsePrefix)),
-        nullptr, ignored_result);
+        true, nullptr, ignored_result);
+}
+
+bool NotifyBridgeCallback(
+    BridgeWorker* worker, const BridgeCallbackRegistration& registration,
+    uint32_t event_kind) {
+    const vcsml_bridge::rpc::ValueHeader argument_header{
+        1, vcsml_bridge::rpc::ValueUInt32,
+        vcsml_bridge::rpc::ValueFlagNone, sizeof(event_kind)};
+    unsigned char arguments[sizeof(argument_header) + sizeof(event_kind)]{};
+    std::memcpy(arguments, &argument_header, sizeof(argument_header));
+    std::memcpy(arguments + sizeof(argument_header), &event_kind, sizeof(event_kind));
+    std::vector<unsigned char> ignored_result;
+    return InvokeBridgeCallbackWithArguments(worker, registration, 1,
+        arguments, static_cast<uint32_t>(sizeof(arguments)), 0,
+        false, nullptr, ignored_result);
 }
 
 vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
@@ -5217,7 +5238,7 @@ bool BridgeRpcHostLoop(BridgeWorker* worker) {
             ReleaseSRWLockShared(&worker->callback_lock);
 
             for (const BridgeCallbackRegistration& registration : callbacks) {
-                if (!InvokeBridgeCallback(worker, registration,
+                if (!NotifyBridgeCallback(worker, registration,
                         vcsml_bridge::rpc::CallbackEventReadGameFileRequest))
                     return false;
             }

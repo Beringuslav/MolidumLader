@@ -1,4 +1,5 @@
 # VCS x64 compile and packaging checks.
+# RPC v2 protocol ABI tests are compiled and run in both x86 and x64 configurations.
 # Registered on the default branch; this branch carries the target-specific implementation.
 name: Build MolidumLader
 

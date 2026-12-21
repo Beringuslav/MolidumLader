@@ -1084,9 +1084,9 @@ void TestDynamicDependencyDllPathContext(
     const std::string dynamic_profile_module_path = module_directory + "\\" + dynamic_profile_name;
     const std::string dynamic_profile_root_path = root + dynamic_profile_name;
     const char module_profile_contents[] =
-        "[Config]\\r\\nValue=42\\r\\nOther=module\\r\\n";
+        "[Config]\r\nValue=42\r\nOther=module\r\n";
     const char root_profile_contents[] =
-        "[Config]\\r\\nValue=7\\r\\nOther=root\\r\\n";
+        "[Config]\r\nValue=7\r\nOther=root\r\n";
     auto write_profile_fixture = [](const std::string& path,
         const char* contents, DWORD size) {
         HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,

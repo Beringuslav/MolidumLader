@@ -10,6 +10,7 @@
 #include <intrin.h>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_bridge/iat_patch.hpp>
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +35,8 @@ bool IsCleoModulePath(const std::string& path) {
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 SRWLOCK g_pipe_lock = SRWLOCK_INIT;
 uint32_t g_request_id = 1;
+volatile LONG64 g_rpc_request_id = 0;
+bool g_rpc_v2_active = false;
 volatile LONG g_shutdown_requested = 0;
 thread_local bool g_in_shutdown_callback = false;
 HMODULE g_module = nullptr;
@@ -218,8 +221,79 @@ bool WriteExact(HANDLE handle, const void* data, DWORD size) {
     return true;
 }
 
+bool SendRpcMessageSerial(uint32_t type, const void* payload,
+                          uint32_t payload_size,
+                          std::vector<unsigned char>& response) {
+    AcquireSRWLockExclusive(&g_pipe_lock);
+    struct PipeLockGuard {
+        ~PipeLockGuard() { ReleaseSRWLockExclusive(&g_pipe_lock); }
+    } guard;
+
+    if (g_pipe == INVALID_HANDLE_VALUE ||
+        payload_size > vcsml_bridge::rpc::kDefaultMaxPayload)
+        return false;
+    if (InterlockedCompareExchange(&g_shutdown_requested, 0, 0) != 0 &&
+        type != Ready && !g_in_shutdown_callback)
+        return false;
+
+    vcsml_bridge::rpc::MessageHeader header{};
+    header.magic = vcsml_bridge::rpc::kMagic;
+    header.major = vcsml_bridge::rpc::kMajorVersion;
+    header.minor = vcsml_bridge::rpc::kMinorVersion;
+    header.header_size = static_cast<uint32_t>(sizeof(header));
+    header.message_kind = vcsml_bridge::rpc::Request;
+    header.payload_size = payload_size;
+    header.request_id = static_cast<uint64_t>(InterlockedIncrement64(&g_rpc_request_id));
+    header.method_id = type;
+
+    if (!WriteExact(g_pipe, &header, sizeof(header)) ||
+        (payload_size && !WriteExact(g_pipe, payload, payload_size)))
+        return false;
+
+    for (;;) {
+        vcsml_bridge::rpc::MessageHeader reply{};
+        if (!ReadExact(g_pipe, &reply, sizeof(reply)) ||
+            !vcsml_bridge::rpc::ValidateHeader(reply,
+                vcsml_bridge::rpc::kDefaultMaxPayload))
+            return false;
+
+        std::vector<unsigned char> reply_payload(reply.payload_size);
+        if (reply.payload_size &&
+            !ReadExact(g_pipe, reply_payload.data(), reply.payload_size))
+            return false;
+
+        if (reply.message_kind == vcsml_bridge::rpc::Event) {
+            if (reply.request_id != 0 || reply.method_id != 0 ||
+                reply.flags != vcsml_bridge::rpc::HeaderFlagControl ||
+                !reply_payload.empty())
+                return false;
+            InterlockedExchange(&g_shutdown_requested, 1);
+            continue;
+        }
+
+        if (reply.message_kind != vcsml_bridge::rpc::Response ||
+            reply.request_id != header.request_id ||
+            reply.method_id != header.method_id ||
+            reply_payload.size() < sizeof(vcsml_bridge::rpc::ResponsePrefix))
+            return false;
+
+        vcsml_bridge::rpc::ResponsePrefix prefix{};
+        std::memcpy(&prefix, reply_payload.data(), sizeof(prefix));
+        if (prefix.status != vcsml_bridge::rpc::StatusSuccess ||
+            prefix.diagnostic_size > reply_payload.size() - sizeof(prefix))
+            return false;
+
+        const size_t result_offset = sizeof(prefix) + prefix.diagnostic_size;
+        response.assign(reply_payload.begin() + result_offset, reply_payload.end());
+        return true;
+    }
+}
+
 bool SendMessage(uint32_t type, const void* payload, uint32_t payload_size,
                  std::vector<unsigned char>& response) {
+    if (g_rpc_v2_active)
+        return SendRpcMessageSerial(type, payload, payload_size, response);
+
     AcquireSRWLockExclusive(&g_pipe_lock);
     struct PipeLockGuard {
         ~PipeLockGuard() { ReleaseSRWLockExclusive(&g_pipe_lock); }
@@ -3576,14 +3650,53 @@ int Run(const char* pipe_name, const char* module_path) {
     DWORD mode = PIPE_READMODE_BYTE;
     SetNamedPipeHandleState(g_pipe, &mode, nullptr, nullptr);
 
-    std::vector<unsigned char> ignored;
+    std::vector<unsigned char> hello_response;
     if (!SendMessage(Hello, module_path,
-                     static_cast<uint32_t>(std::strlen(module_path) + 1), ignored)) {
+                     static_cast<uint32_t>(std::strlen(module_path) + 1), hello_response)) {
         CloseHandle(g_pipe);
         g_pipe = INVALID_HANDLE_VALUE;
         return 12;
     }
 
+    if (hello_response.size() == sizeof(vcsml_bridge::rpc::HelloPayload)) {
+        vcsml_bridge::rpc::HelloPayload host_offer{};
+        std::memcpy(&host_offer, hello_response.data(), sizeof(host_offer));
+        vcsml_bridge::rpc::HelloPayload local_offer{};
+        local_offer.min_major = vcsml_bridge::rpc::kMajorVersion;
+        local_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
+        local_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
+        local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+        local_offer.supported_features = 0;
+        local_offer.required_features = 0;
+        local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
+        vcsml_bridge::rpc::NegotiatedProtocol expected{};
+        if (vcsml_bridge::rpc::Negotiate(local_offer, host_offer, expected) ==
+                vcsml_bridge::rpc::NegotiationSuccess) {
+            std::vector<unsigned char> upgrade_response;
+            if (!SendMessage(NegotiateRpcV2, &local_offer, sizeof(local_offer),
+                    upgrade_response)) {
+                CloseHandle(g_pipe);
+                g_pipe = INVALID_HANDLE_VALUE;
+                return 12;
+            }
+            if (upgrade_response.size() == sizeof(expected)) {
+                vcsml_bridge::rpc::NegotiatedProtocol actual{};
+                std::memcpy(&actual, upgrade_response.data(), sizeof(actual));
+                if (std::memcmp(&actual, &expected, sizeof(actual)) != 0) {
+                    CloseHandle(g_pipe);
+                    g_pipe = INVALID_HANDLE_VALUE;
+                    return 12;
+                }
+                g_rpc_v2_active = true;
+            } else if (upgrade_response.size() != sizeof(uint32_t)) {
+                CloseHandle(g_pipe);
+                g_pipe = INVALID_HANDLE_VALUE;
+                return 12;
+            }
+        }
+    }
+
+    std::vector<unsigned char> ignored;
     const auto send_ready_error = [&ignored](uint32_t error) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
@@ -3704,7 +3817,21 @@ int Run(const char* pipe_name, const char* module_path) {
             DWORD available = 0;
             if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr)) {
                 pipe_ok = false;
-            } else if (available >= sizeof(MessageHeader)) {
+            } else if (g_rpc_v2_active &&
+                       available >= sizeof(vcsml_bridge::rpc::MessageHeader)) {
+                vcsml_bridge::rpc::MessageHeader command{};
+                if (!ReadExact(g_pipe, &command, sizeof(command)) ||
+                    !vcsml_bridge::rpc::ValidateHeader(command,
+                        vcsml_bridge::rpc::kDefaultMaxPayload) ||
+                    command.message_kind != vcsml_bridge::rpc::Event ||
+                    command.request_id != 0 || command.method_id != 0 ||
+                    command.flags != vcsml_bridge::rpc::HeaderFlagControl ||
+                    command.payload_size != 0) {
+                    pipe_ok = false;
+                } else {
+                    shutdown_command = true;
+                }
+            } else if (!g_rpc_v2_active && available >= sizeof(MessageHeader)) {
                 MessageHeader command{};
                 if (!ReadExact(g_pipe, &command, sizeof(command)) ||
                     command.magic != kMagic || command.version != kVersion ||
@@ -3714,6 +3841,7 @@ int Run(const char* pipe_name, const char* module_path) {
                     shutdown_command = true;
                 }
             }
+
         }
         ReleaseSRWLockExclusive(&g_pipe_lock);
 

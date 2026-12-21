@@ -9,6 +9,7 @@
 #include <modloader/modloader.h>
 #pragma warning(pop)
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
@@ -113,6 +114,7 @@ struct BridgeWorker {
     std::string game_root;
     std::string module_path;
     bool initialized = false;
+    volatile LONG rpc_v2_enabled = 0;
     SRWLOCK pipe_write_lock = SRWLOCK_INIT;
 };
 
@@ -4285,27 +4287,12 @@ bool IsCommittedMemoryRange(std::uint64_t address, std::uint32_t size,
     return true;
 }
 
-DWORD WINAPI BridgeHostThread(void* parameter) {
-    auto* worker = static_cast<BridgeWorker*>(parameter);
-
-    for (;;) {
-        MessageHeader request{};
-        if (!ReadPipeExact(worker->pipe, &request, sizeof(request)))
-            break;
-        if (request.magic != kMagic || request.version != kVersion ||
-            request.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
-            break;
-
-        std::vector<unsigned char> payload(request.payload_size);
-        if (request.payload_size &&
-            !ReadPipeExact(worker->pipe, payload.data(), request.payload_size))
-            break;
-
-        std::vector<unsigned char> response_payload;
-        bool keep_running = true;
-        bool signal_ready = false;
-
-        switch (request.type) {
+bool DispatchBridgeRequest(BridgeWorker* worker, uint32_t request_type,
+    std::vector<unsigned char>& payload,
+    std::vector<unsigned char>& response_payload,
+    bool& keep_running, bool& signal_ready) {
+    bool known = true;
+    switch (request_type) {
         case vcsml_bridge::Ready:
             if (payload.size() != sizeof(std::uint32_t)) {
                 worker->ready_status = ERROR_INVALID_DATA;
@@ -4608,8 +4595,135 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
 
         default:
             keep_running = false;
+            known = false;
             break;
         }
+    return known;
+}
+
+vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
+    vcsml_bridge::rpc::HelloPayload offer{};
+    offer.min_major = vcsml_bridge::rpc::kMajorVersion;
+    offer.max_major = vcsml_bridge::rpc::kMajorVersion;
+    offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
+    offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+    offer.supported_features = 0;
+    offer.required_features = 0;
+    offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
+    return offer;
+}
+
+bool BridgeRpcHostLoop(BridgeWorker* worker) {
+    if (!worker || worker->pipe == INVALID_HANDLE_VALUE) return false;
+    for (;;) {
+        vcsml_bridge::rpc::MessageHeader request{};
+        if (!ReadPipeExact(worker->pipe, &request, sizeof(request)) ||
+            !vcsml_bridge::rpc::ValidateHeader(request,
+                vcsml_bridge::rpc::kDefaultMaxPayload))
+            return false;
+        if (request.message_kind == vcsml_bridge::rpc::Cancel) {
+            if (request.payload_size != 0) return false;
+            continue;
+        }
+        if (request.message_kind != vcsml_bridge::rpc::Request)
+            return false;
+
+        std::vector<unsigned char> payload(request.payload_size);
+        if (request.payload_size &&
+            !ReadPipeExact(worker->pipe, payload.data(), request.payload_size))
+            return false;
+
+        std::vector<unsigned char> response_payload;
+        bool keep_running = true;
+        bool signal_ready = false;
+        const bool known = DispatchBridgeRequest(worker, request.method_id,
+            payload, response_payload, keep_running, signal_ready);
+        if (!known) keep_running = true;
+        vcsml_bridge::rpc::ResponsePrefix prefix{};
+        if (response_payload.size() > vcsml_bridge::rpc::kDefaultMaxPayload -
+                sizeof(vcsml_bridge::rpc::ResponsePrefix)) {
+            prefix.status = vcsml_bridge::rpc::StatusOutOfRange;
+            response_payload.clear();
+        } else {
+            prefix.status = known ? vcsml_bridge::rpc::StatusSuccess
+                                  : vcsml_bridge::rpc::StatusUnsupportedMethod;
+        }
+        std::vector<unsigned char> encoded_response(
+            sizeof(prefix) + response_payload.size());
+        std::memcpy(encoded_response.data(), &prefix, sizeof(prefix));
+        if (!response_payload.empty())
+            std::memcpy(encoded_response.data() + sizeof(prefix),
+                response_payload.data(), response_payload.size());
+
+        vcsml_bridge::rpc::MessageHeader response{};
+        response.magic = vcsml_bridge::rpc::kMagic;
+        response.major = vcsml_bridge::rpc::kMajorVersion;
+        response.minor = vcsml_bridge::rpc::kMinorVersion;
+        response.header_size = static_cast<std::uint32_t>(sizeof(response));
+        response.message_kind = vcsml_bridge::rpc::Response;
+        response.payload_size = static_cast<std::uint32_t>(encoded_response.size());
+        response.request_id = request.request_id;
+        response.method_id = request.method_id;
+        {
+            ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
+            if (!WritePipeExact(worker->pipe, &response, sizeof(response), 250) ||
+                (!encoded_response.empty() && !WritePipeExact(worker->pipe,
+                    encoded_response.data(),
+                    static_cast<DWORD>(encoded_response.size()), 250)))
+                return false;
+        }
+        if (signal_ready && worker->ready_event)
+            SetEvent(worker->ready_event);
+        if (!keep_running) return false;
+    }
+}
+
+DWORD WINAPI BridgeHostThread(void* parameter) {
+    auto* worker = static_cast<BridgeWorker*>(parameter);
+
+    for (;;) {
+        MessageHeader request{};
+        if (!ReadPipeExact(worker->pipe, &request, sizeof(request)))
+            break;
+        if (request.magic != kMagic || request.version != kVersion ||
+            request.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
+            break;
+
+        std::vector<unsigned char> payload(request.payload_size);
+        if (request.payload_size &&
+            !ReadPipeExact(worker->pipe, payload.data(), request.payload_size))
+            break;
+
+        if (request.type == vcsml_bridge::NegotiateRpcV2) {
+            std::uint32_t negotiation_status =
+                vcsml_bridge::rpc::NegotiationInvalidOffer;
+            vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
+            if (payload.size() == sizeof(vcsml_bridge::rpc::HelloPayload)) {
+                vcsml_bridge::rpc::HelloPayload remote_offer{};
+                std::memcpy(&remote_offer, payload.data(), sizeof(remote_offer));
+                const auto local_offer = MakeBridgeRpcOffer();
+                negotiation_status = static_cast<std::uint32_t>(
+                    vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated));
+            }
+            if (negotiation_status != vcsml_bridge::rpc::NegotiationSuccess) {
+                if (!SendBridgeResponse(worker, request, &negotiation_status,
+                        sizeof(negotiation_status)))
+                    break;
+                continue;
+            }
+            if (!SendBridgeResponse(worker, request, &negotiated, sizeof(negotiated)))
+                break;
+            InterlockedExchange(&worker->rpc_v2_enabled, 1);
+            return BridgeRpcHostLoop(worker) ? 0u : 1u;
+        }
+
+        std::vector<unsigned char> response_payload;
+        bool keep_running = true;
+        bool signal_ready = false;
+
+        if (!DispatchBridgeRequest(worker, request.type, payload,
+                response_payload, keep_running, signal_ready))
+            keep_running = false;
 
         if (!SendBridgeResponse(worker, request,
                 response_payload.empty() ? nullptr : response_payload.data(),
@@ -4653,17 +4767,27 @@ bool StopBridgeWorker(BridgeWorker* worker) {
         // SetNamedPipeHandleState on this server handle: that API is for the
         // client endpoint. Queue the small shutdown frame using the mode
         // already configured at CreateNamedPipe time.
-        MessageHeader shutdown{};
-        shutdown.magic = kMagic;
-        shutdown.version = kVersion;
-        shutdown.type = vcsml_bridge::Shutdown;
         std::fprintf(stderr, "[vcsasi shutdown] before shutdown pipe write\\n");
         std::fflush(stderr);
         bool shutdown_queued = false;
         {
             ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
-            shutdown_queued =
-                WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
+            if (InterlockedCompareExchange(&worker->rpc_v2_enabled, 0, 0) != 0) {
+                vcsml_bridge::rpc::MessageHeader shutdown{};
+                shutdown.magic = vcsml_bridge::rpc::kMagic;
+                shutdown.major = vcsml_bridge::rpc::kMajorVersion;
+                shutdown.minor = vcsml_bridge::rpc::kMinorVersion;
+                shutdown.header_size = static_cast<std::uint32_t>(sizeof(shutdown));
+                shutdown.message_kind = vcsml_bridge::rpc::Event;
+                shutdown.flags = vcsml_bridge::rpc::HeaderFlagControl;
+                shutdown_queued = WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
+            } else {
+                MessageHeader shutdown{};
+                shutdown.magic = kMagic;
+                shutdown.version = kVersion;
+                shutdown.type = vcsml_bridge::Shutdown;
+                shutdown_queued = WritePipeExact(worker->pipe, &shutdown, sizeof(shutdown), 250);
+            }
         }
         std::fprintf(stderr, "[vcsasi shutdown] after shutdown pipe write queued=%u\\n",
             shutdown_queued ? 1u : 0u);
@@ -4842,11 +4966,14 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     hello_response.version = kVersion;
     hello_response.type = vcsml_bridge::Hello | kResponseBit;
     hello_response.request_id = hello.request_id;
+    const auto host_rpc_offer = MakeBridgeRpcOffer();
+    hello_response.payload_size = static_cast<std::uint32_t>(sizeof(host_rpc_offer));
     bool hello_response_sent = false;
     {
         ScopedBridgePipeWriteLock write_lock(worker->pipe_write_lock);
         hello_response_sent =
-            WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response));
+            WritePipeExact(worker->pipe, &hello_response, sizeof(hello_response)) &&
+            WritePipeExact(worker->pipe, &host_rpc_offer, sizeof(host_rpc_offer));
     }
     if (!hello_response_sent) {
         Log("failed to complete the x86 bridge handshake: %s", module_path.c_str());

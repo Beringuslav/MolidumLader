@@ -17,13 +17,13 @@ The bridge is a cross-process service boundary, not a transparent x86 execution 
 
 ## 2. Transport envelope
 
-RPC v2 uses a distinct fixed-width envelope. All integer fields are little-endian. The receiver validates the complete header and payload length before allocating or dispatching a message.
+RPC v2 uses a distinct fixed-width envelope. All integer fields are little-endian. The receiver validates the complete header and payload length before allocating or dispatching a message. The current v2.0 implementation rejects extended headers; the field is reserved for a future minor version that implements safe extension skipping.
 
 | Field | Width | Meaning |
 | --- | ---: | --- |
 | magic | u32 | Protocol signature, distinct from v1 if the wire layout differs. |
 | major / minor | u16 / u16 | Negotiated protocol version. Unknown major versions are rejected. |
-| header_size | u32 | Envelope size, allowing compatible header extension. |
+| header_size | u32 | Exactly 40 bytes in v2.0. Future extensions require a minor-version parser that can safely skip them. |
 | message_kind | u32 | HELLO, REQUEST, RESPONSE, EVENT, CANCEL, or PROTOCOL_ERROR. |
 | flags | u32 | Defined flags only; unknown mandatory flags cause rejection. |
 | payload_size | u32 | Exact payload byte count, bounded by the negotiated maximum. |
@@ -163,17 +163,26 @@ The following describes the implementation at the Etap B starting point (branch 
 
 The existing v1 path is a useful, working service tunnel and must remain intact. It is not yet a universal RPC system. In particular, adding callbacks on top of the current single-threaded read/write exchange would deadlock or race unless the transport is first changed to demultiplex frames and execute plugin callbacks away from the reader thread. Likewise, hook execution must be implemented as an x64-owned detour plus a typed callback contract; an x86 address cannot be installed as an x64 detour.
 
-## 10. Implementation sequence and acceptance tests
+## 10. B2a — v2 transport upgrade
+
+The first runtime migration keeps the existing exported VCSML_BridgeHostAPI v1 table and its service payload layouts unchanged. The host includes an optional RPC v2 offer in the existing v1 HELLO response. A new worker that recognizes the offer sends the v1 NegotiateRpcV2 control message; after a successful response, both sides switch that pipe to the v2 envelope. An older worker ignores the additional HELLO payload and continues using v1. A new worker receiving an empty HELLO response from an older host also stays on v1.
+
+In this first transport step, the existing service message IDs are used as v2 method IDs and their existing payloads/results remain byte-for-byte unchanged. The v2 response envelope adds a status prefix around the legacy result bytes. This avoids changing the plugin-facing ABI while the dispatcher is migrated.
+
+B2a intentionally does not advertise any optional feature bits. Calls remain serialized under the existing worker pipe lock, so only one request can be outstanding. Multiplexing, callback delivery, generic typed-value service descriptors, and bridge-managed hooks are not implemented by this step. They must be added and tested in their own milestones before the corresponding feature bits are advertised.
+
+## 11. Implementation sequence and acceptance tests
 
 Implementation is split into independently testable changes. Each commit must pass the complete GitHub Actions workflow before the next change begins.
 
 1. B0 — audit and freeze v1: document current wire layouts, message ownership, lock ordering, worker lifetime, and v1 compatibility tests.
-2. B1 — v2 wire contract: add the versioned envelope, typed-value descriptors, status codes, negotiation, and x86/x64 layout tests. Do not enable multiplexing yet.
-3. B2 — request dispatcher: add reader/demultiplexer, pending requests, bounded writes, cancellation, and concurrent-call tests.
-4. B3 — callbacks: add registration, event delivery, callback executor, reentrancy, timeout, unregister, and shutdown-race tests.
-5. B4 — host service registry: add descriptor-driven service registration and semantic VCS adapters, retaining existing v1 host services.
-6. B5 — x64 hook service: implement only explicitly supported signatures and execution contexts, with install/remove/failure and in-flight lifetime tests.
-7. B6 — ABI and stress tests: run x86/x64 layout checks, mixed-version negotiation, malformed-frame tests, concurrent callers, callback reentrancy, cancellation, worker crash, and repeated start/stop stress.
-8. B7 — integration: validate representative bridge-aware x86 modules and document unsupported legacy assumptions for Etap C.
+2. B1 — v2 wire contract: add the versioned envelope, typed-value descriptors, status codes, negotiation helpers, and x86/x64 layout tests.
+3. B2a — transport upgrade: negotiate v2 after the v1 handshake and route existing service IDs through v2 frames while preserving their v1 payload layouts. Keep one outstanding call until the dispatcher is ready.
+4. B2b — request dispatcher: add reader/demultiplexer, pending requests, bounded writes, cancellation, and concurrent-call tests.
+5. B3 — callbacks: add registration, event delivery, callback executor, reentrancy, timeout, unregister, and shutdown-race tests.
+6. B4 — host service registry: add descriptor-driven service registration and semantic VCS adapters, retaining existing v1 host services.
+7. B5 — x64 hook service: implement only explicitly supported signatures and execution contexts, with install/remove/failure and in-flight lifetime tests.
+8. B6 — ABI and stress tests: run x86/x64 layout checks, mixed-version negotiation, malformed-frame tests, concurrent callers, callback reentrancy, cancellation, worker crash, and repeated start/stop stress.
+9. B7 — integration: validate representative bridge-aware x86 modules and document unsupported legacy assumptions for Etap C.
 
 The stage is complete only when these tests pass and the bridge features work in the actual VCS x64 process. A successful compile or smoke test alone is insufficient.

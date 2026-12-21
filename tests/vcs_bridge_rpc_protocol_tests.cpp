@@ -100,6 +100,11 @@ bool TestHeaderValidation() {
             "oversized payload must be rejected")) return false;
 
     invalid = header;
+    invalid.header_size += 8;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "unsupported header extensions must be rejected")) return false;
+
+    invalid = header;
     invalid.flags = 0x80000000u;
     if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
             "unknown header flags must be rejected")) return false;

@@ -160,8 +160,7 @@ inline bool IsKnownMessageKind(uint32_t kind) {
 
 inline bool ValidateHeader(const MessageHeader& header, uint32_t max_payload) {
     if (header.magic != kMagic || header.major != kMajorVersion ||
-        header.header_size < sizeof(MessageHeader) ||
-        header.header_size > kMaxHeaderSize ||
+        header.header_size != sizeof(MessageHeader) ||
         header.payload_size > max_payload ||
         (header.flags & ~kKnownHeaderFlags) != 0 ||
         header.reserved != 0 || !IsKnownMessageKind(header.message_kind))

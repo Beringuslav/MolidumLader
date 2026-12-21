@@ -116,7 +116,8 @@ enum MessageType : uint32_t {
     QueryProcessMemory = 16,
     ReadProcessMemory = 17,
     WriteProcessMemory = 18,
-    ResolveGameFilePath = 19
+    ResolveGameFilePath = 19,
+    NegotiateRpcV2 = 20
 };
 
 #pragma pack(push, 1)

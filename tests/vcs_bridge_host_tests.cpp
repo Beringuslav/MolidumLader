@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -49,6 +50,27 @@ bool Respond(HANDLE pipe, const MessageHeader& request,
     response.request_id = request.request_id;
     return WriteExact(pipe, &response, sizeof(response)) &&
         (size == 0 || WriteExact(pipe, payload, size));
+}
+
+bool RespondRpc(HANDLE pipe, const vcsml_bridge::rpc::MessageHeader& request,
+                const void* payload, DWORD size) {
+    vcsml_bridge::rpc::ResponsePrefix prefix{};
+    prefix.status = vcsml_bridge::rpc::StatusSuccess;
+    std::vector<unsigned char> encoded(sizeof(prefix) + size);
+    std::memcpy(encoded.data(), &prefix, sizeof(prefix));
+    if (size) std::memcpy(encoded.data() + sizeof(prefix), payload, size);
+
+    vcsml_bridge::rpc::MessageHeader response{};
+    response.magic = vcsml_bridge::rpc::kMagic;
+    response.major = vcsml_bridge::rpc::kMajorVersion;
+    response.minor = vcsml_bridge::rpc::kMinorVersion;
+    response.header_size = static_cast<uint32_t>(sizeof(response));
+    response.message_kind = vcsml_bridge::rpc::Response;
+    response.payload_size = static_cast<uint32_t>(encoded.size());
+    response.request_id = request.request_id;
+    response.method_id = request.method_id;
+    return WriteExact(pipe, &response, sizeof(response)) &&
+        WriteExact(pipe, encoded.data(), static_cast<DWORD>(encoded.size()));
 }
 
 bool GetImageInfo(HMODULE module, MainModuleInfo& info) {
@@ -147,21 +169,62 @@ std::string Quote(const std::string& value) {
 }
 
 bool ServiceRequests(HANDLE pipe, const std::string& game_root,
-                     const std::string& module_path) {
+                     const std::string& module_path, bool& rpc_v2_active) {
     bool got_ready = false;
     bool shutdown_injected = false;
 
     while (!got_ready) {
         MessageHeader request{};
-        if (!ReadExact(pipe, &request, sizeof(request)) ||
-            request.magic != kMagic || request.version != kVersion ||
-            request.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
-            return false;
+        vcsml_bridge::rpc::MessageHeader rpc_request{};
+        const bool using_rpc_v2 = rpc_v2_active;
+        if (using_rpc_v2) {
+            if (!ReadExact(pipe, &rpc_request, sizeof(rpc_request)) ||
+                !vcsml_bridge::rpc::ValidateHeader(rpc_request,
+                    vcsml_bridge::rpc::kDefaultMaxPayload) ||
+                rpc_request.message_kind != vcsml_bridge::rpc::Request)
+                return false;
+            request.magic = kMagic;
+            request.version = kVersion;
+            request.type = rpc_request.method_id;
+            request.payload_size = rpc_request.payload_size;
+            request.request_id = static_cast<uint32_t>(rpc_request.request_id);
+        } else {
+            if (!ReadExact(pipe, &request, sizeof(request)) ||
+                request.magic != kMagic || request.version != kVersion ||
+                request.payload_size > VCSML_BRIDGE_MAX_MESSAGE)
+                return false;
+        }
 
         std::vector<unsigned char> payload(request.payload_size);
         if (request.payload_size &&
             !ReadExact(pipe, payload.data(), request.payload_size))
             return false;
+
+        const auto send_response = [&](const void* data, DWORD size) {
+            return using_rpc_v2
+                ? RespondRpc(pipe, rpc_request, data, size)
+                : Respond(pipe, request, data, size);
+        };
+
+        if (!using_rpc_v2 && request.type == NegotiateRpcV2) {
+            if (payload.size() != sizeof(vcsml_bridge::rpc::HelloPayload))
+                return false;
+            vcsml_bridge::rpc::HelloPayload remote_offer{};
+            std::memcpy(&remote_offer, payload.data(), sizeof(remote_offer));
+            vcsml_bridge::rpc::HelloPayload local_offer{};
+            local_offer.min_major = vcsml_bridge::rpc::kMajorVersion;
+            local_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
+            local_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
+            local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+            local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
+            vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
+            if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
+                    vcsml_bridge::rpc::NegotiationSuccess ||
+                !Respond(pipe, request, &negotiated, sizeof(negotiated)))
+                return false;
+            rpc_v2_active = true;
+            continue;
+        }
 
         std::vector<unsigned char> response;
         switch (request.type) {
@@ -176,12 +239,22 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         "bridge ABI sample read game files and accessed the x64 main image") == 0) {
                     // Queue shutdown while the plugin's final initialization
                     // RPC is awaiting its response; Ready must still complete.
-                    MessageHeader shutdown{};
-                    shutdown.magic = kMagic;
-                    shutdown.version = kVersion;
-                    shutdown.type = Shutdown;
-                    if (!WriteExact(pipe, &shutdown, sizeof(shutdown)))
-                        return false;
+                    if (using_rpc_v2) {
+                        vcsml_bridge::rpc::MessageHeader shutdown{};
+                        shutdown.magic = vcsml_bridge::rpc::kMagic;
+                        shutdown.major = vcsml_bridge::rpc::kMajorVersion;
+                        shutdown.minor = vcsml_bridge::rpc::kMinorVersion;
+                        shutdown.header_size = static_cast<uint32_t>(sizeof(shutdown));
+                        shutdown.message_kind = vcsml_bridge::rpc::Event;
+                        shutdown.flags = vcsml_bridge::rpc::HeaderFlagControl;
+                        if (!WriteExact(pipe, &shutdown, sizeof(shutdown))) return false;
+                    } else {
+                        MessageHeader shutdown{};
+                        shutdown.magic = kMagic;
+                        shutdown.version = kVersion;
+                        shutdown.type = Shutdown;
+                        if (!WriteExact(pipe, &shutdown, sizeof(shutdown))) return false;
+                    }
                     shutdown_injected = true;
                 }
             }
@@ -514,7 +587,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             {
                 uint32_t status = 1;
                 std::memcpy(&status, payload.data(), sizeof(status));
-                if (!Respond(pipe, request, nullptr, 0)) return false;
+                if (!send_response(nullptr, 0)) return false;
                 if (status != 0) {
                     std::fprintf(stderr,
                         "Bridge sample initialization failed with status %u.\n",
@@ -534,8 +607,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             return false;
         }
 
-        if (!Respond(pipe, request,
-            response.empty() ? nullptr : response.data(),
+        if (!send_response(response.empty() ? nullptr : response.data(),
             static_cast<DWORD>(response.size())))
             return false;
     }
@@ -822,8 +894,17 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     hello_response.version = kVersion;
     hello_response.type = Hello | kResponseBit;
     hello_response.request_id = hello.request_id;
+    vcsml_bridge::rpc::HelloPayload host_rpc_offer{};
+    host_rpc_offer.min_major = vcsml_bridge::rpc::kMajorVersion;
+    host_rpc_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
+    host_rpc_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
+    host_rpc_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+    host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
+    hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
+    bool rpc_v2_active = false;
     if (!WriteExact(pipe, &hello_response, sizeof(hello_response)) ||
-        !ServiceRequests(pipe, game_root, module_path)) {
+        !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer)) ||
+        !ServiceRequests(pipe, game_root, module_path, rpc_v2_active)) {
         std::fprintf(stderr, "Bridge IPC service phase failed.\n");
         TerminateProcess(process.hProcess, 13);
         WaitForSingleObject(process.hProcess, 1000);
@@ -834,11 +915,24 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         return 13;
     }
 
-    MessageHeader shutdown{};
-    shutdown.magic = kMagic;
-    shutdown.version = kVersion;
-    shutdown.type = Shutdown;
-    if (!WriteExact(pipe, &shutdown, sizeof(shutdown))) {
+    bool shutdown_sent = false;
+    if (rpc_v2_active) {
+        vcsml_bridge::rpc::MessageHeader shutdown{};
+        shutdown.magic = vcsml_bridge::rpc::kMagic;
+        shutdown.major = vcsml_bridge::rpc::kMajorVersion;
+        shutdown.minor = vcsml_bridge::rpc::kMinorVersion;
+        shutdown.header_size = static_cast<uint32_t>(sizeof(shutdown));
+        shutdown.message_kind = vcsml_bridge::rpc::Event;
+        shutdown.flags = vcsml_bridge::rpc::HeaderFlagControl;
+        shutdown_sent = WriteExact(pipe, &shutdown, sizeof(shutdown));
+    } else {
+        MessageHeader shutdown{};
+        shutdown.magic = kMagic;
+        shutdown.version = kVersion;
+        shutdown.type = Shutdown;
+        shutdown_sent = WriteExact(pipe, &shutdown, sizeof(shutdown));
+    }
+    if (!shutdown_sent) {
         std::fprintf(stderr, "Could not send bridge worker shutdown request.\\n");
     }
     const DWORD wait = WaitForSingleObject(process.hProcess, 5000);

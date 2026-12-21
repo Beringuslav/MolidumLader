@@ -2430,6 +2430,7 @@ void TestInstallAndUninstallX86BridgeModule(
     int uninstall_result = 0;
     bool worker_stopped = true;
     bool shutdown_marker_exists = true;
+    bool crash_cleanup_ok = true;
     std::string shutdown_text;
     int shutdown_result = 1;
 
@@ -2460,7 +2461,6 @@ void TestInstallAndUninstallX86BridgeModule(
             // process. This exercises hook retirement, callback cleanup,
             // pipe shutdown, and worker registry reuse across cycles.
             const unsigned int lifecycle_cycles = 4;
-            bool crash_cleanup_ok = true;
             for (unsigned int cycle = 0; cycle < lifecycle_cycles; ++cycle) {
                 // Remove prior-cycle evidence so each pass must recreate its
                 // own module-write, resolved-path, and shutdown markers.

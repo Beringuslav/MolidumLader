@@ -6,6 +6,7 @@
 
 #include <Windows.h>
 #include <modloader/vcs_bridge/iat_patch.hpp>
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -72,7 +73,6 @@ public:
         }
         state->target_module = pinned_target;
         state->import_module = pinned_import;
-        state->target_name = BaseName(target_module);
         state->import_name = import_module;
         state->symbol = symbol;
         state->hook_id = hook_id;
@@ -84,11 +84,17 @@ public:
         state->callback = callback;
         state->original = reinterpret_cast<Function>(original);
         state->idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-        if (!state->idle_event) return false;
+        if (!state->idle_event) {
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
+            return false;
+        }
         state->thunk = CreateThunk(state.get());
         if (!state->thunk) {
             CloseHandle(state->idle_event);
             state->idle_event = nullptr;
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
             return false;
         }
 
@@ -96,17 +102,25 @@ public:
         AcquireSRWLockExclusive(&states_lock_);
         bool duplicate = false;
         for (const auto& existing : states_) {
-            if (existing && existing->active &&
-                existing->target_module == pinned_target &&
-                _stricmp(existing->import_name.c_str(), import_module) == 0 &&
-                existing->symbol == symbol) {
+            if (!existing || existing->target_module != pinned_target ||
+                _stricmp(existing->import_name.c_str(), import_module) != 0 ||
+                existing->symbol != symbol)
+                continue;
+            AcquireSRWLockShared(&existing->lock);
+            const bool existing_active = existing->active;
+            ReleaseSRWLockShared(&existing->lock);
+            if (existing_active) {
                 duplicate = true;
                 break;
             }
         }
         bool stored = false;
         if (!duplicate && states_.size() < kMaxRetainedStates) {
+            AcquireSRWLockExclusive(&raw_state->lock);
+            raw_state->active = true;
+            ReleaseSRWLockExclusive(&raw_state->lock);
             try {
+                states_.reserve(states_.size() + 1);
                 states_.push_back(std::move(state));
                 stored = true;
             } catch (...) {
@@ -115,12 +129,12 @@ public:
         }
         ReleaseSRWLockExclusive(&states_lock_);
         if (!stored) {
-            if (raw_state->thunk) VirtualFree(raw_state->thunk, 0, MEM_RELEASE);
-            if (raw_state->idle_event) CloseHandle(raw_state->idle_event);
+            if (state && state->thunk) VirtualFree(state->thunk, 0, MEM_RELEASE);
+            if (state && state->idle_event) CloseHandle(state->idle_event);
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
             return false;
         }
-
-        raw_state->active = true;
         const bool applied = vcsml_iat::Apply(
             raw_state->target_module, raw_state->import_name.c_str(),
             raw_state->symbol.c_str(),
@@ -133,7 +147,9 @@ public:
             }
         }
         if (!applied || !original_matches) {
+            AcquireSRWLockExclusive(&raw_state->lock);
             raw_state->active = false;
+            ReleaseSRWLockExclusive(&raw_state->lock);
             RestorePatches(*raw_state);
             WaitForSingleObject(raw_state->idle_event, 30000);
             raw_state->context = nullptr;
@@ -150,10 +166,14 @@ public:
         AcquireSRWLockShared(&states_lock_);
         for (const auto& candidate : states_) {
             if (candidate && candidate->hook_id == hook_id &&
-                candidate->hook_token == hook_token &&
-                candidate->context == context) {
-                state = candidate.get();
-                break;
+                candidate->hook_token == hook_token) {
+                AcquireSRWLockShared(&candidate->lock);
+                const bool context_matches = candidate->context == context;
+                ReleaseSRWLockShared(&candidate->lock);
+                if (context_matches) {
+                    state = candidate.get();
+                    break;
+                }
             }
         }
         ReleaseSRWLockShared(&states_lock_);
@@ -182,8 +202,11 @@ public:
         AcquireSRWLockShared(&states_lock_);
         try {
             for (const auto& state : states_) {
-                if (state && state->context == context)
-                    pending.push_back(state.get());
+                if (!state) continue;
+                AcquireSRWLockShared(&state->lock);
+                const bool matches = state->context == context;
+                ReleaseSRWLockShared(&state->lock);
+                if (matches) pending.push_back(state.get());
             }
         } catch (...) {
             ReleaseSRWLockShared(&states_lock_);
@@ -203,7 +226,10 @@ public:
         std::size_t count = 0;
         AcquireSRWLockShared(&states_lock_);
         for (const auto& state : states_) {
-            if (state && state->active) ++count;
+            if (!state) continue;
+            AcquireSRWLockShared(&state->lock);
+            if (state->active) ++count;
+            ReleaseSRWLockShared(&state->lock);
         }
         ReleaseSRWLockShared(&states_lock_);
         return count;
@@ -216,7 +242,6 @@ private:
         SRWLOCK lock = SRWLOCK_INIT;
         HMODULE target_module = nullptr;
         HMODULE import_module = nullptr;
-        std::string target_name;
         std::string import_name;
         std::string symbol;
         uint32_t hook_id = 0;
@@ -339,7 +364,7 @@ private:
             }
         }
         if (!restored) {
-            state.patches = backup;
+            state.patches.swap(backup);
             return false;
         }
         return true;

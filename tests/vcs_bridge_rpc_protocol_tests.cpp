@@ -268,7 +268,7 @@ bool TestHookWireContract() {
     request.callback_id = 7;
     request.target_module_size = 7;
     request.import_module_size = 12;
-    request.symbol_size = 11;
+    request.symbol_size = 12;
     request.max_argument_size = 256;
     request.max_result_size = 0;
     request.callback_registration_token = 0x12345678u;
@@ -281,7 +281,7 @@ bool TestHookWireContract() {
     inline_request.hook_kind = HookKindInline;
     inline_request.import_module_size = 0;
     inline_request.target_module_size = 7;
-    inline_request.symbol_size = 11;
+    inline_request.symbol_size = 12;
     const char inline_names[] = "vcs.exe" "GetTickCount";
     if (!Check(ValidateHookRegistration(inline_request, inline_names,
             static_cast<uint32_t>(sizeof(inline_names) - 1)),

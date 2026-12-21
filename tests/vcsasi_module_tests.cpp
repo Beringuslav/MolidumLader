@@ -1177,6 +1177,76 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
 
 
 
+
+void TestDynamicCrtRenameRemoveRedirects(
+    HMODULE parent, const std::string& root, const std::string& module_directory) {
+    const std::string module_ansi_source =
+        module_directory + "\\dynamic-crt-rename-source.marker";
+    const std::string root_ansi_source =
+        root + "dynamic-crt-rename-source.marker";
+    const std::string module_ansi_destination =
+        module_directory + "\\dynamic-crt-rename-dest.marker";
+    const std::string root_ansi_destination =
+        root + "dynamic-crt-rename-dest.marker";
+
+    std::wstring module_wide_source, root_wide_source;
+    std::wstring module_wide_destination, root_wide_destination;
+    Require(vcsml_module_path::ToWide(
+                module_directory + "\\dynamic-crt-wide-rename-source.marker",
+                module_wide_source) &&
+            vcsml_module_path::ToWide(
+                root + "dynamic-crt-wide-rename-source.marker",
+                root_wide_source) &&
+            vcsml_module_path::ToWide(
+                module_directory + "\\dynamic-crt-wide-rename-dest.marker",
+                module_wide_destination) &&
+            vcsml_module_path::ToWide(
+                root + "dynamic-crt-wide-rename-dest.marker",
+                root_wide_destination),
+        "Could not convert CRT rename/remove fixture paths.");
+
+    const auto create_file = [](const std::string& path) {
+        HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(file);
+        return true;
+    };
+    const auto create_wide_file = [](const std::wstring& path) {
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        CloseHandle(file);
+        return true;
+    };
+    Require(create_file(module_ansi_source) && create_file(root_ansi_source) &&
+            create_wide_file(module_wide_source) && create_wide_file(root_wide_source),
+        "Could not prepare ANSI and wide CRT rename/remove fixtures.");
+
+    using ParentStatusProbeFn = DWORD (WINAPI *)(void);
+    const auto probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtRenameRemoveProbe"));
+    const DWORD status = probe ? probe() : MAXDWORD;
+    std::cout << "[native module tests] dynamic CRT rename/remove status="
+        << status << std::endl;
+    Require(status == 0,
+        "Dynamically resolved CRT rename/remove or wide variants failed.");
+
+    Require(GetFileAttributesA(module_ansi_source.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(module_ansi_destination.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(root_ansi_source.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(root_ansi_destination.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "ANSI CRT rename/remove did not operate on the module-local source and destination.");
+    Require(GetFileAttributesW(module_wide_source.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(module_wide_destination.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(root_wide_source.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(root_wide_destination.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Wide CRT rename/remove did not operate on the module-local source and destination.");
+
+    DeleteFileA(root_ansi_source.c_str());
+    DeleteFileW(root_wide_source.c_str());
+}
+
 void TestDynamicCrtAccessStatAndWideDirectoryRedirects(
     HMODULE parent, const std::string& root, const std::string& module_directory) {
     using ParentStatusProbeFn = DWORD (WINAPI *)(void);
@@ -1445,6 +1515,7 @@ void TestInstallAndUninstallNativeModule(
 
     Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
         "Could not switch to the game root before the native module runtime probe.");
+    TestDynamicCrtRenameRemoveRedirects(parent, root, module_directory);
     using ParentProbeFn = BOOL (WINAPI *)(void);
     const auto parent_probe = reinterpret_cast<ParentProbeFn>(
         GetProcAddress(parent, "VcsasiParentProbe"));

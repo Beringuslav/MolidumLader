@@ -788,3 +788,37 @@ DWORD WINAPI VcsasiParentDynamicCrtWideUnlinkRmdirProbe(void) {
     if (remove_directory(L"dynamic-crt-wide-dir") != 0) return 4;
     return 0;
 }
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtRenameRemoveProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 1;
+
+    using RenameFn = int (__cdecl *)(const char*, const char*);
+    using RemoveFn = int (__cdecl *)(const char*);
+    using WrenameFn = int (__cdecl *)(const wchar_t*, const wchar_t*);
+    using WremoveFn = int (__cdecl *)(const wchar_t*);
+    auto rename_file = reinterpret_cast<RenameFn>(
+        GetProcAddress(crt, "rename"));
+    auto remove_file = reinterpret_cast<RemoveFn>(
+        GetProcAddress(crt, "remove"));
+    auto wrename_file = reinterpret_cast<WrenameFn>(
+        GetProcAddress(crt, "_wrename"));
+    auto wremove_file = reinterpret_cast<WremoveFn>(
+        GetProcAddress(crt, "_wremove"));
+    if (!rename_file || !remove_file || !wrename_file || !wremove_file)
+        return 2;
+
+    if (rename_file("dynamic-crt-rename-source.marker",
+            "dynamic-crt-rename-dest.marker") != 0)
+        return 3;
+    if (remove_file("dynamic-crt-rename-dest.marker") != 0)
+        return 4;
+    if (wrename_file(L"dynamic-crt-wide-rename-source.marker",
+            L"dynamic-crt-wide-rename-dest.marker") != 0)
+        return 5;
+    if (wremove_file(L"dynamic-crt-wide-rename-dest.marker") != 0)
+        return 6;
+    return 0;
+}

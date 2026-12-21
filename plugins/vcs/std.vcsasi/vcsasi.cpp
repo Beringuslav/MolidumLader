@@ -4638,36 +4638,6 @@ bool BridgeRpcHostLoop(BridgeWorker* worker) {
             if (request.payload_size != 0) return false;
             continue;
         }
-        if (request.message_kind == vcsml_bridge::rpc::Event) {
-            if (request.request_id != 0 || request.method_id != 0 ||
-                request.flags != vcsml_bridge::rpc::HeaderFlagOptionalExtension ||
-                request.payload_size < sizeof(vcsml_bridge::rpc::CallbackResultPrefix))
-                return false;
-            std::vector<unsigned char> callback_payload(request.payload_size);
-            if (!ReadPipeExact(worker->pipe, callback_payload.data(), request.payload_size))
-                return false;
-            vcsml_bridge::rpc::CallbackResultPrefix callback_result{};
-            std::memcpy(&callback_result, callback_payload.data(), sizeof(callback_result));
-            if (callback_result.event_id == 0 || callback_result.registration_token == 0 ||
-                callback_result.callback_id == 0 ||
-                callback_result.status > vcsml_bridge::rpc::StatusUnsupportedFeature ||
-                callback_result.reserved != 0 ||
-                callback_result.result_size != callback_payload.size() - sizeof(callback_result))
-                return false;
-            AcquireSRWLockShared(&worker->callback_lock);
-            const auto registration = std::find_if(
-                worker->callback_registrations.begin(), worker->callback_registrations.end(),
-                [&callback_result](const BridgeCallbackRegistration& item) {
-                    return item.callback_id == callback_result.callback_id &&
-                        item.token == callback_result.registration_token;
-                });
-            const bool registered = registration != worker->callback_registrations.end();
-            ReleaseSRWLockShared(&worker->callback_lock);
-            if (!registered) return false;
-            Log("x86 bridge callback %u completed with status %u.",
-                callback_result.callback_id, callback_result.status);
-            continue;
-        }
         if (request.message_kind != vcsml_bridge::rpc::Request)
             return false;
 

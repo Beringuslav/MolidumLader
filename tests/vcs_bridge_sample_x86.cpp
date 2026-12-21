@@ -53,6 +53,9 @@ static volatile LONG g_callback_probe_completed = 0;
 static uint64_t g_callback_registration_token = 0;
 static HANDLE g_callback_probe_entered_event = nullptr;
 static volatile LONG g_callback_unregister_result = -1;
+static volatile LONG g_remote_hook_callback_completed = 0;
+static HANDLE g_remote_hook_callback_event = nullptr;
+static uint32_t g_remote_hook_callback_result = 0;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -279,6 +282,44 @@ int __cdecl BridgeCallbackRegistrationProbe(
     return 1;
 }
 
+int __cdecl BridgeRemoteHookCallbackProbe(
+    uint32_t callback_id, const void* arguments, uint32_t arguments_size,
+    void* result, uint32_t, uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (callback_id != 0xB4B4u || !arguments || !result ||
+        !result_size || !g_host || !g_host->get_game_root ||
+        !g_remote_hook_callback_event ||
+        !vcsml_bridge::rpc::ValidateHookCallbackArguments(
+            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::kHookSignatureVersion,
+            vcsml_bridge::rpc::HookPolicyAfter, arguments, arguments_size))
+        return 0;
+
+    const auto* bytes = static_cast<const unsigned char*>(arguments);
+    uint32_t phase = 0;
+    uint32_t original_result = 0;
+    std::memcpy(&phase, bytes + sizeof(vcsml_bridge::rpc::ValueHeader),
+        sizeof(phase));
+    const std::size_t result_offset =
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t) +
+        sizeof(vcsml_bridge::rpc::ValueHeader);
+    std::memcpy(&original_result, bytes + result_offset, sizeof(original_result));
+    if (phase != vcsml_bridge::rpc::HookCallbackPhaseAfter ||
+        original_result != 0x12345678u)
+        return 0;
+
+    // A hook notification is fire-and-forget, but the callback must still be
+    // able to issue an independent nested RPC without blocking the x64 hook.
+    char root[MAX_PATH] = {};
+    if (!g_host->get_game_root(root, sizeof(root)) ||
+        _stricmp(root, g_game_root) != 0)
+        return 0;
+
+    g_remote_hook_callback_result = original_result;
+    InterlockedExchange(&g_remote_hook_callback_completed, 1);
+    return SetEvent(g_remote_hook_callback_event) ? 1 : 0;
+}
+
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
@@ -429,6 +470,60 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (file_size != sizeof(expected) - 1 ||
             std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
             return 3;
+    }
+
+    const bool remote_hook_api_present =
+        host->size >= offsetof(VCSML_BridgeHostAPI, unregister_hook) +
+            sizeof(host->unregister_hook);
+    if (remote_hook_api_present &&
+        ((host->register_hook == nullptr) != (host->unregister_hook == nullptr)))
+        return 133;
+    if (remote_hook_api_present && host->register_hook && host->unregister_hook) {
+        const uint32_t callback_argument_capacity = static_cast<uint32_t>(
+            2u * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t)));
+        uint64_t remote_callback_token = 0;
+        g_remote_hook_callback_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!g_remote_hook_callback_event) return 134;
+        if (!host->register_callback ||
+            !host->register_callback(0xB4B4u,
+                vcsml_bridge::rpc::CallbackFlagDropIfBusy,
+                callback_argument_capacity, &BridgeRemoteHookCallbackProbe,
+                &remote_callback_token) || remote_callback_token == 0) {
+            CloseHandle(g_remote_hook_callback_event);
+            g_remote_hook_callback_event = nullptr;
+            return 135;
+        }
+
+        uint64_t remote_hook_token = 0;
+        const uint32_t hook_registered = host->register_hook(
+            0xC4C4u, vcsml_bridge::rpc::HookKindIat,
+            vcsml_bridge::rpc::HookPolicyAfter,
+            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::kHookSignatureVersion,
+            "vcs_bridge_host_tests.exe", "kernel32.dll", "GetTickCount",
+            0xB4B4u, remote_callback_token, callback_argument_capacity,
+            &remote_hook_token);
+        if (!hook_registered || remote_hook_token == 0) {
+            host->unregister_callback(0xB4B4u, remote_callback_token);
+            CloseHandle(g_remote_hook_callback_event);
+            g_remote_hook_callback_event = nullptr;
+            return 136;
+        }
+
+        const DWORD callback_wait = WaitForSingleObject(
+            g_remote_hook_callback_event, 5000);
+        const bool callback_valid = callback_wait == WAIT_OBJECT_0 &&
+            InterlockedCompareExchange(
+                &g_remote_hook_callback_completed, 0, 0) == 1 &&
+            g_remote_hook_callback_result == 0x12345678u;
+        const bool hook_unregistered =
+            host->unregister_hook(0xC4C4u, remote_hook_token) != 0;
+        const bool callback_unregistered =
+            host->unregister_callback(0xB4B4u, remote_callback_token) != 0;
+        CloseHandle(g_remote_hook_callback_event);
+        g_remote_hook_callback_event = nullptr;
+        if (!callback_valid || !hook_unregistered || !callback_unregistered)
+            return 137;
     }
 
     if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +

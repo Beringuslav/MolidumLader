@@ -132,10 +132,12 @@ enum HookSignature : uint32_t {
     HookSignatureWin64UInt32NoArgs = 1u
 };
 
+static const uint16_t kHookSignatureVersion = 1u;
+
 inline bool IsSupportedHookSignature(uint32_t signature_id,
                                      uint16_t signature_version) {
     return signature_id == HookSignatureWin64UInt32NoArgs &&
-        signature_version == 1u;
+        signature_version == kHookSignatureVersion;
 }
 
 inline bool IsSupportedHookPolicy(uint32_t signature_id,

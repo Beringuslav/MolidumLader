@@ -153,8 +153,10 @@ bool TestTypedValues() {
 
 } // namespace
 
+static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
+    "RPC v2 tests require a supported pointer width");
+
 int main() {
-    if (sizeof(void*) != 4 && sizeof(void*) != 8) return 2;
     if (!TestNegotiation() || !TestHeaderValidation() || !TestTypedValues())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");

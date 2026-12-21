@@ -1175,6 +1175,99 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
     RemoveDirectoryA(root.c_str());
 }
 
+void TestDynamicGetProcAddressRedirectSymbolCoverage(HMODULE parent) {
+    using DynamicResolveFn = FARPROC (WINAPI *)(HMODULE, LPCSTR);
+    const auto resolve = reinterpret_cast<DynamicResolveFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicResolve"));
+    Require(resolve != nullptr,
+        "The parent fixture did not expose its dynamic GetProcAddress resolver.");
+
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    Require(kernel32 != nullptr,
+        "Could not locate kernel32 for dynamic Win32 redirect coverage.");
+
+    const char* win32_symbols[] = {
+        "GetProcAddress",
+        "GetModuleFileNameA", "GetModuleFileNameW",
+        "SetCurrentDirectoryA", "SetCurrentDirectoryW",
+        "CreateFileA", "CreateFileW",
+        "DeleteFileA", "DeleteFileW",
+        "CopyFileA", "CopyFileW",
+        "MoveFileA", "MoveFileW",
+        "MoveFileExA", "MoveFileExW",
+        "FindFirstFileA", "FindFirstFileW",
+        "FindFirstFileExA", "FindFirstFileExW",
+        "CreateDirectoryA", "CreateDirectoryW",
+        "CreateDirectoryExA", "CreateDirectoryExW",
+        "GetFileAttributesA", "GetFileAttributesW",
+        "GetFileAttributesExA", "GetFileAttributesExW",
+        "LoadLibraryA", "LoadLibraryW",
+        "LoadLibraryExA", "LoadLibraryExW",
+        "GetPrivateProfileIntA", "GetPrivateProfileIntW",
+        "GetPrivateProfileSectionA", "GetPrivateProfileSectionW",
+        "GetPrivateProfileSectionNamesA", "GetPrivateProfileSectionNamesW",
+        "GetPrivateProfileStringA", "GetPrivateProfileStringW",
+        "GetPrivateProfileStructA", "GetPrivateProfileStructW",
+        "WritePrivateProfileSectionA", "WritePrivateProfileSectionW",
+        "WritePrivateProfileStringA", "WritePrivateProfileStringW",
+        "WritePrivateProfileStructA", "WritePrivateProfileStructW"
+    };
+    for (const char* symbol : win32_symbols) {
+        const FARPROC original = ::GetProcAddress(kernel32, symbol);
+        const std::string error =
+            std::string("kernel32 did not export dynamic path API ") + symbol;
+        Require(original != nullptr, error.c_str());
+        const FARPROC redirected = resolve(kernel32, symbol);
+        const std::string redirect_error =
+            std::string("GetProcAddress did not redirect kernel32 path API ") + symbol;
+        Require(redirected != nullptr && redirected != original,
+            redirect_error.c_str());
+    }
+
+    const char* crt_symbols[] = {
+        "_access", "_waccess", "_open", "_wopen", "_sopen", "_wsopen",
+        "_stat", "_wstat", "_stat64", "_wstat64",
+        "_stat32", "_wstat32", "_stat32i64", "_wstat32i64",
+        "_stat64i32", "_wstat64i32", "_stati64", "_wstati64",
+        "_findfirst", "_wfindfirst", "_findfirst64", "_wfindfirst64",
+        "_findfirsti64", "_wfindfirsti64", "_findfirst32", "_wfindfirst32",
+        "_findfirst32i64", "_wfindfirst32i64",
+        "_findfirst64i32", "_wfindfirst64i32",
+        "_unlink", "_wunlink", "_mkdir", "_wmkdir", "_rmdir", "_wrmdir",
+        "fopen", "freopen", "fopen_s", "freopen_s",
+        "rename", "remove", "_wfopen", "_wfreopen",
+        "_wfopen_s", "_wfreopen_s", "_wrename", "_wremove"
+    };
+
+    HMODULE crt_modules[] = {
+        LoadLibraryA("ucrtbase.dll"),
+        LoadLibraryA("msvcrt.dll")
+    };
+    std::size_t checked_crt_exports = 0;
+    for (HMODULE crt : crt_modules) {
+        if (!crt) continue;
+        for (const char* symbol : crt_symbols) {
+            const FARPROC original = ::GetProcAddress(crt, symbol);
+            if (!original) continue;
+            ++checked_crt_exports;
+            const FARPROC redirected = resolve(crt, symbol);
+            const std::string error =
+                std::string("GetProcAddress did not redirect CRT path API ") + symbol;
+            Require(redirected != nullptr && redirected != original,
+                error.c_str());
+        }
+    }
+    for (HMODULE crt : crt_modules)
+        if (crt) FreeLibrary(crt);
+
+    std::cout << "[native module tests] dynamic GetProcAddress redirected "
+        << (sizeof(win32_symbols) / sizeof(win32_symbols[0]))
+        << " Win32 path exports and " << checked_crt_exports
+        << " available CRT path exports." << std::endl;
+    Require(checked_crt_exports >= 20,
+        "The runtime exposed too few CRT path exports to verify dynamic redirection.");
+}
+
 void TestInstallAndUninstallNativeModule(
     const char* parent_fixture_source, const char* dependency_fixture_source) {
     Require(parent_fixture_source && dependency_fixture_source,
@@ -1252,6 +1345,7 @@ void TestInstallAndUninstallNativeModule(
     HMODULE dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
     Require(parent != nullptr && dependency != nullptr,
         "The native ASI module or its imported dependency was not loaded.");
+    TestDynamicGetProcAddressRedirectSymbolCoverage(parent);
     Require(GetFileAttributesA(
         (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "The imported dependency's DllMain did not run from the mod directory.");

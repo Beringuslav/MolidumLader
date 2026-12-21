@@ -632,3 +632,8 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideDirectoryProbe(
     if (create_directory_ex(template_path, new_ex_path, nullptr) == FALSE) return 105;
     return 0;
 }
+
+extern "C" __declspec(dllexport)
+FARPROC WINAPI VcsasiParentDynamicResolve(HMODULE module, LPCSTR symbol) {
+    return GetProcAddress(module, symbol);
+}

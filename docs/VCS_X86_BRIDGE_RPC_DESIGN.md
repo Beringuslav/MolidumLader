@@ -237,3 +237,16 @@ The first B5 substep defines a versioned, data-only registration contract for ho
 The protocol validator rejects unknown kinds, policies, calling conventions and flags; empty or oversized names; path-bearing module identities; inconsistent IAT/inline fields; missing callback capabilities; nonzero reserved fields; and mismatched payload lengths. The x86 and x64 protocol test builds validate the same wire layout. This is only the wire-contract milestone: the production host does not advertise FeatureRemoteHooks, and no hook is installed by this contract alone.
 
 The existing x64 inline helper is not yet a safe general trampoline engine: it copies displaced bytes verbatim and does not decode or relocate relative branches, calls, or RIP-relative operands. Its current tests verify byte copying and jump layout, not execution of relocated instructions. B5 runtime must therefore use a decoder/relocator or restrict supported prologues through a real instruction-boundary validator before enabling inline hooks. No arbitrary x86 callback address may be used as an x64 detour.
+
+
+### Callback result bounds (B5b prerequisite)
+
+The production host now preserves the callback response body and its schema
+metadata instead of discarding the worker's result. The host-side invocation
+helper accepts an explicit maximum result size, rejects responses whose
+diagnostic prefix or result body exceeds the negotiated bound, and treats a
+callback that was concurrently unregistered after the host took its event
+snapshot as a skipped delivery rather than a broken worker connection.
+The existing game-file-read notification retains the protocol maximum; a
+future remote hook descriptor must pass its signature-specific result limit.
+This does not yet install or advertise remote hooks.

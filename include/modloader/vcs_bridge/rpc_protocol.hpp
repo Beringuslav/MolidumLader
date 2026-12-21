@@ -390,10 +390,12 @@ inline bool ValidateCallbackUnregistration(
 }
 
 inline bool ValidateCallbackResponse(
-    const ResponsePrefix& prefix, uint32_t body_size) {
+    const ResponsePrefix& prefix, uint32_t body_size,
+    uint32_t max_result_size) {
     return prefix.status <= StatusUnsupportedFeature &&
         prefix.flags == 0 &&
-        prefix.diagnostic_size <= body_size;
+        prefix.diagnostic_size <= body_size &&
+        body_size - prefix.diagnostic_size <= max_result_size;
 }
 
 inline bool IsHookNameByteValid(unsigned char value) {

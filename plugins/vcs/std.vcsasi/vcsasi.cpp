@@ -5001,6 +5001,7 @@ bool ProcessBridgeRpcRequest(
 bool InvokeBridgeCallbackWithArguments(
     BridgeWorker* worker, const BridgeCallbackRegistration& registration,
     uint16_t argument_count, const void* arguments, uint32_t argument_size,
+    uint32_t max_result_size,
     vcsml_bridge::rpc::ResponsePrefix* result_prefix,
     std::vector<unsigned char>& result) {
     result.clear();
@@ -5008,7 +5009,9 @@ bool InvokeBridgeCallbackWithArguments(
     if (!worker || (argument_size != 0 && !arguments) ||
         argument_size > registration.max_argument_size ||
         argument_size > vcsml_bridge::rpc::kDefaultMaxPayload -
-            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::CallbackEventPrefix)))
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::CallbackEventPrefix)) ||
+        max_result_size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ResponsePrefix)))
         return false;
     // The host snapshots registrations before delivering an event. A plugin
     // may unregister between that snapshot and this call; treat that race as
@@ -5084,7 +5087,8 @@ bool InvokeBridgeCallbackWithArguments(
             std::memcpy(&prefix, response.data(), sizeof(prefix));
             const uint32_t body_size = static_cast<uint32_t>(
                 response.size() - sizeof(prefix));
-            if (!vcsml_bridge::rpc::ValidateCallbackResponse(prefix, body_size) ||
+            if (!vcsml_bridge::rpc::ValidateCallbackResponse(
+                    prefix, body_size, max_result_size) ||
                 prefix.status != vcsml_bridge::rpc::StatusSuccess)
                 return false;
             const size_t result_offset = sizeof(prefix) + prefix.diagnostic_size;
@@ -5123,7 +5127,10 @@ bool InvokeBridgeCallback(
     std::memcpy(arguments + sizeof(argument_header), &event_kind, sizeof(event_kind));
     std::vector<unsigned char> ignored_result;
     return InvokeBridgeCallbackWithArguments(worker, registration, 1,
-        arguments, static_cast<uint32_t>(sizeof(arguments)), nullptr, ignored_result);
+        arguments, static_cast<uint32_t>(sizeof(arguments)),
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ResponsePrefix)),
+        nullptr, ignored_result);
 }
 
 vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {

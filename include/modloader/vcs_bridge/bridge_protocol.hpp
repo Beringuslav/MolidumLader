@@ -70,6 +70,15 @@ typedef uint32_t (__cdecl *VCSML_BridgeInvokeServiceFn)(
     const void* arguments, uint32_t arguments_size, uint16_t result_count,
     void* result, uint32_t result_capacity, uint32_t* result_size);
 
+typedef uint32_t (__cdecl *VCSML_BridgeRegisterHookFn)(
+    uint32_t hook_id, uint16_t hook_kind, uint16_t policy,
+    uint32_t signature_id, uint16_t signature_version,
+    const char* target_module, const char* import_module, const char* symbol,
+    uint32_t callback_id, uint64_t callback_registration_token,
+    uint32_t max_argument_size, uint64_t* hook_registration_token);
+typedef uint32_t (__cdecl *VCSML_BridgeUnregisterHookFn)(
+    uint32_t hook_id, uint64_t hook_registration_token);
+
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
     uint32_t abi_version;
@@ -103,15 +112,6 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeRegisterHookFn register_hook;
     VCSML_BridgeUnregisterHookFn unregister_hook;
 } VCSML_BridgeHostAPI;
-
-typedef uint32_t (__cdecl *VCSML_BridgeRegisterHookFn)(
-    uint32_t hook_id, uint16_t hook_kind, uint16_t policy,
-    uint32_t signature_id, uint16_t signature_version,
-    const char* target_module, const char* import_module, const char* symbol,
-    uint32_t callback_id, uint64_t callback_registration_token,
-    uint32_t max_argument_size, uint64_t* hook_registration_token);
-typedef uint32_t (__cdecl *VCSML_BridgeUnregisterHookFn)(
-    uint32_t hook_id, uint64_t hook_registration_token);
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);
 typedef void (__cdecl *VCSML_BridgeTickFn)(void);

@@ -2342,10 +2342,12 @@ void TestInstallAndUninstallNativeModule(
 }
 
 void TestInstallAndUninstallX86BridgeModule(
-    const char* bridge_sample_path, const char* path_stubs_path) {
+    const char* bridge_sample_path, const char* path_stubs_path,
+    const char* dependency_path) {
     Require(bridge_sample_path && bridge_sample_path[0] &&
-        path_stubs_path && path_stubs_path[0],
-        "The x86 bridge sample and path-stub DLL paths were not supplied by the test runner.");
+        path_stubs_path && path_stubs_path[0] &&
+        dependency_path && dependency_path[0],
+        "The x86 bridge sample, path-stub DLL, and dependency DLL paths were not supplied by the test runner.");
 
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
@@ -2373,6 +2375,10 @@ void TestInstallAndUninstallX86BridgeModule(
         module_directory + "\\vcs-bridge-path-stubs-x86.dll";
     Require(CopyFileA(path_stubs_path, path_stubs_destination.c_str(), FALSE) != FALSE,
         "Could not copy the x86 bridge path-stub dependency beside the sample ASI.");
+    const std::string dependency_destination =
+        module_directory + "\\bridge_dependency_x86.dll";
+    Require(CopyFileA(dependency_path, dependency_destination.c_str(), FALSE) != FALSE,
+        "Could not copy the x86 bridge runtime dependency beside the sample ASI.");
 
     const auto write_text = [](const std::string& path, const char* contents) {
         HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -2390,6 +2396,8 @@ void TestInstallAndUninstallX86BridgeModule(
     write_text(root + "bridge_resolve_probe.txt", "resolve-path-ok");
     write_text(root + "bridge_module_probe.txt", "root-translation-ok");
     write_text(module_directory + "\\bridge_module_probe.txt", "module-local-ok");
+    write_text(root + "bridge_dependency_probe.txt", "r");
+    write_text(module_directory + "\\bridge_dependency_probe.txt", "m");
     write_text(root + "bridge_profile.ini", "[bridge]\r\npath=root-profile\r\n");
     write_text(module_directory + "\\bridge_profile.ini",
         "[bridge]\r\npath=module-profile\r\n");
@@ -2657,6 +2665,7 @@ void TestInstallAndUninstallX86BridgeModule(
     RemoveDirectoryA(root_only_cwd_directory.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_destination.c_str());
+    DeleteFileA(dependency_destination.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(modloader_directory.c_str());
@@ -3561,7 +3570,7 @@ void TestRelativePathValidation() {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc == 7, "Expected parent, dependency, x86 bridge sample, path-stub and VCS plugin API DLL fixture paths.");
+        Require(argc == 8, "Expected parent, dependency, x86 bridge sample, path-stub, x86 bridge dependency, and VCS plugin API DLL fixture paths.");
         std::cout << "[native module tests] TestAmd64PeAccepted();" << std::endl;
         TestAmd64PeAccepted();
         std::cout << "[native module tests] TestX86PeRejected();" << std::endl;
@@ -3572,8 +3581,8 @@ int main(int argc, char** argv) {
         TestX86BridgeExportDetection(argv[3]);
         std::cout << "[native module tests] TestGetBehaviourRejectsLegacyX86WithoutBridge();" << std::endl;
         TestGetBehaviourRejectsLegacyX86WithoutBridge();
-        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4]);" << std::endl;
-        TestInstallAndUninstallX86BridgeModule(argv[3], argv[4]);
+        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);" << std::endl;
+        TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);
         std::cout << "[native module tests] TestMalformedOptionalHeaderRejected();" << std::endl;
         TestMalformedOptionalHeaderRejected();
         std::cout << "[native module tests] TestOriginalBehaviourOverrideSemantics();" << std::endl;
@@ -3591,12 +3600,12 @@ int main(int argc, char** argv) {
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;
         TestWorkerExecutablePathSupportsLongModulePaths();
         TestOriginalModuleExtensionFiltering();
-        std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);" << std::endl;
-        TestVcsPluginDllRecognition(argv[5], argv[6], argv[2]);
-        std::cout << "[native module tests] TestVcsPluginApiVersionSelection(argv[5], argv[6], argv[2]);" << std::endl;
-        TestVcsPluginApiVersionSelection(argv[5], argv[6], argv[2]);
-        std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[5], argv[6]);" << std::endl;
-        TestVcsPluginApiInitialization(argv[5], argv[6]);
+        std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[6], argv[7], argv[2]);" << std::endl;
+        TestVcsPluginDllRecognition(argv[6], argv[7], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiVersionSelection(argv[6], argv[7], argv[2]);" << std::endl;
+        TestVcsPluginApiVersionSelection(argv[6], argv[7], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[6], argv[7]);" << std::endl;
+        TestVcsPluginApiInitialization(argv[6], argv[7]);
         std::cout << "[native module tests] TestVcsPluginCandidateCountUpdatesExistingContexts();" << std::endl;
         TestVcsPluginCandidateCountUpdatesExistingContexts();
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;

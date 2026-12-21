@@ -1293,6 +1293,15 @@ void TestInstallAndUninstallNativeModule(
         GetFileAttributesA((root + "dynamic-winapi.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved WritePrivateProfileStringA did not create its new INI in the module directory.");
     DeleteFileA((module_directory + "\\dynamic-winapi.ini").c_str());
+    const char* profile_files[] = {
+        "dynamic-winapi-section.ini", "dynamic-winapi-struct.ini"
+    };
+    for (const char* name : profile_files) {
+        Require(GetFileAttributesA((module_directory + "\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesA((root + name).c_str()) == INVALID_FILE_ATTRIBUTES,
+            "Dynamically resolved WritePrivateProfileSection/StructA did not use the module directory.");
+        DeleteFileA((module_directory + "\\" + name).c_str());
+    }
     const char* dynamic_winapi_files[] = {
         "dynamic-winapi-source.marker", "dynamic-winapi-copy.marker",
         "dynamic-winapi-moved.marker"
@@ -1324,6 +1333,15 @@ void TestInstallAndUninstallNativeModule(
         GetFileAttributesA((root + "dynamic-winapi-wide.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved WritePrivateProfileStringW did not create its new INI in the module directory.");
     DeleteFileA((module_directory + "\\dynamic-winapi-wide.ini").c_str());
+    const char* wide_profile_files[] = {
+        "dynamic-winapi-wide-section.ini", "dynamic-winapi-wide-struct.ini"
+    };
+    for (const char* name : wide_profile_files) {
+        Require(GetFileAttributesA((module_directory + "\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesA((root + name).c_str()) == INVALID_FILE_ATTRIBUTES,
+            "Dynamically resolved WritePrivateProfileSection/StructW did not use the module directory.");
+        DeleteFileA((module_directory + "\\" + name).c_str());
+    }
     const char* dynamic_winapi_wide_files[] = {
         "dynamic-winapi-wide-source.marker", "dynamic-winapi-wide-copy.marker",
         "dynamic-winapi-wide-moved.marker"

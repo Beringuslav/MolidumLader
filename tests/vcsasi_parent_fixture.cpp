@@ -427,7 +427,8 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
     auto read_profile = reinterpret_cast<GetPrivateProfileStringAFn>(
         GetProcAddress(kernel32, "GetPrivateProfileStringA"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
-        !move_file || !delete_file || !write_profile || !read_profile)
+        !move_file || !delete_file || !write_profile || !read_profile ||
+        !write_profile_section || !write_profile_struct || !read_profile_struct)
         return 2;
 
     HANDLE source = create_file("dynamic-winapi-source.marker", GENERIC_WRITE,
@@ -465,6 +466,21 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
     const DWORD length = read_profile("dynamic", "key", "", value,
         static_cast<DWORD>(sizeof(value)), "dynamic-winapi.ini");
     if (length != 5 || std::strcmp(value, "value") != 0) return 12;
+
+    const char section_data[] = "key=value\\0\\0";
+    if (!write_profile_section("dynamic", section_data, "dynamic-winapi-section.ini"))
+        return 13;
+    char dummy_char = 0;
+    (void)dummy_char;
+    unsigned char struct_value[] = {0x13, 0x37, 0x42, 0x99};
+    unsigned char struct_readback[sizeof(struct_value)] = {};
+    if (!write_profile_struct("dynamic", "blob", struct_value,
+            static_cast<UINT>(sizeof(struct_value)), "dynamic-winapi-struct.ini"))
+        return 14;
+    if (!read_profile_struct("dynamic", "blob", struct_readback,
+            static_cast<UINT>(sizeof(struct_readback)), "dynamic-winapi-struct.ini") ||
+        std::memcmp(struct_value, struct_readback, sizeof(struct_value)) != 0)
+        return 15;
     return 0;
 }
 
@@ -503,7 +519,8 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
     auto read_profile = reinterpret_cast<GetPrivateProfileStringWFn>(
         GetProcAddress(kernel32, "GetPrivateProfileStringW"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
-        !move_file || !delete_file || !write_profile || !read_profile)
+        !move_file || !delete_file || !write_profile || !read_profile ||
+        !write_profile_section || !write_profile_struct || !read_profile_struct)
         return 102;
 
     HANDLE source = create_file(L"dynamic-winapi-wide-source.marker", GENERIC_WRITE,
@@ -542,6 +559,21 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
         static_cast<DWORD>(sizeof(value) / sizeof(value[0])),
         L"dynamic-winapi-wide.ini");
     if (length != 5 || std::wcscmp(value, L"value") != 0) return 112;
+
+    const wchar_t section_data[] = L"key=value\\0\\0";
+    if (!write_profile_section(L"dynamic", section_data, L"dynamic-winapi-wide-section.ini"))
+        return 113;
+    char dummy_char = 0;
+    (void)dummy_char;
+    unsigned char struct_value[] = {0x13, 0x37, 0x42, 0x99};
+    unsigned char struct_readback[sizeof(struct_value)] = {};
+    if (!write_profile_struct(L"dynamic", L"blob", struct_value,
+            static_cast<UINT>(sizeof(struct_value)), L"dynamic-winapi-wide-struct.ini"))
+        return 114;
+    if (!read_profile_struct(L"dynamic", L"blob", struct_readback,
+            static_cast<UINT>(sizeof(struct_readback)), L"dynamic-winapi-wide-struct.ini") ||
+        std::memcmp(struct_value, struct_readback, sizeof(struct_value)) != 0)
+        return 115;
     return 0;
 }
 

@@ -553,6 +553,191 @@ inline bool ValidateValueSequence(
     return offset == byte_count && count == expected_count;
 }
 
+
+struct ValueFieldSchema {
+    uint16_t value_type;
+    uint32_t min_size;
+    uint32_t max_size;
+};
+
+struct ServiceSchemaDescriptor {
+    uint32_t service_id;
+    uint16_t descriptor_version;
+    uint16_t argument_count;
+    uint16_t result_count;
+    const ValueFieldSchema* argument_fields;
+    const ValueFieldSchema* result_fields;
+};
+
+static const uint32_t kMaxServiceValueBytes =
+    kDefaultMaxPayload - static_cast<uint32_t>(sizeof(ResponsePrefix)) -
+        static_cast<uint32_t>(sizeof(ValueHeader));
+
+static const ValueFieldSchema kServiceGetGameRootResults[] = {
+    {ValueUtf8, 1, 4096}
+};
+static const ValueFieldSchema kServiceResolveGameFilePathArguments[] = {
+    {ValueUtf8, 1, 2048}
+};
+static const ValueFieldSchema kServiceResolveGameFilePathResults[] = {
+    {ValueUtf8, 1, 32768}
+};
+static const ValueFieldSchema kServiceReadGameFileArguments[] = {
+    {ValueUtf8, 1, 2048}
+};
+static const ValueFieldSchema kServiceReadGameFileResults[] = {
+    {ValueBytes, 0, kMaxServiceValueBytes}
+};
+static const ValueFieldSchema kServiceGetMainModuleInfoResults[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
+static const ValueFieldSchema kServiceGetModulePathResults[] = {
+    {ValueUtf8, 1, 4096}
+};
+static const ValueFieldSchema kServiceGetModuleInfoArguments[] = {
+    {ValueUtf8, 1, 1024}
+};
+static const ValueFieldSchema kServiceGetModuleInfoResults[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
+static const ValueFieldSchema kServiceReadModuleFileArguments[] = {
+    {ValueUtf8, 1, 1024}
+};
+static const ValueFieldSchema kServiceReadModuleFileResults[] = {
+    {ValueBytes, 0, kMaxServiceValueBytes}
+};
+static const ValueFieldSchema kServiceWriteModuleFileArguments[] = {
+    {ValueUtf8, 1, 1024},
+    {ValueBytes, 0, kDefaultMaxPayload}
+};
+static const ValueFieldSchema kServiceWriteModuleFileResults[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceQueryProcessMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
+static const ValueFieldSchema kServiceQueryProcessMemoryResults[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceReadMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceReadMemoryResults[] = {
+    {ValueBytes, 1, kMaxServiceValueBytes}
+};
+static const ValueFieldSchema kServiceWriteProcessMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueBytes, 1, 4096}
+};
+static const ValueFieldSchema kServiceWriteMemoryResults[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceWriteMainMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueBytes, 1, 4096}
+};
+static const ValueFieldSchema kServiceReadModuleMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceWriteModuleMemoryArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueBytes, 1, 4096}
+};
+
+static const ServiceSchemaDescriptor kServiceSchemas[] = {
+    {ServiceGetGameRoot, kServiceDescriptorVersion, 0, 1,
+        nullptr, kServiceGetGameRootResults},
+    {ServiceResolveGameFilePath, kServiceDescriptorVersion, 1, 1,
+        kServiceResolveGameFilePathArguments, kServiceResolveGameFilePathResults},
+    {ServiceReadGameFile, kServiceDescriptorVersion, 1, 1,
+        kServiceReadGameFileArguments, kServiceReadGameFileResults},
+    {ServiceGetMainModuleInfo, kServiceDescriptorVersion, 0, 2,
+        nullptr, kServiceGetMainModuleInfoResults},
+    {ServiceGetModulePath, kServiceDescriptorVersion, 0, 1,
+        nullptr, kServiceGetModulePathResults},
+    {ServiceGetModuleInfo, kServiceDescriptorVersion, 1, 2,
+        kServiceGetModuleInfoArguments, kServiceGetModuleInfoResults},
+    {ServiceReadModuleFile, kServiceDescriptorVersion, 1, 1,
+        kServiceReadModuleFileArguments, kServiceReadModuleFileResults},
+    {ServiceWriteModuleFile, kServiceDescriptorVersion, 2, 1,
+        kServiceWriteModuleFileArguments, kServiceWriteModuleFileResults},
+    {ServiceQueryProcessMemory, kServiceDescriptorVersion, 1, 5,
+        kServiceQueryProcessMemoryArguments, kServiceQueryProcessMemoryResults},
+    {ServiceReadProcessMemory, kServiceDescriptorVersion, 2, 1,
+        kServiceReadMemoryArguments, kServiceReadMemoryResults},
+    {ServiceWriteProcessMemory, kServiceDescriptorVersion, 2, 1,
+        kServiceWriteProcessMemoryArguments, kServiceWriteMemoryResults},
+    {ServiceReadMainMemory, kServiceDescriptorVersion, 2, 1,
+        kServiceReadMemoryArguments, kServiceReadMemoryResults},
+    {ServiceWriteMainMemory, kServiceDescriptorVersion, 2, 1,
+        kServiceWriteMainMemoryArguments, kServiceWriteMemoryResults},
+    {ServiceReadModuleMemory, kServiceDescriptorVersion, 3, 1,
+        kServiceReadModuleMemoryArguments, kServiceReadMemoryResults},
+    {ServiceWriteModuleMemory, kServiceDescriptorVersion, 3, 1,
+        kServiceWriteModuleMemoryArguments, kServiceWriteMemoryResults}
+};
+
+inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {
+    for (const ServiceSchemaDescriptor& schema : kServiceSchemas) {
+        if (schema.service_id == service_id)
+            return &schema;
+    }
+    return nullptr;
+}
+
+inline bool ValidateServiceValueSequence(
+    const ValueFieldSchema* fields, uint16_t expected_count,
+    const void* data, uint32_t data_size) {
+    if (expected_count == 0)
+        return data_size == 0;
+    if (!fields || !ValidateValueSequence(data, data_size, expected_count))
+        return false;
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    uint32_t offset = 0;
+    for (uint16_t i = 0; i < expected_count; ++i) {
+        ValueHeader value{};
+        std::memcpy(&value, bytes + offset, sizeof(value));
+        offset += static_cast<uint32_t>(sizeof(value));
+        const ValueFieldSchema& field = fields[i];
+        if (value.field_id != static_cast<uint32_t>(i) + 1 ||
+            value.value_type != field.value_type ||
+            value.flags != ValueFlagNone ||
+            value.value_size < field.min_size ||
+            value.value_size > field.max_size)
+            return false;
+        if (value.value_type == ValueUtf8 &&
+            std::memchr(bytes + offset, 0, value.value_size) != nullptr)
+            return false;
+        offset += value.value_size;
+    }
+    return offset == data_size;
+}
+
+inline bool ValidateServiceArguments(
+    uint32_t service_id, const void* arguments, uint32_t argument_size) {
+    const ServiceSchemaDescriptor* schema = FindServiceSchema(service_id);
+    return schema && ValidateServiceValueSequence(
+        schema->argument_fields, schema->argument_count,
+        arguments, argument_size);
+}
+
+inline bool ValidateServiceResults(
+    uint32_t service_id, const void* results, uint32_t result_size) {
+    const ServiceSchemaDescriptor* schema = FindServiceSchema(service_id);
+    return schema && ValidateServiceValueSequence(
+        schema->result_fields, schema->result_count, results, result_size);
+}
+
 inline bool ValidateCallbackEvent(
     const CallbackEventPrefix& event, const void* arguments,
     uint32_t payload_size) {

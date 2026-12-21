@@ -5410,6 +5410,14 @@ bool DispatchBridgeRpcService(
     const BridgeRpcServiceDescriptor* descriptor =
         FindBridgeRpcServiceDescriptor(service_id);
     if (!descriptor) return false;
+    const vcsml_bridge::rpc::ServiceSchemaDescriptor* schema =
+        vcsml_bridge::rpc::FindServiceSchema(service_id);
+    if (!schema || schema->descriptor_version != descriptor->descriptor_version ||
+        schema->argument_count != descriptor->argument_count ||
+        schema->result_count != descriptor->result_count) {
+        status = vcsml_bridge::rpc::StatusUnsupportedSchema;
+        return true;
+    }
     if (!worker || (worker->rpc_features &
             vcsml_bridge::rpc::FeatureSemanticAdapters) == 0) {
         status = vcsml_bridge::rpc::StatusUnsupportedFeature;
@@ -5429,8 +5437,8 @@ bool DispatchBridgeRpcService(
         !vcsml_bridge::rpc::ValidateCallPrefix(
             prefix, descriptor->argument_count) ||
         argument_size > descriptor->max_argument_size ||
-        !vcsml_bridge::rpc::ValidateValueSequence(
-            arguments, argument_size, descriptor->argument_count))
+        !vcsml_bridge::rpc::ValidateServiceArguments(
+            service_id, arguments, argument_size))
         return true;
 
     uint32_t handler_status = vcsml_bridge::rpc::StatusSuccess;
@@ -5454,9 +5462,9 @@ bool DispatchBridgeRpcService(
         response.clear();
         return true;
     }
-    if (!vcsml_bridge::rpc::ValidateValueSequence(
-            response.empty() ? nullptr : response.data(),
-            static_cast<uint32_t>(response.size()), descriptor->result_count)) {
+    if (!vcsml_bridge::rpc::ValidateServiceResults(
+            service_id, response.empty() ? nullptr : response.data(),
+            static_cast<uint32_t>(response.size()))) {
         status = vcsml_bridge::rpc::StatusProtocolFailure;
         response.clear();
         return true;

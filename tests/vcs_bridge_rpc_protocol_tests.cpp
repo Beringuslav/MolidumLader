@@ -429,6 +429,116 @@ bool TestHookWireContract() {
     return true;
 }
 
+
+void AppendSchemaTestValue(
+    unsigned char* output, uint32_t& offset, uint32_t field_id,
+    uint16_t type, const void* value, uint32_t size) {
+    ValueHeader header{};
+    header.field_id = field_id;
+    header.value_type = type;
+    header.value_size = size;
+    std::memcpy(output + offset, &header, sizeof(header));
+    offset += static_cast<uint32_t>(sizeof(header));
+    if (size) {
+        std::memcpy(output + offset, value, size);
+        offset += size;
+    }
+}
+
+bool TestServiceSchemas() {
+    if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
+            !IsServiceMethod(ServiceWriteModuleMemory + 1),
+            "service method range must match the declared service registry"))
+        return false;
+
+    const uint64_t address = 0x123456789ABCDEF0ull;
+    const uint32_t size = 8;
+    unsigned char arguments[128] = {};
+    uint32_t argument_size = 0;
+    AppendSchemaTestValue(arguments, argument_size, 1, ValueUInt64,
+        &address, sizeof(address));
+    AppendSchemaTestValue(arguments, argument_size, 2, ValueUInt32,
+        &size, sizeof(size));
+    if (!Check(ValidateServiceArguments(ServiceReadProcessMemory,
+            arguments, argument_size),
+            "read-process-memory schema should accept UInt64 address and UInt32 size"))
+        return false;
+
+    ValueHeader invalid_header{};
+    std::memcpy(&invalid_header, arguments + sizeof(ValueHeader) + sizeof(address),
+        sizeof(invalid_header));
+    invalid_header.value_type = ValueUInt64;
+    std::memcpy(arguments + sizeof(ValueHeader) + sizeof(address),
+        &invalid_header, sizeof(invalid_header));
+    if (!Check(!ValidateServiceArguments(ServiceReadProcessMemory,
+            arguments, argument_size),
+            "read-process-memory schema must reject mismatched field types"))
+        return false;
+
+    unsigned char write_arguments[128] = {};
+    uint32_t write_argument_size = 0;
+    const char path[] = "mod.ini";
+    const unsigned char bytes[] = {1, 2, 3};
+    AppendSchemaTestValue(write_arguments, write_argument_size, 1, ValueUtf8,
+        path, static_cast<uint32_t>(sizeof(path) - 1));
+    AppendSchemaTestValue(write_arguments, write_argument_size, 2, ValueBytes,
+        bytes, static_cast<uint32_t>(sizeof(bytes)));
+    if (!Check(ValidateServiceArguments(ServiceWriteModuleFile,
+            write_arguments, write_argument_size),
+            "module-file write schema should accept UTF-8 path and byte payload"))
+        return false;
+
+    std::memcpy(&invalid_header,
+        write_arguments + sizeof(ValueHeader) + sizeof(path) - 1,
+        sizeof(invalid_header));
+    invalid_header.field_id = 1;
+    std::memcpy(write_arguments + sizeof(ValueHeader) + sizeof(path) - 1,
+        &invalid_header, sizeof(invalid_header));
+    if (!Check(!ValidateServiceArguments(ServiceWriteModuleFile,
+            write_arguments, write_argument_size),
+            "service schema must reject duplicate or out-of-order field IDs"))
+        return false;
+
+    unsigned char module_info_result[
+        2u * (sizeof(ValueHeader) + sizeof(uint64_t))] = {};
+    uint32_t result_size = 0;
+    const uint64_t image_base = 0x140000000ull;
+    const uint64_t image_size = 0x200000ull;
+    AppendSchemaTestValue(module_info_result, result_size, 1, ValueUInt64,
+        &image_base, sizeof(image_base));
+    AppendSchemaTestValue(module_info_result, result_size, 2, ValueUInt64,
+        &image_size, sizeof(image_size));
+    if (!Check(ValidateServiceResults(ServiceGetMainModuleInfo,
+            module_info_result, result_size),
+            "main-module result schema should accept two UInt64 fields"))
+        return false;
+
+    invalid_header = {};
+    std::memcpy(&invalid_header, module_info_result, sizeof(invalid_header));
+    invalid_header.value_type = ValueUInt32;
+    std::memcpy(module_info_result, &invalid_header, sizeof(invalid_header));
+    if (!Check(!ValidateServiceResults(ServiceGetMainModuleInfo,
+            module_info_result, result_size),
+            "main-module result schema must reject architecture-dependent field types"))
+        return false;
+
+    uint32_t written = 3;
+    unsigned char write_result[sizeof(ValueHeader) + sizeof(uint32_t)] = {};
+    uint32_t write_result_size = 0;
+    AppendSchemaTestValue(write_result, write_result_size, 1, ValueUInt32,
+        &written, sizeof(written));
+    if (!Check(ValidateServiceResults(ServiceWriteModuleFile,
+            write_result, write_result_size),
+            "module-file write result schema should accept UInt32 byte count"))
+        return false;
+
+    if (!Check(!ValidateServiceArguments(ServiceGetMainModuleInfo,
+            arguments, argument_size),
+            "zero-argument service schema must reject unexpected arguments"))
+        return false;
+    return true;
+}
+
 bool TestTypedValues() {
     unsigned char buffer[sizeof(ValueHeader) + 4 +
                          sizeof(ValueHeader) + 3] = {};
@@ -470,7 +580,7 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestServiceCallPrefix() ||
+        !TestTypedValues() || !TestServiceSchemas() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");

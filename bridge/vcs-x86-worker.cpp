@@ -1163,8 +1163,8 @@ uint32_t __cdecl HostInvokeService(
         (result_capacity != 0 && !result) ||
         arguments_size > vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::CallPrefix) ||
-        !vcsml_bridge::rpc::ValidateValueSequence(
-            arguments, arguments_size, argument_count))
+        !vcsml_bridge::rpc::ValidateServiceArguments(
+            service_id, arguments, arguments_size))
         return 0;
 
     vcsml_bridge::rpc::CallPrefix prefix{};
@@ -1185,9 +1185,9 @@ uint32_t __cdecl HostInvokeService(
     if (!SendRpcMessage(service_id, payload.data(),
             static_cast<uint32_t>(payload.size()), response) ||
         response.size() > result_capacity ||
-        !vcsml_bridge::rpc::ValidateValueSequence(
-            response.empty() ? nullptr : response.data(),
-            static_cast<uint32_t>(response.size()), result_count))
+        !vcsml_bridge::rpc::ValidateServiceResults(
+            service_id, response.empty() ? nullptr : response.data(),
+            static_cast<uint32_t>(response.size())))
         return 0;
     if (!response.empty())
         std::memcpy(result, response.data(), response.size());

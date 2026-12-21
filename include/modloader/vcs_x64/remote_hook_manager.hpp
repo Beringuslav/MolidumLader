@@ -364,7 +364,7 @@ private:
 
     static bool RestorePatches(State& state) {
         if (state.patches.empty()) return true;
-        const std::vector<vcsml_iat::Patch> backup = state.patches;
+        std::vector<vcsml_iat::Patch> backup = state.patches;
         vcsml_iat::Restore(state.patches);
         bool restored = true;
         for (const vcsml_iat::Patch& patch : backup) {

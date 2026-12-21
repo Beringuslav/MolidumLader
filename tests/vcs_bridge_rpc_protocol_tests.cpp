@@ -272,7 +272,7 @@ bool TestHookWireContract() {
     request.max_argument_size = 256;
     request.max_result_size = 0;
     request.callback_registration_token = 0x12345678u;
-    const char iat_names[] = "vcs.exe" "kernel32.dll" "CreateFileW";
+    const char iat_names[] = "vcs.exe" "kernel32.dll" "GetTickCount";
     if (!Check(ValidateHookRegistration(request, iat_names,
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "valid IAT hook descriptor should pass")) return false;
@@ -282,7 +282,7 @@ bool TestHookWireContract() {
     inline_request.import_module_size = 0;
     inline_request.target_module_size = 7;
     inline_request.symbol_size = 11;
-    const char inline_names[] = "vcs.exe" "CreateFileW";
+    const char inline_names[] = "vcs.exe" "GetTickCount";
     if (!Check(ValidateHookRegistration(inline_request, inline_names,
             static_cast<uint32_t>(sizeof(inline_names) - 1)),
             "valid inline hook descriptor should pass")) return false;
@@ -366,6 +366,21 @@ bool TestHookWireContract() {
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "hook registration requires a live callback token")) return false;
     invalid = request;
+    invalid.max_argument_size = static_cast<uint32_t>(
+        sizeof(ValueHeader) + sizeof(uint32_t) - 1);
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "hook argument limit must fit the declared before-event schema"))
+        return false;
+    invalid = request;
+    invalid.policy = HookPolicyAfter;
+    invalid.max_argument_size = static_cast<uint32_t>(
+        sizeof(ValueHeader) + sizeof(uint32_t));
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "after-event argument limit must include the original return value"))
+        return false;
+    invalid = request;
     invalid.flags = 1;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
@@ -381,7 +396,7 @@ bool TestHookWireContract() {
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "IAT hook requires an imported module identity")) return false;
     invalid = request;
-    const char path_name[] = "vcs\\exe" "kernel32.dll" "CreateFileW";
+    const char path_name[] = "vcs\\exe" "kernel32.dll" "GetTickCount";
     if (!Check(!ValidateHookRegistration(invalid, path_name,
             static_cast<uint32_t>(sizeof(path_name) - 1)),
             "module names with path separators must be rejected")) return false;

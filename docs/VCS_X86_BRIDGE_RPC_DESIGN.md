@@ -274,3 +274,9 @@ a synchronous callback-return adapter can preserve the target function's ABI.
 The descriptor also requires `max_result_size=0` for these notification-only
 policies. This defines and tests the event schema; it does not yet install a
 production IAT or inline detour.
+
+
+The descriptor validator also enforces the minimum callback argument capacity
+for the selected policy: one typed `UInt32` phase field for Before and two
+typed `UInt32` fields for After. The protocol tests use `GetTickCount` as the
+matching no-argument, `UInt32`-returning example symbol.

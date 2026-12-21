@@ -463,6 +463,11 @@ inline bool ValidateHookRegistration(
             static_cast<uint32_t>(sizeof(HookRegistrationRequest)) ||
         request.max_argument_size > kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(CallbackEventPrefix)) ||
+        request.max_argument_size < (request.policy == HookPolicyAfter
+            ? 2u * (static_cast<uint32_t>(sizeof(ValueHeader)) +
+                static_cast<uint32_t>(sizeof(uint32_t)))
+            : static_cast<uint32_t>(sizeof(ValueHeader)) +
+                static_cast<uint32_t>(sizeof(uint32_t))) ||
         request.max_result_size != 0)
         return false;
     if (!trailing_names) return false;

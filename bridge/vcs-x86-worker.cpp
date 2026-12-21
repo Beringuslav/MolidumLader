@@ -665,9 +665,9 @@ uint32_t __cdecl HostRegisterCallback(
     if (!g_rpc_v2_active ||
         (g_rpc_features & vcsml_bridge::rpc::FeatureCallbacks) == 0 ||
         !callback || !registration_token) return 0;
-    vcsmlml_bridge::rpc::CallbackRegistrationRequest request{};
+    vcsml_bridge::rpc::CallbackRegistrationRequest request{};
     request.callback_id = callback_id;
-    request.descriptor_version = vcsmlml_bridge::rpc::kCallbackDescriptorVersion;
+    request.descriptor_version = vcsml_bridge::rpc::kCallbackDescriptorVersion;
     request.flags = flags;
     request.max_argument_size = max_argument_size;
     if (!vcsml_bridge::rpc::ValidateCallbackRegistration(request)) return 0;

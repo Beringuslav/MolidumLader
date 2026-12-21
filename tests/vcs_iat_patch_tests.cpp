@@ -76,6 +76,15 @@ void TestRemoteGetTickCountHook() {
             11, 101, 12, 202, vcsml_bridge::rpc::HookPolicyBefore,
             &before, &CaptureRemoteHook),
         "Could not install the GetTickCount before-hook.");
+
+    RemoteHookCapture duplicate{};
+    Require(!manager.Install(target, "KERNEL32.dll", "GetTickCount",
+            13, 103, 14, 204, vcsml_bridge::rpc::HookPolicyBefore,
+            &duplicate, &CaptureRemoteHook),
+        "A second active hook for the same IAT import was not rejected.");
+    Require(manager.ActiveCount() == 1,
+        "Rejecting a duplicate IAT hook changed the active hook count.");
+
     (void)GetTickCount();
     Require(before.before_calls == 1 && before.after_calls == 0,
         "Before-hook callback was not invoked exactly once.");
@@ -99,10 +108,18 @@ void TestRemoteGetTickCountHook() {
         "After-hook callback was not invoked exactly once.");
     Require(after.last_result == returned,
         "After-hook callback did not receive the original API result.");
-    Require(manager.Remove(21, 303, &after),
-        "Could not remove the GetTickCount after-hook.");
-    Require(manager.ActiveCount() == 0 && manager.HasRetainedStates(),
-        "Removed hooks must be inactive while retired thunks remain retained.");
+    Require(manager.HasCallback(&after, 22, 404),
+        "An active remote hook did not retain its callback registration.");
+
+    Require(manager.RemoveAll(&after),
+        "RemoveAll did not drain the worker's remote hooks.");
+    Require(manager.ActiveCount() == 0 && manager.HasRetainedStates() &&
+            !manager.HasCallback(&after, 22, 404),
+        "RemoveAll did not deactivate hooks while retaining retired thunks.");
+    const LONG after_removed = after.after_calls;
+    (void)GetTickCount();
+    Require(after.after_calls == after_removed,
+        "An after-hook callback ran after RemoveAll restored the IAT.");
 }
 #endif
 

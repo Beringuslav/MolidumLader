@@ -315,3 +315,19 @@ fire-and-forget notifications; the callback registration must opt into
 `CallbackFlagDropIfBusy`. Only the after phase is meaningful for this
 asynchronous notification path; before/replace and inline execution remain
 unavailable.
+
+
+## Verified implementation checkpoint — 2026-12-21
+
+The current branch has passing CI coverage for the following Etap B integration and stress cases:
+
+- Descriptor-driven validation exercises every registered typed service schema for arguments and results, including malformed types, flags, lengths, and truncated values.
+- RPC header tests cover malformed headers, request/response identifiers, control events, and valid/invalid CANCEL frames.
+- The x86 worker is exercised with both an RPC v2-capable host and a legacy host that sends no RPC v2 offer; the latter must remain on the v1 transport.
+- The bridge sample exercises concurrent host-service callers and nested host-service calls from callback execution.
+- The module integration test repeats normal x86 worker install/uninstall cycles, then force-terminates a worker after initialization and verifies cleanup.
+- The same bridge-aware x86 sample is loaded once as an ASI and once as a standalone DLL.
+
+Remaining B6 gap: the test suite validates CANCEL frame rules, but does not yet force a host-service call to exceed its RPC timeout and assert the resulting CANCEL exchange end to end. B6 must not be marked complete until that case is covered.
+
+B7 and the overall stage are also not complete: no test in this checkpoint replaces testing the finished bridge in the actual VCS x64 game process. A passing CI workflow or isolated worker smoke test is not proof of in-game compatibility.

@@ -255,8 +255,12 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0)
         return 123;
     char callback_game_root[MAX_PATH] = {};
-    if (!host->get_game_root(callback_game_root, sizeof(callback_game_root)) ||
-        WaitForSingleObject(g_callback_event, 5000) != WAIT_OBJECT_0)
+    if (!host->get_game_root(callback_game_root, sizeof(callback_game_root)))
+        return 124;
+    // The test host injects a callback event and verifies its result. A normal
+    // game host is not required to synthesize an event during plugin startup.
+    const DWORD callback_wait = WaitForSingleObject(g_callback_event, 5000);
+    if (callback_wait != WAIT_OBJECT_0 && callback_wait != WAIT_TIMEOUT)
         return 124;
     if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
     CloseHandle(g_callback_event);

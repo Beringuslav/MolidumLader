@@ -126,6 +126,7 @@ struct BridgeWorker {
     volatile LONG shutdown_requested = 0;
     uint64_t rpc_features = 0;
     volatile LONG64 callback_token_counter = 0;
+    volatile LONG64 hook_token_counter = 0;
     volatile LONG64 callback_invocation_counter = 0;
     std::vector<BridgeCallbackRegistration> callback_registrations;
     SRWLOCK callback_lock = SRWLOCK_INIT;
@@ -170,6 +171,9 @@ std::vector<std::string> g_vcs_plugin_candidates;
 SRWLOCK g_vcs_plugin_candidates_lock = SRWLOCK_INIT;
 bool StopVcsPluginLoaderThread();
 bool PinStdVcsasiUntilProcessExit();
+void __cdecl NotifyRemoteHookCallback(
+    void* context, uint32_t callback_id, uint64_t callback_token,
+    uint16_t policy, uint32_t phase, uint32_t original_result);
 
 const char* g_module_extensions[] = {"asi", "dll", "cleo"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
@@ -4947,10 +4951,125 @@ bool ProcessBridgeRpcRequest(
                     });
                 if (found == worker->callback_registrations.end()) {
                     rpc_status = vcsml_bridge::rpc::StatusNotFound;
+                } else if (g_remote_hook_manager.HasCallback(worker,
+                        unregistration.callback_id,
+                        unregistration.registration_token)) {
+                    rpc_status = vcsml_bridge::rpc::StatusBusy;
                 } else {
                     worker->callback_registrations.erase(found);
                 }
                 ReleaseSRWLockExclusive(&worker->callback_lock);
+            }
+        }
+    } else if (request.method_id == vcsml_bridge::rpc::MethodRegisterHook) {
+        if ((worker->rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) == 0) {
+            rpc_status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        } else if (payload.size() < sizeof(vcsml_bridge::rpc::HookRegistrationRequest)) {
+            rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+        } else {
+            vcsml_bridge::rpc::HookRegistrationRequest hook_request{};
+            std::memcpy(&hook_request, payload.data(), sizeof(hook_request));
+            const unsigned char* names = payload.data() + sizeof(hook_request);
+            const uint32_t names_size = static_cast<uint32_t>(
+                payload.size() - sizeof(hook_request));
+            if (!vcsml_bridge::rpc::ValidateHookRegistration(
+                    hook_request, names, names_size)) {
+                rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+            } else if (hook_request.hook_kind !=
+                    vcsml_bridge::rpc::HookKindIat) {
+                // Inline hooks stay disabled until a safe instruction decoder
+                // and relative/RIP-relative relocator are part of the backend.
+                rpc_status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+            } else {
+                std::string target_name;
+                std::string import_name;
+                std::string symbol;
+                try {
+                    const unsigned char* target_bytes = names;
+                    const unsigned char* import_bytes =
+                        target_bytes + hook_request.target_module_size;
+                    const unsigned char* symbol_bytes =
+                        import_bytes + hook_request.import_module_size;
+                    target_name.assign(
+                        reinterpret_cast<const char*>(target_bytes),
+                        hook_request.target_module_size);
+                    import_name.assign(
+                        reinterpret_cast<const char*>(import_bytes),
+                        hook_request.import_module_size);
+                    symbol.assign(
+                        reinterpret_cast<const char*>(symbol_bytes),
+                        hook_request.symbol_size);
+                } catch (...) {
+                    rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                }
+
+                if (rpc_status == vcsml_bridge::rpc::StatusSuccess) {
+                    BridgeCallbackRegistration callback_registration{};
+                    bool callback_found = false;
+                    AcquireSRWLockShared(&worker->callback_lock);
+                    const auto callback = std::find_if(
+                        worker->callback_registrations.begin(),
+                        worker->callback_registrations.end(),
+                        [&hook_request](const BridgeCallbackRegistration& item) {
+                            return item.callback_id == hook_request.callback_id &&
+                                item.token ==
+                                    hook_request.callback_registration_token;
+                        });
+                    if (callback != worker->callback_registrations.end()) {
+                        callback_registration = *callback;
+                        callback_found = true;
+                    }
+                    ReleaseSRWLockShared(&worker->callback_lock);
+
+                    if (!callback_found) {
+                        rpc_status = vcsml_bridge::rpc::StatusNotFound;
+                    } else if (hook_request.max_argument_size >
+                            callback_registration.max_argument_size) {
+                        rpc_status = vcsml_bridge::rpc::StatusOutOfRange;
+                    } else {
+                        HMODULE target_module = GetModuleHandleA(target_name.c_str());
+                        if (!target_module) {
+                            rpc_status = vcsml_bridge::rpc::StatusNotFound;
+                        } else {
+                            const uint64_t hook_token = static_cast<uint64_t>(
+                                InterlockedIncrement64(&worker->hook_token_counter));
+                            if (hook_token == 0) {
+                                rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                            } else if (!g_remote_hook_manager.Install(
+                                    target_module, import_name.c_str(),
+                                    symbol.c_str(), hook_request.hook_id,
+                                    hook_token, hook_request.callback_id,
+                                    hook_request.callback_registration_token,
+                                    hook_request.policy, worker,
+                                    &NotifyRemoteHookCallback)) {
+                                rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                            } else {
+                                vcsml_bridge::rpc::HookRegistrationResult result{};
+                                result.hook_registration_token = hook_token;
+                                response_payload.resize(sizeof(result));
+                                std::memcpy(response_payload.data(), &result,
+                                    sizeof(result));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (request.method_id == vcsml_bridge::rpc::MethodUnregisterHook) {
+        if ((worker->rpc_features & vcsml_bridge::rpc::FeatureRemoteHooks) == 0) {
+            rpc_status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        } else if (payload.size() != sizeof(
+                vcsml_bridge::rpc::HookUnregistrationRequest)) {
+            rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+        } else {
+            vcsml_bridge::rpc::HookUnregistrationRequest unregistration{};
+            std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
+            if (!vcsml_bridge::rpc::ValidateHookUnregistration(unregistration)) {
+                rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+            } else if (!g_remote_hook_manager.Remove(
+                    unregistration.hook_id,
+                    unregistration.hook_registration_token, worker)) {
+                rpc_status = vcsml_bridge::rpc::StatusHostFailure;
             }
         }
     } else if (!DispatchBridgeRpcService(worker, request.method_id,
@@ -5156,6 +5275,69 @@ bool NotifyBridgeCallback(
         false, nullptr, ignored_result);
 }
 
+void __cdecl NotifyRemoteHookCallback(
+    void* context, uint32_t callback_id, uint64_t callback_token,
+    uint16_t policy, uint32_t phase, uint32_t original_result) {
+    auto* worker = static_cast<BridgeWorker*>(context);
+    if (!worker || callback_id == 0 || callback_token == 0)
+        return;
+
+    BridgeCallbackRegistration registration{};
+    bool found = false;
+    AcquireSRWLockShared(&worker->callback_lock);
+    const auto callback = std::find_if(
+        worker->callback_registrations.begin(),
+        worker->callback_registrations.end(),
+        [callback_id, callback_token](const BridgeCallbackRegistration& item) {
+            return item.callback_id == callback_id && item.token == callback_token;
+        });
+    if (callback != worker->callback_registrations.end()) {
+        registration = *callback;
+        found = true;
+    }
+    ReleaseSRWLockShared(&worker->callback_lock);
+    if (!found) return;
+
+    const vcsml_bridge::rpc::ValueHeader phase_header{
+        1, vcsml_bridge::rpc::ValueUInt32,
+        vcsml_bridge::rpc::ValueFlagNone, sizeof(phase)};
+    const vcsml_bridge::rpc::ValueHeader result_header{
+        2, vcsml_bridge::rpc::ValueUInt32,
+        vcsml_bridge::rpc::ValueFlagNone, sizeof(original_result)};
+    const uint32_t argument_count =
+        policy == vcsml_bridge::rpc::HookPolicyBefore ? 1u : 2u;
+    const uint32_t argument_size = argument_count == 1
+        ? static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase))
+        : static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase) +
+            sizeof(result_header) + sizeof(original_result));
+    std::vector<unsigned char> arguments;
+    try {
+        arguments.resize(argument_size);
+    } catch (...) {
+        return;
+    }
+    std::memcpy(arguments.data(), &phase_header, sizeof(phase_header));
+    std::memcpy(arguments.data() + sizeof(phase_header), &phase, sizeof(phase));
+    if (argument_count == 2) {
+        const std::size_t result_offset = sizeof(phase_header) + sizeof(phase);
+        std::memcpy(arguments.data() + result_offset, &result_header,
+            sizeof(result_header));
+        std::memcpy(arguments.data() + result_offset + sizeof(result_header),
+            &original_result, sizeof(original_result));
+    }
+
+    if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
+            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::kHookSignatureVersion,
+            policy, arguments.data(), argument_size))
+        return;
+
+    std::vector<unsigned char> ignored_result;
+    InvokeBridgeCallbackWithArguments(worker, registration, 
+        static_cast<uint16_t>(argument_count), arguments.data(), argument_size,
+        0, false, nullptr, ignored_result);
+}
+
 vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     vcsml_bridge::rpc::HelloPayload offer{};
     offer.min_major = vcsml_bridge::rpc::kMajorVersion;
@@ -5164,7 +5346,8 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
     offer.supported_features =
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
-        vcsml_bridge::rpc::FeatureCallbacks;
+        vcsml_bridge::rpc::FeatureCallbacks |
+        vcsml_bridge::rpc::FeatureRemoteHooks;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;
@@ -5342,6 +5525,12 @@ void RetainBridgeWorker(BridgeWorker* worker) {
 
 bool StopBridgeWorker(BridgeWorker* worker) {
     if (!worker) return true;
+    if (!g_remote_hook_manager.RemoveAll(worker)) {
+        Log("x86 bridge shutdown: remote hooks did not fully drain; retaining worker %s.",
+            worker->identity.c_str());
+        RetainBridgeWorker(worker);
+        return false;
+    }
     InterlockedExchange(&worker->shutdown_requested, 1);
 
     std::fprintf(stderr, "[vcsasi shutdown] enter\\n");

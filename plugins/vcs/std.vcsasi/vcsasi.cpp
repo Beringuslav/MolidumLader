@@ -104,6 +104,13 @@ struct LoadedModule {
     bool initialization_completed = true;
 };
 
+struct BridgeCallbackRegistration {
+    uint64_t token = 0;
+    uint32_t callback_id = 0;
+    uint32_t max_argument_size = 0;
+    uint16_t flags = 0;
+};
+
 struct BridgeWorker {
     std::string identity;
     HANDLE pipe = INVALID_HANDLE_VALUE;
@@ -115,6 +122,10 @@ struct BridgeWorker {
     std::string module_path;
     bool initialized = false;
     volatile LONG rpc_v2_enabled = 0;
+    uint64_t rpc_features = 0;
+    volatile LONG64 callback_token_counter = 0;
+    std::vector<BridgeCallbackRegistration> callback_registrations;
+    SRWLOCK callback_lock = SRWLOCK_INIT;
     SRWLOCK pipe_write_lock = SRWLOCK_INIT;
 };
 
@@ -4607,7 +4618,9 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     offer.max_major = vcsml_bridge::rpc::kMajorVersion;
     offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
     offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-    offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
+    offer.supported_features =
+        vcsml_bridge::rpc::FeatureRequestMultiplexing |
+        vcsml_bridge::rpc::FeatureCallbacks;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;
@@ -4636,17 +4649,90 @@ bool BridgeRpcHostLoop(BridgeWorker* worker) {
         std::vector<unsigned char> response_payload;
         bool keep_running = true;
         bool signal_ready = false;
-        const bool known = DispatchBridgeRequest(worker, request.method_id,
-            payload, response_payload, keep_running, signal_ready);
-        if (!known) keep_running = true;
+        bool known = true;
+        uint32_t rpc_status = vcsml_bridge::rpc::StatusSuccess;
+        if (request.method_id == vcsml_bridge::rpc::MethodRegisterCallback) {
+            if ((worker->rpc_features & vcsml_bridge::rpc::FeatureCallbacks) == 0) {
+                rpc_status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+            } else if (payload.size() != sizeof(vcsml_bridge::rpc::CallbackRegistrationRequest)) {
+                rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+            } else {
+                vcsml_bridge::rpc::CallbackRegistrationRequest registration{};
+                std::memcpy(&registration, payload.data(), sizeof(registration));
+                if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration)) {
+                    rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+                } else {
+                    AcquireSRWLockExclusive(&worker->callback_lock);
+                    const auto duplicate = std::find_if(
+                        worker->callback_registrations.begin(),
+                        worker->callback_registrations.end(),
+                        [&registration](const BridgeCallbackRegistration& item) {
+                            return item.callback_id == registration.callback_id;
+                        });
+                    if (duplicate != worker->callback_registrations.end()) {
+                        rpc_status = vcsml_bridge::rpc::StatusBusy;
+                    } else {
+                        const uint64_t token = static_cast<uint64_t>(
+                            InterlockedIncrement64(&worker->callback_token_counter));
+                        if (token == 0) {
+                            rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                        } else {
+                            try {
+                                worker->callback_registrations.push_back({
+                                    token, registration.callback_id,
+                                    registration.max_argument_size, registration.flags});
+                                vcsml_bridge::rpc::CallbackRegistrationResult result{};
+                                result.registration_token = token;
+                                response_payload.resize(sizeof(result));
+                                std::memcpy(response_payload.data(), &result, sizeof(result));
+                            } catch (...) {
+                                rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                            }
+                        }
+                    }
+                    ReleaseSRWLockExclusive(&worker->callback_lock);
+                }
+            }
+        } else if (request.method_id == vcsml_bridge::rpc::MethodUnregisterCallback) {
+            if ((worker->rpc_features & vcsml_bridge::rpc::FeatureCallbacks) == 0) {
+                rpc_status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+            } else if (payload.size() != sizeof(vcsml_bridge::rpc::CallbackUnregistrationRequest)) {
+                rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+            } else {
+                vcsml_bridge::rpc::CallbackUnregistrationRequest unregistration{};
+                std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
+                if (!vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration)) {
+                    rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
+                } else {
+                    AcquireSRWLockExclusive(&worker->callback_lock);
+                    const auto found = std::find_if(
+                        worker->callback_registrations.begin(),
+                        worker->callback_registrations.end(),
+                        [&unregistration](const BridgeCallbackRegistration& item) {
+                            return item.callback_id == unregistration.callback_id &&
+                                item.token == unregistration.registration_token;
+                        });
+                    if (found == worker->callback_registrations.end()) {
+                        rpc_status = vcsml_bridge::rpc::StatusNotFound;
+                    } else {
+                        worker->callback_registrations.erase(found);
+                    }
+                    ReleaseSRWLockExclusive(&worker->callback_lock);
+                }
+            }
+        } else {
+            known = DispatchBridgeRequest(worker, request.method_id,
+                payload, response_payload, keep_running, signal_ready);
+            if (!known) keep_running = true;
+            if (!known) rpc_status = vcsml_bridge::rpc::StatusUnsupportedMethod;
+        }
         vcsml_bridge::rpc::ResponsePrefix prefix{};
         if (response_payload.size() > vcsml_bridge::rpc::kDefaultMaxPayload -
                 sizeof(vcsml_bridge::rpc::ResponsePrefix)) {
             prefix.status = vcsml_bridge::rpc::StatusOutOfRange;
             response_payload.clear();
         } else {
-            prefix.status = known ? vcsml_bridge::rpc::StatusSuccess
-                                  : vcsml_bridge::rpc::StatusUnsupportedMethod;
+            prefix.status = rpc_status;
         }
         std::vector<unsigned char> encoded_response(
             sizeof(prefix) + response_payload.size());
@@ -4713,6 +4799,7 @@ DWORD WINAPI BridgeHostThread(void* parameter) {
             }
             if (!SendBridgeResponse(worker, request, &negotiated, sizeof(negotiated)))
                 break;
+            worker->rpc_features = negotiated.features;
             InterlockedExchange(&worker->rpc_v2_enabled, 1);
             return BridgeRpcHostLoop(worker) ? 0u : 1u;
         }

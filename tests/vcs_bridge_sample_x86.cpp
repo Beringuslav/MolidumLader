@@ -209,6 +209,12 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
     return valid;
 }
 
+int __cdecl BridgeCallbackRegistrationProbe(
+    uint32_t, const void*, uint32_t, void*, uint32_t, uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    return 0;
+}
+
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
@@ -232,6 +238,16 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     g_game_root[root_size] = '\0';
 
     if (!VerifyConcurrentRpcCalls()) return 120;
+
+    if (host->size < offsetof(VCSML_BridgeHostAPI, unregister_callback) +
+            sizeof(host->unregister_callback) ||
+        !host->register_callback || !host->unregister_callback)
+        return 121;
+    uint64_t callback_token = 0;
+    if (!host->register_callback(0xB3B3u, 0, 0,
+            &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0)
+        return 122;
+    if (!host->unregister_callback(0xB3B3u, callback_token)) return 123;
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(

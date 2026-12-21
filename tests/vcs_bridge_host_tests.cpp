@@ -224,7 +224,9 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             local_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
             local_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
             local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-            local_offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
+            local_offer.supported_features =
+                vcsml_bridge::rpc::FeatureRequestMultiplexing |
+                vcsml_bridge::rpc::FeatureCallbacks;
             local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
             vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
             if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
@@ -236,6 +238,34 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         std::vector<unsigned char> response;
+        if (using_rpc_v2 &&
+            request.type == vcsml_bridge::rpc::MethodRegisterCallback) {
+            if (payload.size() != sizeof(vcsml_bridge::rpc::CallbackRegistrationRequest))
+                return false;
+            vcsml_bridge::rpc::CallbackRegistrationRequest registration{};
+            std::memcpy(&registration, payload.data(), sizeof(registration));
+            if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration))
+                return false;
+            vcsml_bridge::rpc::CallbackRegistrationResult result{};
+            result.registration_token = 0xB3B3000000000000ull |
+                static_cast<uint64_t>(registration.callback_id);
+            if (!send_response(&result, sizeof(result))) return false;
+            continue;
+        }
+        if (using_rpc_v2 &&
+            request.type == vcsml_bridge::rpc::MethodUnregisterCallback) {
+            if (payload.size() != sizeof(vcsml_bridge::rpc::CallbackUnregistrationRequest))
+                return false;
+            vcsml_bridge::rpc::CallbackUnregistrationRequest unregistration{};
+            std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
+            if (!vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration) ||
+                unregistration.registration_token !=
+                    (0xB3B3000000000000ull |
+                     static_cast<uint64_t>(unregistration.callback_id)))
+                return false;
+            if (!send_response(nullptr, 0)) return false;
+            continue;
+        }
         switch (request.type) {
         case Log:
             if (!payload.empty()) {
@@ -962,7 +992,9 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     host_rpc_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
     host_rpc_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
     host_rpc_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-    host_rpc_offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
+    host_rpc_offer.supported_features =
+        vcsml_bridge::rpc::FeatureRequestMultiplexing |
+        vcsml_bridge::rpc::FeatureCallbacks;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
     bool rpc_v2_active = false;

@@ -38,6 +38,15 @@ SRWLOCK g_pipe_lock = SRWLOCK_INIT;
 uint32_t g_request_id = 1;
 volatile LONG64 g_rpc_request_id = 0;
 bool g_rpc_v2_active = false;
+uint64_t g_rpc_features = 0;
+struct BridgeCallbackHandler {
+    uint64_t registration_token = 0;
+    uint32_t max_argument_size = 0;
+    uint16_t flags = 0;
+    VCSML_BridgeCallbackFn callback = nullptr;
+};
+std::map<uint32_t, BridgeCallbackHandler> g_callback_handlers;
+SRWLOCK g_callback_handlers_lock = SRWLOCK_INIT;
 volatile LONG g_rpc_reader_stop = 0;
 volatile LONG g_rpc_connection_failed = 0;
 volatile LONG g_rpc_closing = 0;
@@ -648,6 +657,78 @@ uint32_t __cdecl HostResolveGameFilePath(const char* relative_path,
     return static_cast<uint32_t>(response.size() - 1);
 }
 
+
+uint32_t __cdecl HostRegisterCallback(
+    uint32_t callback_id, uint16_t flags, uint32_t max_argument_size,
+    VCSML_BridgeCallbackFn callback, uint64_t* registration_token) {
+    if (registration_token) *registration_token = 0;
+    if (!g_rpc_v2_active ||
+        (g_rpc_features & vcsml_bridge::rpc::FeatureCallbacks) == 0 ||
+        !callback || !registration_token) return 0;
+    vcsmlml_bridge::rpc::CallbackRegistrationRequest request{};
+    request.callback_id = callback_id;
+    request.descriptor_version = vcsmlml_bridge::rpc::kCallbackDescriptorVersion;
+    request.flags = flags;
+    request.max_argument_size = max_argument_size;
+    if (!vcsml_bridge::rpc::ValidateCallbackRegistration(request)) return 0;
+    AcquireSRWLockExclusive(&g_callback_handlers_lock);
+    const bool duplicate = g_callback_handlers.find(callback_id) != g_callback_handlers.end();
+    ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+    if (duplicate) return 0;
+    std::vector<unsigned char> response;
+    if (!SendRpcMessage(vcsml_bridge::rpc::MethodRegisterCallback,
+            &request, sizeof(request), response) ||
+        response.size() != sizeof(vcsml_bridge::rpc::CallbackRegistrationResult))
+        return 0;
+    vcsml_bridge::rpc::CallbackRegistrationResult result{};
+    std::memcpy(&result, response.data(), sizeof(result));
+    if (result.registration_token == 0) return 0;
+    bool stored = false;
+    AcquireSRWLockExclusive(&g_callback_handlers_lock);
+    try {
+        stored = g_callback_handlers.emplace(callback_id,
+            BridgeCallbackHandler{result.registration_token,
+                max_argument_size, flags, callback}).second;
+    } catch (...) { stored = false; }
+    ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+    if (!stored) {
+        vcsml_bridge::rpc::CallbackUnregistrationRequest rollback{};
+        rollback.registration_token = result.registration_token;
+        rollback.callback_id = callback_id;
+        std::vector<unsigned char> ignored;
+        SendRpcMessage(vcsml_bridge::rpc::MethodUnregisterCallback,
+            &rollback, sizeof(rollback), ignored);
+        return 0;
+    }
+    *registration_token = result.registration_token;
+    return 1;
+}
+
+uint32_t __cdecl HostUnregisterCallback(
+    uint32_t callback_id, uint64_t registration_token) {
+    if (!g_rpc_v2_active || callback_id == 0 || registration_token == 0)
+        return 0;
+    AcquireSRWLockShared(&g_callback_handlers_lock);
+    const auto found = g_callback_handlers.find(callback_id);
+    const bool matches = found != g_callback_handlers.end() &&
+        found->second.registration_token == registration_token;
+    ReleaseSRWLockShared(&g_callback_handlers_lock);
+    if (!matches) return 0;
+    vcsml_bridge::rpc::CallbackUnregistrationRequest request{};
+    request.registration_token = registration_token;
+    request.callback_id = callback_id;
+    std::vector<unsigned char> response;
+    if (!SendRpcMessage(vcsml_bridge::rpc::MethodUnregisterCallback,
+            &request, sizeof(request), response) || !response.empty())
+        return 0;
+    AcquireSRWLockExclusive(&g_callback_handlers_lock);
+    const auto current = g_callback_handlers.find(callback_id);
+    if (current != g_callback_handlers.end() &&
+        current->second.registration_token == registration_token)
+        g_callback_handlers.erase(current);
+    ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+    return 1;
+}
 
 bool WideToAnsi(const wchar_t* input, std::string& output) {
     output.clear();
@@ -3921,7 +4002,9 @@ int Run(const char* pipe_name, const char* module_path) {
         local_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
         local_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
         local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-        local_offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
+        local_offer.supported_features =
+            vcsml_bridge::rpc::FeatureRequestMultiplexing |
+            vcsml_bridge::rpc::FeatureCallbacks;
         local_offer.required_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
         local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
         vcsml_bridge::rpc::NegotiatedProtocol expected{};
@@ -3950,6 +4033,7 @@ int Run(const char* pipe_name, const char* module_path) {
                     g_pipe = INVALID_HANDLE_VALUE;
                     return 12;
                 }
+                g_rpc_features = actual.features;
                 g_rpc_v2_active = true;
             } else if (upgrade_response.size() != sizeof(uint32_t)) {
                 StopRpcReader();
@@ -4045,6 +4129,8 @@ int Run(const char* pipe_name, const char* module_path) {
     host.read_process_memory = &HostReadProcessMemory;
     host.write_process_memory = &HostWriteProcessMemory;
     host.resolve_game_file_path = &HostResolveGameFilePath;
+    host.register_callback = &HostRegisterCallback;
+    host.unregister_callback = &HostUnregisterCallback;
 
     bool initialize_called = false;
     int init_result = 0;

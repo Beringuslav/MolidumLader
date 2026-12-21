@@ -181,6 +181,12 @@ The worker advertises FeatureRequestMultiplexing as required for its v2 upgrade,
 
 The x86 integration sample exercises this path with eight simultaneous plugin threads, each issuing eight game-root service calls. The IPC smoke-test host deliberately delays those service responses so calls overlap in flight. The complete workflow builds the worker for x86 and the host for x64 and runs the IPC test. This milestone proves concurrent client callers and request correlation, not callback delivery, generic typed-value services, or bridge-managed hooks.
 
+## B3b — runtime callback registration lifecycle
+
+The x86 worker exposes optional tail entries in the existing VCSML_BridgeHostAPI for registering and unregistering a callback handler. Existing ABI v1 fields retain their offsets; callers must check the extended structure size before using the new entries. Registration sends the versioned callback descriptor over RPC v2, receives a connection-scoped opaque token, and stores the worker-local handler only after the host accepts the registration. If local storage fails after host registration, the worker sends an unregister request as rollback. Unregistration verifies the local callback ID/token pair, asks the host to remove the matching registration, and removes the local handler only after success.
+
+The x64 host keeps registrations per worker, rejects duplicate callback IDs, validates descriptor versions/flags/reserved fields, issues opaque tokens, and requires the exact token and callback ID for removal. The callback feature is advertised by both endpoints but is only used when it is present in the negotiated feature set. The IPC sample registers and unregisters a callback during initialization, exercising the real x86-to-x64 RPC path. This substep establishes registration lifecycle only; callback event delivery, execution, result return, and shutdown-race handling remain subsequent work.
+
 ## B3a — callback wire contract
 
 The first callback substep defines fixed-width registration, unregistration, event, and result records without changing the existing ABI v1 prefix or enabling callback delivery prematurely. Registration identifies a worker-local callback ID and a versioned descriptor; the host returns an opaque per-connection registration token. Callback EVENT payloads carry that token, callback ID, and a bounded typed-value argument sequence. Callback results carry the same token and callback ID plus a numeric status and bounded result bytes.

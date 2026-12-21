@@ -57,6 +57,15 @@ typedef uint32_t (__cdecl *VCSML_BridgeWriteProcessMemoryFn)(
 typedef uint32_t (__cdecl *VCSML_BridgeResolveGameFilePathFn)(
     const char* relative_path, char* output_path, uint32_t output_capacity);
 
+typedef int (__cdecl *VCSML_BridgeCallbackFn)(
+    uint32_t callback_id, const void* arguments, uint32_t arguments_size,
+    void* result, uint32_t result_capacity, uint32_t* result_size);
+typedef uint32_t (__cdecl *VCSML_BridgeRegisterCallbackFn)(
+    uint32_t callback_id, uint16_t flags, uint32_t max_argument_size,
+    VCSML_BridgeCallbackFn callback, uint64_t* registration_token);
+typedef uint32_t (__cdecl *VCSML_BridgeUnregisterCallbackFn)(
+    uint32_t callback_id, uint64_t registration_token);
+
 typedef struct VCSML_BridgeHostAPI {
     uint32_t size;
     uint32_t abi_version;
@@ -81,6 +90,9 @@ typedef struct VCSML_BridgeHostAPI {
     VCSML_BridgeWriteProcessMemoryFn write_process_memory;
     // Optional ABI v1 tail service; resolves through std.vcsfs overlays.
     VCSML_BridgeResolveGameFilePathFn resolve_game_file_path;
+    // Optional callback services; check size before using these fields.
+    VCSML_BridgeRegisterCallbackFn register_callback;
+    VCSML_BridgeUnregisterCallbackFn unregister_callback;
 } VCSML_BridgeHostAPI;
 
 typedef int (__cdecl *VCSML_BridgeInitializeFn)(const VCSML_BridgeHostAPI* host);

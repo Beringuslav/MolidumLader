@@ -174,6 +174,47 @@ bool TestCallbackWireContract() {
     event.registration_token = 0;
     if (!Check(!ValidateCallbackEvent(event, arguments, sizeof(arguments)),
             "callback event with zero token must be rejected")) return false;
+
+    event.registration_token = 0x12345678u;
+    MessageHeader event_header{};
+    event_header.magic = kMagic;
+    event_header.major = kMajorVersion;
+    event_header.minor = kMinorVersion;
+    event_header.header_size = static_cast<uint32_t>(sizeof(event_header));
+    event_header.message_kind = Event;
+    event_header.payload_size = static_cast<uint32_t>(
+        sizeof(event) + sizeof(arguments));
+    event_header.request_id = 99;
+    event_header.method_id = event.callback_id;
+    if (!Check(ValidateHeader(event_header, kDefaultMaxPayload) &&
+            ValidateCallbackEventFrame(event_header, event,
+                arguments, sizeof(arguments)),
+            "callback event frame should correlate through its request ID")) return false;
+
+    event_header.request_id = 0;
+    if (!Check(ValidateHeader(event_header, kDefaultMaxPayload) &&
+            ValidateCallbackEventFrame(event_header, event,
+                arguments, sizeof(arguments)),
+            "callback notification may use request ID zero")) return false;
+
+    event_header.flags = HeaderFlagControl;
+    if (!Check(!ValidateHeader(event_header, kDefaultMaxPayload),
+            "callback event cannot use shutdown control flags")) return false;
+
+    event_header.flags = HeaderFlagNone;
+    event_header.method_id = 0;
+    if (!Check(!ValidateHeader(event_header, kDefaultMaxPayload),
+            "callback event requires its callback ID as method ID")) return false;
+
+    MessageHeader shutdown{};
+    shutdown.magic = kMagic;
+    shutdown.major = kMajorVersion;
+    shutdown.minor = kMinorVersion;
+    shutdown.header_size = static_cast<uint32_t>(sizeof(shutdown));
+    shutdown.message_kind = Event;
+    shutdown.flags = HeaderFlagControl;
+    if (!Check(ValidateHeader(shutdown, kDefaultMaxPayload),
+            "empty shutdown control event must remain valid")) return false;
     return true;
 }
 

@@ -92,8 +92,7 @@ enum NegotiationResult : uint32_t {
 
 enum CallbackMethod : uint32_t {
     MethodRegisterCallback = 0x1000u,
-    MethodUnregisterCallback = 0x1001u,
-    MethodCallbackResult = 0x1002u
+    MethodUnregisterCallback = 0x1001u
 };
 
 enum CallbackFlags : uint16_t {
@@ -184,13 +183,6 @@ struct CallbackEventPrefix {
     uint32_t reserved;
 };
 
-struct CallbackResultPrefix {
-    uint64_t registration_token;
-    uint32_t callback_id;
-    uint32_t status;
-    uint32_t result_size;
-    uint32_t reserved;
-};
 #pragma pack(pop)
 
 static_assert(sizeof(MessageHeader) == 40, "RPC v2 message header layout mismatch");
@@ -209,8 +201,6 @@ static_assert(sizeof(CallbackRegistrationResult) == 8,
     "RPC callback registration result layout mismatch");
 static_assert(sizeof(CallbackEventPrefix) == 24,
     "RPC callback event layout mismatch");
-static_assert(sizeof(CallbackResultPrefix) == 24,
-    "RPC callback result layout mismatch");
 
 
 inline bool IsKnownMessageKind(uint32_t kind) {
@@ -236,6 +226,16 @@ inline bool ValidateHeader(const MessageHeader& header, uint32_t max_payload) {
     if ((header.message_kind == Hello || header.message_kind == Cancel ||
          header.message_kind == ProtocolError) && header.method_id != 0)
         return false;
+
+    if (header.message_kind == Event) {
+        const bool shutdown_control =
+            header.flags == HeaderFlagControl && header.request_id == 0 &&
+            header.method_id == 0 && header.payload_size == 0;
+        const bool callback_event =
+            header.flags == HeaderFlagNone && header.method_id != 0;
+        if (!shutdown_control && !callback_event)
+            return false;
+    }
 
     return true;
 }
@@ -341,6 +341,21 @@ inline bool ValidateCallbackEvent(
         return false;
     return ValidateValueSequence(arguments, event.arguments_size,
         event.argument_count);
+}
+
+// A callback EVENT uses MessageHeader.request_id as its invocation ID.
+// A nonzero ID requires a RESPONSE; zero denotes a fire-and-forget notification.
+// The response repeats the callback ID in method_id and carries the ordinary
+// ResponsePrefix followed by the callback's typed result sequence.
+inline bool ValidateCallbackEventFrame(
+    const MessageHeader& header, const CallbackEventPrefix& event,
+    const void* arguments, uint32_t argument_payload_size) {
+    return header.message_kind == Event &&
+        header.flags == HeaderFlagNone &&
+        header.method_id == event.callback_id &&
+        header.payload_size == sizeof(CallbackEventPrefix) +
+            argument_payload_size &&
+        ValidateCallbackEvent(event, arguments, argument_payload_size);
 }
 
 } // namespace rpc

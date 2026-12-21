@@ -276,7 +276,7 @@ static_assert(sizeof(CallbackRegistrationResult) == 8,
     "RPC callback registration result layout mismatch");
 static_assert(sizeof(CallbackEventPrefix) == 24,
     "RPC callback event layout mismatch");
-static_assert(sizeof(HookRegistrationRequest) == 40,
+static_assert(sizeof(HookRegistrationRequest) == 44,
     "RPC hook registration layout mismatch");
 static_assert(sizeof(HookUnregistrationRequest) == 16,
     "RPC hook unregistration layout mismatch");
@@ -393,7 +393,7 @@ inline bool ValidateHookName(
     if (!value || length == 0 || length > maximum) return false;
     for (uint32_t i = 0; i < length; ++i) {
         if (!IsHookNameByteValid(value[i])) return false;
-        if (module_name && (value[i] == '/' || value[i] == '\\\\' ||
+        if (module_name && (value[i] == '/' || value[i] == 0x5cu ||
                 value[i] == ':')) return false;
     }
     return true;

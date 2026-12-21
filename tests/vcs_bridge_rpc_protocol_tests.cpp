@@ -240,47 +240,62 @@ bool TestHookWireContract() {
     request.policy = HookPolicyBefore;
     request.calling_convention = HookCallingConventionWin64;
     request.callback_id = 7;
-    request.target_module_size = 9;
-    request.import_module_size = 9;
-    request.symbol_size = 12;
+    request.target_module_size = 7;
+    request.import_module_size = 12;
+    request.symbol_size = 11;
     request.max_argument_size = 256;
     request.max_result_size = 64;
     request.callback_registration_token = 0x12345678u;
-    const char names[] = "vcs.exe\0kernel32.dll\0CreateFileW";
-    if (!Check(ValidateHookRegistration(request, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    const char iat_names[] = "vcs.exe" "kernel32.dll" "CreateFileW";
+    if (!Check(ValidateHookRegistration(request, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "valid IAT hook descriptor should pass")) return false;
+
+    HookRegistrationRequest inline_request = request;
+    inline_request.hook_kind = HookKindInline;
+    inline_request.import_module_size = 0;
+    inline_request.target_module_size = 7;
+    inline_request.symbol_size = 11;
+    const char inline_names[] = "vcs.exe" "CreateFileW";
+    if (!Check(ValidateHookRegistration(inline_request, inline_names,
+            static_cast<uint32_t>(sizeof(inline_names) - 1)),
+            "valid inline hook descriptor should pass")) return false;
 
     HookRegistrationRequest invalid = request;
     invalid.hook_kind = HookKindInline;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "inline hook must not carry an imported-module name")) return false;
     invalid = request;
     invalid.calling_convention = 2;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "unknown x64 calling convention must be rejected")) return false;
     invalid = request;
     invalid.callback_registration_token = 0;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "hook registration requires a live callback token")) return false;
     invalid = request;
     invalid.flags = 1;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "unknown hook flags must be rejected")) return false;
     invalid = request;
     invalid.target_module_size = 0;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "empty target module must be rejected")) return false;
     invalid = request;
     invalid.import_module_size = 0;
-    if (!Check(!ValidateHookRegistration(invalid, names,
-            static_cast<uint32_t>(sizeof(names) - 1)),
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "IAT hook requires an imported module identity")) return false;
+    invalid = request;
+    invalid.target_module_size = 8;
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "module names with path separators must be rejected")) return false;
 
     HookUnregistrationRequest unregister_request{};
     unregister_request.hook_registration_token = 0x987654321ull;

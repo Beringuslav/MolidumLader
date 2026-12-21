@@ -175,6 +175,12 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     bool callback_registered = false;
     bool callback_invoked = false;
     uint64_t callback_token = 0;
+    bool hook_callback_registered = false;
+    uint64_t hook_callback_token = 0;
+    uint32_t hook_callback_max_argument_size = 0;
+    bool remote_hook_registered = false;
+    uint64_t remote_hook_token = 0;
+    bool remote_hook_callback_sent = false;
 
     while (!got_ready) {
         MessageHeader request{};
@@ -229,7 +235,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
             local_offer.supported_features =
                 vcsml_bridge::rpc::FeatureRequestMultiplexing |
-                vcsml_bridge::rpc::FeatureCallbacks;
+                vcsml_bridge::rpc::FeatureCallbacks |
+                vcsml_bridge::rpc::FeatureRemoteHooks;
             local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
             vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
             if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
@@ -247,14 +254,27 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 return false;
             vcsml_bridge::rpc::CallbackRegistrationRequest registration{};
             std::memcpy(&registration, payload.data(), sizeof(registration));
-            if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration) ||
-                (registration.flags & vcsml_bridge::rpc::CallbackFlagOnGameFileRead) == 0)
+            if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration))
                 return false;
             vcsml_bridge::rpc::CallbackRegistrationResult result{};
-            result.registration_token = 0xB3B3000000000000ull |
-                static_cast<uint64_t>(registration.callback_id);
-            callback_registered = true;
-            callback_token = result.registration_token;
+            if (registration.callback_id == 0xB3B3u &&
+                (registration.flags & vcsml_bridge::rpc::CallbackFlagOnGameFileRead) != 0) {
+                result.registration_token = 0xB3B3000000000000ull |
+                    static_cast<uint64_t>(registration.callback_id);
+                callback_registered = true;
+                callback_token = result.registration_token;
+            } else if (registration.callback_id == 0xB4B4u &&
+                registration.flags == vcsml_bridge::rpc::CallbackFlagDropIfBusy &&
+                registration.max_argument_size ==
+                    2u * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t))) {
+                result.registration_token = 0xB4B4000000000000ull |
+                    static_cast<uint64_t>(registration.callback_id);
+                hook_callback_registered = true;
+                hook_callback_token = result.registration_token;
+                hook_callback_max_argument_size = registration.max_argument_size;
+            } else {
+                return false;
+            }
             if (!send_response(&result, sizeof(result))) return false;
             continue;
         }
@@ -264,17 +284,144 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 return false;
             vcsml_bridge::rpc::CallbackUnregistrationRequest unregistration{};
             std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
-            if (!vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration) ||
-                unregistration.registration_token != callback_token ||
-                unregistration.registration_token !=
-                    (0xB3B3000000000000ull |
-                     static_cast<uint64_t>(unregistration.callback_id)) ||
-                !callback_invoked)
+            if (!vcsml_bridge::rpc::ValidateCallbackUnregistration(unregistration))
                 return false;
+            if (unregistration.callback_id == 0xB3B3u) {
+                if (unregistration.registration_token != callback_token ||
+                    unregistration.registration_token !=
+                        (0xB3B3000000000000ull |
+                         static_cast<uint64_t>(unregistration.callback_id)) ||
+                    !callback_invoked)
+                    return false;
+                callback_registered = false;
+            } else if (unregistration.callback_id == 0xB4B4u) {
+                if (!hook_callback_registered || remote_hook_registered ||
+                    unregistration.registration_token != hook_callback_token ||
+                    unregistration.registration_token !=
+                        (0xB4B4000000000000ull |
+                         static_cast<uint64_t>(unregistration.callback_id)) ||
+                    !remote_hook_callback_sent)
+                    return false;
+                hook_callback_registered = false;
+            } else {
+                return false;
+            }
             if (!send_response(nullptr, 0)) return false;
-            callback_registered = false;
             continue;
         }
+        if (using_rpc_v2 &&
+            request.type == vcsml_bridge::rpc::MethodRegisterHook) {
+            if (payload.size() < sizeof(vcsml_bridge::rpc::HookRegistrationRequest) ||
+                !hook_callback_registered || remote_hook_registered)
+                return false;
+            vcsml_bridge::rpc::HookRegistrationRequest registration{};
+            std::memcpy(&registration, payload.data(), sizeof(registration));
+            const unsigned char* names = payload.data() + sizeof(registration);
+            const uint32_t names_size = static_cast<uint32_t>(
+                payload.size() - sizeof(registration));
+            if (!vcsml_bridge::rpc::ValidateHookRegistration(
+                    registration, names, names_size) ||
+                registration.hook_id != 0xC4C4u ||
+                registration.hook_kind != vcsml_bridge::rpc::HookKindIat ||
+                registration.policy != vcsml_bridge::rpc::HookPolicyAfter ||
+                registration.signature_id !=
+                    vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs ||
+                registration.signature_version !=
+                    vcsml_bridge::rpc::kHookSignatureVersion ||
+                registration.callback_id != 0xB4B4u ||
+                registration.callback_registration_token != hook_callback_token ||
+                registration.max_argument_size != hook_callback_max_argument_size)
+                return false;
+
+            const std::string expected_target = "vcs_bridge_host_tests.exe";
+            const std::string expected_import = "kernel32.dll";
+            const std::string expected_symbol = "GetTickCount";
+            const unsigned char* target = names;
+            const unsigned char* import = target + registration.target_module_size;
+            const unsigned char* symbol = import + registration.import_module_size;
+            if (std::string(reinterpret_cast<const char*>(target),
+                    registration.target_module_size) != expected_target ||
+                std::string(reinterpret_cast<const char*>(import),
+                    registration.import_module_size) != expected_import ||
+                std::string(reinterpret_cast<const char*>(symbol),
+                    registration.symbol_size) != expected_symbol)
+                return false;
+
+            vcsml_bridge::rpc::HookRegistrationResult result{};
+            result.hook_registration_token = 0xC4C4000000000000ull |
+                static_cast<uint64_t>(registration.hook_id);
+            remote_hook_token = result.hook_registration_token;
+            remote_hook_registered = true;
+            if (!send_response(&result, sizeof(result))) return false;
+
+            const uint32_t phase = vcsml_bridge::rpc::HookCallbackPhaseAfter;
+            const uint32_t original_result = 0x12345678u;
+            vcsml_bridge::rpc::ValueHeader phase_header{};
+            phase_header.field_id = 1;
+            phase_header.value_type = vcsml_bridge::rpc::ValueUInt32;
+            phase_header.value_size = sizeof(phase);
+            vcsml_bridge::rpc::ValueHeader result_header{};
+            result_header.field_id = 2;
+            result_header.value_type = vcsml_bridge::rpc::ValueUInt32;
+            result_header.value_size = sizeof(original_result);
+            unsigned char arguments[
+                2 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t))] = {};
+            std::memcpy(arguments, &phase_header, sizeof(phase_header));
+            std::memcpy(arguments + sizeof(phase_header), &phase, sizeof(phase));
+            const std::size_t result_offset = sizeof(phase_header) + sizeof(phase);
+            std::memcpy(arguments + result_offset, &result_header, sizeof(result_header));
+            std::memcpy(arguments + result_offset + sizeof(result_header),
+                &original_result, sizeof(original_result));
+
+            vcsml_bridge::rpc::CallbackEventPrefix event{};
+            event.registration_token = hook_callback_token;
+            event.callback_id = registration.callback_id;
+            event.argument_count = 2;
+            event.arguments_size = sizeof(arguments);
+            vcsml_bridge::rpc::MessageHeader event_header{};
+            event_header.magic = vcsml_bridge::rpc::kMagic;
+            event_header.major = vcsml_bridge::rpc::kMajorVersion;
+            event_header.minor = vcsml_bridge::rpc::kMinorVersion;
+            event_header.header_size = static_cast<uint32_t>(sizeof(event_header));
+            event_header.message_kind = vcsml_bridge::rpc::Event;
+            event_header.payload_size = static_cast<uint32_t>(
+                sizeof(event) + sizeof(arguments));
+            event_header.request_id = 0;
+            event_header.method_id = registration.callback_id;
+            std::vector<unsigned char> event_payload(
+                sizeof(event) + sizeof(arguments));
+            std::memcpy(event_payload.data(), &event, sizeof(event));
+            std::memcpy(event_payload.data() + sizeof(event),
+                arguments, sizeof(arguments));
+            if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
+                    registration.signature_id, registration.signature_version,
+                    registration.policy, arguments, sizeof(arguments)) ||
+                !vcsml_bridge::rpc::ValidateCallbackEventFrame(
+                    event_header, event, arguments, sizeof(arguments)) ||
+                !WriteExact(pipe, &event_header, sizeof(event_header)) ||
+                !WriteExact(pipe, event_payload.data(),
+                    static_cast<DWORD>(event_payload.size())))
+                return false;
+            remote_hook_callback_sent = true;
+            continue;
+        }
+        if (using_rpc_v2 &&
+            request.type == vcsml_bridge::rpc::MethodUnregisterHook) {
+            if (payload.size() != sizeof(
+                    vcsml_bridge::rpc::HookUnregistrationRequest) ||
+                !remote_hook_registered)
+                return false;
+            vcsml_bridge::rpc::HookUnregistrationRequest unregistration{};
+            std::memcpy(&unregistration, payload.data(), sizeof(unregistration));
+            if (!vcsml_bridge::rpc::ValidateHookUnregistration(unregistration) ||
+                unregistration.hook_id != 0xC4C4u ||
+                unregistration.hook_registration_token != remote_hook_token)
+                return false;
+            if (!send_response(nullptr, 0)) return false;
+            remote_hook_registered = false;
+            continue;
+        }
+
         if (using_rpc_v2 &&
             (request.type == ReadGameFile ||
              request.type == vcsml_bridge::rpc::ServiceReadGameFile) &&

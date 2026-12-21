@@ -4353,7 +4353,8 @@ int Run(const char* pipe_name, const char* module_path) {
         local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
         local_offer.supported_features =
             vcsml_bridge::rpc::FeatureRequestMultiplexing |
-            vcsml_bridge::rpc::FeatureCallbacks;
+            vcsml_bridge::rpc::FeatureCallbacks |
+            vcsml_bridge::rpc::FeatureRemoteHooks;
         local_offer.required_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
         local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
         vcsml_bridge::rpc::NegotiatedProtocol expected{};

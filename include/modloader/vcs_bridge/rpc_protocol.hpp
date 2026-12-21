@@ -103,12 +103,19 @@ enum ServiceMethod : uint32_t {
     ServiceGetModulePath = 0x2004u,
     ServiceGetModuleInfo = 0x2005u,
     ServiceReadModuleFile = 0x2006u,
-    ServiceWriteModuleFile = 0x2007u
+    ServiceWriteModuleFile = 0x2007u,
+    ServiceQueryProcessMemory = 0x2008u,
+    ServiceReadProcessMemory = 0x2009u,
+    ServiceWriteProcessMemory = 0x200Au,
+    ServiceReadMainMemory = 0x200Bu,
+    ServiceWriteMainMemory = 0x200Cu,
+    ServiceReadModuleMemory = 0x200Du,
+    ServiceWriteModuleMemory = 0x200Eu
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceWriteModuleFile;
+        method_id <= ServiceWriteModuleMemory;
 }
 
 enum HookMethod : uint32_t {

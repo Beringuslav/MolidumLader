@@ -4864,6 +4864,33 @@ bool ReadBridgeTypedBytes(
         field_id, vcsml_bridge::rpc::ValueBytes, bytes, size);
 }
 
+
+bool ReadBridgeTypedUInt64(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, uint64_t& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueUInt64, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
+bool ReadBridgeTypedUInt32(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, uint32_t& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueUInt32, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
 bool BridgeRpcServiceGetMainModuleInfo(
     BridgeWorker*, const void*, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -4981,6 +5008,315 @@ bool BridgeRpcServiceWriteModuleFile(
     return true;
 }
 
+
+bool BridgeRpcServiceQueryProcessMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t address = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 1, 1, address)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    VCSML_BridgeMemoryInfo info{};
+    if (!GetProcessMemoryInfo(address, info)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt64,
+            &info.base_address, sizeof(info.base_address), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt64,
+            &info.region_size, sizeof(info.region_size), result) ||
+        !AppendBridgeTypedValue(3, vcsml_bridge::rpc::ValueUInt32,
+            &info.state, sizeof(info.state), result) ||
+        !AppendBridgeTypedValue(4, vcsml_bridge::rpc::ValueUInt32,
+            &info.protect, sizeof(info.protect), result) ||
+        !AppendBridgeTypedValue(5, vcsml_bridge::rpc::ValueUInt32,
+            &info.type, sizeof(info.type), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceReadProcessMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t address = 0;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 2, 1, address) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 2, 2, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (size == 0 || size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix) -
+            sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    if (!IsUserProcessAddressRange(address, size) ||
+        !IsCommittedMemoryRange(address, size, false)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    std::vector<unsigned char> contents;
+    try {
+        contents.resize(size);
+    } catch (...) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    SIZE_T bytes_read = 0;
+    if (!::ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<const void*>(static_cast<std::uintptr_t>(address)),
+            contents.data(), size, &bytes_read) || bytes_read != size) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueBytes,
+            contents.data(), size, result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceWriteProcessMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t address = 0;
+    const unsigned char* contents = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 2, 1, address) ||
+        !ReadBridgeTypedBytes(arguments, argument_size, 2, 2, contents, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (size == 0 || size > 4096 ||
+        !IsUserProcessAddressRange(address, size) ||
+        !IsCommittedMemoryRange(address, size, true)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    void* destination = reinterpret_cast<void*>(
+        static_cast<std::uintptr_t>(address));
+    DWORD old_protection = 0;
+    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
+        status = vcsml_bridge::rpc::StatusAccessDenied;
+        return true;
+    }
+    std::memcpy(destination, contents, size);
+    FlushInstructionCache(GetCurrentProcess(), destination, size);
+    DWORD ignored_protection = 0;
+    if (!VirtualProtect(destination, size, old_protection, &ignored_protection)) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &size, sizeof(size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceReadMainMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t address = 0;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 2, 1, address) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 2, 2, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (size == 0 || size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix) -
+            sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    MainModuleInfo info{};
+    if (!GetMainImageInfo(info) || !IsMainImageRange(info, address, size) ||
+        !IsCommittedMemoryRange(address, size, false)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    std::vector<unsigned char> contents;
+    try {
+        contents.resize(size);
+    } catch (...) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    SIZE_T bytes_read = 0;
+    if (!::ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<const void*>(static_cast<std::uintptr_t>(address)),
+            contents.data(), size, &bytes_read) || bytes_read != size) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueBytes,
+            contents.data(), size, result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceWriteMainMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t address = 0;
+    const unsigned char* contents = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 2, 1, address) ||
+        !ReadBridgeTypedBytes(arguments, argument_size, 2, 2, contents, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    MainModuleInfo info{};
+    if (size == 0 || size > 4096 ||
+        !GetMainImageInfo(info) || !IsMainImageRange(info, address, size) ||
+        !IsCommittedMemoryRange(address, size, true)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    void* destination = reinterpret_cast<void*>(
+        static_cast<std::uintptr_t>(address));
+    DWORD old_protection = 0;
+    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
+        status = vcsml_bridge::rpc::StatusAccessDenied;
+        return true;
+    }
+    std::memcpy(destination, contents, size);
+    FlushInstructionCache(GetCurrentProcess(), destination, size);
+    DWORD ignored_protection = 0;
+    if (!VirtualProtect(destination, size, old_protection, &ignored_protection)) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &size, sizeof(size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceReadModuleMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t module_base = 0;
+    uint64_t address = 0;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 3, 1, module_base) ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 3, 2, address) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 3, 3, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (size == 0 || size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix) -
+            sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    HMODULE pinned_module = nullptr;
+    if (!AcquireLoadedModuleRange(module_base, address, size, pinned_module)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!IsCommittedMemoryRange(address, size, false)) {
+        FreeLibrary(pinned_module);
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    std::vector<unsigned char> contents;
+    try {
+        contents.resize(size);
+    } catch (...) {
+        FreeLibrary(pinned_module);
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    SIZE_T bytes_read = 0;
+    const bool read_ok = ::ReadProcessMemory(GetCurrentProcess(),
+        reinterpret_cast<const void*>(static_cast<std::uintptr_t>(address)),
+        contents.data(), size, &bytes_read) && bytes_read == size;
+    FreeLibrary(pinned_module);
+    if (!read_ok) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueBytes,
+            contents.data(), size, result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceWriteModuleMemory(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t module_base = 0;
+    uint64_t address = 0;
+    const unsigned char* contents = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 3, 1, module_base) ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 3, 2, address) ||
+        !ReadBridgeTypedBytes(arguments, argument_size, 3, 3, contents, size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (size == 0 || size > 4096) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    HMODULE pinned_module = nullptr;
+    if (!AcquireLoadedModuleRange(module_base, address, size, pinned_module)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    if (!IsCommittedMemoryRange(address, size, true)) {
+        FreeLibrary(pinned_module);
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    void* destination = reinterpret_cast<void*>(
+        static_cast<std::uintptr_t>(address));
+    DWORD old_protection = 0;
+    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
+        FreeLibrary(pinned_module);
+        status = vcsml_bridge::rpc::StatusAccessDenied;
+        return true;
+    }
+    std::memcpy(destination, contents, size);
+    FlushInstructionCache(GetCurrentProcess(), destination, size);
+    DWORD ignored_protection = 0;
+    const bool restored = VirtualProtect(destination, size,
+        old_protection, &ignored_protection) != FALSE;
+    FreeLibrary(pinned_module);
+    if (!restored) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &size, sizeof(size), result)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 struct BridgeRpcServiceDescriptor {
     uint32_t service_id;
     uint16_t descriptor_version;
@@ -5022,7 +5358,40 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1,
         vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::CallPrefix), 16,
-        &BridgeRpcServiceWriteModuleFile}
+        &BridgeRpcServiceWriteModuleFile},
+    {vcsml_bridge::rpc::ServiceQueryProcessMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 5, 20, 100,
+        &BridgeRpcServiceQueryProcessMemory},
+    {vcsml_bridge::rpc::ServiceReadProcessMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1, 36,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix),
+        &BridgeRpcServiceReadProcessMemory},
+    {vcsml_bridge::rpc::ServiceWriteProcessMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::CallPrefix), 16,
+        &BridgeRpcServiceWriteProcessMemory},
+    {vcsml_bridge::rpc::ServiceReadMainMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1, 36,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix),
+        &BridgeRpcServiceReadMainMemory},
+    {vcsml_bridge::rpc::ServiceWriteMainMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 1,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::CallPrefix), 16,
+        &BridgeRpcServiceWriteMainMemory},
+    {vcsml_bridge::rpc::ServiceReadModuleMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 1, 56,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ResponsePrefix),
+        &BridgeRpcServiceReadModuleMemory},
+    {vcsml_bridge::rpc::ServiceWriteModuleMemory,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 1,
+        vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::CallPrefix), 16,
+        &BridgeRpcServiceWriteModuleMemory}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(

@@ -350,6 +350,175 @@ bool FindTypedResultField(
     return found && offset == data_size;
 }
 
+
+void AppendTypedArgument(
+    unsigned char* output, uint32_t& offset, uint32_t field_id,
+    uint16_t value_type, const void* value, uint32_t value_size) {
+    vcsml_bridge::rpc::ValueHeader header{};
+    header.field_id = field_id;
+    header.value_type = value_type;
+    header.value_size = value_size;
+    std::memcpy(output + offset, &header, sizeof(header));
+    offset += static_cast<uint32_t>(sizeof(header));
+    if (value_size) {
+        std::memcpy(output + offset, value, value_size);
+        offset += value_size;
+    }
+}
+
+bool TestTypedMemoryServices(
+    const VCSML_BridgeHostAPI* host, uint64_t image_base,
+    uint64_t module_base, const unsigned char signature[2]) {
+    unsigned char arguments[128] = {};
+    unsigned char result[128] = {};
+    uint32_t argument_size = 0;
+    uint32_t result_size = 0;
+    const unsigned char* value = nullptr;
+    uint32_t value_size = 0;
+
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &image_base, sizeof(image_base));
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceQueryProcessMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
+            arguments, argument_size, 5, result, sizeof(result), &result_size))
+        return false;
+    VCSML_BridgeMemoryInfo legacy_info{};
+    if (!host->query_process_memory(image_base, &legacy_info))
+        return false;
+    uint64_t typed_base = 0;
+    uint64_t typed_region_size = 0;
+    uint32_t typed_state = 0;
+    uint32_t typed_protect = 0;
+    uint32_t typed_type = 0;
+    if (!FindTypedResultField(result, result_size, 5, 1,
+            vcsml_bridge::rpc::ValueUInt64, value, value_size) ||
+        value_size != sizeof(typed_base))
+        return false;
+    std::memcpy(&typed_base, value, sizeof(typed_base));
+    if (!FindTypedResultField(result, result_size, 5, 2,
+            vcsml_bridge::rpc::ValueUInt64, value, value_size) ||
+        value_size != sizeof(typed_region_size))
+        return false;
+    std::memcpy(&typed_region_size, value, sizeof(typed_region_size));
+    if (!FindTypedResultField(result, result_size, 5, 3,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(typed_state))
+        return false;
+    std::memcpy(&typed_state, value, sizeof(typed_state));
+    if (!FindTypedResultField(result, result_size, 5, 4,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(typed_protect))
+        return false;
+    std::memcpy(&typed_protect, value, sizeof(typed_protect));
+    if (!FindTypedResultField(result, result_size, 5, 5,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(typed_type))
+        return false;
+    std::memcpy(&typed_type, value, sizeof(typed_type));
+    if (typed_base != legacy_info.base_address ||
+        typed_region_size != legacy_info.region_size ||
+        typed_state != legacy_info.state ||
+        typed_protect != legacy_info.protect ||
+        typed_type != legacy_info.type)
+        return false;
+
+    const uint32_t read_size = 2;
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &image_base, sizeof(image_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueUInt32, &read_size, sizeof(read_size));
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadMainMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 2,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueBytes, value, value_size) ||
+        value_size != read_size || std::memcmp(value, signature, read_size) != 0)
+        return false;
+
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &image_base, sizeof(image_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueBytes, signature, read_size);
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceWriteMainMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 2,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(uint32_t))
+        return false;
+    uint32_t written = 0;
+    std::memcpy(&written, value, sizeof(written));
+    if (written != read_size) return false;
+
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &image_base, sizeof(image_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueUInt32, &read_size, sizeof(read_size));
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadProcessMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 2,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueBytes, value, value_size) ||
+        value_size != read_size || std::memcmp(value, signature, read_size) != 0)
+        return false;
+
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &image_base, sizeof(image_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueBytes, signature, read_size);
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceWriteProcessMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 2,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(uint32_t))
+        return false;
+    std::memcpy(&written, value, sizeof(written));
+    if (written != read_size) return false;
+
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &module_base, sizeof(module_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueUInt64, &module_base, sizeof(module_base));
+    AppendTypedArgument(arguments, argument_size, 3,
+        vcsml_bridge::rpc::ValueUInt32, &read_size, sizeof(read_size));
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadModuleMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 3,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueBytes, value, value_size) ||
+        value_size != read_size || value[0] != 'M' || value[1] != 'Z')
+        return false;
+
+    argument_size = 0;
+    AppendTypedArgument(arguments, argument_size, 1,
+        vcsml_bridge::rpc::ValueUInt64, &module_base, sizeof(module_base));
+    AppendTypedArgument(arguments, argument_size, 2,
+        vcsml_bridge::rpc::ValueUInt64, &module_base, sizeof(module_base));
+    AppendTypedArgument(arguments, argument_size, 3,
+        vcsml_bridge::rpc::ValueBytes, signature, read_size);
+    result_size = 0;
+    if (!host->invoke_service(vcsml_bridge::rpc::ServiceWriteModuleMemory,
+            vcsml_bridge::rpc::kServiceDescriptorVersion, 3,
+            arguments, argument_size, 1, result, sizeof(result), &result_size) ||
+        !FindTypedResultField(result, result_size, 1, 1,
+            vcsml_bridge::rpc::ValueUInt32, value, value_size) ||
+        value_size != sizeof(uint32_t))
+        return false;
+    std::memcpy(&written, value, sizeof(written));
+    return written == read_size;
+}
+
 extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
@@ -1325,6 +1494,9 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (g_host->write_module_memory(kernel_base, kernel_base, kernel_signature,
             sizeof(kernel_signature)) != sizeof(kernel_signature))
         return 17;
+    if (invoke_service_present &&
+        !TestTypedMemoryServices(g_host, image_base, kernel_base, signature))
+        return 147;
     if (g_host->read_module_memory(kernel_base, kernel_base + kernel_size,
             kernel_signature, sizeof(kernel_signature)) != 0 ||
         g_host->write_module_memory(kernel_base, kernel_base + kernel_size,

@@ -1044,6 +1044,14 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         "Bridge sample reached Ready without the expected shutdown injection.\n");
                     return false;
                 }
+                if (using_rpc_v2 &&
+                    (!callback_invoked || callback_registered ||
+                     !remote_hook_callback_sent || hook_callback_registered ||
+                     remote_hook_registered)) {
+                    std::fprintf(stderr,
+                        "Bridge sample reached Ready with an incomplete callback/hook lifecycle.\n");
+                    return false;
+                }
                 got_ready = true;
                 return true;
             }

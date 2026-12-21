@@ -375,11 +375,15 @@ DWORD WINAPI RpcReaderThread(void*) {
             }
 
             bool registered = false;
+            bool drop_if_busy = false;
             AcquireSRWLockShared(&g_callback_handlers_lock);
             const auto handler = g_callback_handlers.find(event.callback_id);
             registered = handler != g_callback_handlers.end() &&
                 handler->second.registration_token == event.registration_token &&
                 argument_size <= handler->second.max_argument_size;
+            if (registered)
+                drop_if_busy =
+                    (handler->second.flags & vcsml_bridge::rpc::CallbackFlagDropIfBusy) != 0;
             ReleaseSRWLockShared(&g_callback_handlers_lock);
             if (!registered) {
                 InterlockedExchange(&g_rpc_connection_failed, 1);
@@ -395,16 +399,28 @@ DWORD WINAPI RpcReaderThread(void*) {
                     static_cast<const unsigned char*>(arguments),
                     static_cast<const unsigned char*>(arguments) + argument_size);
             bool queued = false;
+            bool queue_full = false;
+            uint32_t queued_events = 0;
             AcquireSRWLockExclusive(&g_callback_queue_lock);
-            if (InterlockedCompareExchange(&g_callback_dispatcher_stop, 0, 0) == 0 &&
-                g_callback_queue.size() < 256) {
-                try {
-                    g_callback_queue.push_back(std::move(invocation));
-                    queued = true;
-                } catch (...) { queued = false; }
+            if (InterlockedCompareExchange(&g_callback_dispatcher_stop, 0, 0) == 0) {
+                queued_events = static_cast<uint32_t>(g_callback_queue.size());
+                if (queued_events >= vcsml_bridge::rpc::kMaxQueuedCallbackEvents) {
+                    queue_full = true;
+                } else {
+                    try {
+                        g_callback_queue.push_back(std::move(invocation));
+                        queued = true;
+                    } catch (...) { queued = false; }
+                }
             }
             ReleaseSRWLockExclusive(&g_callback_queue_lock);
             if (!queued) {
+                if (queue_full && drop_if_busy &&
+                    vcsml_bridge::rpc::ShouldDropCallbackNotification(
+                        header.request_id,
+                        vcsml_bridge::rpc::CallbackFlagDropIfBusy,
+                        queued_events))
+                    continue;
                 InterlockedExchange(&g_rpc_connection_failed, 1);
                 FailAllRpcRequests(vcsml_bridge::rpc::StatusHostFailure);
                 return 1;

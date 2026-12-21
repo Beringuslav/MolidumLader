@@ -154,10 +154,20 @@ enum CallbackFlags : uint16_t {
     CallbackFlagNone = 0,
     CallbackFlagThreadSafe = 1u << 0,
     // Subscribe to the host's ReadGameFile service-request event.
-    CallbackFlagOnGameFileRead = 1u << 1
+    CallbackFlagOnGameFileRead = 1u << 1,
+    // Permit dropping fire-and-forget notifications when the worker queue is full.
+    CallbackFlagDropIfBusy = 1u << 2
 };
 static const uint16_t kKnownCallbackFlags =
-    CallbackFlagThreadSafe | CallbackFlagOnGameFileRead;
+    CallbackFlagThreadSafe | CallbackFlagOnGameFileRead | CallbackFlagDropIfBusy;
+static const uint32_t kMaxQueuedCallbackEvents = 256u;
+
+inline bool ShouldDropCallbackNotification(
+    uint64_t request_id, uint16_t callback_flags, uint32_t queued_events) {
+    return request_id == 0 &&
+        (callback_flags & CallbackFlagDropIfBusy) != 0 &&
+        queued_events >= kMaxQueuedCallbackEvents;
+}
 
 enum CallbackEventKind : uint32_t {
     CallbackEventReadGameFileRequest = 1u

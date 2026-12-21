@@ -153,6 +153,23 @@ bool TestCallbackWireContract() {
     invalid_registration.flags = 0x8000u;
     if (!Check(!ValidateCallbackRegistration(invalid_registration),
             "unknown callback flags must be rejected")) return false;
+    CallbackRegistrationRequest drop_registration = registration;
+    drop_registration.callback_id = 9;
+    drop_registration.flags = CallbackFlagDropIfBusy;
+    if (!Check(ValidateCallbackRegistration(drop_registration),
+            "drop-if-busy callback notification flag should be valid")) return false;
+    if (!Check(ShouldDropCallbackNotification(
+            0, CallbackFlagDropIfBusy, kMaxQueuedCallbackEvents),
+            "fire-and-forget notification may be dropped at queue capacity")) return false;
+    if (!Check(!ShouldDropCallbackNotification(
+            17, CallbackFlagDropIfBusy, kMaxQueuedCallbackEvents),
+            "correlated callback requests must never be dropped")) return false;
+    if (!Check(!ShouldDropCallbackNotification(
+            0, CallbackFlagNone, kMaxQueuedCallbackEvents),
+            "callbacks without drop permission must retain failure semantics")) return false;
+    if (!Check(!ShouldDropCallbackNotification(
+            0, CallbackFlagDropIfBusy, kMaxQueuedCallbackEvents - 1),
+            "notification below queue capacity must not be dropped")) return false;
     invalid_registration = registration;
     invalid_registration.reserved = 1;
     if (!Check(!ValidateCallbackRegistration(invalid_registration),

@@ -294,3 +294,14 @@ self-unregister rejection, concurrent unregister from a second worker thread,
 and a nested GetGameRoot request. Correlated callback requests and typed
 callback results remain available in the protocol for future synchronous
 hook policies, but are not used by this notification source.
+
+
+### Bounded best-effort callback notifications
+
+Callbacks may opt into `CallbackFlagDropIfBusy`. When the worker's bounded
+callback queue reaches its 256-event capacity, it may drop only a fire-and-forget
+EVENT (`request_id=0`) carrying that registration flag. Correlated callback
+requests are never dropped because their caller is waiting for a response.
+Callbacks without the opt-in flag retain the existing connection-failure
+behavior on queue exhaustion. Allocation failures and dispatcher shutdown are
+not treated as queue-full drops.

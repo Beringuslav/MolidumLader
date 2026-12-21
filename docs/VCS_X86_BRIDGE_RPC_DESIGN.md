@@ -250,3 +250,14 @@ snapshot as a skipped delivery rather than a broken worker connection.
 The existing game-file-read notification retains the protocol maximum; a
 future remote hook descriptor must pass its signature-specific result limit.
 This does not yet install or advertise remote hooks.
+
+
+### Explicit hook signature registry
+
+Hook descriptors are now validated against an explicit signature registry:
+`HookSignatureWin64UInt32NoArgs` version 1 describes a Win64 function with
+no parameters and a 32-bit unsigned return value. Unknown signature IDs and
+unsupported versions are rejected instead of being accepted merely because
+their fields are nonzero. This is a wire-level ABI schema only; the production
+host still does not advertise `FeatureRemoteHooks` until a matching native
+detour adapter and its lifetime handling are implemented and tested.

@@ -122,8 +122,16 @@ enum HookCallingConvention : uint16_t {
 };
 
 enum HookSignature : uint32_t {
-    HookSignatureInvalid = 0u
+    HookSignatureInvalid = 0u,
+    // Win64 function with no arguments and a uint32_t return value (e.g. GetTickCount).
+    HookSignatureWin64UInt32NoArgs = 1u
 };
+
+inline bool IsSupportedHookSignature(uint32_t signature_id,
+                                     uint16_t signature_version) {
+    return signature_id == HookSignatureWin64UInt32NoArgs &&
+        signature_version == 1u;
+}
 
 static const uint16_t kHookDescriptorVersion = 1u;
 static const uint32_t kMaxHookModuleName = 260u;
@@ -429,8 +437,8 @@ inline bool ValidateHookRegistration(
             request.policy != HookPolicyAfter &&
             request.policy != HookPolicyReplace) ||
         request.calling_convention != HookCallingConventionWin64 ||
-        request.signature_id == HookSignatureInvalid ||
-        request.signature_version == 0 ||
+        !IsSupportedHookSignature(request.signature_id,
+            request.signature_version) ||
         request.callback_id == 0 ||
         request.callback_registration_token == 0 ||
         request.target_module_size == 0 ||

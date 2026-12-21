@@ -263,7 +263,7 @@ bool TestHookWireContract() {
     request.hook_kind = HookKindIat;
     request.policy = HookPolicyBefore;
     request.calling_convention = HookCallingConventionWin64;
-    request.signature_id = 1;
+    request.signature_id = HookSignatureWin64UInt32NoArgs;
     request.signature_version = 1;
     request.callback_id = 7;
     request.target_module_size = 7;
@@ -303,10 +303,15 @@ bool TestHookWireContract() {
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "hook registration requires a supported signature ID")) return false;
     invalid = request;
-    invalid.signature_version = 0;
+    invalid.signature_id = 0xFFFFFFFFu;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
-            "hook registration requires a signature schema version")) return false;
+            "unknown hook signature IDs must be rejected")) return false;
+    invalid = request;
+    invalid.signature_version = 2;
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "unsupported hook signature versions must be rejected")) return false;
     invalid = request;
     invalid.callback_registration_token = 0;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,

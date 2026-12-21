@@ -377,7 +377,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             event.registration_token = hook_callback_token;
             event.callback_id = registration.callback_id;
             event.argument_count = 2;
-            event.arguments_size = sizeof(arguments);
+            event.arguments_size = static_cast<uint32_t>(sizeof(arguments));
             vcsml_bridge::rpc::MessageHeader event_header{};
             event_header.magic = vcsml_bridge::rpc::kMagic;
             event_header.major = vcsml_bridge::rpc::kMajorVersion;
@@ -395,7 +395,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 arguments, sizeof(arguments));
             if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
                     registration.signature_id, registration.signature_version,
-                    registration.policy, arguments, sizeof(arguments)) ||
+                    registration.policy, arguments,\n                    static_cast<uint32_t>(sizeof(arguments))) ||
                 !vcsml_bridge::rpc::ValidateCallbackEventFrame(
                     event_header, event, arguments, sizeof(arguments)) ||
                 !WriteExact(pipe, &event_header, sizeof(event_header)) ||
@@ -1397,7 +1397,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     host_rpc_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
     host_rpc_offer.supported_features =
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
-        vcsml_bridge::rpc::FeatureCallbacks;
+        vcsml_bridge::rpc::FeatureCallbacks |
+        vcsml_bridge::rpc::FeatureRemoteHooks;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
     bool rpc_v2_active = false;

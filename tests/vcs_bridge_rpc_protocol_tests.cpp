@@ -239,6 +239,8 @@ bool TestHookWireContract() {
     request.hook_kind = HookKindIat;
     request.policy = HookPolicyBefore;
     request.calling_convention = HookCallingConventionWin64;
+    request.signature_id = 1;
+    request.signature_version = 1;
     request.callback_id = 7;
     request.target_module_size = 7;
     request.import_module_size = 12;
@@ -272,6 +274,16 @@ bool TestHookWireContract() {
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "unknown x64 calling convention must be rejected")) return false;
     invalid = request;
+    invalid.signature_id = HookSignatureInvalid;
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "hook registration requires a supported signature ID")) return false;
+    invalid = request;
+    invalid.signature_version = 0;
+    if (!Check(!ValidateHookRegistration(invalid, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "hook registration requires a signature schema version")) return false;
+    invalid = request;
     invalid.callback_registration_token = 0;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
@@ -292,9 +304,9 @@ bool TestHookWireContract() {
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
             "IAT hook requires an imported module identity")) return false;
     invalid = request;
-    invalid.target_module_size = 8;
-    if (!Check(!ValidateHookRegistration(invalid, iat_names,
-            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+    const char path_name[] = "vcs\\exe" "kernel32.dll" "CreateFileW";
+    if (!Check(!ValidateHookRegistration(invalid, path_name,
+            static_cast<uint32_t>(sizeof(path_name) - 1)),
             "module names with path separators must be rejected")) return false;
 
     HookUnregistrationRequest unregister_request{};

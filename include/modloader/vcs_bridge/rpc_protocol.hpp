@@ -121,6 +121,10 @@ enum HookCallingConvention : uint16_t {
     HookCallingConventionWin64 = 1u
 };
 
+enum HookSignature : uint32_t {
+    HookSignatureInvalid = 0u
+};
+
 static const uint16_t kHookDescriptorVersion = 1u;
 static const uint32_t kMaxHookModuleName = 260u;
 static const uint32_t kMaxHookSymbolName = 512u;
@@ -237,6 +241,8 @@ struct HookRegistrationRequest {
     uint16_t hook_kind;
     uint16_t policy;
     uint16_t calling_convention;
+    uint32_t signature_id;
+    uint16_t signature_version;
     uint32_t callback_id;
     uint16_t target_module_size;
     uint16_t import_module_size;
@@ -276,7 +282,7 @@ static_assert(sizeof(CallbackRegistrationResult) == 8,
     "RPC callback registration result layout mismatch");
 static_assert(sizeof(CallbackEventPrefix) == 24,
     "RPC callback event layout mismatch");
-static_assert(sizeof(HookRegistrationRequest) == 44,
+static_assert(sizeof(HookRegistrationRequest) == 50,
     "RPC hook registration layout mismatch");
 static_assert(sizeof(HookUnregistrationRequest) == 16,
     "RPC hook unregistration layout mismatch");
@@ -414,6 +420,8 @@ inline bool ValidateHookRegistration(
             request.policy != HookPolicyAfter &&
             request.policy != HookPolicyReplace) ||
         request.calling_convention != HookCallingConventionWin64 ||
+        request.signature_id == HookSignatureInvalid ||
+        request.signature_version == 0 ||
         request.callback_id == 0 ||
         request.callback_registration_token == 0 ||
         request.target_module_size == 0 ||

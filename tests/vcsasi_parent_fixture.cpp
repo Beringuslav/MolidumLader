@@ -21,6 +21,8 @@ BOOL WINAPI VcsasiParentProbe(void) {
 
 static char g_vcsasi_fixture_d3dx_path[MAX_PATH] = {};
 static char g_vcsasi_fixture_bass_path[MAX_PATH] = {};
+static char g_vcsasi_fixture_bass_music_path[MAX_PATH] = {};
+static char g_vcsasi_fixture_bass_sample_path[MAX_PATH] = {};
 
 extern "C" __declspec(dllexport)
 LPCSTR WINAPI VcsasiFixtureGetD3DXPath(void) {
@@ -286,12 +288,47 @@ LPCSTR WINAPI VcsasiFixtureGetBassPath(void) {
 }
 
 extern "C" __declspec(dllexport)
+DWORD WINAPI BASS_MusicLoad(
+    BOOL memory, const void* file, ULONGLONG, DWORD, DWORD, DWORD) {
+    if (memory || !file) return 0;
+    const char* path = static_cast<const char*>(file);
+    if (!path[0] || strncpy_s(g_vcsasi_fixture_bass_music_path,
+            path, _TRUNCATE) != 0) return 0;
+    return 1;
+}
+
+extern "C" __declspec(dllexport)
+LPCSTR WINAPI VcsasiFixtureGetBassMusicPath(void) {
+    return g_vcsasi_fixture_bass_music_path;
+}
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI BASS_SampleLoad(
+    BOOL memory, const void* file, ULONGLONG, DWORD, DWORD, DWORD) {
+    if (memory || !file) return 0;
+    const char* path = static_cast<const char*>(file);
+    if (!path[0] || strncpy_s(g_vcsasi_fixture_bass_sample_path,
+            path, _TRUNCATE) != 0) return 0;
+    return 1;
+}
+
+extern "C" __declspec(dllexport)
+LPCSTR WINAPI VcsasiFixtureGetBassSamplePath(void) {
+    return g_vcsasi_fixture_bass_sample_path;
+}
+
+extern "C" __declspec(dllexport)
 DWORD WINAPI VcsasiParentDynamicGraphicsAudioProbe(
     LPCSTR d3dx_module_path, LPCSTR bass_module_path, LPCSTR requested_path,
     LPSTR d3dx_observed, DWORD d3dx_capacity,
-    LPSTR bass_observed, DWORD bass_capacity) {
+    LPSTR bass_stream_observed, DWORD bass_stream_capacity,
+    LPSTR bass_music_observed, DWORD bass_music_capacity,
+    LPSTR bass_sample_observed, DWORD bass_sample_capacity) {
     if (!d3dx_module_path || !bass_module_path || !requested_path ||
-        !d3dx_observed || !d3dx_capacity || !bass_observed || !bass_capacity)
+        !d3dx_observed || !d3dx_capacity ||
+        !bass_stream_observed || !bass_stream_capacity ||
+        !bass_music_observed || !bass_music_capacity ||
+        !bass_sample_observed || !bass_sample_capacity)
         return 1;
 
     HMODULE d3dx = LoadLibraryA(d3dx_module_path);
@@ -312,15 +349,38 @@ DWORD WINAPI VcsasiParentDynamicGraphicsAudioProbe(
     if (!bass) return 6;
     using BassStreamCreateFileFn = DWORD (WINAPI *)(
         BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
+    using BassMusicLoadFn = DWORD (WINAPI *)(
+        BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
+    using BassSampleLoadFn = DWORD (WINAPI *)(
+        BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
     auto create_stream = reinterpret_cast<BassStreamCreateFileFn>(
         GetProcAddress(bass, "BASS_StreamCreateFile"));
-    auto get_bass_path = reinterpret_cast<GetPathFn>(
+    auto music_load = reinterpret_cast<BassMusicLoadFn>(
+        GetProcAddress(bass, "BASS_MusicLoad"));
+    auto sample_load = reinterpret_cast<BassSampleLoadFn>(
+        GetProcAddress(bass, "BASS_SampleLoad"));
+    auto get_bass_stream_path = reinterpret_cast<GetPathFn>(
         GetProcAddress(bass, "VcsasiFixtureGetBassPath"));
-    if (!create_stream || !get_bass_path) return 7;
+    auto get_bass_music_path = reinterpret_cast<GetPathFn>(
+        GetProcAddress(bass, "VcsasiFixtureGetBassMusicPath"));
+    auto get_bass_sample_path = reinterpret_cast<GetPathFn>(
+        GetProcAddress(bass, "VcsasiFixtureGetBassSamplePath"));
+    if (!create_stream || !music_load || !sample_load ||
+        !get_bass_stream_path || !get_bass_music_path || !get_bass_sample_path)
+        return 7;
     if (create_stream(FALSE, requested_path, 0, 0, 0) == 0) return 8;
-    const LPCSTR bass_path = get_bass_path();
-    if (!bass_path || strncpy_s(bass_observed, bass_capacity,
-            bass_path, _TRUNCATE) != 0) return 9;
+    if (music_load(FALSE, requested_path, 0, 0, 0, 44100) == 0) return 9;
+    if (sample_load(FALSE, requested_path, 0, 0, 1, 0) == 0) return 10;
+
+    const LPCSTR stream_path = get_bass_stream_path();
+    const LPCSTR music_path = get_bass_music_path();
+    const LPCSTR sample_path = get_bass_sample_path();
+    if (!stream_path || strncpy_s(bass_stream_observed, bass_stream_capacity,
+            stream_path, _TRUNCATE) != 0) return 11;
+    if (!music_path || strncpy_s(bass_music_observed, bass_music_capacity,
+            music_path, _TRUNCATE) != 0) return 12;
+    if (!sample_path || strncpy_s(bass_sample_observed, bass_sample_capacity,
+            sample_path, _TRUNCATE) != 0) return 13;
     return 0;
 }
 

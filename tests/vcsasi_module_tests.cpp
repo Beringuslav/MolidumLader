@@ -1043,16 +1043,21 @@ void TestDynamicDependencyDllPathContext(
     CloseHandle(root_input);
 
     using DynamicGraphicsAudioProbeFn = DWORD (WINAPI *)(
-        LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPSTR, DWORD);
+        LPCSTR, LPCSTR, LPCSTR,
+        LPSTR, DWORD, LPSTR, DWORD, LPSTR, DWORD, LPSTR, DWORD);
     const auto graphics_audio_probe = reinterpret_cast<DynamicGraphicsAudioProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicGraphicsAudioProbe"));
     char d3dx_observed[MAX_PATH] = {};
-    char bass_observed[MAX_PATH] = {};
+    char bass_stream_observed[MAX_PATH] = {};
+    char bass_music_observed[MAX_PATH] = {};
+    char bass_sample_observed[MAX_PATH] = {};
     const DWORD graphics_audio_status = graphics_audio_probe
         ? graphics_audio_probe(d3dx_module_path.c_str(), bass_module_path.c_str(),
             graphics_input_name.c_str(), d3dx_observed,
-            static_cast<DWORD>(sizeof(d3dx_observed)), bass_observed,
-            static_cast<DWORD>(sizeof(bass_observed)))
+            static_cast<DWORD>(sizeof(d3dx_observed)),
+            bass_stream_observed, static_cast<DWORD>(sizeof(bass_stream_observed)),
+            bass_music_observed, static_cast<DWORD>(sizeof(bass_music_observed)),
+            bass_sample_observed, static_cast<DWORD>(sizeof(bass_sample_observed)))
         : MAXDWORD;
     std::cout << "[native module tests] dynamic D3DX/BASS GetProcAddress status="
         << graphics_audio_status << std::endl;
@@ -1061,7 +1066,9 @@ void TestDynamicDependencyDllPathContext(
     const std::string expected_graphics_path = vcsml_module_path::NormalizeSeparators(
         vcsml_module_path::ExtendedLengthPathA(graphics_module_input));
     Require(vcsml_module_path::NormalizeSeparators(d3dx_observed) == expected_graphics_path &&
-            vcsml_module_path::NormalizeSeparators(bass_observed) == expected_graphics_path,
+            vcsml_module_path::NormalizeSeparators(bass_stream_observed) == expected_graphics_path &&
+            vcsml_module_path::NormalizeSeparators(bass_music_observed) == expected_graphics_path &&
+            vcsml_module_path::NormalizeSeparators(bass_sample_observed) == expected_graphics_path,
         "Dynamic D3DX/BASS function pointers did not translate their input paths to the owning mod directory.");
     Require(GetFileAttributesA(graphics_module_input.c_str()) != INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA(graphics_root_input.c_str()) != INVALID_FILE_ATTRIBUTES,

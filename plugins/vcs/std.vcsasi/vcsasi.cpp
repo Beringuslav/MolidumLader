@@ -1422,8 +1422,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileSectionA(
     LPCSTR app, LPCSTR section, LPCSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
-    if (CanTranslatePathA(context, file_path) && ResolveExistingPathA(context, file_path, resolved))
-        return ::WritePrivateProfileSectionA(app, section, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateA(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileSectionA(app, section,
+            vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileSectionA(app, section, file_path);
 }
 
@@ -1431,8 +1434,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileSectionW(
     LPCWSTR app, LPCWSTR section, LPCWSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
-    if (CanTranslatePathW(context, file_path) && ResolveExistingPathW(context, file_path, resolved))
-        return ::WritePrivateProfileSectionW(app, section, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateW(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileSectionW(app, section,
+            vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
     return ::WritePrivateProfileSectionW(app, section, file_path);
 }
 
@@ -1440,8 +1446,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStringA(
     LPCSTR app, LPCSTR key, LPCSTR value, LPCSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
-    if (CanTranslatePathA(context, file_path) && ResolveExistingPathA(context, file_path, resolved))
-        return ::WritePrivateProfileStringA(app, key, value, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateA(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileStringA(app, key, value,
+            vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileStringA(app, key, value, file_path);
 }
 
@@ -1449,8 +1458,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStringW(
     LPCWSTR app, LPCWSTR key, LPCWSTR value, LPCWSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
-    if (CanTranslatePathW(context, file_path) && ResolveExistingPathW(context, file_path, resolved))
-        return ::WritePrivateProfileStringW(app, key, value, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateW(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileStringW(app, key, value,
+            vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
     return ::WritePrivateProfileStringW(app, key, value, file_path);
 }
 
@@ -1458,8 +1470,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructA(
     LPCSTR app, LPCSTR key, LPVOID buffer, UINT size, LPCSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::string resolved;
-    if (CanTranslatePathA(context, file_path) && ResolveExistingPathA(context, file_path, resolved))
-        return ::WritePrivateProfileStructA(app, key, buffer, size, vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateA(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileStructA(app, key, buffer, size,
+            vcsml_module_path::ExtendedLengthPathA(resolved).c_str());
     return ::WritePrivateProfileStructA(app, key, buffer, size, file_path);
 }
 
@@ -1467,8 +1482,11 @@ __declspec(noinline) BOOL WINAPI RedirectWritePrivateProfileStructW(
     LPCWSTR app, LPCWSTR key, LPVOID buffer, UINT size, LPCWSTR file_path) {
     ModulePathContext* context = FindModulePathContext(_ReturnAddress());
     std::wstring resolved;
-    if (CanTranslatePathW(context, file_path) && ResolveExistingPathW(context, file_path, resolved))
-        return ::WritePrivateProfileStructW(app, key, buffer, size, vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
+    if (context && !IsModuleLoading(context) &&
+        vcsml_module_path::BuildOutputCandidateW(
+            context->game_root, context->translation_directory, file_path, resolved))
+        return ::WritePrivateProfileStructW(app, key, buffer, size,
+            vcsml_module_path::ExtendedLengthPathW(resolved).c_str());
     return ::WritePrivateProfileStructW(app, key, buffer, size, file_path);
 }
 

@@ -50,6 +50,7 @@ static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
 static volatile LONG g_callback_probe_completed = 0;
+static uint64_t g_callback_registration_token = 0;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -230,7 +231,13 @@ int __cdecl BridgeCallbackRegistrationProbe(
     std::memcpy(&marker,
         static_cast<const unsigned char*>(arguments) + sizeof(marker_value),
         sizeof(marker));
-    if (marker != 0xC0B3C0DEu || !g_host || !g_host->get_game_root)
+    if (marker != 0xC0B3C0DEu || !g_host || !g_host->get_game_root ||
+        !g_host->unregister_callback || g_callback_registration_token == 0)
+        return 0;
+    // Unregistering the callback from its own executor must fail immediately;
+    // otherwise the callback would wait for itself to become idle.
+    if (g_host->unregister_callback(
+            callback_id, g_callback_registration_token) != 0)
         return 0;
     char root[MAX_PATH] = {};
     if (!g_host->get_game_root(root, sizeof(root)) ||
@@ -297,6 +304,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
                 sizeof(uint32_t)),
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0))
         return 122;
+    if (callback_api_available)
+        g_callback_registration_token = callback_token;
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(

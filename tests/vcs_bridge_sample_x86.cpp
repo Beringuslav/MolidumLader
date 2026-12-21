@@ -49,6 +49,46 @@ static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
 
+struct ConcurrentRpcProbe {
+    char expected_root[MAX_PATH] = {};
+    volatile LONG failures = 0;
+};
+
+DWORD WINAPI ConcurrentRpcProbeThread(void* parameter) {
+    auto* probe = static_cast<ConcurrentRpcProbe*>(parameter);
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        char root[MAX_PATH] = {};
+        if (!g_host || !g_host->get_game_root(root,
+                static_cast<uint32_t>(sizeof(root))) ||
+            _stricmp(root, probe->expected_root) != 0)
+            InterlockedIncrement(&probe->failures);
+    }
+    return 0;
+}
+
+bool VerifyConcurrentRpcCalls() {
+    const DWORD thread_count = 8;
+    ConcurrentRpcProbe probe{};
+    strncpy_s(probe.expected_root, sizeof(probe.expected_root),
+        g_game_root, _TRUNCATE);
+    HANDLE threads[8] = {};
+    DWORD created = 0;
+    for (; created < thread_count; ++created) {
+        threads[created] = CreateThread(nullptr, 0,
+            ConcurrentRpcProbeThread, &probe, 0, nullptr);
+        if (!threads[created]) break;
+    }
+    if (created != thread_count) {
+        if (created) WaitForMultipleObjects(created, threads, TRUE, 15000);
+        for (DWORD i = 0; i < created; ++i) CloseHandle(threads[i]);
+        return false;
+    }
+    const DWORD wait = WaitForMultipleObjects(thread_count, threads, TRUE, 15000);
+    for (DWORD i = 0; i < thread_count; ++i) CloseHandle(threads[i]);
+    return wait == WAIT_OBJECT_0 &&
+        InterlockedCompareExchange(&probe.failures, 0, 0) == 0;
+}
+
 struct ScopedCurrentDirectory {
     char previous[MAX_PATH] = {};
     bool valid = false;
@@ -190,6 +230,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (root_size >= sizeof(g_game_root)) root_size = sizeof(g_game_root) - 1;
     std::memcpy(g_game_root, root, root_size);
     g_game_root[root_size] = '\0';
+
+    if (!VerifyConcurrentRpcCalls()) return 120;
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(

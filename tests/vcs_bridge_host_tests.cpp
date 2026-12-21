@@ -216,6 +216,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             local_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
             local_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
             local_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+            local_offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
             local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
             vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
             if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
@@ -261,6 +262,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
 
         case GetGameRoot:
+            Sleep(5);
             response.assign(game_root.begin(), game_root.end());
             response.push_back(0);
             break;
@@ -899,6 +901,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     host_rpc_offer.max_major = vcsml_bridge::rpc::kMajorVersion;
     host_rpc_offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
     host_rpc_offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
+    host_rpc_offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
     bool rpc_v2_active = false;

@@ -4607,7 +4607,7 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     offer.max_major = vcsml_bridge::rpc::kMajorVersion;
     offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
     offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-    offer.supported_features = 0;
+    offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;

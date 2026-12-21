@@ -169,16 +169,26 @@ The first runtime migration keeps the existing exported VCSML_BridgeHostAPI v1 t
 
 In this first transport step, the existing service message IDs are used as v2 method IDs and their existing payloads/results remain byte-for-byte unchanged. The v2 response envelope adds a status prefix around the legacy result bytes. This avoids changing the plugin-facing ABI while the dispatcher is migrated.
 
-B2a intentionally does not advertise any optional feature bits. Calls remain serialized under the existing worker pipe lock, so only one request can be outstanding. Multiplexing, callback delivery, generic typed-value service descriptors, and bridge-managed hooks are not implemented by this step. They must be added and tested in their own milestones before the corresponding feature bits are advertised.
+B2a was an intermediate checkpoint: it did not advertise optional feature bits and kept calls serialized under the existing worker pipe lock. B2b below supersedes that transport behavior by enabling request multiplexing only after the worker's response reader has started. Callback delivery, generic typed-value service descriptors, and bridge-managed hooks remain separate milestones.
 
-## 11. Implementation sequence and acceptance tests
+## B2b — request multiplexing
+
+After v2 negotiation, the worker starts one dedicated pipe reader. Calls from plugin threads allocate independent 64-bit request IDs, register pending completions, and serialize only outbound frame writes. The reader validates response frames and routes each result to the matching pending call. A late response for a request that already timed out is discarded; it cannot complete a different call.
+
+The pending table and write path use separate locks. The reader never executes plugin code while holding the pending-table lock. Each call has a 30-second bounded response wait; timeout removes its pending entry and sends a zero-payload CANCEL frame. Cancellation is advisory in this milestone: the serial host dispatcher consumes CANCEL between service calls and does not preempt a service call already executing. Any late response is discarded by request ID. The host currently reads and dispatches requests in arrival order, returning correlated responses in that order. The worker nevertheless supports multiple outstanding calls and safely demultiplexes their responses; parallel host service execution and out-of-order responses are future extensions, not claimed by B2b.
+
+The worker advertises FeatureRequestMultiplexing as required for its v2 upgrade, and the host advertises the same capability. If negotiation cannot provide it, the worker stays on the v1 transport. The dedicated reader owns all v2 inbound traffic, including shutdown events; the worker's main tick loop no longer polls the same pipe and races the reader. Shutdown stops the reader and waits for pending callers to drain before unloading the x86 module; if that bounded drain fails, the worker leaves the module mapped until its process exits rather than unloading code that may still be executing.
+
+The x86 integration sample exercises this path with eight simultaneous plugin threads, each issuing eight game-root service calls. The IPC smoke-test host deliberately delays those service responses so calls overlap in flight. The complete workflow builds the worker for x86 and the host for x64 and runs the IPC test. This milestone proves concurrent client callers and request correlation, not callback delivery, generic typed-value services, or bridge-managed hooks.
+
+## 12. Implementation sequence and acceptance tests
 
 Implementation is split into independently testable changes. Each commit must pass the complete GitHub Actions workflow before the next change begins.
 
 1. B0 — audit and freeze v1: document current wire layouts, message ownership, lock ordering, worker lifetime, and v1 compatibility tests.
 2. B1 — v2 wire contract: add the versioned envelope, typed-value descriptors, status codes, negotiation helpers, and x86/x64 layout tests.
-3. B2a — transport upgrade: negotiate v2 after the v1 handshake and route existing service IDs through v2 frames while preserving their v1 payload layouts. Keep one outstanding call until the dispatcher is ready.
-4. B2b — request dispatcher: add reader/demultiplexer, pending requests, bounded writes, cancellation, and concurrent-call tests.
+3. B2a — transport upgrade: negotiate v2 after the v1 handshake and route existing service IDs through v2 frames while preserving their v1 payload layouts.
+4. B2b — request dispatcher: dedicated reader/demultiplexer, pending requests, serialized writes, 30-second call timeout, cancellation, and concurrent-call tests. Host service dispatch remains serialized.
 5. B3 — callbacks: add registration, event delivery, callback executor, reentrancy, timeout, unregister, and shutdown-race tests.
 6. B4 — host service registry: add descriptor-driven service registration and semantic VCS adapters, retaining existing v1 host services.
 7. B5 — x64 hook service: implement only explicitly supported signatures and execution contexts, with install/remove/failure and in-flight lifetime tests.

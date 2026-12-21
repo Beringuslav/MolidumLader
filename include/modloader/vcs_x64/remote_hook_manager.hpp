@@ -219,6 +219,25 @@ public:
         return count;
     }
 
+    bool HasCallback(
+        void* context, uint32_t callback_id, uint64_t callback_token) const {
+        if (!context || callback_id == 0 || callback_token == 0)
+            return false;
+        bool found = false;
+        AcquireSRWLockShared(&states_lock_);
+        for (const auto& state : states_) {
+            if (!state) continue;
+            AcquireSRWLockShared(&state->lock);
+            found = state->active && state->context == context &&
+                state->callback_id == callback_id &&
+                state->callback_token == callback_token;
+            ReleaseSRWLockShared(&state->lock);
+            if (found) break;
+        }
+        ReleaseSRWLockShared(&states_lock_);
+        return found;
+    }
+
     // Retired thunks remain allocated until manager destruction. The owner
     // must keep its containing module resident until process exit after the
     // first installation, because another thread may already have fetched

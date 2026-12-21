@@ -1218,6 +1218,10 @@ void TestDynamicDependencyDllPathContext(
     DeleteFileA(bass_module_path.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
+    DeleteFileA(dllmain_dependency_path.c_str());
+    DeleteFileA((module_directory + "\\vcsasi_late_dependency_fixture.dll").c_str());
+    DeleteFileA(dllmain_marker_module.c_str());
+    DeleteFileA(dllmain_dynamic_marker_module.c_str());
     RemoveDirectoryA(module_directory.c_str());
     RemoveDirectoryA(mods_directory.c_str());
     RemoveDirectoryA(root.c_str());
@@ -1663,8 +1667,11 @@ void TestInstallAndUninstallNativeModule(
         module_directory + "\\vcsasi_parent_fixture.asi";
     const std::string dependency_path =
         module_directory + "\\vcsasi_dependency_fixture.dll";
+    const std::string dllmain_dependency_path =
+        module_directory + "\\vcsasi_dllmain_dependency.dll";
     Require(CopyFileA(parent_fixture_source, parent_path.c_str(), FALSE) != FALSE &&
-        CopyFileA(dependency_fixture_source, dependency_path.c_str(), FALSE) != FALSE,
+        CopyFileA(dependency_fixture_source, dependency_path.c_str(), FALSE) != FALSE &&
+        CopyFileA(dependency_fixture_source, dllmain_dependency_path.c_str(), FALSE) != FALSE,
         "Could not copy native module install fixtures.");
 
     char previous_directory[MAX_PATH] = {};
@@ -1694,10 +1701,33 @@ void TestInstallAndUninstallNativeModule(
     CloseHandle(parent_file);
     file.size = static_cast<std::uint64_t>(file_size.QuadPart);
 
+    const std::string dllmain_marker_root =
+        root + "dllmain-load.marker";
+    const std::string dllmain_marker_module =
+        module_directory + "\\dllmain-load.marker";
+    const std::string dllmain_dynamic_marker_root =
+        root + "dllmain-load-dynamic.marker";
+    const std::string dllmain_dynamic_marker_module =
+        module_directory + "\\dllmain-load-dynamic.marker";
+    DeleteFileA(dllmain_marker_root.c_str());
+    DeleteFileA(dllmain_marker_module.c_str());
+    DeleteFileA(dllmain_dynamic_marker_root.c_str());
+    DeleteFileA(dllmain_dynamic_marker_module.c_str());
+    Require(SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_LOAD_PATH",
+                dllmain_dependency_path.c_str()) != FALSE &&
+            SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_MARKER_PATH",
+                dllmain_marker_root.c_str()) != FALSE &&
+            SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_DYNAMIC_PATH",
+                dllmain_dynamic_marker_root.c_str()) != FALSE,
+        "Could not configure the dependency loaded from parent DllMain.");
+
     Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
         "The native ASI fixture was not claimed by std.vcsasi.");
     Require(InstallFile(nullptr, &file) == 0,
         "std.vcsasi failed to install a valid native x64 ASI module.");
+    SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_LOAD_PATH", nullptr);
+    SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_MARKER_PATH", nullptr);
+    SetEnvironmentVariableA("VCSASI_PARENT_DLLMAIN_DYNAMIC_PATH", nullptr);
     Require(g_loaded_modules.size() == previous_loaded_count + 1,
         "The native ASI module was not retained in the loader's installed-module list.");
 
@@ -1705,6 +1735,29 @@ void TestInstallAndUninstallNativeModule(
     HMODULE dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
     Require(parent != nullptr && dependency != nullptr,
         "The native ASI module or its imported dependency was not loaded.");
+
+    using GetDllMainDependencyFn = HMODULE (WINAPI *)(void);
+    using ReleaseDllMainDependencyFn = BOOL (WINAPI *)(void);
+    const auto get_dllmain_dependency =
+        reinterpret_cast<GetDllMainDependencyFn>(
+            GetProcAddress(parent, "VcsasiParentGetDllMainDependency"));
+    const auto release_dllmain_dependency =
+        reinterpret_cast<ReleaseDllMainDependencyFn>(
+            GetProcAddress(parent, "VcsasiParentReleaseDllMainDependency"));
+    HMODULE dllmain_dependency =
+        get_dllmain_dependency ? get_dllmain_dependency() : nullptr;
+    Require(dllmain_dependency != nullptr && release_dllmain_dependency != nullptr &&
+            ContextOwnsModule(g_loaded_modules.back().path_context, dllmain_dependency),
+        "A dependency loaded from the parent DllMain was not captured by its module path context.");
+    Require(GetFileAttributesA(dllmain_marker_module.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(dllmain_marker_root.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "A dependency loaded from DllMain did not receive module-local file redirection.");
+    Require(GetFileAttributesA(dllmain_dynamic_marker_module.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(dllmain_dynamic_marker_root.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "GetProcAddress from a dependency loaded inside DllMain was not redirected.");
+    Require(release_dllmain_dependency() != FALSE &&
+            GetModuleHandleA("vcsasi_dllmain_dependency.dll") == nullptr,
+        "The dependency loaded from DllMain could not be released independently.");
     TestDynamicGetProcAddressRedirectSymbolCoverage(parent);
     TestDynamicCrtStreamCreateRedirects(parent, root, module_directory);
     Require(GetFileAttributesA(

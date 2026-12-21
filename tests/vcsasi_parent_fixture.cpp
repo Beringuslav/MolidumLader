@@ -19,6 +19,52 @@ BOOL WINAPI VcsasiParentProbe(void) {
     return VcsasiWriteRuntimeMarker();
 }
 
+namespace {
+HMODULE g_vcsasi_dllmain_dependency = nullptr;
+}
+
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
+    if (reason != DLL_PROCESS_ATTACH) return TRUE;
+
+    char dependency_path[MAX_PATH] = {};
+    if (!GetEnvironmentVariableA(
+            "VCSASI_PARENT_DLLMAIN_LOAD_PATH",
+            dependency_path, MAX_PATH))
+        return TRUE;
+
+    char marker_path[MAX_PATH] = {};
+    if (GetEnvironmentVariableA(
+            "VCSASI_PARENT_DLLMAIN_MARKER_PATH",
+            marker_path, MAX_PATH))
+        SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH", marker_path);
+
+    char dynamic_marker_path[MAX_PATH] = {};
+    if (GetEnvironmentVariableA(
+            "VCSASI_PARENT_DLLMAIN_DYNAMIC_PATH",
+            dynamic_marker_path, MAX_PATH))
+        SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH", dynamic_marker_path);
+
+    // Exercise a nested LoadLibrary while the parent is still inside DllMain.
+    g_vcsasi_dllmain_dependency = LoadLibraryA(dependency_path);
+
+    SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH", nullptr);
+    SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH", nullptr);
+    return TRUE;
+}
+
+extern "C" __declspec(dllexport)
+HMODULE WINAPI VcsasiParentGetDllMainDependency(void) {
+    return g_vcsasi_dllmain_dependency;
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentReleaseDllMainDependency(void) {
+    if (!g_vcsasi_dllmain_dependency) return TRUE;
+    HMODULE dependency = g_vcsasi_dllmain_dependency;
+    g_vcsasi_dllmain_dependency = nullptr;
+    return FreeLibrary(dependency);
+}
+
 extern "C" __declspec(dllexport)
 HMODULE WINAPI VcsasiParentLoadDependencyDuringRuntime(LPCSTR path) {
     if (!path || !path[0]) return nullptr;

@@ -5008,9 +5008,13 @@ bool InvokeBridgeCallbackWithArguments(
     if (!worker || (argument_size != 0 && !arguments) ||
         argument_size > registration.max_argument_size ||
         argument_size > vcsml_bridge::rpc::kDefaultMaxPayload -
-            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::CallbackEventPrefix)) ||
-        !IsBridgeCallbackRegistered(worker, registration))
+            static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::CallbackEventPrefix)))
         return false;
+    // The host snapshots registrations before delivering an event. A plugin
+    // may unregister between that snapshot and this call; treat that race as
+    // a harmless skipped callback, as the original event path did.
+    if (!IsBridgeCallbackRegistered(worker, registration))
+        return true;
 
     vcsml_bridge::rpc::CallbackEventPrefix event{};
     event.registration_token = registration.token;

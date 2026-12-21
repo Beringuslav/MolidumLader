@@ -409,6 +409,9 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
         LPCSTR, LPCSTR, LPCSTR, LPCSTR);
     using GetPrivateProfileStringAFn = DWORD (WINAPI*)(
         LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPCSTR);
+    using WritePrivateProfileSectionAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPCSTR);
+    using WritePrivateProfileStructAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPVOID, UINT, LPCSTR);
+    using GetPrivateProfileStructAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, LPVOID, UINT, LPCSTR);
 
     auto create_file = reinterpret_cast<CreateFileAFn>(
         GetProcAddress(kernel32, "CreateFileA"));
@@ -426,6 +429,12 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
         GetProcAddress(kernel32, "WritePrivateProfileStringA"));
     auto read_profile = reinterpret_cast<GetPrivateProfileStringAFn>(
         GetProcAddress(kernel32, "GetPrivateProfileStringA"));
+    auto write_profile_section = reinterpret_cast<WritePrivateProfileSectionAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileSectionA"));
+    auto write_profile_struct = reinterpret_cast<WritePrivateProfileStructAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStructA"));
+    auto read_profile_struct = reinterpret_cast<GetPrivateProfileStructAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStructA"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
         !move_file || !delete_file || !write_profile || !read_profile ||
         !write_profile_section || !write_profile_struct || !read_profile_struct)
@@ -470,8 +479,6 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
     const char section_data[] = "key=value\\0\\0";
     if (!write_profile_section("dynamic", section_data, "dynamic-winapi-section.ini"))
         return 13;
-    char dummy_char = 0;
-    (void)dummy_char;
     unsigned char struct_value[] = {0x13, 0x37, 0x42, 0x99};
     unsigned char struct_readback[sizeof(struct_value)] = {};
     if (!write_profile_struct("dynamic", "blob", struct_value,
@@ -501,6 +508,9 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
         LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR);
     using GetPrivateProfileStringWFn = DWORD (WINAPI*)(
         LPCWSTR, LPCWSTR, LPCWSTR, LPWSTR, DWORD, LPCWSTR);
+    using WritePrivateProfileSectionWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPCWSTR);
+    using WritePrivateProfileStructWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPVOID, UINT, LPCWSTR);
+    using GetPrivateProfileStructWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, LPVOID, UINT, LPCWSTR);
 
     auto create_file = reinterpret_cast<CreateFileWFn>(
         GetProcAddress(kernel32, "CreateFileW"));
@@ -518,6 +528,12 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
         GetProcAddress(kernel32, "WritePrivateProfileStringW"));
     auto read_profile = reinterpret_cast<GetPrivateProfileStringWFn>(
         GetProcAddress(kernel32, "GetPrivateProfileStringW"));
+    auto write_profile_section = reinterpret_cast<WritePrivateProfileSectionWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileSectionW"));
+    auto write_profile_struct = reinterpret_cast<WritePrivateProfileStructWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStructW"));
+    auto read_profile_struct = reinterpret_cast<GetPrivateProfileStructWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStructW"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
         !move_file || !delete_file || !write_profile || !read_profile ||
         !write_profile_section || !write_profile_struct || !read_profile_struct)

@@ -1338,15 +1338,15 @@ void TestInstallAndUninstallNativeModule(
         << directory_status << std::endl;
     Require(directory_status == 0,
         "Dynamically resolved ANSI CreateDirectory/CreateDirectoryEx failed; see stage code.");
-    Require(GetFileAttributesA((module_directory + "\\absolute-new-dir").c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA((module_directory + "\\absolute-new-ex-dir").c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA(new_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA(new_ex_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+    Require(GetFileAttributesA((module_directory + "\\absolute-new-dir").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA((module_directory + "\\absolute-new-ex-dir").c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(new_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(new_ex_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA((module_directory + "\\absolute-existing-dir").c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA(existing_directory.c_str()) != INVALID_FILE_ATTRIBUTES,
         "Absolute ANSI directory paths were not redirected with correct existing/new path semantics.");
-    RemoveDirectoryA((module_directory + "\\absolute-new-dir").c_str());
-    RemoveDirectoryA((module_directory + "\\absolute-new-ex-dir").c_str());
+    RemoveDirectoryA(new_directory.c_str());
+    RemoveDirectoryA(new_ex_directory.c_str());
     RemoveDirectoryA(existing_directory.c_str());
     RemoveDirectoryA(template_directory.c_str());
 
@@ -1384,15 +1384,15 @@ void TestInstallAndUninstallNativeModule(
             vcsml_module_path::ToWide(module_directory + "\\absolute-wide-new-ex-dir", module_wide_new_ex_directory) &&
             vcsml_module_path::ToWide(module_directory + "\\absolute-wide-existing-dir", module_wide_existing_directory),
         "Could not convert module directory paths for wide output-path assertions.");
-    Require(GetFileAttributesW(module_wide_new_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesW(module_wide_new_ex_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesW(new_wide_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesW(new_wide_ex_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+    Require(GetFileAttributesW(module_wide_new_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(module_wide_new_ex_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(new_wide_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW(new_wide_ex_directory.c_str()) != INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesW(module_wide_existing_directory.c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesW(existing_wide_directory.c_str()) != INVALID_FILE_ATTRIBUTES,
         "Absolute wide directory paths were not redirected with correct existing/new path semantics.");
-    RemoveDirectoryW(module_wide_new_directory.c_str());
-    RemoveDirectoryW(module_wide_new_ex_directory.c_str());
+    RemoveDirectoryW(new_wide_directory.c_str());
+    RemoveDirectoryW(new_wide_ex_directory.c_str());
     RemoveDirectoryW(existing_wide_directory.c_str());
     RemoveDirectoryW(template_wide_directory.c_str());
 
@@ -2439,33 +2439,54 @@ void TestCrtPathRedirectsUseModuleTranslationDirectory() {
     RemoveDirectoryA(root.c_str());
 }
 
-void TestOutputPathRedirectUsesOutputCandidate() {
+void TestPathRedirectOutputSemanticsMatchOriginal() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
     Require(source.good(),
-        "Could not open std.vcsasi source for output-path redirect coverage checks.");
+        "Could not open std.vcsasi source for path-output semantics checks.");
     const std::string contents(
         (std::istreambuf_iterator<char>(source)),
         std::istreambuf_iterator<char>());
-    const char* output_functions[] = {
+    const char* relative_only_functions[] = {
         "RedirectCreateDirectoryA(", "RedirectCreateDirectoryW(",
         "RedirectCreateDirectoryExA(", "RedirectCreateDirectoryExW(",
         "RedirectD3DXSaveSurfaceToFileA(", "RedirectD3DXSaveSurfaceToFileW(",
         "RedirectD3DWriteBlobToFile("
     };
-    for (const char* function : output_functions) {
+    for (const char* function : relative_only_functions) {
         const std::size_t begin = contents.find(function);
-        const std::size_t end = contents.find("\n}", begin);
+        const std::size_t end = contents.find("\\n}", begin);
         const std::string location_error =
-            std::string("Could not locate output path redirect: ") + function;
+            std::string("Could not locate path redirect: ") + function;
         Require(begin != std::string::npos && end != std::string::npos,
             location_error.c_str());
         const std::string body = contents.substr(begin, end - begin);
         const std::string helper_error =
-            std::string("Output API does not preserve existing absolute paths and translate new ones: ") + function;
+            std::string("Original Mod Loader absolute-path semantics changed for: ") + function;
+        Require(body.find("BuildCandidate") != std::string::npos &&
+                body.find("BuildOutputCandidate") == std::string::npos,
+            helper_error.c_str());
+    }
+
+    const char* new_file_functions[] = {
+        "RedirectWritePrivateProfileSectionA(", "RedirectWritePrivateProfileSectionW(",
+        "RedirectWritePrivateProfileStringA(", "RedirectWritePrivateProfileStringW(",
+        "RedirectWritePrivateProfileStructA(", "RedirectWritePrivateProfileStructW("
+    };
+    for (const char* function : new_file_functions) {
+        const std::size_t begin = contents.find(function);
+        const std::size_t end = contents.find("\\n}", begin);
+        const std::string location_error =
+            std::string("Could not locate new-file redirect: ") + function;
+        Require(begin != std::string::npos && end != std::string::npos,
+            location_error.c_str());
+        const std::string body = contents.substr(begin, end - begin);
+        const std::string helper_error =
+            std::string("New private-profile files must use output-path translation: ") + function;
         Require(body.find("BuildOutputCandidate") != std::string::npos,
             helper_error.c_str());
     }
 }
+
 
 void TestPathRedirectAssignmentsRemainConditional() {
     std::ifstream source("plugins/vcs/std.vcsasi/vcsasi.cpp");
@@ -2721,7 +2742,7 @@ int main(int argc, char** argv) {
         std::cout << "[native module tests] TestCrtPathRedirectsUseModuleTranslationDirectory();" << std::endl;
         TestCrtPathRedirectsUseModuleTranslationDirectory();
         std::cout << "[native module tests] TestPathRedirectAssignmentsRemainConditional();" << std::endl;
-        TestOutputPathRedirectUsesOutputCandidate();
+        TestPathRedirectOutputSemanticsMatchOriginal();
     TestPathRedirectAssignmentsRemainConditional();
         std::cout << "[native module tests] TestOriginalPathRedirectSymbolCoverage();" << std::endl;
         TestOriginalPathRedirectSymbolCoverage();

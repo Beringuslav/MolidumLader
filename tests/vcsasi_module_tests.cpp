@@ -2423,7 +2423,7 @@ void TestInstallAndUninstallX86BridgeModule(
 
     std::cout << "[x86 bridge integration] startup" << std::endl;
     const int startup_result = OnStartup(&plugin);
-    bool install_ok = true;
+    bool install_ok = false;
     bool worker_created = true;
     bool write_probe_exists = true;
     bool resolved_path_matches = true;
@@ -2455,11 +2455,17 @@ void TestInstallAndUninstallX86BridgeModule(
         std::cout << "[x86 bridge integration] behavior preflight" << std::endl;
         const int behaviour = GetBehaviour(nullptr, &file);
         if (behaviour == MODLOADER_BEHAVIOUR_YES) {
+            install_ok = true;
             // Repeatedly create and retire the isolated worker in one host
             // process. This exercises hook retirement, callback cleanup,
             // pipe shutdown, and worker registry reuse across cycles.
             const unsigned int lifecycle_cycles = 3;
             for (unsigned int cycle = 0; cycle < lifecycle_cycles; ++cycle) {
+                // Remove prior-cycle evidence so each pass must recreate its
+                // own module-write, resolved-path, and shutdown markers.
+                DeleteFileA((module_directory + "\\bridge_write_probe.txt").c_str());
+                DeleteFileA((module_directory + "\\bridge_resolve_path_probe.txt").c_str());
+                DeleteFileA((module_directory + "\\bridge_shutdown_probe.txt").c_str());
                 std::cout << "[x86 bridge integration] install cycle "
                     << (cycle + 1) << "/" << lifecycle_cycles << std::endl;
                 HANDLE hook_activity_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);

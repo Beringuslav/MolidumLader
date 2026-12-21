@@ -1552,6 +1552,10 @@ void TestInstallAndUninstallNativeModule(
     Require(InstallFile(nullptr, &file) == 0 &&
             g_loaded_modules.size() == previous_loaded_count + 1,
         "Repeated installation duplicated the same native module identity.");
+    // Remove the first load's marker so the reinstall assertion proves that
+    // the dependency was actually unloaded and its DllMain ran again.
+    Require(DeleteFileA((module_directory + "\\dllmain.marker").c_str()) != FALSE,
+        "Could not remove the first-load DllMain marker before reinstall.");
     Require(ReinstallFile(nullptr, &file) == 0 &&
             g_loaded_modules.size() == previous_loaded_count + 1,
         "Native x64 module reinstall did not unload and reload exactly once.");

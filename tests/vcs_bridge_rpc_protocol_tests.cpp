@@ -164,6 +164,7 @@ bool TestCallbackWireContract() {
 
     CallbackEventPrefix event{};
     event.registration_token = 0x12345678u;
+    event.event_id = 1;
     event.callback_id = registration.callback_id;
     event.argument_count = 1;
     event.arguments_size = sizeof(arguments);

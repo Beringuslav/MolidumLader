@@ -637,3 +637,68 @@ extern "C" __declspec(dllexport)
 FARPROC WINAPI VcsasiParentDynamicResolve(HMODULE module, LPCSTR symbol) {
     return GetProcAddress(module, symbol);
 }
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtStreamCreateProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 1;
+
+    using FopenSFn = int (__cdecl *)(FILE**, const char*, const char*);
+    using FreopenFn = FILE* (__cdecl *)(const char*, const char*, FILE*);
+    using FreopenSFn = int (__cdecl *)(FILE**, const char*, const char*, FILE*);
+    using WfopenSFn = int (__cdecl *)(FILE**, const wchar_t*, const wchar_t*);
+    using WfreopenFn = FILE* (__cdecl *)(const wchar_t*, const wchar_t*, FILE*);
+    using WfreopenSFn = int (__cdecl *)(FILE**, const wchar_t*, const wchar_t*, FILE*);
+    using FcloseFn = int (__cdecl *)(FILE*);
+
+    auto fopen_s = reinterpret_cast<FopenSFn>(GetProcAddress(crt, "fopen_s"));
+    auto freopen = reinterpret_cast<FreopenFn>(GetProcAddress(crt, "freopen"));
+    auto freopen_s = reinterpret_cast<FreopenSFn>(GetProcAddress(crt, "freopen_s"));
+    auto wfopen_s = reinterpret_cast<WfopenSFn>(GetProcAddress(crt, "_wfopen_s"));
+    auto wfreopen = reinterpret_cast<WfreopenFn>(GetProcAddress(crt, "_wfreopen"));
+    auto wfreopen_s = reinterpret_cast<WfreopenSFn>(GetProcAddress(crt, "_wfreopen_s"));
+    auto fclose = reinterpret_cast<FcloseFn>(GetProcAddress(crt, "fclose"));
+    if (!fopen_s || !freopen || !freopen_s || !wfopen_s ||
+        !wfreopen || !wfreopen_s || !fclose)
+        return 2;
+
+    FILE* stream = nullptr;
+    if (fopen_s(&stream, "dynamic-crt-fopen-s.marker", "wb") != 0 || !stream)
+        return 3;
+    if (fclose(stream) != 0) return 4;
+
+    stream = nullptr;
+    if (fopen_s(&stream, "dynamic-crt-freopen-initial.marker", "wb") != 0 || !stream)
+        return 5;
+    stream = freopen("dynamic-crt-freopen.marker", "wb", stream);
+    if (!stream) return 6;
+    if (fclose(stream) != 0) return 7;
+
+    stream = nullptr;
+    if (fopen_s(&stream, "dynamic-crt-freopen-s-initial.marker", "wb") != 0 || !stream)
+        return 8;
+    if (freopen_s(&stream, "dynamic-crt-freopen-s.marker", "wb", stream) != 0 || !stream)
+        return 9;
+    if (fclose(stream) != 0) return 10;
+
+    stream = nullptr;
+    if (wfopen_s(&stream, L"dynamic-crt-wfopen-s.marker", L"wb") != 0 || !stream)
+        return 11;
+    if (fclose(stream) != 0) return 12;
+
+    stream = nullptr;
+    if (fopen_s(&stream, "dynamic-crt-wfreopen-initial.marker", "wb") != 0 || !stream)
+        return 13;
+    stream = wfreopen(L"dynamic-crt-wfreopen.marker", L"wb", stream);
+    if (!stream) return 14;
+    if (fclose(stream) != 0) return 15;
+
+    stream = nullptr;
+    if (fopen_s(&stream, "dynamic-crt-wfreopen-s-initial.marker", "wb") != 0 || !stream)
+        return 16;
+    if (wfreopen_s(&stream, L"dynamic-crt-wfreopen-s.marker", L"wb", stream) != 0 || !stream)
+        return 17;
+    if (fclose(stream) != 0) return 18;
+    return 0;
+}

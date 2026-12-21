@@ -1175,6 +1175,53 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
     RemoveDirectoryA(root.c_str());
 }
 
+
+void TestDynamicCrtStreamCreateRedirects(HMODULE parent,
+    const std::string& root, const std::string& module_directory) {
+    using ParentStatusProbeFn = DWORD (WINAPI *)(void);
+    const auto probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtStreamCreateProbe"));
+    const DWORD status = probe ? probe() : MAXDWORD;
+    std::cout << "[native module tests] dynamic CRT secure/reopen stream status="
+        << status << std::endl;
+    Require(status == 0,
+        "A dynamically resolved CRT fopen_s/freopen/freopen_s wide or ANSI create path failed.");
+
+    const char* names[] = {
+        "dynamic-crt-fopen-s.marker",
+        "dynamic-crt-freopen.marker",
+        "dynamic-crt-freopen-s.marker",
+        "dynamic-crt-wfopen-s.marker",
+        "dynamic-crt-wfreopen.marker",
+        "dynamic-crt-wfreopen-s.marker"
+    };
+    for (const char* name : names) {
+        const std::string module_path = module_directory + "\\" + name;
+        const std::string root_path = root + name;
+        Require(GetFileAttributesA(module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+            (std::string("CRT stream creation was not redirected into the module directory: ") +
+                name).c_str());
+        DeleteFileA(module_path.c_str());
+    }
+
+    const char* initial_names[] = {
+        "dynamic-crt-freopen-initial.marker",
+        "dynamic-crt-freopen-s-initial.marker",
+        "dynamic-crt-wfreopen-initial.marker",
+        "dynamic-crt-wfreopen-s-initial.marker"
+    };
+    for (const char* name : initial_names) {
+        const std::string module_path = module_directory + "\\" + name;
+        const std::string root_path = root + name;
+        Require(GetFileAttributesA(module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+            (std::string("CRT reopen setup file was not redirected into the module directory: ") +
+                name).c_str());
+        DeleteFileA(module_path.c_str());
+    }
+}
+
 void TestDynamicGetProcAddressRedirectSymbolCoverage(HMODULE parent) {
     using DynamicResolveFn = FARPROC (WINAPI *)(HMODULE, LPCSTR);
     const auto resolve = reinterpret_cast<DynamicResolveFn>(
@@ -1346,6 +1393,7 @@ void TestInstallAndUninstallNativeModule(
     Require(parent != nullptr && dependency != nullptr,
         "The native ASI module or its imported dependency was not loaded.");
     TestDynamicGetProcAddressRedirectSymbolCoverage(parent);
+    TestDynamicCrtStreamCreateRedirects(parent, root, module_directory);
     Require(GetFileAttributesA(
         (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "The imported dependency's DllMain did not run from the mod directory.");

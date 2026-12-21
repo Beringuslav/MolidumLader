@@ -2285,77 +2285,114 @@ __declspec(noinline) intptr_t __cdecl RedirectWfindFirst64I32(LPCWSTR path, void
     return RedirectFindFirstWImpl(context, caller_module, "_wfindfirst64i32", path, find_data);
 }
 
+
+bool ResolveCrtStreamPathA(
+    const ModulePathContext* context, LPCSTR path, LPCSTR mode,
+    std::string& resolved) {
+    if (!CanTranslatePathA(context, path)) return false;
+    const char* effective_mode = mode ? mode : "r";
+    const bool creates_or_replaces =
+        effective_mode[0] == 'w' || effective_mode[0] == 'a';
+    const DWORD disposition = effective_mode[0] == 'w'
+        ? CREATE_ALWAYS
+        : (effective_mode[0] == 'a' ? OPEN_ALWAYS : OPEN_EXISTING);
+    return creates_or_replaces
+        ? vcsml_module_path::ResolveCreatePathA(
+            context->game_root, context->translation_directory,
+            path, disposition, resolved)
+        : ResolveExistingPathA(context, path, resolved);
+}
+
+bool ResolveCrtStreamPathW(
+    const ModulePathContext* context, LPCWSTR path, LPCWSTR mode,
+    std::wstring& resolved) {
+    if (!CanTranslatePathW(context, path)) return false;
+    const wchar_t* effective_mode = mode ? mode : L"r";
+    const bool creates_or_replaces =
+        effective_mode[0] == L'w' || effective_mode[0] == L'a';
+    const DWORD disposition = effective_mode[0] == L'w'
+        ? CREATE_ALWAYS
+        : (effective_mode[0] == L'a' ? OPEN_ALWAYS : OPEN_EXISTING);
+    return creates_or_replaces
+        ? vcsml_module_path::ResolveCreatePathW(
+            context->game_root, context->translation_directory,
+            path, disposition, resolved)
+        : ResolveExistingPathW(context, path, resolved);
+}
+
 __declspec(noinline) FILE* __cdecl RedirectFopen(LPCSTR path, LPCSTR mode) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = FILE* (__cdecl *)(LPCSTR, LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "fopen"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "fopen"));
     if (!original) return nullptr;
 
     std::string resolved;
-    if (CanTranslatePathA(context, path)) {
-        const char* effective_mode = mode ? mode : "r";
-        const bool creates_or_replaces = effective_mode[0] == 'w' ||
-            effective_mode[0] == 'a';
-        const DWORD disposition = effective_mode[0] == 'w'
-            ? CREATE_ALWAYS
-            : (effective_mode[0] == 'a' ? OPEN_ALWAYS : OPEN_EXISTING);
-        const bool mapped = creates_or_replaces
-            ? vcsml_module_path::ResolveCreatePathA(
-                context->game_root, context->translation_directory,
-                path, disposition, resolved)
-            : ResolveExistingPathA(context, path, resolved);
-        if (mapped) {
-            resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
-            path = resolved.c_str();
-        }
+    if (ResolveCrtStreamPathA(context, path, mode, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
+        path = resolved.c_str();
     }
     return original(path, mode);
+
 }
 
 __declspec(noinline) void* __cdecl RedirectFreopen(
     LPCSTR path, LPCSTR mode, void* stream) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCSTR, LPCSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "freopen"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "freopen"));
     if (!original) return nullptr;
+
     std::string resolved;
-    if (CanTranslatePathA(context, path) && ResolveExistingPathA(context, path, resolved)) {
+    if (ResolveCrtStreamPathA(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(path, mode, stream);
+
 }
 
 __declspec(noinline) int __cdecl RedirectFopenS(
     void** stream, LPCSTR path, LPCSTR mode) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCSTR, LPCSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "fopen_s"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "fopen_s"));
     if (!original) return EINVAL;
+
     std::string resolved;
-    if (CanTranslatePathA(context, path) && ResolveExistingPathA(context, path, resolved)) {
+    if (ResolveCrtStreamPathA(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(stream, path, mode);
+
 }
 
 __declspec(noinline) int __cdecl RedirectFreopenS(
     void** stream, LPCSTR path, LPCSTR mode, void* old_stream) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCSTR, LPCSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "freopen_s"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "freopen_s"));
     if (!original) return EINVAL;
+
     std::string resolved;
-    if (CanTranslatePathA(context, path) && ResolveExistingPathA(context, path, resolved)) {
+    if (ResolveCrtStreamPathA(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathA(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(stream, path, mode, old_stream);
+
 }
 
 __declspec(noinline) int __cdecl RedirectRename(LPCSTR old_path, LPCSTR new_path) {
@@ -2393,76 +2430,78 @@ __declspec(noinline) int __cdecl RedirectRemove(LPCSTR path) {
 }
 
 __declspec(noinline) FILE* __cdecl RedirectWfopen(LPCWSTR path, LPCWSTR mode) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = FILE* (__cdecl *)(LPCWSTR, LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfopen"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wfopen"));
     if (!original) return nullptr;
 
     std::wstring resolved;
-    if (CanTranslatePathW(context, path)) {
-        const wchar_t* effective_mode = mode ? mode : L"r";
-        const bool creates_or_replaces = effective_mode[0] == L'w' ||
-            effective_mode[0] == L'a';
-        const DWORD disposition = effective_mode[0] == L'w'
-            ? CREATE_ALWAYS
-            : (effective_mode[0] == L'a' ? OPEN_ALWAYS : OPEN_EXISTING);
-        const bool mapped = creates_or_replaces
-            ? vcsml_module_path::ResolveCreatePathW(
-                context->game_root, context->translation_directory,
-                path, disposition, resolved)
-            : ResolveExistingPathW(context, path, resolved);
-        if (mapped) {
-            resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
-            path = resolved.c_str();
-        }
+    if (ResolveCrtStreamPathW(context, path, mode, resolved)) {
+        resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
+        path = resolved.c_str();
     }
     return original(path, mode);
+
 }
 
 __declspec(noinline) void* __cdecl RedirectWfreopen(
     LPCWSTR path, LPCWSTR mode, void* stream) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = void* (__cdecl *)(LPCWSTR, LPCWSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfreopen"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wfreopen"));
     if (!original) return nullptr;
+
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && ResolveExistingPathW(context, path, resolved)) {
+    if (ResolveCrtStreamPathW(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(path, mode, stream);
+
 }
 
 __declspec(noinline) int __cdecl RedirectWfopenS(
     void** stream, LPCWSTR path, LPCWSTR mode) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCWSTR, LPCWSTR);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfopen_s"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wfopen_s"));
     if (!original) return EINVAL;
+
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && ResolveExistingPathW(context, path, resolved)) {
+    if (ResolveCrtStreamPathW(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(stream, path, mode);
+
 }
 
 __declspec(noinline) int __cdecl RedirectWfreopenS(
     void** stream, LPCWSTR path, LPCWSTR mode, void* old_stream) {
+
     HMODULE caller_module = nullptr;
     ModulePathContext* context = FindModulePathContext(_ReturnAddress(), &caller_module);
     using Function = int (__cdecl *)(void**, LPCWSTR, LPCWSTR, void*);
-    Function original = reinterpret_cast<Function>(FindOriginalImport(context, caller_module, "_wfreopen_s"));
+    Function original = reinterpret_cast<Function>(
+        FindOriginalImport(context, caller_module, "_wfreopen_s"));
     if (!original) return EINVAL;
+
     std::wstring resolved;
-    if (CanTranslatePathW(context, path) && ResolveExistingPathW(context, path, resolved)) {
+    if (ResolveCrtStreamPathW(context, path, mode, resolved)) {
         resolved = vcsml_module_path::ExtendedLengthPathW(resolved);
         path = resolved.c_str();
-        }
+    }
     return original(stream, path, mode, old_stream);
+
 }
 
 __declspec(noinline) int __cdecl RedirectWrename(LPCWSTR old_path, LPCWSTR new_path) {

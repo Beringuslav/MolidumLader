@@ -1079,6 +1079,49 @@ void TestDynamicDependencyDllPathContext(
         << module_filename_status << std::endl;
     Require(module_filename_status == 0,
         "Dynamically resolved GetModuleFileNameA/W compatibility probe failed.");
+
+    const std::string dynamic_profile_name = "dynamic-profile-read.ini";
+    const std::string dynamic_profile_module_path = module_directory + "\\" + dynamic_profile_name;
+    const std::string dynamic_profile_root_path = root + dynamic_profile_name;
+    const char module_profile_contents[] =
+        "[Config]\\r\\nValue=42\\r\\nOther=module\\r\\n";
+    const char root_profile_contents[] =
+        "[Config]\\r\\nValue=7\\r\\nOther=root\\r\\n";
+    auto write_profile_fixture = [](const std::string& path,
+        const char* contents, DWORD size) {
+        HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const BOOL okay = WriteFile(file, contents, size, &written, nullptr);
+        CloseHandle(file);
+        return okay != FALSE && written == size;
+    };
+    Require(write_profile_fixture(dynamic_profile_module_path,
+                module_profile_contents,
+                static_cast<DWORD>(sizeof(module_profile_contents) - 1)) &&
+            write_profile_fixture(dynamic_profile_root_path,
+                root_profile_contents,
+                static_cast<DWORD>(sizeof(root_profile_contents) - 1)),
+        "Could not create conflicting module-local and game-root INI fixtures.");
+    std::wstring dynamic_profile_module_path_wide;
+    Require(vcsml_module_path::ToWide(
+                dynamic_profile_name, dynamic_profile_module_path_wide),
+        "Could not convert the dynamic profile path for wide API tests.");
+    using DynamicPrivateProfileReadProbeFn = DWORD (WINAPI *)(LPCSTR, LPCWSTR);
+    const auto private_profile_read_probe =
+        reinterpret_cast<DynamicPrivateProfileReadProbeFn>(
+            GetProcAddress(parent, "VcsasiParentDynamicPrivateProfileReadProbe"));
+    const DWORD private_profile_read_status = private_profile_read_probe
+        ? private_profile_read_probe(dynamic_profile_name.c_str(),
+            dynamic_profile_module_path_wide.c_str())
+        : MAXDWORD;
+    std::cout << "[native module tests] dynamic private-profile Int/Section/Names A/W status="
+        << private_profile_read_status << std::endl;
+    Require(private_profile_read_status == 0,
+        "Dynamic GetPrivateProfileInt/Section/SectionNames A/W did not read the mod-local INI.");
+    DeleteFileA(dynamic_profile_module_path.c_str());
+    DeleteFileA(dynamic_profile_root_path.c_str());
     char expected_executable_path[MAX_PATH] = {};
     wchar_t expected_executable_path_wide[MAX_PATH] = {};
     Require(GetModuleFileNameA(nullptr, expected_executable_path,

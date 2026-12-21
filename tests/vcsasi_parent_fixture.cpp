@@ -318,6 +318,65 @@ LPCSTR WINAPI VcsasiFixtureGetBassSamplePath(void) {
 }
 
 extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicPrivateProfileReadProbe(
+    LPCSTR profile_path, LPCWSTR profile_path_wide) {
+    if (!profile_path || !profile_path_wide) return 1;
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return 2;
+
+    using GetIntAFn = UINT (WINAPI *)(LPCSTR, LPCSTR, INT, LPCSTR);
+    using GetIntWFn = UINT (WINAPI *)(LPCWSTR, LPCWSTR, INT, LPCWSTR);
+    using GetSectionAFn = DWORD (WINAPI *)(LPCSTR, LPSTR, DWORD, LPCSTR);
+    using GetSectionWFn = DWORD (WINAPI *)(LPCWSTR, LPWSTR, DWORD, LPCWSTR);
+    using GetSectionNamesAFn = DWORD (WINAPI *)(LPSTR, DWORD, LPCSTR);
+    using GetSectionNamesWFn = DWORD (WINAPI *)(LPWSTR, DWORD, LPCWSTR);
+
+    auto get_int_a = reinterpret_cast<GetIntAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileIntA"));
+    auto get_int_w = reinterpret_cast<GetIntWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileIntW"));
+    auto get_section_a = reinterpret_cast<GetSectionAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionA"));
+    auto get_section_w = reinterpret_cast<GetSectionWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionW"));
+    auto get_section_names_a = reinterpret_cast<GetSectionNamesAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionNamesA"));
+    auto get_section_names_w = reinterpret_cast<GetSectionNamesWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileSectionNamesW"));
+    if (!get_int_a || !get_int_w || !get_section_a || !get_section_w ||
+        !get_section_names_a || !get_section_names_w)
+        return 3;
+
+    if (get_int_a("Config", "Value", -1, profile_path) != 42) return 10;
+    if (get_int_w(L"Config", L"Value", -1, profile_path_wide) != 42) return 11;
+
+    char section_a[512] = {};
+    wchar_t section_w[512] = {};
+    const DWORD section_a_length = get_section_a(
+        "Config", section_a, static_cast<DWORD>(sizeof(section_a)), profile_path);
+    const DWORD section_w_length = get_section_w(
+        L"Config", section_w,
+        static_cast<DWORD>(sizeof(section_w) / sizeof(wchar_t)),
+        profile_path_wide);
+    if (!section_a_length || !strstr(section_a, "Value=42") ||
+        !strstr(section_a, "Other=module")) return 12;
+    if (!section_w_length || !wcsstr(section_w, L"Value=42") ||
+        !wcsstr(section_w, L"Other=module")) return 13;
+
+    char section_names_a[256] = {};
+    wchar_t section_names_w[256] = {};
+    const DWORD names_a_length = get_section_names_a(
+        section_names_a, static_cast<DWORD>(sizeof(section_names_a)), profile_path);
+    const DWORD names_w_length = get_section_names_w(
+        section_names_w,
+        static_cast<DWORD>(sizeof(section_names_w) / sizeof(wchar_t)),
+        profile_path_wide);
+    if (!names_a_length || !strstr(section_names_a, "Config")) return 14;
+    if (!names_w_length || !wcsstr(section_names_w, L"Config")) return 15;
+    return 0;
+}
+
+extern "C" __declspec(dllexport)
 DWORD WINAPI VcsasiParentDynamicGetModuleFileNameProbe(
     LPSTR ansi_path, DWORD ansi_capacity,
     LPWSTR wide_path, DWORD wide_capacity) {

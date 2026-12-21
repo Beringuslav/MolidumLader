@@ -2454,7 +2454,7 @@ void TestOutputPathRedirectUsesOutputCandidate() {
     };
     for (const char* function : output_functions) {
         const std::size_t begin = contents.find(function);
-        const std::size_t end = contents.find("\\n}", begin);
+        const std::size_t end = contents.find("\n}", begin);
         const std::string location_error =
             std::string("Could not locate output path redirect: ") + function;
         Require(begin != std::string::npos && end != std::string::npos,

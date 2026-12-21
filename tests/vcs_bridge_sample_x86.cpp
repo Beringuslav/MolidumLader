@@ -1235,6 +1235,16 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         return 84;
     const std::string dependency_name =
         dependency_full_path.substr(dependency_separator + 1);
+    const DWORD dependency_attributes =
+        GetFileAttributesA(dependency_full_path.c_str());
+    {
+        char message[1024] = {};
+        std::snprintf(message, sizeof(message),
+            "bridge sample: dependency candidate attributes=0x%08lX path='%s'",
+            static_cast<unsigned long>(dependency_attributes),
+            dependency_full_path.c_str());
+        host->log(message);
+    }
 
     const std::wstring dependency_name_w(
         dependency_name.begin(), dependency_name.end());

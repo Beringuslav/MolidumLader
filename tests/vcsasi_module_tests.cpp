@@ -2459,7 +2459,8 @@ void TestInstallAndUninstallX86BridgeModule(
             // Repeatedly create and retire the isolated worker in one host
             // process. This exercises hook retirement, callback cleanup,
             // pipe shutdown, and worker registry reuse across cycles.
-            const unsigned int lifecycle_cycles = 3;
+            const unsigned int lifecycle_cycles = 4;
+            bool crash_cleanup_ok = true;
             for (unsigned int cycle = 0; cycle < lifecycle_cycles; ++cycle) {
                 // Remove prior-cycle evidence so each pass must recreate its
                 // own module-write, resolved-path, and shutdown markers.
@@ -2508,6 +2509,31 @@ void TestInstallAndUninstallX86BridgeModule(
                 resolved_path_matches = resolved_path_matches &&
                     cycle_resolved_path_matches;
 
+                const bool crash_cycle = cycle + 1 == lifecycle_cycles;
+                if (crash_cycle && cycle_install_ok) {
+                    // Simulate an abrupt worker process crash after the module
+                    // has initialized. Duplicate the handle so host-thread
+                    // cleanup cannot invalidate the test's wait handle.
+                    HANDLE worker_process = nullptr;
+                    if (g_bridge_workers.size() != 1 ||
+                        !g_bridge_workers.front()->process ||
+                        !DuplicateHandle(GetCurrentProcess(),
+                            g_bridge_workers.front()->process,
+                            GetCurrentProcess(), &worker_process,
+                            0, FALSE, DUPLICATE_SAME_ACCESS)) {
+                        crash_cleanup_ok = false;
+                    } else {
+                        const BOOL terminated = TerminateProcess(worker_process, 77);
+                        const DWORD crash_wait = WaitForSingleObject(worker_process, 5000);
+                        DWORD crash_exit_code = STILL_ACTIVE;
+                        if (crash_wait == WAIT_OBJECT_0)
+                            GetExitCodeProcess(worker_process, &crash_exit_code);
+                        crash_cleanup_ok = terminated != FALSE &&
+                            crash_wait == WAIT_OBJECT_0 && crash_exit_code == 77;
+                        CloseHandle(worker_process);
+                    }
+                }
+
                 std::cout << "[x86 bridge integration] uninstall cycle "
                     << (cycle + 1) << "/" << lifecycle_cycles << std::endl;
                 const int cycle_uninstall_result = UninstallFile(nullptr, &file);
@@ -2517,14 +2543,19 @@ void TestInstallAndUninstallX86BridgeModule(
                 const bool cycle_shutdown_marker_exists = GetFileAttributesA(
                     (module_directory + "\\bridge_shutdown_probe.txt").c_str()) !=
                     INVALID_FILE_ATTRIBUTES;
-                shutdown_marker_exists = shutdown_marker_exists &&
-                    cycle_shutdown_marker_exists;
-                if (cycle_shutdown_marker_exists) {
-                    std::ifstream shutdown_file(
-                        module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
-                    shutdown_text.assign(
-                        std::istreambuf_iterator<char>(shutdown_file),
-                        std::istreambuf_iterator<char>());
+                if (crash_cycle) {
+                    // A force-terminated worker must not run its shutdown export.
+                    crash_cleanup_ok = crash_cleanup_ok && !cycle_shutdown_marker_exists;
+                } else {
+                    shutdown_marker_exists = shutdown_marker_exists &&
+                        cycle_shutdown_marker_exists;
+                    if (cycle_shutdown_marker_exists) {
+                        std::ifstream shutdown_file(
+                            module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
+                        shutdown_text.assign(
+                            std::istreambuf_iterator<char>(shutdown_file),
+                            std::istreambuf_iterator<char>());
+                    }
                 }
                 if (!cycle_install_ok || cycle_uninstall_result != 0)
                     break;
@@ -2573,6 +2604,8 @@ void TestInstallAndUninstallX86BridgeModule(
         "std.vcsasi failed to uninstall the bridge-aware x86 ASI in every lifecycle cycle.");
     Require(worker_stopped,
         "An x86 bridge worker remained active after a lifecycle cycle.");
+    Require(crash_cleanup_ok,
+        "The x86 bridge host did not safely retire a worker that crashed after initialization.");
     Require(shutdown_marker_exists && shutdown_text == "shutdown-ok",
         "The x86 bridge shutdown callback did not retain the module translation directory.");
     Require(shutdown_result == 0,

@@ -1,0 +1,144 @@
+# VCS x86 bridge — extensible RPC design (Etap B)
+
+Status: design specification. This document describes the target protocol and implementation boundaries; it does not claim that RPC v2, callbacks, or remote hook execution are already implemented.
+
+## 1. Goals and compatibility
+
+The existing x86 worker uses bridge ABI v1. Its exported module contract and the existing VCSML_BridgeHostAPI layout remain supported:
+
+- VCSML_BridgeInitialize, VCSML_BridgeTick, and VCSML_BridgeShutdown keep their current signatures.
+- The current v1 message header, message identifiers, payload layouts, and 64 KiB message limit are not reinterpreted.
+- Existing v1 modules continue to use the current request/response services.
+- New capabilities use an explicitly negotiated RPC extension. They are never inferred from a larger v1 structure or an unknown v1 message type.
+
+The first implementation milestone is additive: define and test the v2 wire format and negotiation while keeping the v1 path operational. Later, v2 can be exposed through size-checked optional tail fields or a separately versioned extension table. The existing ABI version must not be silently changed.
+
+The bridge is a cross-process service boundary, not a transparent x86 execution environment inside the VCS process. An x86 pointer, function pointer, C++ object, vtable, exception, or compiler-specific structure is never valid as an x64 process pointer.
+
+## 2. Transport envelope
+
+RPC v2 uses a distinct fixed-width envelope. All integer fields are little-endian. The receiver validates the complete header and payload length before allocating or dispatching a message.
+
+| Field | Width | Meaning |
+| --- | ---: | --- |
+| magic | u32 | Protocol signature, distinct from v1 if the wire layout differs. |
+| major / minor | u16 / u16 | Negotiated protocol version. Unknown major versions are rejected. |
+| header_size | u32 | Envelope size, allowing compatible header extension. |
+| message_kind | u32 | HELLO, REQUEST, RESPONSE, EVENT, CANCEL, or PROTOCOL_ERROR. |
+| flags | u32 | Defined flags only; unknown mandatory flags cause rejection. |
+| payload_size | u32 | Exact payload byte count, bounded by the negotiated maximum. |
+| request_id | u64 | Nonzero for a request/response pair; zero for unsolicited events and connection control. |
+| method_id | u32 | Stable numeric method identifier. |
+| reserved | u32 | Must be zero in this revision. |
+
+The initial negotiated payload ceiling remains 64 KiB, matching v1. Raising it requires explicit negotiation and bounded allocation on both sides. The transport is byte-stream based, so readers handle partial headers and payloads and writers serialize complete frames.
+
+### Message kinds
+
+- HELLO: protocol range, feature bits, worker identity, and supported limits.
+- REQUEST: method ID, call flags, and typed argument payload.
+- RESPONSE: matching request ID and method ID, status code, and typed result payload.
+- EVENT: unsolicited host-to-worker notification, including callback delivery and lifecycle notifications.
+- CANCEL: cancellation of a pending request or callback wait, identified by request ID.
+- PROTOCOL_ERROR: connection-level failure with a stable error code. Malformed frames are not ordinary method failures.
+
+The peers negotiate the highest mutually supported minor version and the intersection of feature bits. An unknown required feature fails negotiation; an unknown optional feature is disabled.
+
+## 3. Typed calls and ABI descriptors
+
+A method is identified by a stable numeric ID, not by a C++ symbol name or pointer. Each method descriptor defines:
+
+- descriptor schema version and method ID;
+- direction (worker-to-host or host-to-worker);
+- call flags (synchronous, asynchronous, callback-capable, cancellable);
+- argument count and each argument's type, direction, size, and alignment;
+- result type and maximum encoded size;
+- optional structure schema IDs and versions;
+- thread-affinity requirements and timeout policy.
+
+The initial value vocabulary is data-only: fixed-width signed and unsigned integers; IEEE-754 32-bit and 64-bit floating-point values; UTF-8 strings with explicit byte lengths; byte buffers with explicit lengths; arrays of supported values; structures described by schema ID/version and field IDs; and opaque bridge tokens for host-owned resources.
+
+No raw pointer, size_t, compiler-dependent long, C++ class, STL container, exception object, vtable, or function pointer is serialized. Pointer-like resources cross the boundary only as opaque tokens whose ownership and lifetime are defined by the creating service.
+
+### Structure evolution
+
+A structure is encoded by schema ID, schema version, and field-ID/length/value records. Receivers validate required fields and skip unknown optional fields by length. Removing a field or changing its meaning requires a new schema version. Padding bytes and native compiler layout are never part of the wire contract.
+
+For fixed-layout fast paths, the descriptor explicitly states width, alignment, packing, and byte order, with compile-time size/offset assertions in both x86 and x64 builds. A native C/C++ struct is not copied wholesale unless explicitly declared as a fixed wire structure.
+
+### Results and errors
+
+Every response carries a status independent of its result value. The initial status set includes success, unsupported method, unsupported schema, invalid argument, access denied, out of range, resource not found, busy, timeout, cancelled, host failure, and protocol failure. A successful zero, false, empty string, or empty buffer remains distinguishable from failure.
+
+Errors may include a bounded diagnostic string, but callers branch on the numeric status code, not localized text.
+
+## 4. Bidirectional callbacks
+
+Callbacks are registered by the worker using a callback ID and descriptor. The host stores the registration against the worker connection and returns an opaque registration token. Unregistration invalidates the token and prevents new deliveries; in-flight deliveries are drained or cancelled before the worker is released.
+
+The host delivers callbacks as EVENT frames. An event contains the registration token, callback ID, invocation ID, and typed arguments. A callback result is returned as a correlated response. Callback IDs are scoped to one worker connection and cannot be reused while an invocation is in flight.
+
+The transport reader never executes plugin code. It validates and demultiplexes frames, then queues callback work to a dedicated callback executor. This allows a callback to call a host service without deadlocking the pipe reader. Callback execution is serialized by default; concurrent execution requires an explicit thread-safe declaration by the module.
+
+Callback invocation has a deadline and cancellation path. If a callback times out, faults, or the worker exits, the host receives a defined failure and must not continue using callback-owned state. A callback never runs while a transport, worker-registry, or hook-registry lock is held.
+
+## 5. Concurrency and request multiplexing
+
+The current v1 implementation serializes a complete request/response exchange under one exclusive pipe lock. This supports its synchronous request model but prevents concurrent calls and cannot safely execute reentrant callbacks.
+
+RPC v2 requires:
+
+1. one transport reader per connection, responsible only for framing, validation, and demultiplexing;
+2. a short-duration write lock protecting complete outbound frames;
+3. a pending-request table keyed by 64-bit request ID;
+4. one completion object per pending request, with timeout and cancellation;
+5. a callback executor separate from the reader;
+6. bounded queues and explicit backpressure;
+7. shutdown that rejects new work, cancels pending requests, drains callback work, and only then releases handles and worker state.
+
+Request IDs are monotonically allocated per connection and are not reused while pending. Unknown IDs, duplicate responses, mismatched method IDs, or invalid frame kinds are protocol errors. The host must not hold its global plugin or worker-list lock while waiting for an RPC result.
+
+The v1 transport remains serialized. Multiplexing is enabled only after v2 negotiation; it is not retrofitted into the v1 byte stream.
+
+## 6. Host services and semantic translation
+
+A host method is a narrow service with a documented semantic contract. Initial service families should cover module/game metadata, VCSFS-aware file resolution and bounded file access, validated process/module memory inspection, logging, resource registration and lifetime, callback registration, and hook registration/removal.
+
+Service implementations execute in the x64 process and validate every address, length, token, schema, and module lifetime. A worker request cannot bypass existing host-side range checks by supplying an arbitrary x64 pointer.
+
+A service describes VCS behavior; it does not pretend that a GTA III/VC/SA engine object has the same layout or meaning in VCS. Where a legacy concept has a VCS equivalent, an adapter translates fields and semantics. Where no equivalent exists, the service returns UNSUPPORTED_METHOD or UNSUPPORTED_SCHEMA. Copying an x86 game structure into x64 memory is not a valid translation.
+
+## 7. Hook execution on the x64 side
+
+An x86 module cannot install an inline hook in the x64 process by sending an x86 detour address. The callback address exists only in the worker process and is never executable in the host.
+
+The target hook API registers a data-described hook: target module identity and validated target address or symbol; supported hook kind and exact x64 calling-convention descriptor; argument and result descriptors; callback registration token; hook policy (before, after, or replace); reentrancy policy; and timeout/failure policy.
+
+The x64 host owns target validation, instruction decoding, trampoline allocation, patching, instruction-cache handling, and uninstallation. The x64 detour runs in the VCS process. When the hook requires x86 plugin logic, the detour marshals only declared data fields to the worker callback and applies the returned action/result according to the hook descriptor.
+
+This is not a universal thunk for arbitrary native signatures. Initial support is limited to explicitly implemented signatures and safe execution contexts. Hooks on latency-sensitive, loader, render, audio, or other restricted threads must not synchronously wait on an x86 callback unless the descriptor and host implementation prove that the wait is safe. Unsupported signatures, unsafe contexts, unknown instruction patterns, or unavailable callback workers fail registration without patching the target.
+
+Hook removal prevents new entries, safely retires in-flight invocations, restores original bytes, releases trampolines, and invalidates callback tokens only after no detour can reference them.
+
+## 8. Security, lifetime, and failure handling
+
+The named pipe remains local-only and rejects remote clients. The host binds a connection to the worker process it launched and validates that process identity before accepting requests. Every payload is bounded and every variable-length field is checked for overflow and termination rules.
+
+Worker termination, pipe closure, malformed frames, callback timeout, host shutdown, and module unload are separate failure paths. They complete pending calls with an explicit failure and must not leave a detour, callback token, thread, or module pointer referring to freed state.
+
+The bridge does not grant arbitrary remote code execution. Memory services remain explicitly bounded and validated; hook operations require registered capabilities and host-side policy checks.
+
+## 9. Implementation sequence and acceptance tests
+
+Implementation is split into independently testable changes. Each commit must pass the complete GitHub Actions workflow before the next change begins.
+
+1. B0 — audit and freeze v1: document current wire layouts, message ownership, lock ordering, worker lifetime, and v1 compatibility tests.
+2. B1 — v2 wire contract: add the versioned envelope, typed-value descriptors, status codes, negotiation, and x86/x64 layout tests. Do not enable multiplexing yet.
+3. B2 — request dispatcher: add reader/demultiplexer, pending requests, bounded writes, cancellation, and concurrent-call tests.
+4. B3 — callbacks: add registration, event delivery, callback executor, reentrancy, timeout, unregister, and shutdown-race tests.
+5. B4 — host service registry: add descriptor-driven service registration and semantic VCS adapters, retaining existing v1 host services.
+6. B5 — x64 hook service: implement only explicitly supported signatures and execution contexts, with install/remove/failure and in-flight lifetime tests.
+7. B6 — ABI and stress tests: run x86/x64 layout checks, mixed-version negotiation, malformed-frame tests, concurrent callers, callback reentrancy, cancellation, worker crash, and repeated start/stop stress.
+8. B7 — integration: validate representative bridge-aware x86 modules and document unsupported legacy assumptions for Etap C.
+
+The stage is complete only when these tests pass and the bridge features work in the actual VCS x64 process. A successful compile or smoke test alone is insufficient.

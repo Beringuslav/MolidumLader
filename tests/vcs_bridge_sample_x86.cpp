@@ -48,6 +48,7 @@ static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
+static HANDLE g_callback_event = nullptr;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -210,8 +211,12 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
 }
 
 int __cdecl BridgeCallbackRegistrationProbe(
-    uint32_t, const void*, uint32_t, void*, uint32_t, uint32_t* result_size) {
+    uint32_t, const void* arguments, uint32_t arguments_size,
+    void*, uint32_t, uint32_t* result_size) {
     if (result_size) *result_size = 0;
+    if (arguments_size != 0 || arguments != nullptr || !g_callback_event)
+        return 1;
+    SetEvent(g_callback_event);
     return 0;
 }
 
@@ -243,11 +248,19 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             sizeof(host->unregister_callback) ||
         !host->register_callback || !host->unregister_callback)
         return 121;
+    g_callback_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_callback_event) return 122;
     uint64_t callback_token = 0;
     if (!host->register_callback(0xB3B3u, 0, 0,
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0)
-        return 122;
-    if (!host->unregister_callback(0xB3B3u, callback_token)) return 123;
+        return 123;
+    char callback_game_root[MAX_PATH] = {};
+    if (!host->get_game_root(callback_game_root, sizeof(callback_game_root)) ||
+        WaitForSingleObject(g_callback_event, 5000) != WAIT_OBJECT_0)
+        return 124;
+    if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
+    CloseHandle(g_callback_event);
+    g_callback_event = nullptr;
 
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(

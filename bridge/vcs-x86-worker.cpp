@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <deque>
 #include <cstdio>
 #include <cstdarg>
 #include <fcntl.h>
@@ -47,6 +48,16 @@ struct BridgeCallbackHandler {
 };
 std::map<uint32_t, BridgeCallbackHandler> g_callback_handlers;
 SRWLOCK g_callback_handlers_lock = SRWLOCK_INIT;
+struct CallbackWorkItem {
+    vcsml_bridge::rpc::CallbackEventPrefix prefix{};
+    std::vector<unsigned char> arguments;
+};
+std::deque<CallbackWorkItem> g_callback_queue;
+SRWLOCK g_callback_queue_lock = SRWLOCK_INIT;
+HANDLE g_callback_queue_event = nullptr;
+HANDLE g_callback_dispatch_thread = nullptr;
+volatile LONG g_callback_dispatch_stop = 0;
+static const uint32_t kMaxCallbackResultSize = 4096u;
 volatile LONG g_rpc_reader_stop = 0;
 volatile LONG g_rpc_connection_failed = 0;
 volatile LONG g_rpc_closing = 0;
@@ -285,6 +296,133 @@ bool WriteExact(HANDLE handle, const void* data, DWORD size) {
     return true;
 }
 
+bool SendCallbackResult(
+    const vcsml_bridge::rpc::CallbackEventPrefix& event,
+    uint32_t status, const void* result, uint32_t result_size) {
+    if (result_size > kMaxCallbackResultSize ||
+        (result_size != 0 && result == nullptr)) return false;
+    vcsml_bridge::rpc::CallbackResultPrefix prefix{};
+    prefix.registration_token = event.registration_token;
+    prefix.event_id = event.event_id;
+    prefix.callback_id = event.callback_id;
+    prefix.status = status;
+    prefix.result_size = result_size;
+    std::vector<unsigned char> payload(sizeof(prefix) + result_size);
+    std::memcpy(payload.data(), &prefix, sizeof(prefix));
+    if (result_size) std::memcpy(payload.data() + sizeof(prefix), result, result_size);
+    vcsml_bridge::rpc::MessageHeader header{};
+    header.magic = vcsml_bridge::rpc::kMagic;
+    header.major = vcsml_bridge::rpc::kMajorVersion;
+    header.minor = vcsml_bridge::rpc::kMinorVersion;
+    header.header_size = static_cast<uint32_t>(sizeof(header));
+    header.message_kind = vcsml_bridge::rpc::Event;
+    header.flags = vcsml_bridge::rpc::HeaderFlagOptionalExtension;
+    header.payload_size = static_cast<uint32_t>(payload.size());
+    AcquireSRWLockExclusive(&g_rpc_write_lock);
+    const bool sent = WriteExact(g_pipe, &header, sizeof(header)) &&
+        WriteExact(g_pipe, payload.data(), static_cast<DWORD>(payload.size()));
+    ReleaseSRWLockExclusive(&g_rpc_write_lock);
+    return sent;
+}
+
+DWORD WINAPI CallbackDispatchThread(void*) {
+    for (;;) {
+        WaitForSingleObject(g_callback_queue_event, INFINITE);
+        for (;;) {
+            CallbackWorkItem item{};
+            bool have_item = false;
+            bool stop = false;
+            AcquireSRWLockExclusive(&g_callback_queue_lock);
+            if (!g_callback_queue.empty()) {
+                item = std::move(g_callback_queue.front());
+                g_callback_queue.pop_front();
+                have_item = true;
+                if (g_callback_queue.empty()) ResetEvent(g_callback_queue_event);
+            } else {
+                ResetEvent(g_callback_queue_event);
+                stop = InterlockedCompareExchange(&g_callback_dispatch_stop, 0, 0) != 0;
+            }
+            ReleaseSRWLockExclusive(&g_callback_queue_lock);
+            if (!have_item) {
+                if (stop) return 0;
+                break;
+            }
+            BridgeCallbackHandler handler{};
+            bool found = false;
+            AcquireSRWLockShared(&g_callback_handlers_lock);
+            const auto registered = g_callback_handlers.find(item.prefix.callback_id);
+            if (registered != g_callback_handlers.end() &&
+                registered->second.registration_token == item.prefix.registration_token) {
+                handler = registered->second;
+                found = true;
+            }
+            ReleaseSRWLockShared(&g_callback_handlers_lock);
+            uint32_t status = vcsml_bridge::rpc::StatusNotFound;
+            std::vector<unsigned char> result;
+            if (found) {
+                if (item.arguments.size() > handler.max_argument_size) {
+                    status = vcsml_bridge::rpc::StatusOutOfRange;
+                } else if (!handler.callback) {
+                    status = vcsml_bridge::rpc::StatusNotFound;
+                } else {
+                    result.resize(kMaxCallbackResultSize);
+                    uint32_t result_size = 0;
+                    const int callback_status = handler.callback(
+                        item.prefix.callback_id,
+                        item.arguments.empty() ? nullptr : item.arguments.data(),
+                        static_cast<uint32_t>(item.arguments.size()),
+                        result.data(), static_cast<uint32_t>(result.size()), &result_size);
+                    if (result_size > result.size()) {
+                        status = vcsml_bridge::rpc::StatusOutOfRange;
+                        result.clear();
+                    } else if (callback_status != 0) {
+                        status = vcsml_bridge::rpc::StatusHostFailure;
+                        result.clear();
+                    } else {
+                        status = vcsml_bridge::rpc::StatusSuccess;
+                        result.resize(result_size);
+                    }
+                }
+            }
+            if (!SendCallbackResult(item.prefix, status,
+                    result.empty() ? nullptr : result.data(),
+                    static_cast<uint32_t>(result.size()))) {
+                InterlockedExchange(&g_rpc_connection_failed, 1);
+                FailAllRpcRequests(vcsml_bridge::rpc::StatusHostFailure);
+                return 1;
+            }
+        }
+    }
+}
+
+bool QueueCallbackEvent(
+    const vcsml_bridge::rpc::CallbackEventPrefix& prefix,
+    const void* arguments, uint32_t arguments_size) {
+    if (!vcsml_bridge::rpc::ValidateCallbackEvent(prefix, arguments, arguments_size))
+        return false;
+    CallbackWorkItem item{};
+    item.prefix = prefix;
+    if (arguments_size) {
+        const auto* bytes = static_cast<const unsigned char*>(arguments);
+        item.arguments.assign(bytes, bytes + arguments_size);
+    }
+    AcquireSRWLockExclusive(&g_callback_queue_lock);
+    if (g_callback_queue.size() >= 128) {
+        ReleaseSRWLockExclusive(&g_callback_queue_lock);
+        SendCallbackResult(prefix, vcsml_bridge::rpc::StatusBusy, nullptr, 0);
+        return true;
+    }
+    try { g_callback_queue.push_back(std::move(item)); }
+    catch (...) {
+        ReleaseSRWLockExclusive(&g_callback_queue_lock);
+        SendCallbackResult(prefix, vcsml_bridge::rpc::StatusHostFailure, nullptr, 0);
+        return true;
+    }
+    SetEvent(g_callback_queue_event);
+    ReleaseSRWLockExclusive(&g_callback_queue_lock);
+    return true;
+}
+
 void SignalRpcPendingEmptyLocked() {
     if (g_rpc_pending.empty() && g_rpc_pending_empty_event)
         SetEvent(g_rpc_pending_empty_event);
@@ -334,14 +472,33 @@ DWORD WINAPI RpcReaderThread(void*) {
         }
 
         if (header.message_kind == vcsml_bridge::rpc::Event) {
-            if (header.request_id != 0 || header.method_id != 0 ||
-                header.flags != vcsml_bridge::rpc::HeaderFlagControl ||
-                !payload.empty()) {
+            if (header.request_id != 0 || header.method_id != 0) {
                 InterlockedExchange(&g_rpc_connection_failed, 1);
                 FailAllRpcRequests(vcsml_bridge::rpc::StatusProtocolFailure);
                 return 1;
             }
-            InterlockedExchange(&g_shutdown_requested, 1);
+            if (header.flags == vcsml_bridge::rpc::HeaderFlagControl && payload.empty()) {
+                InterlockedExchange(&g_shutdown_requested, 1);
+                continue;
+            }
+            if (header.flags != vcsml_bridge::rpc::HeaderFlagNone ||
+                payload.size() < sizeof(vcsml_bridge::rpc::CallbackEventPrefix)) {
+                InterlockedExchange(&g_rpc_connection_failed, 1);
+                FailAllRpcRequests(vcsml_bridge::rpc::StatusProtocolFailure);
+                return 1;
+            }
+            vcsml_bridge::rpc::CallbackEventPrefix callback_event{};
+            std::memcpy(&callback_event, payload.data(), sizeof(callback_event));
+            const uint32_t argument_size = static_cast<uint32_t>(
+                payload.size() - sizeof(callback_event));
+            if (callback_event.arguments_size != argument_size ||
+                !QueueCallbackEvent(callback_event,
+                    argument_size ? payload.data() + sizeof(callback_event) : nullptr,
+                    argument_size)) {
+                InterlockedExchange(&g_rpc_connection_failed, 1);
+                FailAllRpcRequests(vcsml_bridge::rpc::StatusProtocolFailure);
+                return 1;
+            }
             continue;
         }
 
@@ -404,11 +561,34 @@ bool StartRpcReader() {
     InterlockedExchange(&g_rpc_reader_stop, 0);
     InterlockedExchange(&g_rpc_connection_failed, 0);
     InterlockedExchange(&g_rpc_closing, 0);
+    InterlockedExchange(&g_callback_dispatch_stop, 0);
     g_rpc_pending_empty_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
     if (!g_rpc_pending_empty_event) return false;
+    g_callback_queue_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!g_callback_queue_event) {
+        CloseHandle(g_rpc_pending_empty_event);
+        g_rpc_pending_empty_event = nullptr;
+        return false;
+    }
+    g_callback_dispatch_thread = CreateThread(nullptr, 0,
+        CallbackDispatchThread, nullptr, 0, nullptr);
+    if (!g_callback_dispatch_thread) {
+        CloseHandle(g_callback_queue_event);
+        g_callback_queue_event = nullptr;
+        CloseHandle(g_rpc_pending_empty_event);
+        g_rpc_pending_empty_event = nullptr;
+        return false;
+    }
     g_rpc_reader_thread = CreateThread(nullptr, 0, RpcReaderThread,
         nullptr, 0, nullptr);
     if (!g_rpc_reader_thread) {
+        InterlockedExchange(&g_callback_dispatch_stop, 1);
+        SetEvent(g_callback_queue_event);
+        WaitForSingleObject(g_callback_dispatch_thread, INFINITE);
+        CloseHandle(g_callback_dispatch_thread);
+        g_callback_dispatch_thread = nullptr;
+        CloseHandle(g_callback_queue_event);
+        g_callback_queue_event = nullptr;
         CloseHandle(g_rpc_pending_empty_event);
         g_rpc_pending_empty_event = nullptr;
         return false;
@@ -430,7 +610,17 @@ bool StopRpcReader() {
         g_rpc_reader_thread = nullptr;
     }
     FailAllRpcRequests(vcsml_bridge::rpc::StatusCancelled);
-
+    if (g_callback_dispatch_thread) {
+        InterlockedExchange(&g_callback_dispatch_stop, 1);
+        if (g_callback_queue_event) SetEvent(g_callback_queue_event);
+        WaitForSingleObject(g_callback_dispatch_thread, INFINITE);
+        CloseHandle(g_callback_dispatch_thread);
+        g_callback_dispatch_thread = nullptr;
+    }
+    if (g_callback_queue_event) {
+        CloseHandle(g_callback_queue_event);
+        g_callback_queue_event = nullptr;
+    }
     bool drained = false;
     if (g_rpc_pending_empty_event) {
         drained = WaitForSingleObject(g_rpc_pending_empty_event, 5000) ==

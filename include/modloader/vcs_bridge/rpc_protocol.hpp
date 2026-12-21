@@ -177,6 +177,7 @@ struct CallbackRegistrationResult {
 
 struct CallbackEventPrefix {
     uint64_t registration_token;
+    uint64_t event_id;
     uint32_t callback_id;
     uint16_t argument_count;
     uint16_t flags;
@@ -186,6 +187,7 @@ struct CallbackEventPrefix {
 
 struct CallbackResultPrefix {
     uint64_t registration_token;
+    uint64_t event_id;
     uint32_t callback_id;
     uint32_t status;
     uint32_t result_size;
@@ -207,9 +209,9 @@ static_assert(sizeof(CallbackUnregistrationRequest) == 16,
     "RPC callback unregistration layout mismatch");
 static_assert(sizeof(CallbackRegistrationResult) == 8,
     "RPC callback registration result layout mismatch");
-static_assert(sizeof(CallbackEventPrefix) == 24,
+static_assert(sizeof(CallbackEventPrefix) == 32,
     "RPC callback event layout mismatch");
-static_assert(sizeof(CallbackResultPrefix) == 24,
+static_assert(sizeof(CallbackResultPrefix) == 32,
     "RPC callback result layout mismatch");
 
 
@@ -334,8 +336,8 @@ inline bool ValidateValueSequence(
 inline bool ValidateCallbackEvent(
     const CallbackEventPrefix& event, const void* arguments,
     uint32_t payload_size) {
-    if (event.registration_token == 0 || event.callback_id == 0 ||
-        event.flags != 0 || event.reserved != 0 ||
+    if (event.registration_token == 0 || event.event_id == 0 ||
+        event.callback_id == 0 || event.flags != 0 || event.reserved != 0 ||
         event.arguments_size != payload_size ||
         (event.arguments_size != 0 && arguments == nullptr))
         return false;

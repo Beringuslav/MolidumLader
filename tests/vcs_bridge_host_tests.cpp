@@ -172,6 +172,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                      const std::string& module_path, bool& rpc_v2_active) {
     bool got_ready = false;
     bool shutdown_injected = false;
+    uint32_t registered_callback_id = 0;
+    uint64_t registered_callback_token = 0;
 
     while (!got_ready) {
         MessageHeader request{};
@@ -249,6 +251,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             vcsml_bridge::rpc::CallbackRegistrationResult result{};
             result.registration_token = 0xB3B3000000000000ull |
                 static_cast<uint64_t>(registration.callback_id);
+            registered_callback_id = registration.callback_id;
+            registered_callback_token = result.registration_token;
             if (!send_response(&result, sizeof(result))) return false;
             continue;
         }
@@ -263,7 +267,56 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     (0xB3B3000000000000ull |
                      static_cast<uint64_t>(unregistration.callback_id)))
                 return false;
+            if (unregistration.callback_id != registered_callback_id ||
+                unregistration.registration_token != registered_callback_token)
+                return false;
+            registered_callback_id = 0;
+            registered_callback_token = 0;
             if (!send_response(nullptr, 0)) return false;
+            continue;
+        }
+        if (using_rpc_v2 && request.type == GetGameRoot &&
+            registered_callback_token != 0) {
+            std::vector<unsigned char> root(game_root.begin(), game_root.end());
+            root.push_back(0);
+            if (!send_response(root.data(), static_cast<DWORD>(root.size())))
+                return false;
+            vcsml_bridge::rpc::CallbackEventPrefix callback_event{};
+            callback_event.registration_token = registered_callback_token;
+            callback_event.event_id = 1;
+            callback_event.callback_id = registered_callback_id;
+            vcsml_bridge::rpc::MessageHeader event_header{};
+            event_header.magic = vcsml_bridge::rpc::kMagic;
+            event_header.major = vcsml_bridge::rpc::kMajorVersion;
+            event_header.minor = vcsml_bridge::rpc::kMinorVersion;
+            event_header.header_size = static_cast<uint32_t>(sizeof(event_header));
+            event_header.message_kind = vcsml_bridge::rpc::Event;
+            event_header.payload_size = sizeof(callback_event);
+            if (!WriteExact(pipe, &event_header, sizeof(event_header)) ||
+                !WriteExact(pipe, &callback_event, sizeof(callback_event)))
+                return false;
+            vcsml_bridge::rpc::MessageHeader result_header{};
+            if (!ReadExact(pipe, &result_header, sizeof(result_header)) ||
+                !vcsml_bridge::rpc::ValidateHeader(result_header,
+                    vcsml_bridge::rpc::kDefaultMaxPayload) ||
+                result_header.message_kind != vcsml_bridge::rpc::Event ||
+                result_header.flags != vcsml_bridge::rpc::HeaderFlagOptionalExtension ||
+                result_header.request_id != 0 || result_header.method_id != 0 ||
+                result_header.payload_size <
+                    sizeof(vcsml_bridge::rpc::CallbackResultPrefix))
+                return false;
+            std::vector<unsigned char> result_payload(result_header.payload_size);
+            if (!ReadExact(pipe, result_payload.data(), result_header.payload_size))
+                return false;
+            vcsml_bridge::rpc::CallbackResultPrefix callback_result{};
+            std::memcpy(&callback_result, result_payload.data(), sizeof(callback_result));
+            if (callback_result.registration_token != registered_callback_token ||
+                callback_result.event_id != callback_event.event_id ||
+                callback_result.callback_id != registered_callback_id ||
+                callback_result.status != vcsml_bridge::rpc::StatusSuccess ||
+                callback_result.result_size != result_payload.size() - sizeof(callback_result) ||
+                callback_result.reserved != 0)
+                return false;
             continue;
         }
         switch (request.type) {

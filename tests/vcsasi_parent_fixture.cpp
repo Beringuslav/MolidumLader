@@ -318,6 +318,34 @@ LPCSTR WINAPI VcsasiFixtureGetBassSamplePath(void) {
 }
 
 extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicGetModuleFileNameProbe(
+    LPSTR ansi_path, DWORD ansi_capacity,
+    LPWSTR wide_path, DWORD wide_capacity) {
+    if (!ansi_path || !ansi_capacity || !wide_path || !wide_capacity)
+        return 1;
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return 2;
+    using GetModuleFileNameAFn = DWORD (WINAPI *)(HMODULE, LPSTR, DWORD);
+    using GetModuleFileNameWFn = DWORD (WINAPI *)(HMODULE, LPWSTR, DWORD);
+    auto get_ansi = reinterpret_cast<GetModuleFileNameAFn>(
+        GetProcAddress(kernel32, "GetModuleFileNameA"));
+    auto get_wide = reinterpret_cast<GetModuleFileNameWFn>(
+        GetProcAddress(kernel32, "GetModuleFileNameW"));
+    if (!get_ansi || !get_wide) return 3;
+    char ansi_buffer[MAX_PATH] = {};
+    wchar_t wide_buffer[MAX_PATH] = {};
+    const DWORD ansi_length = get_ansi(nullptr, ansi_buffer, MAX_PATH);
+    const DWORD wide_length = get_wide(nullptr, wide_buffer, MAX_PATH);
+    if (!ansi_length || ansi_length >= MAX_PATH ||
+        !wide_length || wide_length >= MAX_PATH)
+        return 4;
+    if (strncpy_s(ansi_path, ansi_capacity, ansi_buffer, _TRUNCATE) != 0 ||
+        wcsncpy_s(wide_path, wide_capacity, wide_buffer, _TRUNCATE) != 0)
+        return 5;
+    return 0;
+}
+
+extern "C" __declspec(dllexport)
 DWORD WINAPI VcsasiParentDynamicGraphicsAudioProbe(
     LPCSTR d3dx_module_path, LPCSTR bass_module_path, LPCSTR requested_path,
     LPSTR d3dx_observed, DWORD d3dx_capacity,

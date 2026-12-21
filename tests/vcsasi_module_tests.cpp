@@ -1061,6 +1061,36 @@ void TestDynamicDependencyDllPathContext(
         : MAXDWORD;
     std::cout << "[native module tests] dynamic D3DX/BASS GetProcAddress status="
         << graphics_audio_status << std::endl;
+
+    using DynamicGetModuleFileNameProbeFn = DWORD (WINAPI *)(
+        LPSTR, DWORD, LPWSTR, DWORD);
+    const auto get_module_filename_probe =
+        reinterpret_cast<DynamicGetModuleFileNameProbeFn>(
+            GetProcAddress(parent, "VcsasiParentDynamicGetModuleFileNameProbe"));
+    char dynamic_executable_path[MAX_PATH] = {};
+    wchar_t dynamic_executable_path_wide[MAX_PATH] = {};
+    const DWORD module_filename_status = get_module_filename_probe
+        ? get_module_filename_probe(dynamic_executable_path,
+            static_cast<DWORD>(sizeof(dynamic_executable_path)),
+            dynamic_executable_path_wide,
+            static_cast<DWORD>(sizeof(dynamic_executable_path_wide) / sizeof(wchar_t)))
+        : MAXDWORD;
+    std::cout << "[native module tests] dynamic GetModuleFileName A/W status="
+        << module_filename_status << std::endl;
+    Require(module_filename_status == 0,
+        "Dynamically resolved GetModuleFileNameA/W compatibility probe failed.");
+    char expected_executable_path[MAX_PATH] = {};
+    wchar_t expected_executable_path_wide[MAX_PATH] = {};
+    Require(GetModuleFileNameA(nullptr, expected_executable_path,
+                MAX_PATH) != 0 &&
+            GetModuleFileNameW(nullptr, expected_executable_path_wide,
+                MAX_PATH) != 0,
+        "Could not obtain the expected executable paths for dynamic GetModuleFileName tests.");
+    Require(vcsml_module_path::NormalizeSeparators(dynamic_executable_path) ==
+                vcsml_module_path::NormalizeSeparators(expected_executable_path) &&
+            CompareStringOrdinal(dynamic_executable_path_wide, -1,
+                expected_executable_path_wide, -1, TRUE) == CSTR_EQUAL,
+        "Dynamic GetModuleFileNameA/W changed the normal NULL-module executable semantics.");
     Require(graphics_audio_status == 0,
         "Dynamic D3DX/BASS GetProcAddress invocation failed; see stage code.");
     const std::string expected_graphics_path = vcsml_module_path::NormalizeSeparators(

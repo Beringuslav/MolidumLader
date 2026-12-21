@@ -869,8 +869,10 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
 
     std::fprintf(stderr, "[host] waiting for worker pipe connection; pid=%lu\n",
         static_cast<unsigned long>(process.dwProcessId));
-    const BOOL connected = ConnectNamedPipe(pipe, nullptr);
-    if (!connected && GetLastError() != ERROR_PIPE_CONNECTED) {
+    DWORD pipe_mode = PIPE_NOWAIT;
+    if (!SetNamedPipeHandleState(pipe, &pipe_mode, nullptr, nullptr)) {
+        std::fprintf(stderr, "[host] could not enable nonblocking pipe connect; error=%lu\\n",
+            static_cast<unsigned long>(GetLastError()));
         TerminateProcess(process.hProcess, 10);
         WaitForSingleObject(process.hProcess, 1000);
         CloseHandle(process.hProcess);
@@ -879,6 +881,50 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         RemoveDirectoryA(game_root);
         return 10;
     }
+    std::fprintf(stderr, "[host] waiting for worker pipe connection; pid=%lu\\n",
+        static_cast<unsigned long>(process.dwProcessId));
+    bool connected = false;
+    const ULONGLONG connect_deadline = GetTickCount64() + 15000;
+    while (GetTickCount64() < connect_deadline) {
+        if (ConnectNamedPipe(pipe, nullptr)) {
+            connected = true;
+            break;
+        }
+        const DWORD connect_error = GetLastError();
+        if (connect_error == ERROR_PIPE_CONNECTED) {
+            connected = true;
+            break;
+        }
+        if (connect_error != ERROR_PIPE_LISTENING && connect_error != ERROR_NO_DATA) {
+            std::fprintf(stderr, "[host] ConnectNamedPipe failed; error=%lu\\n",
+                static_cast<unsigned long>(connect_error));
+            break;
+        }
+        if (WaitForSingleObject(process.hProcess, 10) == WAIT_OBJECT_0) {
+            DWORD worker_exit = 0;
+            GetExitCodeProcess(process.hProcess, &worker_exit);
+            std::fprintf(stderr, "[host] worker exited before pipe connection; exit=%lu\\n",
+                static_cast<unsigned long>(worker_exit));
+            break;
+        }
+        Sleep(10);
+    }
+    pipe_mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+    SetNamedPipeHandleState(pipe, &pipe_mode, nullptr, nullptr);
+    if (!connected) {
+        DWORD worker_exit = STILL_ACTIVE;
+        GetExitCodeProcess(process.hProcess, &worker_exit);
+        std::fprintf(stderr, "[host] worker pipe connection timed out; exit=%lu\\n",
+            static_cast<unsigned long>(worker_exit));
+        if (worker_exit == STILL_ACTIVE) TerminateProcess(process.hProcess, 10);
+        WaitForSingleObject(process.hProcess, 1000);
+        CloseHandle(process.hProcess);
+        CloseHandle(pipe);
+        DeleteFileA(probe_path.c_str());
+        RemoveDirectoryA(game_root);
+        return 10;
+    }
+    std::fprintf(stderr, "[host] worker pipe connected\\n");
 
     std::fprintf(stderr, "[host] worker pipe connected\n");
     MessageHeader hello{};

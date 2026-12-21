@@ -735,6 +735,35 @@ bool TestTypedValues() {
     if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
             "field ID zero must be rejected")) return false;
 
+    second.field_id = 2;
+    second.value_type = ValueInvalid;
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "invalid typed-value kinds must be rejected")) return false;
+
+    second.value_type = static_cast<uint16_t>(ValueOpaqueToken + 1);
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "unknown typed-value kinds must be rejected")) return false;
+
+    second.value_type = ValueUtf8;
+    second.flags = 0x8000u;
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "unknown typed-value flags must be rejected")) return false;
+
+    second.flags = ValueFlagOptional;
+    second.value_size = 4;
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "typed-value lengths beyond the remaining payload must be rejected"))
+        return false;
+
+    if (!Check(!ValidateValueSequence(buffer, sizeof(ValueHeader) - 1, 1),
+            "truncated typed-value headers must be rejected")) return false;
+    if (!Check(!ValidateValueSequence(nullptr, 1, 1),
+            "non-empty typed-value sequences require a data buffer")) return false;
+
     return true;
 }
 

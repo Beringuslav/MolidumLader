@@ -1287,8 +1287,7 @@ void TestInstallAndUninstallNativeModule(
     std::cout << "[native module tests] dynamic WinAPI extended status="
         << dynamic_winapi_status << std::endl;
     Require(dynamic_winapi_status == 0,
-        "Dynamically resolved ANSI WinAPI extended probe failed at stage " +
-            std::to_string(dynamic_winapi_status));
+        "Dynamically resolved ANSI WinAPI extended probe failed; see logged stage code.");
     Require(GetFileAttributesA(
         (module_directory + "\\dynamic-winapi.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
         GetFileAttributesA((root + "dynamic-winapi.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
@@ -1319,8 +1318,7 @@ void TestInstallAndUninstallNativeModule(
     std::cout << "[native module tests] dynamic WinAPI wide extended status="
         << dynamic_winapi_wide_status << std::endl;
     Require(dynamic_winapi_wide_status == 0,
-        "Dynamically resolved wide WinAPI extended probe failed at stage " +
-            std::to_string(dynamic_winapi_wide_status));
+        "Dynamically resolved wide WinAPI extended probe failed; see logged stage code.");
     Require(GetFileAttributesA(
         (module_directory + "\\dynamic-winapi-wide.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
         GetFileAttributesA((root + "dynamic-winapi-wide.ini").c_str()) == INVALID_FILE_ATTRIBUTES,

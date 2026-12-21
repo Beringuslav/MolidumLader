@@ -1279,6 +1279,51 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-runtime-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CreateFileW wrote into the game root.");
 
+    const auto dynamic_winapi_extended_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicWinApiExtendedProbe"));
+    Require(dynamic_winapi_extended_probe && dynamic_winapi_extended_probe() != FALSE,
+        "Dynamically resolved WinAPI CopyFile/MoveFileEx/FindFirstFileEx/GetFileAttributesEx/profile APIs failed.");
+    const char* dynamic_winapi_files[] = {
+        "dynamic-winapi-source.marker", "dynamic-winapi-copy.marker",
+        "dynamic-winapi-moved.marker", "dynamic-winapi.ini"
+    };
+    for (const char* name : dynamic_winapi_files) {
+        const std::string module_path = module_directory + "\\" + name;
+        const std::string root_path = root + name;
+        if (std::strcmp(name, "dynamic-winapi-source.marker") == 0) {
+            Require(GetFileAttributesA(module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                    GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+                "Dynamically resolved ANSI WinAPI file creation escaped the module directory.");
+        } else {
+            Require(GetFileAttributesA(module_path.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                    GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+                "Dynamically resolved ANSI WinAPI cleanup left a file behind or wrote to the game root.");
+        }
+    }
+
+    const auto dynamic_winapi_wide_extended_probe = reinterpret_cast<ParentDynamicProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicWinApiWideExtendedProbe"));
+    Require(dynamic_winapi_wide_extended_probe &&
+            dynamic_winapi_wide_extended_probe() != FALSE,
+        "Dynamically resolved wide WinAPI CopyFile/MoveFileEx/FindFirstFileEx/GetFileAttributesEx/profile APIs failed.");
+    const char* dynamic_winapi_wide_files[] = {
+        "dynamic-winapi-wide-source.marker", "dynamic-winapi-wide-copy.marker",
+        "dynamic-winapi-wide-moved.marker", "dynamic-winapi-wide.ini"
+    };
+    for (const char* name : dynamic_winapi_wide_files) {
+        const std::string module_path = module_directory + "\\" + name;
+        const std::string root_path = root + name;
+        if (std::strcmp(name, "dynamic-winapi-wide-source.marker") == 0) {
+            Require(GetFileAttributesA(module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                    GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+                "Dynamically resolved wide WinAPI file creation escaped the module directory.");
+        } else {
+            Require(GetFileAttributesA(module_path.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                    GetFileAttributesA(root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+                "Dynamically resolved wide WinAPI cleanup left a file behind or wrote to the game root.");
+        }
+    }
+
     std::cout << "[native module tests] dynamic CRT probe start" << std::endl;
     const auto dynamic_crt_probe = reinterpret_cast<ParentDynamicProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicCrtProbe"));

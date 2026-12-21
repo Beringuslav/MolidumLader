@@ -391,3 +391,157 @@ BOOL WINAPI VcsasiParentDynamicCrtWFindFirstProbe(void) {
     const bool found = std::wcscmp(data.name, L"dynamic-crt-wide-enum-module.marker") == 0;
     return find_close(handle) == 0 && found;
 }
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return FALSE;
+
+    using CreateFileAFn = HANDLE (WINAPI*)(
+        LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    using CopyFileAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, BOOL);
+    using GetFileAttributesExAFn = BOOL (WINAPI*)(LPCSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
+    using FindFirstFileExAFn = HANDLE (WINAPI*)(
+        LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+    using MoveFileExAFn = BOOL (WINAPI*)(LPCSTR, LPCSTR, DWORD);
+    using DeleteFileAFn = BOOL (WINAPI*)(LPCSTR);
+    using WritePrivateProfileStringAFn = BOOL (WINAPI*)(
+        LPCSTR, LPCSTR, LPCSTR, LPCSTR);
+    using GetPrivateProfileStringAFn = DWORD (WINAPI*)(
+        LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPCSTR);
+
+    auto create_file = reinterpret_cast<CreateFileAFn>(
+        GetProcAddress(kernel32, "CreateFileA"));
+    auto copy_file = reinterpret_cast<CopyFileAFn>(
+        GetProcAddress(kernel32, "CopyFileA"));
+    auto get_attributes = reinterpret_cast<GetFileAttributesExAFn>(
+        GetProcAddress(kernel32, "GetFileAttributesExA"));
+    auto find_first = reinterpret_cast<FindFirstFileExAFn>(
+        GetProcAddress(kernel32, "FindFirstFileExA"));
+    auto move_file = reinterpret_cast<MoveFileExAFn>(
+        GetProcAddress(kernel32, "MoveFileExA"));
+    auto delete_file = reinterpret_cast<DeleteFileAFn>(
+        GetProcAddress(kernel32, "DeleteFileA"));
+    auto write_profile = reinterpret_cast<WritePrivateProfileStringAFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStringA"));
+    auto read_profile = reinterpret_cast<GetPrivateProfileStringAFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStringA"));
+    if (!create_file || !copy_file || !get_attributes || !find_first ||
+        !move_file || !delete_file || !write_profile || !read_profile)
+        return FALSE;
+
+    HANDLE source = create_file("dynamic-winapi-source.marker", GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (source == INVALID_HANDLE_VALUE) return FALSE;
+    static const char payload[] = "dynamic-winapi";
+    DWORD written = 0;
+    const BOOL write_ok = WriteFile(source, payload,
+        static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr);
+    CloseHandle(source);
+    if (!write_ok || written != sizeof(payload) - 1) return FALSE;
+
+    if (!copy_file("dynamic-winapi-source.marker",
+            "dynamic-winapi-copy.marker", FALSE)) return FALSE;
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (!get_attributes("dynamic-winapi-copy.marker",
+            GetFileExInfoStandard, &attributes)) return FALSE;
+
+    WIN32_FIND_DATAA find_data{};
+    HANDLE search = find_first("dynamic-winapi-copy.marker",
+        FindExInfoStandard, &find_data, FindExSearchNameMatch, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE) return FALSE;
+    const BOOL found = std::strcmp(find_data.cFileName,
+        "dynamic-winapi-copy.marker") == 0;
+    FindClose(search);
+    if (!found) return FALSE;
+
+    if (!move_file("dynamic-winapi-copy.marker",
+            "dynamic-winapi-moved.marker", MOVEFILE_REPLACE_EXISTING)) return FALSE;
+    if (!delete_file("dynamic-winapi-moved.marker")) return FALSE;
+
+    if (!write_profile("dynamic", "key", "value", "dynamic-winapi.ini"))
+        return FALSE;
+    char value[32] = {};
+    const DWORD length = read_profile("dynamic", "key", "", value,
+        static_cast<DWORD>(sizeof(value)), "dynamic-winapi.ini");
+    if (length != 5 || std::strcmp(value, "value") != 0) return FALSE;
+    return delete_file("dynamic-winapi.ini");
+}
+
+extern "C" __declspec(dllexport)
+BOOL WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
+    HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+    if (!kernel32) return FALSE;
+
+    using CreateFileWFn = HANDLE (WINAPI*)(
+        LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+    using CopyFileWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, BOOL);
+    using GetFileAttributesExWFn = BOOL (WINAPI*)(LPCWSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
+    using FindFirstFileExWFn = HANDLE (WINAPI*)(
+        LPCWSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
+    using MoveFileExWFn = BOOL (WINAPI*)(LPCWSTR, LPCWSTR, DWORD);
+    using DeleteFileWFn = BOOL (WINAPI*)(LPCWSTR);
+    using WritePrivateProfileStringWFn = BOOL (WINAPI*)(
+        LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR);
+    using GetPrivateProfileStringWFn = DWORD (WINAPI*)(
+        LPCWSTR, LPCWSTR, LPCWSTR, LPWSTR, DWORD, LPCWSTR);
+
+    auto create_file = reinterpret_cast<CreateFileWFn>(
+        GetProcAddress(kernel32, "CreateFileW"));
+    auto copy_file = reinterpret_cast<CopyFileWFn>(
+        GetProcAddress(kernel32, "CopyFileW"));
+    auto get_attributes = reinterpret_cast<GetFileAttributesExWFn>(
+        GetProcAddress(kernel32, "GetFileAttributesExW"));
+    auto find_first = reinterpret_cast<FindFirstFileExWFn>(
+        GetProcAddress(kernel32, "FindFirstFileExW"));
+    auto move_file = reinterpret_cast<MoveFileExWFn>(
+        GetProcAddress(kernel32, "MoveFileExW"));
+    auto delete_file = reinterpret_cast<DeleteFileWFn>(
+        GetProcAddress(kernel32, "DeleteFileW"));
+    auto write_profile = reinterpret_cast<WritePrivateProfileStringWFn>(
+        GetProcAddress(kernel32, "WritePrivateProfileStringW"));
+    auto read_profile = reinterpret_cast<GetPrivateProfileStringWFn>(
+        GetProcAddress(kernel32, "GetPrivateProfileStringW"));
+    if (!create_file || !copy_file || !get_attributes || !find_first ||
+        !move_file || !delete_file || !write_profile || !read_profile)
+        return FALSE;
+
+    HANDLE source = create_file(L"dynamic-winapi-wide-source.marker", GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (source == INVALID_HANDLE_VALUE) return FALSE;
+    static const char payload[] = "dynamic-winapi-wide";
+    DWORD written = 0;
+    const BOOL write_ok = WriteFile(source, payload,
+        static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr);
+    CloseHandle(source);
+    if (!write_ok || written != sizeof(payload) - 1) return FALSE;
+
+    if (!copy_file(L"dynamic-winapi-wide-source.marker",
+            L"dynamic-winapi-wide-copy.marker", FALSE)) return FALSE;
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (!get_attributes(L"dynamic-winapi-wide-copy.marker",
+            GetFileExInfoStandard, &attributes)) return FALSE;
+
+    WIN32_FIND_DATAW find_data{};
+    HANDLE search = find_first(L"dynamic-winapi-wide-copy.marker",
+        FindExInfoStandard, &find_data, FindExSearchNameMatch, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE) return FALSE;
+    const BOOL found = std::wcscmp(find_data.cFileName,
+        L"dynamic-winapi-wide-copy.marker") == 0;
+    FindClose(search);
+    if (!found) return FALSE;
+
+    if (!move_file(L"dynamic-winapi-wide-copy.marker",
+            L"dynamic-winapi-wide-moved.marker", MOVEFILE_REPLACE_EXISTING)) return FALSE;
+    if (!delete_file(L"dynamic-winapi-wide-moved.marker")) return FALSE;
+
+    if (!write_profile(L"dynamic", L"key", L"value", L"dynamic-winapi-wide.ini"))
+        return FALSE;
+    wchar_t value[32] = {};
+    const DWORD length = read_profile(L"dynamic", L"key", L"", value,
+        static_cast<DWORD>(sizeof(value) / sizeof(value[0])),
+        L"dynamic-winapi-wide.ini");
+    if (length != 5 || std::wcscmp(value, L"value") != 0) return FALSE;
+    return delete_file(L"dynamic-winapi-wide.ini");
+}
+

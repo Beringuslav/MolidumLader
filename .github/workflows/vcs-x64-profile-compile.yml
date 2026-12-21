@@ -19,6 +19,7 @@ on:
       - "plugins/vcs/**"
       - "patches/vcs-x64/**"
       - "bridge/**"
+      - "docs/VCS_X86_BRIDGE_RPC_DESIGN.md"
       - "premake5.lua"
       - "deps/**"
       - "include/modloader/vcs_x64/**"

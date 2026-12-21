@@ -296,6 +296,8 @@ bool WriteExact(HANDLE handle, const void* data, DWORD size) {
     return true;
 }
 
+void FailAllRpcRequests(uint32_t status);
+
 bool SendCallbackResult(
     const vcsml_bridge::rpc::CallbackEventPrefix& event,
     uint32_t status, const void* result, uint32_t result_size) {

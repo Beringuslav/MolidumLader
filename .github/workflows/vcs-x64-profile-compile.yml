@@ -72,6 +72,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           cl /nologo /std:c++14 /EHsc /W4 /WX /c tests\compile_vcs_x64_profile.cpp /I include /Fo:build\compile_vcs_x64_profile.obj
+      - name: Build and run RPC v2 protocol tests (x64)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_bridge_rpc_protocol_tests.cpp /I include /link /OUT:build\vcs_bridge_rpc_protocol_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 RPC v2 protocol test compilation failed." }
+          build\vcs_bridge_rpc_protocol_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 RPC v2 protocol tests failed." }
       - name: Test read-only VCS archive directory inspector
         shell: pwsh
         run: |
@@ -102,6 +109,13 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
+      - name: Build and run RPC v2 protocol tests (x86)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_bridge_rpc_protocol_tests.cpp /I include /link /OUT:build\vcs_bridge_rpc_protocol_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 RPC v2 protocol test compilation failed." }
+          build\vcs_bridge_rpc_protocol_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 RPC v2 protocol tests failed." }
       - name: Build and run file-path ABI regression tests with x86 compiler
         shell: pwsh
         run: |

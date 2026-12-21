@@ -1,0 +1,162 @@
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
+
+#include <cstdio>
+#include <cstring>
+
+using namespace vcsml_bridge::rpc;
+
+namespace {
+
+bool Check(bool condition, const char* message) {
+    if (!condition) {
+        std::fprintf(stderr, "RPC v2 protocol test failed: %s\n", message);
+        return false;
+    }
+    return true;
+}
+
+HelloPayload MakeOffer(uint16_t min_major, uint16_t max_major,
+                       uint16_t min_minor, uint16_t max_minor,
+                       uint64_t features, uint64_t required,
+                       uint32_t max_payload) {
+    HelloPayload offer{};
+    offer.min_major = min_major;
+    offer.max_major = max_major;
+    offer.min_minor = min_minor;
+    offer.max_minor = max_minor;
+    offer.supported_features = features;
+    offer.required_features = required;
+    offer.max_payload_size = max_payload;
+    return offer;
+}
+
+bool TestNegotiation() {
+    const uint64_t all = FeatureTypedValues | FeatureRequestMultiplexing |
+        FeatureCallbacks | FeatureRemoteHooks | FeatureSemanticAdapters;
+    const HelloPayload local = MakeOffer(2, 2, 0, 3, all,
+        FeatureTypedValues, kDefaultMaxPayload);
+    const HelloPayload remote = MakeOffer(2, 2, 1, 2,
+        FeatureTypedValues | FeatureRequestMultiplexing |
+            FeatureSemanticAdapters,
+        FeatureTypedValues, 32768);
+
+    NegotiatedProtocol result{};
+    if (!Check(Negotiate(local, remote, result) == NegotiationSuccess,
+            "compatible peers should negotiate")) return false;
+    if (!Check(result.major == 2 && result.minor == 2,
+            "negotiation should choose the highest common version")) return false;
+    if (!Check(result.max_payload_size == 32768,
+            "negotiation should choose the smaller payload limit")) return false;
+    if (!Check(result.features ==
+            (FeatureTypedValues | FeatureRequestMultiplexing |
+             FeatureSemanticAdapters),
+            "negotiation should intersect feature sets")) return false;
+
+    const HelloPayload wrong_major = MakeOffer(3, 3, 0, 0,
+        all, 0, kDefaultMaxPayload);
+    if (!Check(Negotiate(local, wrong_major, result) ==
+            NegotiationUnsupportedVersion,
+            "non-overlapping major versions must be rejected")) return false;
+
+    const HelloPayload invalid_required = MakeOffer(2, 2, 0, 0,
+        FeatureTypedValues, FeatureCallbacks, kDefaultMaxPayload);
+    if (!Check(Negotiate(local, invalid_required, result) ==
+            NegotiationInvalidOffer,
+            "an offer cannot require a feature it does not support")) return false;
+
+    const HelloPayload local_requires_callback = MakeOffer(2, 2, 0, 1,
+        all, FeatureCallbacks, kDefaultMaxPayload);
+    const HelloPayload peer_without_callback = MakeOffer(2, 2, 0, 1,
+        FeatureTypedValues, FeatureTypedValues, kDefaultMaxPayload);
+    if (!Check(Negotiate(local_requires_callback, peer_without_callback, result) ==
+            NegotiationMissingRequiredFeature,
+            "a required feature missing from the intersection must fail")) return false;
+
+    return true;
+}
+
+bool TestHeaderValidation() {
+    MessageHeader header{};
+    header.magic = kMagic;
+    header.major = kMajorVersion;
+    header.minor = kMinorVersion;
+    header.header_size = static_cast<uint32_t>(sizeof(MessageHeader));
+    header.message_kind = Request;
+    header.payload_size = 64;
+    header.request_id = 1;
+    header.method_id = 100;
+
+    if (!Check(ValidateHeader(header, kDefaultMaxPayload),
+            "valid request header should pass")) return false;
+
+    MessageHeader invalid = header;
+    invalid.request_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "request ID zero must be rejected")) return false;
+
+    invalid = header;
+    invalid.payload_size = kDefaultMaxPayload + 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "oversized payload must be rejected")) return false;
+
+    invalid = header;
+    invalid.flags = 0x80000000u;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "unknown header flags must be rejected")) return false;
+
+    invalid = header;
+    invalid.message_kind = 0x7fffffffu;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "unknown message kinds must be rejected")) return false;
+
+    invalid = header;
+    invalid.method_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "method requests require a nonzero method ID")) return false;
+
+    return true;
+}
+
+bool TestTypedValues() {
+    unsigned char buffer[sizeof(ValueHeader) + 4 +
+                         sizeof(ValueHeader) + 3] = {};
+    ValueHeader first{};
+    first.field_id = 1;
+    first.value_type = ValueUInt32;
+    first.value_size = 4;
+    ValueHeader second{};
+    second.field_id = 2;
+    second.value_type = ValueUtf8;
+    second.flags = ValueFlagOptional;
+    second.value_size = 3;
+
+    std::memcpy(buffer, &first, sizeof(first));
+    const uint32_t number = 42;
+    std::memcpy(buffer + sizeof(first), &number, sizeof(number));
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    std::memcpy(buffer + sizeof(first) + 4 + sizeof(second), "vcs", 3);
+
+    if (!Check(ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "well-formed typed values should pass")) return false;
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer) - 1, 2),
+            "truncated typed value must be rejected")) return false;
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 1),
+            "unexpected value count must be rejected")) return false;
+
+    second.field_id = 0;
+    std::memcpy(buffer + sizeof(first) + 4, &second, sizeof(second));
+    if (!Check(!ValidateValueSequence(buffer, sizeof(buffer), 2),
+            "field ID zero must be rejected")) return false;
+
+    return true;
+}
+
+} // namespace
+
+int main() {
+    if (sizeof(void*) != 4 && sizeof(void*) != 8) return 2;
+    if (!TestNegotiation() || !TestHeaderValidation() || !TestTypedValues())
+        return 1;
+    std::puts("VCS x86 bridge RPC v2 protocol tests passed.");
+    return 0;
+}

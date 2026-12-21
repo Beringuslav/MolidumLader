@@ -3822,18 +3822,27 @@ uint32_t __cdecl HostWriteMainMemory(uint64_t address, const void* buffer, uint3
 }
 
 bool ProbeBridgeExports(const char* path) {
+    HostLog("bridge trace: ProbeBridgeExports entered");
     const std::string extended_path =
         vcsml_module_path::ExtendedLengthPathA(path ? path : "");
+    HostLog("bridge trace: loading probe module");
     HMODULE probe = LoadLibraryExA(
         extended_path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
-    if (!probe) return false;
+    if (!probe) {
+        HostLog("bridge trace: probe LoadLibraryExA failed");
+        return false;
+    }
+    HostLog("bridge trace: probe module loaded");
 
     const bool valid =
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_INITIALIZE) != nullptr &&
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_TICK) != nullptr &&
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_SHUTDOWN) != nullptr;
+    HostLog(valid ? "bridge trace: probe exports valid" :
+        "bridge trace: probe exports missing");
 
     FreeLibrary(probe);
+    HostLog("bridge trace: probe module released");
     return valid;
 }
 
@@ -3923,7 +3932,9 @@ int Run(const char* pipe_name, const char* module_path) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
 
+    HostLog("bridge trace: before bridge export probe");
     if (!ProbeBridgeExports(module_path)) {
+        HostLog("bridge trace: bridge export probe rejected module");
         send_ready_error(ERROR_PROC_NOT_FOUND);
         StopRpcReader();
         CloseHandle(g_pipe);
@@ -3931,6 +3942,7 @@ int Run(const char* pipe_name, const char* module_path) {
         return 13;
     }
 
+    HostLog("bridge trace: before initial GetGameRoot RPC");
     char game_root_buffer[32768] = {};
     if (!HostGetGameRoot(game_root_buffer,
             static_cast<uint32_t>(sizeof(game_root_buffer)))) {
@@ -3940,6 +3952,7 @@ int Run(const char* pipe_name, const char* module_path) {
         g_pipe = INVALID_HANDLE_VALUE;
         return 17;
     }
+    HostLog("bridge trace: initial GetGameRoot RPC completed");
     g_game_root.assign(game_root_buffer);
     g_translation_directory = translation_directory;
     char windows_directory[MAX_PATH] = {};

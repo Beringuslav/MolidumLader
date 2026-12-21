@@ -957,6 +957,15 @@ void TestDynamicDependencyDllPathContext(
     Require(SetCurrentDirectoryA(module_directory.c_str()) != FALSE,
         "Could not set the module directory before DllMain.");
 
+    const std::string dllmain_dynamic_root_path = root + "dllmain-dynamic.marker";
+    const std::string dllmain_dynamic_module_path =
+        module_directory + "\\dllmain-dynamic.marker";
+    DeleteFileA(dllmain_dynamic_root_path.c_str());
+    DeleteFileA(dllmain_dynamic_module_path.c_str());
+    Require(SetEnvironmentVariableA(
+        "VCSASI_DLLMAIN_DYNAMIC_PATH", dllmain_dynamic_root_path.c_str()) != FALSE,
+        "Could not configure the DllMain dynamic GetProcAddress probe.");
+
     HMODULE parent = nullptr;
     {
         ScopedDllNotification notification(&context);
@@ -967,6 +976,7 @@ void TestDynamicDependencyDllPathContext(
             vcsml_module_path::ExtendedLengthPathA(parent_path).c_str(),
             nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     }
+    SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH", nullptr);
     if (!parent) {
         const DWORD error = GetLastError();
         UnregisterModulePathContext(&context);
@@ -992,6 +1002,9 @@ void TestDynamicDependencyDllPathContext(
     Require(GetFileAttributesA(
             (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "The dependency DllMain could not use the module directory during initialization.");
+    Require(GetFileAttributesA(dllmain_dynamic_module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(dllmain_dynamic_root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
+        "GetProcAddress called from dependency DllMain did not receive the module-local CreateFileA redirect.");
     Require(SetCurrentDirectoryA(root.c_str()) != FALSE,
         "Could not change to the game root before the dependency runtime probe.");
 
@@ -1014,6 +1027,8 @@ void TestDynamicDependencyDllPathContext(
     SetCurrentDirectoryA(previous_directory);
 
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());
+    DeleteFileA(dllmain_dynamic_module_path.c_str());
+    DeleteFileA(dllmain_dynamic_root_path.c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());

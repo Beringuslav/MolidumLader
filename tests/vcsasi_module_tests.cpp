@@ -2456,7 +2456,29 @@ void TestInstallAndUninstallX86BridgeModule(
         const int behaviour = GetBehaviour(nullptr, &file);
         if (behaviour == MODLOADER_BEHAVIOUR_YES) {
             std::cout << "[x86 bridge integration] install" << std::endl;
+            // The remote-hook fixture targets the host executable's IAT.
+            // Keep the host process exercising GetTickCount while the x86
+            // worker initializes, just as the real game does during startup.
+            HANDLE hook_activity_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            Require(hook_activity_stop != nullptr,
+                "Could not create the host activity event for the x86 hook probe.");
+            HANDLE hook_activity_thread = CreateThread(nullptr, 0,
+                [](void* parameter) -> DWORD {
+                    HANDLE stop = static_cast<HANDLE>(parameter);
+                    while (WaitForSingleObject(stop, 1) == WAIT_TIMEOUT)
+                        (void)GetTickCount();
+                    return 0;
+                }, hook_activity_stop, 0, nullptr);
+            Require(hook_activity_thread != nullptr,
+                "Could not start host activity for the x86 remote-hook probe.");
             install_ok = InstallFile(nullptr, &file) == 0;
+            SetEvent(hook_activity_stop);
+            const DWORD hook_activity_wait =
+                WaitForSingleObject(hook_activity_thread, 5000);
+            CloseHandle(hook_activity_thread);
+            CloseHandle(hook_activity_stop);
+            Require(hook_activity_wait == WAIT_OBJECT_0,
+                "The host activity thread did not stop after x86 bridge installation.");
             worker_created = g_bridge_workers.size() == 1;
             write_probe_exists = GetFileAttributesA(
                 (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;

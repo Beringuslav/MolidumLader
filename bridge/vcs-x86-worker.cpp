@@ -903,16 +903,24 @@ uint32_t __cdecl HostRegisterCallback(
     const bool duplicate = g_callback_handlers.find(callback_id) != g_callback_handlers.end();
     ReleaseSRWLockExclusive(&g_callback_handlers_lock);
     if (duplicate) return 0;
+    // Allocate all worker-local lifetime state before the host accepts the
+    // registration. Otherwise an event-allocation failure after the RPC
+    // succeeds would leave an unreachable registration on the host.
+    HANDLE idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    if (!idle_event) return 0;
     std::vector<unsigned char> response;
     if (!SendRpcMessage(vcsml_bridge::rpc::MethodRegisterCallback,
             &request, sizeof(request), response) ||
-        response.size() != sizeof(vcsml_bridge::rpc::CallbackRegistrationResult))
+        response.size() != sizeof(vcsml_bridge::rpc::CallbackRegistrationResult)) {
+        CloseHandle(idle_event);
         return 0;
+    }
     vcsml_bridge::rpc::CallbackRegistrationResult result{};
     std::memcpy(&result, response.data(), sizeof(result));
-    if (result.registration_token == 0) return 0;
-    HANDLE idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-    if (!idle_event) return 0;
+    if (result.registration_token == 0) {
+        CloseHandle(idle_event);
+        return 0;
+    }
     bool stored = false;
     AcquireSRWLockExclusive(&g_callback_handlers_lock);
     try {

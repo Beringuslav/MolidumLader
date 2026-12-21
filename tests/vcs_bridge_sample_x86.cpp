@@ -312,9 +312,9 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (remote_hooks_fields_present &&
         ((host->register_hook == nullptr) != (host->unregister_hook == nullptr)))
         return 22;
-    if (remote_hooks_fields_present &&
-        (host->register_hook || host->unregister_hook))
-        return 23; // Incomplete production hook execution must remain unavailable.
+    // The host may expose the optional hook API only after RPC feature
+    // negotiation. The actual x64 IAT hook manager is covered by its native
+    // tests; this x86 fixture only verifies ABI-tail consistency here.
 
     if (invoke_service_present) {
         unsigned char service_result[sizeof(vcsml_bridge::rpc::ValueHeader) + MAX_PATH] = {};

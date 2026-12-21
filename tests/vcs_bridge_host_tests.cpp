@@ -363,9 +363,25 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         callback_response.size() - sizeof(callback_status) ||
                     result_offset > callback_response.size())
                     return false;
-                const std::string callback_result(
-                    reinterpret_cast<const char*>(callback_response.data() + result_offset),
+                const void* typed_result = callback_response.data() + result_offset;
+                const uint32_t typed_result_size = static_cast<uint32_t>(
                     callback_response.size() - result_offset);
+                if (!vcsml_bridge::rpc::ValidateValueSequence(
+                        typed_result, typed_result_size, 1) ||
+                    typed_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+                    return false;
+                vcsml_bridge::rpc::ValueHeader root_value{};
+                std::memcpy(&root_value, typed_result, sizeof(root_value));
+                if (root_value.field_id != 1 ||
+                    root_value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+                    root_value.value_size != typed_result_size -
+                        sizeof(vcsml_bridge::rpc::ValueHeader))
+                    return false;
+                const std::string callback_result(
+                    reinterpret_cast<const char*>(
+                        callback_response.data() + result_offset +
+                        sizeof(vcsml_bridge::rpc::ValueHeader)),
+                    root_value.value_size);
                 if (callback_result != game_root)
                     return false;
                 callback_complete = true;

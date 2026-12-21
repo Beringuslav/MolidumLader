@@ -261,3 +261,16 @@ unsupported versions are rejected instead of being accepted merely because
 their fields are nonzero. This is a wire-level ABI schema only; the production
 host still does not advertise `FeatureRemoteHooks` until a matching native
 detour adapter and its lifetime handling are implemented and tested.
+
+
+### Hook callback argument schema
+
+For the currently defined `HookSignatureWin64UInt32NoArgs` v1, callback
+notifications have a fixed typed layout. A Before notification carries field
+1 as `UInt32( HookCallbackPhaseBefore )`. An After notification carries field
+1 as `UInt32( HookCallbackPhaseAfter )` and field 2 as the original function's
+`UInt32` return value. The descriptor rejects Replace for this signature until
+a synchronous callback-return adapter can preserve the target function's ABI.
+The descriptor also requires `max_result_size=0` for these notification-only
+policies. This defines and tests the event schema; it does not yet install a
+production IAT or inline detour.

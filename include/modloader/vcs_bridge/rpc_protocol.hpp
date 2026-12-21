@@ -117,6 +117,11 @@ enum HookPolicy : uint16_t {
     HookPolicyReplace = 3u
 };
 
+enum HookCallbackPhase : uint32_t {
+    HookCallbackPhaseBefore = 1u,
+    HookCallbackPhaseAfter = 2u
+};
+
 enum HookCallingConvention : uint16_t {
     HookCallingConventionWin64 = 1u
 };
@@ -131,6 +136,13 @@ inline bool IsSupportedHookSignature(uint32_t signature_id,
                                      uint16_t signature_version) {
     return signature_id == HookSignatureWin64UInt32NoArgs &&
         signature_version == 1u;
+}
+
+inline bool IsSupportedHookPolicy(uint32_t signature_id,
+                                  uint16_t signature_version,
+                                  uint16_t policy) {
+    return IsSupportedHookSignature(signature_id, signature_version) &&
+        (policy == HookPolicyBefore || policy == HookPolicyAfter);
 }
 
 static const uint16_t kHookDescriptorVersion = 1u;
@@ -433,12 +445,9 @@ inline bool ValidateHookRegistration(
         request.descriptor_version != kHookDescriptorVersion ||
         (request.hook_kind != HookKindIat &&
             request.hook_kind != HookKindInline) ||
-        (request.policy != HookPolicyBefore &&
-            request.policy != HookPolicyAfter &&
-            request.policy != HookPolicyReplace) ||
+        !IsSupportedHookPolicy(request.signature_id,
+            request.signature_version, request.policy) ||
         request.calling_convention != HookCallingConventionWin64 ||
-        !IsSupportedHookSignature(request.signature_id,
-            request.signature_version) ||
         request.callback_id == 0 ||
         request.callback_registration_token == 0 ||
         request.target_module_size == 0 ||
@@ -454,8 +463,7 @@ inline bool ValidateHookRegistration(
             static_cast<uint32_t>(sizeof(HookRegistrationRequest)) ||
         request.max_argument_size > kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(CallbackEventPrefix)) ||
-        request.max_result_size > kDefaultMaxPayload -
-            static_cast<uint32_t>(sizeof(ResponsePrefix)))
+        request.max_result_size != 0)
         return false;
     if (!trailing_names) return false;
     const unsigned char* names =
@@ -536,6 +544,45 @@ inline bool ValidateCallbackEventFrame(
         header.payload_size == sizeof(CallbackEventPrefix) +
             argument_payload_size &&
         ValidateCallbackEvent(event, arguments, argument_payload_size);
+}
+
+// HookSignatureWin64UInt32NoArgs callback arguments are typed values:
+// field 1 is the phase (Before or After); After additionally carries the
+// original uint32_t return value in field 2. Replace is deliberately not
+// accepted for this signature until a synchronous return-value adapter exists.
+inline bool ValidateHookCallbackArguments(
+    uint32_t signature_id, uint16_t signature_version, uint16_t policy,
+    const void* arguments, uint32_t argument_size) {
+    if (!IsSupportedHookPolicy(signature_id, signature_version, policy) ||
+        !arguments)
+        return false;
+    const uint16_t expected_count = policy == HookPolicyBefore ? 1u : 2u;
+    if (!ValidateValueSequence(arguments, argument_size, expected_count))
+        return false;
+    const unsigned char* bytes = static_cast<const unsigned char*>(arguments);
+    ValueHeader phase_header{};
+    std::memcpy(&phase_header, bytes, sizeof(phase_header));
+    if (phase_header.field_id != 1 ||
+        phase_header.value_type != ValueUInt32 ||
+        phase_header.flags != ValueFlagNone ||
+        phase_header.value_size != sizeof(uint32_t))
+        return false;
+    uint32_t phase = 0;
+    std::memcpy(&phase, bytes + sizeof(phase_header), sizeof(phase));
+    const uint32_t expected_phase = policy == HookPolicyBefore
+        ? HookCallbackPhaseBefore : HookCallbackPhaseAfter;
+    if (phase != expected_phase) return false;
+    if (policy == HookPolicyBefore)
+        return argument_size == sizeof(ValueHeader) + sizeof(uint32_t);
+    if (argument_size != 2u * (sizeof(ValueHeader) + sizeof(uint32_t)))
+        return false;
+    ValueHeader result_header{};
+    std::memcpy(&result_header,
+        bytes + sizeof(phase_header) + sizeof(phase), sizeof(result_header));
+    return result_header.field_id == 2 &&
+        result_header.value_type == ValueUInt32 &&
+        result_header.flags == ValueFlagNone &&
+        result_header.value_size == sizeof(uint32_t);
 }
 
 } // namespace rpc

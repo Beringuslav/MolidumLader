@@ -270,7 +270,7 @@ bool TestHookWireContract() {
     request.import_module_size = 12;
     request.symbol_size = 11;
     request.max_argument_size = 256;
-    request.max_result_size = 64;
+    request.max_result_size = 0;
     request.callback_registration_token = 0x12345678u;
     const char iat_names[] = "vcs.exe" "kernel32.dll" "CreateFileW";
     if (!Check(ValidateHookRegistration(request, iat_names,
@@ -286,6 +286,54 @@ bool TestHookWireContract() {
     if (!Check(ValidateHookRegistration(inline_request, inline_names,
             static_cast<uint32_t>(sizeof(inline_names) - 1)),
             "valid inline hook descriptor should pass")) return false;
+
+    HookRegistrationRequest replace_request = request;
+    replace_request.policy = HookPolicyReplace;
+    if (!Check(!ValidateHookRegistration(replace_request, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "replace policy must be rejected until a synchronous ABI adapter exists"))
+        return false;
+
+    unsigned char before_arguments[sizeof(ValueHeader) + sizeof(uint32_t)] = {};
+    ValueHeader before_phase{};
+    before_phase.field_id = 1;
+    before_phase.value_type = ValueUInt32;
+    before_phase.value_size = sizeof(uint32_t);
+    std::memcpy(before_arguments, &before_phase, sizeof(before_phase));
+    const uint32_t before_value = HookCallbackPhaseBefore;
+    std::memcpy(before_arguments + sizeof(before_phase),
+        &before_value, sizeof(before_value));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32NoArgs, 1, HookPolicyBefore,
+            before_arguments, sizeof(before_arguments)),
+            "before hook callback must use the one-field phase schema"))
+        return false;
+    if (!Check(!ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32NoArgs, 1, HookPolicyAfter,
+            before_arguments, sizeof(before_arguments)),
+            "after hook callback must include the original return value"))
+        return false;
+
+    unsigned char after_arguments[2u * (sizeof(ValueHeader) + sizeof(uint32_t))] = {};
+    ValueHeader after_phase = before_phase;
+    ValueHeader return_value{};
+    return_value.field_id = 2;
+    return_value.value_type = ValueUInt32;
+    return_value.value_size = sizeof(uint32_t);
+    std::memcpy(after_arguments, &after_phase, sizeof(after_phase));
+    const uint32_t after_value = HookCallbackPhaseAfter;
+    std::memcpy(after_arguments + sizeof(after_phase),
+        &after_value, sizeof(after_value));
+    std::memcpy(after_arguments + sizeof(after_phase) + sizeof(after_value),
+        &return_value, sizeof(return_value));
+    const uint32_t original_result = 1234;
+    std::memcpy(after_arguments + 2u * sizeof(ValueHeader) + sizeof(after_value),
+        &original_result, sizeof(original_result));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32NoArgs, 1, HookPolicyAfter,
+            after_arguments, sizeof(after_arguments)),
+            "after hook callback must carry phase and original uint32 result"))
+        return false;
 
     HookRegistrationRequest invalid = request;
     invalid.hook_kind = HookKindInline;

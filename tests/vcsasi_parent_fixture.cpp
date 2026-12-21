@@ -319,8 +319,10 @@ LPCSTR WINAPI VcsasiFixtureGetBassSamplePath(void) {
 
 extern "C" __declspec(dllexport)
 DWORD WINAPI VcsasiParentDynamicPrivateProfileReadProbe(
-    LPCSTR profile_path, LPCWSTR profile_path_wide) {
-    if (!profile_path || !profile_path_wide) return 1;
+    LPCSTR profile_path, LPCWSTR profile_path_wide,
+    LPCSTR profile_absolute_path, LPCWSTR profile_absolute_path_wide) {
+    if (!profile_path || !profile_path_wide ||
+        !profile_absolute_path || !profile_absolute_path_wide) return 1;
     HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
     if (!kernel32) return 2;
 
@@ -347,8 +349,21 @@ DWORD WINAPI VcsasiParentDynamicPrivateProfileReadProbe(
         !get_section_names_a || !get_section_names_w)
         return 3;
 
-    if (get_int_a("Config", "Value", -1, profile_path) != 42) return 10;
-    if (get_int_w(L"Config", L"Value", -1, profile_path_wide) != 42) return 11;
+    const UINT int_a_relative = get_int_a("Config", "Value", -1, profile_path);
+    if (int_a_relative != 42) {
+        const UINT int_a_absolute = get_int_a(
+            "Config", "Value", -1, profile_absolute_path);
+        return 0x10000u | ((int_a_relative & 0xFFu) << 8) |
+            (int_a_absolute & 0xFFu);
+    }
+    const UINT int_w_relative = get_int_w(
+        L"Config", L"Value", -1, profile_path_wide);
+    if (int_w_relative != 42) {
+        const UINT int_w_absolute = get_int_w(
+            L"Config", L"Value", -1, profile_absolute_path_wide);
+        return 0x20000u | ((int_w_relative & 0xFFu) << 8) |
+            (int_w_absolute & 0xFFu);
+    }
 
     char section_a[512] = {};
     wchar_t section_w[512] = {};

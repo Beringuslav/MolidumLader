@@ -1108,12 +1108,15 @@ void TestDynamicDependencyDllPathContext(
     Require(vcsml_module_path::ToWide(
                 dynamic_profile_name, dynamic_profile_module_path_wide),
         "Could not convert the dynamic profile path for wide API tests.");
-    using DynamicPrivateProfileReadProbeFn = DWORD (WINAPI *)(LPCSTR, LPCWSTR);
+    using DynamicPrivateProfileReadProbeFn = DWORD (WINAPI *)(
+        LPCSTR, LPCWSTR, LPCSTR, LPCWSTR);
     const auto private_profile_read_probe =
         reinterpret_cast<DynamicPrivateProfileReadProbeFn>(
             GetProcAddress(parent, "VcsasiParentDynamicPrivateProfileReadProbe"));
     const DWORD private_profile_read_status = private_profile_read_probe
         ? private_profile_read_probe(dynamic_profile_name.c_str(),
+            dynamic_profile_module_path_wide.c_str(),
+            dynamic_profile_module_path.c_str(),
             dynamic_profile_module_path_wide.c_str())
         : MAXDWORD;
     std::cout << "[native module tests] dynamic private-profile Int/Section/Names A/W status="

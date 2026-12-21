@@ -1480,6 +1480,80 @@ void TestInstallAndUninstallNativeModule(
     Require(dynamic_d3dcompiler_probe && dynamic_d3dcompiler_probe() != FALSE,
         "Dynamically resolved D3DCompileFromFile could not compile the mod-local shader.");
 
+    // Distinct native plugin filenames must coexist, even when both import
+    // the same already-loaded dependency DLL.
+    const std::string second_directory = mods_directory + "\\second";
+    Require(CreateDirectoryA(second_directory.c_str(), nullptr) != FALSE,
+        "Could not create the second native plugin directory.");
+    const std::string second_parent_path =
+        second_directory + "\\vcsasi_parent_second.asi";
+    const std::string second_dependency_path =
+        second_directory + "\\vcsasi_dependency_fixture.dll";
+    Require(CopyFileA(parent_fixture_source, second_parent_path.c_str(), FALSE) != FALSE &&
+            CopyFileA(dependency_fixture_source, second_dependency_path.c_str(), FALSE) != FALSE,
+        "Could not copy the second native plugin fixtures.");
+    modloader_mod_t second_mod{};
+    second_mod.id = mod.id + 1;
+    modloader_file_t second_file{};
+    second_file.buffer = second_parent_path.c_str();
+    second_file.pos_eos = static_cast<std::uint8_t>(second_parent_path.size());
+    second_file.pos_filedir = static_cast<std::uint8_t>(
+        second_parent_path.find_last_of("\\/") + 1);
+    second_file.hash = file.hash + 1;
+    second_file.parent = &second_mod;
+    second_file.size = file.size;
+    Require(InstallFile(nullptr, &second_file) == 0,
+        "A second native x64 plugin with a distinct filename could not coexist.");
+    Require(g_loaded_modules.size() == previous_loaded_count + 2 &&
+            GetModuleHandleA("vcsasi_parent_second.asi") != nullptr,
+        "The second native plugin was not independently retained.");
+    Require(UninstallFile(nullptr, &second_file) == 0,
+        "The second native x64 plugin could not be uninstalled independently.");
+    Require(g_loaded_modules.size() == previous_loaded_count + 1 &&
+            GetModuleHandleA("vcsasi_parent_second.asi") == nullptr &&
+            GetModuleHandleA("vcsasi_parent_fixture.asi") != nullptr,
+        "Uninstalling the second plugin affected the first native plugin.");
+
+    // A different Mod Loader identity must not permit a second image with
+    // the same basename to bypass the process-wide module-name conflict guard.
+    const std::string conflict_directory = mods_directory + "\\conflict";
+    Require(CreateDirectoryA(conflict_directory.c_str(), nullptr) != FALSE,
+        "Could not create the duplicate-name conflict directory.");
+    const std::string conflict_path =
+        conflict_directory + "\\vcsasi_parent_fixture.asi";
+    Require(CopyFileA(parent_fixture_source, conflict_path.c_str(), FALSE) != FALSE,
+        "Could not copy the duplicate-name native plugin fixture.");
+    modloader_mod_t conflict_mod{};
+    conflict_mod.id = mod.id + 2;
+    modloader_file_t conflict_file{};
+    conflict_file.buffer = conflict_path.c_str();
+    conflict_file.pos_eos = static_cast<std::uint8_t>(conflict_path.size());
+    conflict_file.pos_filedir = static_cast<std::uint8_t>(
+        conflict_path.find_last_of("\\/") + 1);
+    conflict_file.hash = file.hash + 2;
+    conflict_file.parent = &conflict_mod;
+    conflict_file.size = file.size;
+    Require(InstallFile(nullptr, &conflict_file) != 0,
+        "A second native plugin with a conflicting basename was unexpectedly loaded.");
+    Require(g_loaded_modules.size() == previous_loaded_count + 1 &&
+            GetModuleHandleA("vcsasi_parent_fixture.asi") != nullptr,
+        "A rejected duplicate-name plugin changed the active native module set.");
+
+    // Repeated install of the same identity is idempotent; ReinstallFile must
+    // perform a real unload/reload and leave exactly one retained instance.
+    Require(InstallFile(nullptr, &file) == 0 &&
+            g_loaded_modules.size() == previous_loaded_count + 1,
+        "Repeated installation duplicated the same native module identity.");
+    Require(ReinstallFile(nullptr, &file) == 0 &&
+            g_loaded_modules.size() == previous_loaded_count + 1,
+        "Native x64 module reinstall did not unload and reload exactly once.");
+    parent = GetModuleHandleA("vcsasi_parent_fixture.asi");
+    dependency = GetModuleHandleA("vcsasi_dependency_fixture.dll");
+    Require(parent != nullptr && dependency != nullptr &&
+            GetFileAttributesA(
+                (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
+        "Native x64 reinstall did not reload the module and its DllMain dependency.");
+
     Require(UninstallFile(nullptr, &file) == 0,
         "std.vcsasi failed to uninstall the native x64 ASI module.");
     Require(g_loaded_modules.size() == previous_loaded_count,

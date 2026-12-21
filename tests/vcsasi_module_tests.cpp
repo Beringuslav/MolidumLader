@@ -1017,6 +1017,49 @@ void TestDynamicDependencyDllPathContext(
     Require(GetFileAttributesA(
             (module_directory + "\\runtime.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "A dependency WinAPI call was not redirected to the module translation directory.");
+
+    const std::string d3dx_module_path = module_directory + "\\d3dx9_43.dll";
+    const std::string bass_module_path = module_directory + "\\bass.dll";
+    const std::string graphics_input_name = "dynamic-owner-input.marker";
+    const std::string graphics_module_input = module_directory + "\\" + graphics_input_name;
+    const std::string graphics_root_input = root + graphics_input_name;
+    Require(CopyFileA(parent_fixture_source, d3dx_module_path.c_str(), FALSE) != FALSE &&
+            CopyFileA(parent_fixture_source, bass_module_path.c_str(), FALSE) != FALSE,
+        "Could not create synthetic D3DX and BASS owner modules for dynamic GetProcAddress testing.");
+    HANDLE module_input = CreateFileA(graphics_module_input.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE root_input = CreateFileA(graphics_root_input.c_str(), GENERIC_WRITE,
+        FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(module_input != INVALID_HANDLE_VALUE && root_input != INVALID_HANDLE_VALUE,
+        "Could not create competing module-local and game-root graphics input files.");
+    CloseHandle(module_input);
+    CloseHandle(root_input);
+
+    using DynamicGraphicsAudioProbeFn = DWORD (WINAPI *)(
+        LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPSTR, DWORD);
+    const auto graphics_audio_probe = reinterpret_cast<DynamicGraphicsAudioProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicGraphicsAudioProbe"));
+    char d3dx_observed[MAX_PATH] = {};
+    char bass_observed[MAX_PATH] = {};
+    const DWORD graphics_audio_status = graphics_audio_probe
+        ? graphics_audio_probe(d3dx_module_path.c_str(), bass_module_path.c_str(),
+            graphics_input_name.c_str(), d3dx_observed,
+            static_cast<DWORD>(sizeof(d3dx_observed)), bass_observed,
+            static_cast<DWORD>(sizeof(bass_observed)))
+        : MAXDWORD;
+    std::cout << "[native module tests] dynamic D3DX/BASS GetProcAddress status="
+        << graphics_audio_status << std::endl;
+    Require(graphics_audio_status == 0,
+        "Dynamic D3DX/BASS GetProcAddress invocation failed; see stage code.");
+    const std::string expected_graphics_path = vcsml_module_path::NormalizeSeparators(
+        vcsml_module_path::ExtendedLengthPathA(graphics_module_input));
+    Require(vcsml_module_path::NormalizeSeparators(d3dx_observed) == expected_graphics_path &&
+            vcsml_module_path::NormalizeSeparators(bass_observed) == expected_graphics_path,
+        "Dynamic D3DX/BASS function pointers did not translate their input paths to the owning mod directory.");
+    Require(GetFileAttributesA(graphics_module_input.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(graphics_root_input.c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The dynamic graphics/audio path probes modified or removed their input fixtures.");
+
     Require(GetFileAttributesA((root + "runtime.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "The dependency runtime file was incorrectly created in the game root.");
 
@@ -1030,6 +1073,10 @@ void TestDynamicDependencyDllPathContext(
     DeleteFileA(dllmain_dynamic_module_path.c_str());
     DeleteFileA(dllmain_dynamic_root_path.c_str());
     DeleteFileA((module_directory + "\\runtime.marker").c_str());
+    DeleteFileA(graphics_module_input.c_str());
+    DeleteFileA(graphics_root_input.c_str());
+    DeleteFileA(d3dx_module_path.c_str());
+    DeleteFileA(bass_module_path.c_str());
     DeleteFileA(parent_path.c_str());
     DeleteFileA(dependency_path.c_str());
     RemoveDirectoryA(module_directory.c_str());

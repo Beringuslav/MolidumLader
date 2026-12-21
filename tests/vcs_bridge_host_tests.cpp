@@ -169,7 +169,8 @@ std::string Quote(const std::string& value) {
 }
 
 bool ServiceRequests(HANDLE pipe, const std::string& game_root,
-                     const std::string& module_path, bool& rpc_v2_active) {
+                     const std::string& module_path, bool& rpc_v2_active,
+                     bool expect_rpc_cancel, bool& rpc_cancel_observed) {
     bool got_ready = false;
     bool shutdown_injected = false;
     bool callback_registered = false;
@@ -530,6 +531,24 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             std::memcpy(&call, payload.data(), sizeof(call));
             if (!vcsml_bridge::rpc::ValidateCallPrefix(call, 0))
                 return false;
+            if (expect_rpc_cancel && !rpc_cancel_observed) {
+                // Hold the service response beyond the test worker's short
+                // RPC deadline, then require its matching CANCEL frame.
+                Sleep(1500);
+                vcsml_bridge::rpc::MessageHeader cancel{};
+                if (!ReadExact(pipe, &cancel, sizeof(cancel)) ||
+                    !vcsml_bridge::rpc::ValidateHeader(cancel,
+                        vcsml_bridge::rpc::kDefaultMaxPayload) ||
+                    cancel.message_kind != vcsml_bridge::rpc::Cancel ||
+                    cancel.request_id != rpc_request.request_id ||
+                    cancel.method_id != 0 || cancel.payload_size != 0)
+                    return false;
+                rpc_cancel_observed = true;
+                std::fprintf(stderr,
+                    "[host] verified RPC CANCEL for request=%llu\\n",
+                    static_cast<unsigned long long>(cancel.request_id));
+                continue;
+            }
             vcsml_bridge::rpc::ValueHeader root_value{};
             root_value.field_id = 1;
             root_value.value_type = vcsml_bridge::rpc::ValueUtf8;
@@ -1068,11 +1087,12 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         std::fprintf(stderr, "[host] response sent for method=%u\n", request.type);
     }
 
-    return got_ready;
+    return got_ready && (!expect_rpc_cancel || rpc_cancel_observed);
 }
 
 int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg,
-        const char* dependency_arg, bool offer_rpc_v2) {
+        const char* dependency_arg, bool offer_rpc_v2,
+        bool expect_rpc_cancel = false) {
     const std::string worker = FullPath(worker_arg);
     const std::string sample_source = FullPath(sample_arg);
     const std::string path_stubs_source = FullPath(path_stubs_arg);
@@ -1280,6 +1300,13 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         "VCSML_BRIDGE_TEST_MODULE_DEPENDENCY",
         previous_module_dependency_environment,
         static_cast<DWORD>(sizeof(previous_module_dependency_environment)));
+    char previous_rpc_cancel_environment[8] = {};
+    const DWORD previous_rpc_cancel_environment_length = GetEnvironmentVariableA(
+        "VCSML_BRIDGE_TEST_EXPECT_RPC_CANCEL", previous_rpc_cancel_environment,
+        static_cast<DWORD>(sizeof(previous_rpc_cancel_environment)));
+    if (previous_rpc_cancel_environment_length >=
+        sizeof(previous_rpc_cancel_environment))
+        return 38;
     if (previous_module_dependency_environment_length >=
         sizeof(previous_module_dependency_environment))
         return 36;
@@ -1293,9 +1320,15 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
                 ? previous_dependency_environment : nullptr);
         return 37;
     }
+    if (!SetEnvironmentVariableA("VCSML_BRIDGE_TEST_EXPECT_RPC_CANCEL",
+            expect_rpc_cancel ? "1" : nullptr))
+        return 39;
     std::fprintf(stderr, "[host] launching worker: %s\n", worker.c_str());
     const BOOL process_created = CreateProcessA(worker.c_str(), command_line.data(),
         nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, game_root, &startup, &process);
+    SetEnvironmentVariableA("VCSML_BRIDGE_TEST_EXPECT_RPC_CANCEL",
+        previous_rpc_cancel_environment_length
+            ? previous_rpc_cancel_environment : nullptr);
     SetEnvironmentVariableA("VCSML_BRIDGE_TEST_DEPENDENCY",
         previous_dependency_environment_length
             ? previous_dependency_environment : nullptr);
@@ -1413,12 +1446,14 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     hello_response.payload_size = offer_rpc_v2
         ? static_cast<uint32_t>(sizeof(host_rpc_offer)) : 0;
     bool rpc_v2_active = false;
+    bool rpc_cancel_observed = false;
     std::fprintf(stderr, "[host] HELLO received; sending %s response\n",
         offer_rpc_v2 ? "RPC v2 offer" : "legacy-only");
     if (!WriteExact(pipe, &hello_response, sizeof(hello_response)) ||
         (offer_rpc_v2 &&
             !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer))) ||
-        !ServiceRequests(pipe, game_root, module_path, rpc_v2_active) ||
+        !ServiceRequests(pipe, game_root, module_path, rpc_v2_active,
+            expect_rpc_cancel, rpc_cancel_observed) ||
         rpc_v2_active != offer_rpc_v2) {
         std::fprintf(stderr, "Bridge IPC service phase failed.\n");
         TerminateProcess(process.hProcess, 13);
@@ -1658,6 +1693,15 @@ int main(int argc, char** argv) {
     if (argc != 6) return 1;
     const int smoke_result = Run(argv[1], argv[2], argv[4], argv[5], true);
     if (smoke_result != 0) return smoke_result;
+    const int rpc_cancel_result =
+        Run(argv[1], argv[2], argv[4], argv[5], true, true);
+    if (rpc_cancel_result != 0) {
+        std::fprintf(stderr,
+            "The x86 bridge failed the RPC timeout/CANCEL round-trip test; result=%d\\n",
+            rpc_cancel_result);
+        return 23;
+    }
+    std::puts("VCS x86 bridge RPC timeout/CANCEL test passed.");
     const int legacy_fallback_result =
         Run(argv[1], argv[2], argv[4], argv[5], false);
     if (legacy_fallback_result != 0) {

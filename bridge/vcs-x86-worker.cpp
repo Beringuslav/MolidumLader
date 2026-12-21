@@ -25,6 +25,12 @@
 
 #include "bridge_protocol.hpp"
 
+#ifndef VCSML_BRIDGE_RPC_TIMEOUT_MS
+#define VCSML_BRIDGE_RPC_TIMEOUT_MS 30000
+#endif
+static_assert(VCSML_BRIDGE_RPC_TIMEOUT_MS > 0,
+    "RPC timeout must be positive");
+
 namespace {
 
 using namespace vcsml_bridge;
@@ -788,7 +794,7 @@ bool SendRpcMessage(uint32_t type, const void* payload,
         return false;
     }
 
-    const DWORD wait = WaitForSingleObject(pending.completed_event, 30000);
+    const DWORD wait = WaitForSingleObject(pending.completed_event, VCSML_BRIDGE_RPC_TIMEOUT_MS);
     AcquireSRWLockExclusive(&g_rpc_pending_lock);
     const auto found = g_rpc_pending.find(request_id);
     const bool completed = found != g_rpc_pending.end() && pending.completed;

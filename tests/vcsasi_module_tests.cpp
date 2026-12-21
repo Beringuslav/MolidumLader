@@ -2423,13 +2423,13 @@ void TestInstallAndUninstallX86BridgeModule(
 
     std::cout << "[x86 bridge integration] startup" << std::endl;
     const int startup_result = OnStartup(&plugin);
-    bool install_ok = false;
-    bool worker_created = false;
-    bool write_probe_exists = false;
-    bool resolved_path_matches = false;
-    int uninstall_result = 1;
-    bool worker_stopped = false;
-    bool shutdown_marker_exists = false;
+    bool install_ok = true;
+    bool worker_created = true;
+    bool write_probe_exists = true;
+    bool resolved_path_matches = true;
+    int uninstall_result = 0;
+    bool worker_stopped = true;
+    bool shutdown_marker_exists = true;
     std::string shutdown_text;
     int shutdown_result = 1;
 
@@ -2455,57 +2455,74 @@ void TestInstallAndUninstallX86BridgeModule(
         std::cout << "[x86 bridge integration] behavior preflight" << std::endl;
         const int behaviour = GetBehaviour(nullptr, &file);
         if (behaviour == MODLOADER_BEHAVIOUR_YES) {
-            std::cout << "[x86 bridge integration] install" << std::endl;
-            // The remote-hook fixture targets the host executable's IAT.
-            // Keep the host process exercising GetTickCount while the x86
-            // worker initializes, just as the real game does during startup.
-            HANDLE hook_activity_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            Require(hook_activity_stop != nullptr,
-                "Could not create the host activity event for the x86 hook probe.");
-            HANDLE hook_activity_thread = CreateThread(nullptr, 0,
-                [](void* parameter) -> DWORD {
-                    HANDLE stop = static_cast<HANDLE>(parameter);
-                    while (WaitForSingleObject(stop, 1) == WAIT_TIMEOUT)
-                        (void)GetTickCount();
-                    return 0;
-                }, hook_activity_stop, 0, nullptr);
-            Require(hook_activity_thread != nullptr,
-                "Could not start host activity for the x86 remote-hook probe.");
-            install_ok = InstallFile(nullptr, &file) == 0;
-            SetEvent(hook_activity_stop);
-            const DWORD hook_activity_wait =
-                WaitForSingleObject(hook_activity_thread, 5000);
-            CloseHandle(hook_activity_thread);
-            CloseHandle(hook_activity_stop);
-            Require(hook_activity_wait == WAIT_OBJECT_0,
-                "The host activity thread did not stop after x86 bridge installation.");
-            worker_created = g_bridge_workers.size() == 1;
-            write_probe_exists = GetFileAttributesA(
-                (module_directory + "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
-            const std::string resolved_marker =
-                module_directory + "\\bridge_resolve_path_probe.txt";
-            if (GetFileAttributesA(resolved_marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                std::ifstream resolved_file(resolved_marker, std::ios::binary);
-                const std::string resolved_text{
-                    std::istreambuf_iterator<char>(resolved_file),
-                    std::istreambuf_iterator<char>()};
-                resolved_path_matches = _stricmp(
-                    resolved_text.c_str(),
-                    (root + "bridge_resolve_probe.txt").c_str()) == 0;
-            }
-        }
+            // Repeatedly create and retire the isolated worker in one host
+            // process. This exercises hook retirement, callback cleanup,
+            // pipe shutdown, and worker registry reuse across cycles.
+            const unsigned int lifecycle_cycles = 3;
+            for (unsigned int cycle = 0; cycle < lifecycle_cycles; ++cycle) {
+                std::cout << "[x86 bridge integration] install cycle "
+                    << (cycle + 1) << "/" << lifecycle_cycles << std::endl;
+                HANDLE hook_activity_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                Require(hook_activity_stop != nullptr,
+                    "Could not create the host activity event for the x86 hook probe.");
+                HANDLE hook_activity_thread = CreateThread(nullptr, 0,
+                    [](void* parameter) -> DWORD {
+                        HANDLE stop = static_cast<HANDLE>(parameter);
+                        while (WaitForSingleObject(stop, 1) == WAIT_TIMEOUT)
+                            (void)GetTickCount();
+                        return 0;
+                    }, hook_activity_stop, 0, nullptr);
+                Require(hook_activity_thread != nullptr,
+                    "Could not start host activity for the x86 remote-hook probe.");
+                const bool cycle_install_ok = InstallFile(nullptr, &file) == 0;
+                SetEvent(hook_activity_stop);
+                const DWORD hook_activity_wait =
+                    WaitForSingleObject(hook_activity_thread, 5000);
+                CloseHandle(hook_activity_thread);
+                CloseHandle(hook_activity_stop);
+                Require(hook_activity_wait == WAIT_OBJECT_0,
+                    "The host activity thread did not stop after x86 bridge installation.");
+                install_ok = install_ok && cycle_install_ok;
+                worker_created = worker_created && g_bridge_workers.size() == 1;
+                write_probe_exists = write_probe_exists &&
+                    GetFileAttributesA((module_directory +
+                        "\\bridge_write_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
+                const std::string resolved_marker =
+                    module_directory + "\\bridge_resolve_path_probe.txt";
+                bool cycle_resolved_path_matches = false;
+                if (GetFileAttributesA(resolved_marker.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    std::ifstream resolved_file(resolved_marker, std::ios::binary);
+                    const std::string resolved_text{
+                        std::istreambuf_iterator<char>(resolved_file),
+                        std::istreambuf_iterator<char>()};
+                    cycle_resolved_path_matches = _stricmp(
+                        resolved_text.c_str(),
+                        (root + "bridge_resolve_probe.txt").c_str()) == 0;
+                }
+                resolved_path_matches = resolved_path_matches &&
+                    cycle_resolved_path_matches;
 
-        std::cout << "[x86 bridge integration] uninstall" << std::endl;
-        uninstall_result = UninstallFile(nullptr, &file);
-        worker_stopped = g_bridge_workers.empty();
-        shutdown_marker_exists = GetFileAttributesA(
-            (module_directory + "\\bridge_shutdown_probe.txt").c_str()) != INVALID_FILE_ATTRIBUTES;
-        if (shutdown_marker_exists) {
-            std::ifstream shutdown_file(
-                module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
-            shutdown_text.assign(
-                std::istreambuf_iterator<char>(shutdown_file),
-                std::istreambuf_iterator<char>());
+                std::cout << "[x86 bridge integration] uninstall cycle "
+                    << (cycle + 1) << "/" << lifecycle_cycles << std::endl;
+                const int cycle_uninstall_result = UninstallFile(nullptr, &file);
+                if (cycle_uninstall_result != 0)
+                    uninstall_result = cycle_uninstall_result;
+                worker_stopped = worker_stopped && g_bridge_workers.empty();
+                const bool cycle_shutdown_marker_exists = GetFileAttributesA(
+                    (module_directory + "\\bridge_shutdown_probe.txt").c_str()) !=
+                    INVALID_FILE_ATTRIBUTES;
+                shutdown_marker_exists = shutdown_marker_exists &&
+                    cycle_shutdown_marker_exists;
+                if (cycle_shutdown_marker_exists) {
+                    std::ifstream shutdown_file(
+                        module_directory + "\\bridge_shutdown_probe.txt", std::ios::binary);
+                    shutdown_text.assign(
+                        std::istreambuf_iterator<char>(shutdown_file),
+                        std::istreambuf_iterator<char>());
+                }
+                if (!cycle_install_ok || cycle_uninstall_result != 0)
+                    break;
+            }
         }
         shutdown_result = OnShutdown(&plugin);
     }
@@ -2539,17 +2556,17 @@ void TestInstallAndUninstallX86BridgeModule(
     Require(startup_result == 0,
         "std.vcsasi failed to initialize the x86 bridge worker path.");
     Require(install_ok,
-        "std.vcsasi failed to install a bridge-aware x86 ASI.");
+        "std.vcsasi failed during a repeated bridge-aware x86 ASI installation cycle.");
     Require(worker_created,
-        "The bridge-aware x86 ASI did not create exactly one worker process.");
+        "A bridge-aware x86 ASI lifecycle cycle did not create exactly one worker process.");
     Require(write_probe_exists,
-        "The x86 bridge module could not write a file through the host API.");
+        "The x86 bridge module could not write a file in every lifecycle cycle.");
     Require(resolved_path_matches,
         "The x86 bridge module could not resolve a VCSFS-selected game file path through host RPC.");
     Require(uninstall_result == 0,
-        "std.vcsasi failed to uninstall the bridge-aware x86 ASI.");
+        "std.vcsasi failed to uninstall the bridge-aware x86 ASI in every lifecycle cycle.");
     Require(worker_stopped,
-        "The x86 bridge worker remained active after uninstall.");
+        "An x86 bridge worker remained active after a lifecycle cycle.");
     Require(shutdown_marker_exists && shutdown_text == "shutdown-ok",
         "The x86 bridge shutdown callback did not retain the module translation directory.");
     Require(shutdown_result == 0,

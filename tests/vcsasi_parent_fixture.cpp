@@ -373,10 +373,28 @@ DWORD WINAPI VcsasiParentDynamicPrivateProfileReadProbe(
         L"Config", section_w,
         static_cast<DWORD>(sizeof(section_w) / sizeof(wchar_t)),
         profile_path_wide);
-    if (!section_a_length || !strstr(section_a, "Value=42") ||
-        !strstr(section_a, "Other=module")) return 12;
-    if (!section_w_length || !wcsstr(section_w, L"Value=42") ||
-        !wcsstr(section_w, L"Other=module")) return 13;
+    bool section_a_has_value = false;
+    bool section_a_has_other = false;
+    for (const char* entry = section_a; *entry;
+         entry += strlen(entry) + 1) {
+        section_a_has_value = section_a_has_value ||
+            strcmp(entry, "Value=42") == 0;
+        section_a_has_other = section_a_has_other ||
+            strcmp(entry, "Other=module") == 0;
+    }
+    bool section_w_has_value = false;
+    bool section_w_has_other = false;
+    for (const wchar_t* entry = section_w; *entry;
+         entry += wcslen(entry) + 1) {
+        section_w_has_value = section_w_has_value ||
+            wcscmp(entry, L"Value=42") == 0;
+        section_w_has_other = section_w_has_other ||
+            wcscmp(entry, L"Other=module") == 0;
+    }
+    if (!section_a_length || !section_a_has_value || !section_a_has_other)
+        return 12;
+    if (!section_w_length || !section_w_has_value || !section_w_has_other)
+        return 13;
 
     char section_names_a[256] = {};
     wchar_t section_names_w[256] = {};

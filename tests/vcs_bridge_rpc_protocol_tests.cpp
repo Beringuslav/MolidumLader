@@ -122,6 +122,61 @@ bool TestHeaderValidation() {
     return true;
 }
 
+bool TestCallbackWireContract() {
+    CallbackRegistrationRequest registration{};
+    registration.callback_id = 7;
+    registration.descriptor_version = kCallbackDescriptorVersion;
+    registration.flags = CallbackFlagThreadSafe;
+    registration.max_argument_size = 1024;
+    if (!Check(ValidateCallbackRegistration(registration),
+            "valid callback registration should pass")) return false;
+
+    CallbackRegistrationRequest invalid_registration = registration;
+    invalid_registration.callback_id = 0;
+    if (!Check(!ValidateCallbackRegistration(invalid_registration),
+            "callback ID zero must be rejected")) return false;
+    invalid_registration = registration;
+    invalid_registration.flags = 0x8000u;
+    if (!Check(!ValidateCallbackRegistration(invalid_registration),
+            "unknown callback flags must be rejected")) return false;
+    invalid_registration = registration;
+    invalid_registration.reserved = 1;
+    if (!Check(!ValidateCallbackRegistration(invalid_registration),
+            "nonzero callback reserved field must be rejected")) return false;
+
+    CallbackUnregistrationRequest unregistration{};
+    unregistration.registration_token = 0x12345678u;
+    unregistration.callback_id = registration.callback_id;
+    if (!Check(ValidateCallbackUnregistration(unregistration),
+            "valid callback unregistration should pass")) return false;
+    unregistration.registration_token = 0;
+    if (!Check(!ValidateCallbackUnregistration(unregistration),
+            "zero registration token must be rejected")) return false;
+
+    unsigned char arguments[sizeof(ValueHeader) + sizeof(uint32_t)] = {};
+    ValueHeader value{};
+    value.field_id = 1;
+    value.value_type = ValueUInt32;
+    value.value_size = sizeof(uint32_t);
+    std::memcpy(arguments, &value, sizeof(value));
+    const uint32_t argument = 42;
+    std::memcpy(arguments + sizeof(value), &argument, sizeof(argument));
+
+    CallbackEventPrefix event{};
+    event.registration_token = 0x12345678u;
+    event.callback_id = registration.callback_id;
+    event.argument_count = 1;
+    event.arguments_size = sizeof(arguments);
+    if (!Check(ValidateCallbackEvent(event, arguments, sizeof(arguments)),
+            "valid callback event should pass")) return false;
+    if (!Check(!ValidateCallbackEvent(event, arguments, sizeof(arguments) - 1),
+            "truncated callback arguments must be rejected")) return false;
+    event.registration_token = 0;
+    if (!Check(!ValidateCallbackEvent(event, arguments, sizeof(arguments)),
+            "callback event with zero token must be rejected")) return false;
+    return true;
+}
+
 bool TestTypedValues() {
     unsigned char buffer[sizeof(ValueHeader) + 4 +
                          sizeof(ValueHeader) + 3] = {};
@@ -162,7 +217,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
     "RPC v2 tests require a supported pointer width");
 
 int main() {
-    if (!TestNegotiation() || !TestHeaderValidation() || !TestTypedValues())
+    if (!TestNegotiation() || !TestHeaderValidation() ||
+        !TestTypedValues() || !TestCallbackWireContract())
         return 1;
     std::puts("VCS x86 bridge RPC v2 protocol tests passed.");
     return 0;

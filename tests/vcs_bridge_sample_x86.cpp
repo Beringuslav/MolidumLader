@@ -571,17 +571,12 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (expect_rpc_cancel) {
             if (service_succeeded)
                 return 129;
-        } else if (!service_succeeded ||
-            !vcsml_bridge::rpc::ValidateValueSequence(
-                service_result, service_result_size, 1) ||
-            service_result_size < sizeof(vcsml_bridge::rpc::ValueHeader)) {
-            return 127;
-        }
-        if (!expect_rpc_cancel &&
-            !vcsml_bridge::rpc::ValidateValueSequence(
-                service_result, service_result_size, 1))
-            return 127;
-        if (!expect_rpc_cancel) {
+        } else {
+            if (!service_succeeded ||
+                !vcsml_bridge::rpc::ValidateValueSequence(
+                    service_result, service_result_size, 1) ||
+                service_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+                return 127;
             vcsml_bridge::rpc::ValueHeader service_root_value{};
             std::memcpy(&service_root_value, service_result, sizeof(service_root_value));
             if (service_root_value.field_id != 1 ||

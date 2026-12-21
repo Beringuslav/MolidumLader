@@ -134,8 +134,10 @@ jobs:
       - name: Build isolated x86 bridge worker
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /DVCSML_BRIDGE_RPC_TIMEOUT_MS=1000 bridge\vcs-x86-worker.cpp /I include /I include\modloader\vcs_bridge /link /SUBSYSTEM:CONSOLE shell32.lib /OUT:build\vcs-x86-worker.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT bridge\vcs-x86-worker.cpp /I include /I include\modloader\vcs_bridge /link /SUBSYSTEM:CONSOLE shell32.lib /OUT:build\vcs-x86-worker.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 bridge worker compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /DVCSML_BRIDGE_RPC_TIMEOUT_MS=1000 bridge\vcs-x86-worker.cpp /I include /I include\modloader\vcs_bridge /link /SUBSYSTEM:CONSOLE shell32.lib /OUT:build\vcs-x86-worker-test.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 bridge worker timeout-test compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_path_stubs_x86.cpp /link /OUT:build\vcs-bridge-path-stubs-x86.dll /IMPLIB:build\vcs-bridge-path-stubs-x86.lib
           if ($LASTEXITCODE -ne 0) { throw "x86 path translator stub library compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MD /LD tests\vcs_bridge_sample_x86.cpp /I include /link build\vcs-bridge-path-stubs-x86.lib /OUT:build\vcs-bridge-sample-x86.dll
@@ -157,7 +159,7 @@ jobs:
           $stderrLog = "build\vcs_bridge_host_tests.stderr.log"
           Remove-Item $stdoutLog, $stderrLog -Force -ErrorAction SilentlyContinue
           $arguments = @(
-            "build\vcs-x86-worker.exe",
+            "build\vcs-x86-worker-test.exe",
             "build\vcs-bridge-sample-x86.dll",
             "build\vcs-bridge-legacy-x86.dll",
             "build\vcs-bridge-path-stubs-x86.dll",

@@ -476,7 +476,7 @@ DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
         static_cast<DWORD>(sizeof(value)), "dynamic-winapi.ini");
     if (length != 5 || std::strcmp(value, "value") != 0) return 12;
 
-    const char section_data[] = "key=value\\0\\0";
+    const char section_data[] = "key=value\0\0";
     if (!write_profile_section("dynamic", section_data, "dynamic-winapi-section.ini"))
         return 13;
     unsigned char struct_value[] = {0x13, 0x37, 0x42, 0x99};
@@ -576,11 +576,9 @@ DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
         L"dynamic-winapi-wide.ini");
     if (length != 5 || std::wcscmp(value, L"value") != 0) return 112;
 
-    const wchar_t section_data[] = L"key=value\\0\\0";
+    const wchar_t section_data[] = L"key=value\0\0";
     if (!write_profile_section(L"dynamic", section_data, L"dynamic-winapi-wide-section.ini"))
         return 113;
-    char dummy_char = 0;
-    (void)dummy_char;
     unsigned char struct_value[] = {0x13, 0x37, 0x42, 0x99};
     unsigned char struct_readback[sizeof(struct_value)] = {};
     if (!write_profile_struct(L"dynamic", L"blob", struct_value,

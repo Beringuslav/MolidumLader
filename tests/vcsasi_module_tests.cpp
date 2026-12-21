@@ -1023,9 +1023,16 @@ void TestDynamicDependencyDllPathContext(
     const std::string graphics_input_name = "dynamic-owner-input.marker";
     const std::string graphics_module_input = module_directory + "\\" + graphics_input_name;
     const std::string graphics_root_input = root + graphics_input_name;
-    Require(CopyFileA(parent_fixture_source, d3dx_module_path.c_str(), FALSE) != FALSE &&
-            CopyFileA(parent_fixture_source, bass_module_path.c_str(), FALSE) != FALSE,
-        "Could not create synthetic D3DX and BASS owner modules for dynamic GetProcAddress testing.");
+    const BOOL copied_d3dx_fixture =
+        CopyFileA(parent_path.c_str(), d3dx_module_path.c_str(), FALSE);
+    const DWORD d3dx_copy_error = copied_d3dx_fixture ? ERROR_SUCCESS : GetLastError();
+    const BOOL copied_bass_fixture =
+        CopyFileA(parent_path.c_str(), bass_module_path.c_str(), FALSE);
+    const DWORD bass_copy_error = copied_bass_fixture ? ERROR_SUCCESS : GetLastError();
+    Require(copied_d3dx_fixture != FALSE && copied_bass_fixture != FALSE,
+        ("Could not create synthetic D3DX/BASS owner modules (D3DX error " +
+            std::to_string(d3dx_copy_error) + ", BASS error " +
+            std::to_string(bass_copy_error) + ").").c_str());
     HANDLE module_input = CreateFileA(graphics_module_input.c_str(), GENERIC_WRITE,
         FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     HANDLE root_input = CreateFileA(graphics_root_input.c_str(), GENERIC_WRITE,
@@ -1067,6 +1074,10 @@ void TestDynamicDependencyDllPathContext(
         "The parent DLL could not be unloaded after the dependency test.");
     RestoreModulePathImports(&context);
     UnregisterModulePathContext(&context);
+    HMODULE loaded_d3dx_fixture = GetModuleHandleA("d3dx9_43.dll");
+    HMODULE loaded_bass_fixture = GetModuleHandleA("bass.dll");
+    if (loaded_d3dx_fixture) FreeLibrary(loaded_d3dx_fixture);
+    if (loaded_bass_fixture) FreeLibrary(loaded_bass_fixture);
     SetCurrentDirectoryA(previous_directory);
 
     DeleteFileA((module_directory + "\\dllmain.marker").c_str());

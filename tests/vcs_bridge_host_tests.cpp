@@ -56,6 +56,13 @@ bool RespondRpc(HANDLE pipe, const vcsml_bridge::rpc::MessageHeader& request,
                 const void* payload, DWORD size) {
     vcsml_bridge::rpc::ResponsePrefix prefix{};
     prefix.status = vcsml_bridge::rpc::StatusSuccess;
+    // Semantic service responses must identify the result schema. The x86
+    // worker validates this before completing the pending RPC request.
+    if (vcsml_bridge::rpc::IsServiceMethod(request.method_id)) {
+        prefix.result_schema_id = request.method_id;
+        prefix.result_schema_version =
+            vcsml_bridge::rpc::kServiceDescriptorVersion;
+    }
     std::vector<unsigned char> encoded(sizeof(prefix) + size);
     std::memcpy(encoded.data(), &prefix, sizeof(prefix));
     if (size) std::memcpy(encoded.data() + sizeof(prefix), payload, size);

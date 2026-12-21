@@ -198,9 +198,13 @@ bool IsCurrentDirectoryGameRoot() {
 bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
     if (!module) {
         const DWORD error = GetLastError();
-        if (g_host && g_host->log)
-            g_host->log("bridge sample: dependency LoadLibrary returned null (error=%lu)",
+        if (g_host && g_host->log) {
+            char message[160] = {};
+            std::snprintf(message, sizeof(message),
+                "bridge sample: dependency LoadLibrary returned null (error=%lu)",
                 static_cast<unsigned long>(error));
+            g_host->log(message);
+        }
         return false;
     }
     char loaded_path[32768] = {};
@@ -219,9 +223,13 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
         !loaded_full_length || loaded_full_length >= sizeof(normalized_loaded_path) ||
         !expected_full_length || expected_full_length >= sizeof(normalized_expected_path) ||
         _stricmp(normalized_loaded_path, normalized_expected_path) != 0) {
-        if (g_host && g_host->log)
-            g_host->log("bridge sample: dependency path mismatch (loaded='%s', expected='%s')",
+        if (g_host && g_host->log) {
+            char message[1024] = {};
+            std::snprintf(message, sizeof(message),
+                "bridge sample: dependency path mismatch (loaded='%s', expected='%s')",
                 normalized_loaded_path, normalized_expected_path);
+            g_host->log(message);
+        }
         FreeLibrary(module);
         return false;
     }
@@ -235,9 +243,13 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
         return false;
     }
     const unsigned char probe_byte = probe();
-    if (probe_byte != 'm' && g_host && g_host->log)
-        g_host->log("bridge sample: dependency probe returned 0x%02X, expected 0x6D",
+    if (probe_byte != 'm' && g_host && g_host->log) {
+        char message[160] = {};
+        std::snprintf(message, sizeof(message),
+            "bridge sample: dependency probe returned 0x%02X, expected 0x6D",
             static_cast<unsigned>(probe_byte));
+        g_host->log(message);
+    }
     FreeLibrary(module);
     return probe_byte == 'm';
 }

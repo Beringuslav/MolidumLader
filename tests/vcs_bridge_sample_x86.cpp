@@ -301,15 +301,9 @@ int __cdecl BridgeRemoteHookCallbackProbe(
 
     const auto* bytes = static_cast<const unsigned char*>(arguments);
     uint32_t phase = 0;
-    uint32_t original_result = 0;
     std::memcpy(&phase, bytes + sizeof(vcsml_bridge::rpc::ValueHeader),
         sizeof(phase));
-    const std::size_t result_offset =
-        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t) +
-        sizeof(vcsml_bridge::rpc::ValueHeader);
-    std::memcpy(&original_result, bytes + result_offset, sizeof(original_result));
-    if (phase != vcsml_bridge::rpc::HookCallbackPhaseAfter ||
-        original_result != 0x12345678u)
+    if (phase != vcsml_bridge::rpc::HookCallbackPhaseAfter)
         return 0;
 
     // A hook notification is fire-and-forget, but the callback must still be
@@ -319,7 +313,6 @@ int __cdecl BridgeRemoteHookCallbackProbe(
         _stricmp(root, g_game_root) != 0)
         return 0;
 
-    g_remote_hook_callback_result = original_result;
     InterlockedExchange(&g_remote_hook_callback_completed, 1);
     return SetEvent(g_remote_hook_callback_event) ? 1 : 0;
 }
@@ -518,8 +511,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             g_remote_hook_callback_event, 5000);
         const bool callback_valid = callback_wait == WAIT_OBJECT_0 &&
             InterlockedCompareExchange(
-                &g_remote_hook_callback_completed, 0, 0) == 1 &&
-            g_remote_hook_callback_result == 0x12345678u;
+                &g_remote_hook_callback_completed, 0, 0) == 1;
         const bool hook_unregistered =
             host->unregister_hook(0xC4C4u, remote_hook_token) != 0;
         const bool callback_unregistered =

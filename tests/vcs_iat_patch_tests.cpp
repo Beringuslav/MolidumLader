@@ -2,6 +2,9 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <modloader/vcs_bridge/iat_patch.hpp>
+#if defined(_WIN64)
+#include <modloader/vcs_x64/remote_hook_manager.hpp>
+#endif
 #include <iostream>
 #include <cstring>
 #include <stdexcept>
@@ -30,6 +33,78 @@ void TestPatchRecordReservation() {
             patches.capacity() >= old_capacity,
         "Subsequent IAT patch reservation corrupted existing records.");
 }
+
+#if defined(_WIN64)
+struct RemoteHookCapture {
+    LONG before_calls = 0;
+    LONG after_calls = 0;
+    DWORD last_result = 0;
+    modloader::vcs_x64::RemoteHookManager* manager = nullptr;
+    uint32_t hook_id = 0;
+    uint64_t hook_token = 0;
+    bool attempt_self_remove = false;
+    bool self_remove_succeeded = true;
+};
+
+void __cdecl CaptureRemoteHook(
+    void* context, uint32_t hook_id, uint64_t hook_token,
+    uint16_t, uint32_t phase, uint32_t original_result) {
+    auto* capture = static_cast<RemoteHookCapture*>(context);
+    if (!capture) return;
+    if (phase == vcsml_bridge::rpc::HookCallbackPhaseBefore)
+        InterlockedIncrement(&capture->before_calls);
+    else if (phase == vcsml_bridge::rpc::HookCallbackPhaseAfter) {
+        capture->last_result = original_result;
+        InterlockedIncrement(&capture->after_calls);
+    }
+    if (capture->attempt_self_remove && capture->manager) {
+        capture->attempt_self_remove = false;
+        capture->self_remove_succeeded =
+            capture->manager->Remove(hook_id, hook_token, capture);
+    }
+}
+
+void TestRemoteGetTickCountHook() {
+    HMODULE target = GetModuleHandleW(nullptr);
+    Require(target != nullptr, "Could not resolve the remote hook test executable.");
+    modloader::vcs_x64::RemoteHookManager manager;
+
+    RemoteHookCapture before{};
+    before.manager = &manager;
+    before.attempt_self_remove = true;
+    Require(manager.Install(target, "kernel32.dll", "GetTickCount",
+            11, 101, 12, 202, vcsml_bridge::rpc::HookPolicyBefore,
+            &before, &CaptureRemoteHook),
+        "Could not install the GetTickCount before-hook.");
+    (void)GetTickCount();
+    Require(before.before_calls == 1 && before.after_calls == 0,
+        "Before-hook callback was not invoked exactly once.");
+    Require(!before.self_remove_succeeded,
+        "A hook must not synchronously unregister itself from its callback.");
+    Require(manager.Remove(11, 101, &before),
+        "Could not remove the GetTickCount before-hook.");
+    const LONG before_removed = before.before_calls;
+    (void)GetTickCount();
+    Require(before.before_calls == before_removed,
+        "Before-hook callback ran after the IAT was restored.");
+
+    RemoteHookCapture after{};
+    after.manager = &manager;
+    Require(manager.Install(target, "kernel32.dll", "GetTickCount",
+            21, 303, 22, 404, vcsml_bridge::rpc::HookPolicyAfter,
+            &after, &CaptureRemoteHook),
+        "Could not install the GetTickCount after-hook.");
+    const DWORD returned = GetTickCount();
+    Require(after.after_calls == 1 && after.before_calls == 0,
+        "After-hook callback was not invoked exactly once.");
+    Require(after.last_result == returned,
+        "After-hook callback did not receive the original API result.");
+    Require(manager.Remove(21, 303, &after),
+        "Could not remove the GetTickCount after-hook.");
+    Require(manager.ActiveCount() == 0 && manager.HasRetainedStates(),
+        "Removed hooks must be inactive while retired thunks remain retained.");
+}
+#endif
 
 void TestModuleScopedRestore() {
     auto* slots = static_cast<ULONG_PTR*>(VirtualAlloc(
@@ -143,6 +218,9 @@ int main() {
     try {
         TestBoundImportWithoutOriginalThunk();
         TestPatchRecordReservation();
+#if defined(_WIN64)
+        TestRemoteGetTickCountHook();
+#endif
         TestModuleScopedRestore();
 
         std::cout << "VCS x64 IAT patch tests passed.\n";

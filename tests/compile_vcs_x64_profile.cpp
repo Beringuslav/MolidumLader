@@ -3,6 +3,7 @@
 #include "modloader/vcs_x64/inline_hook.hpp"
 #include "modloader/vcs_x64/entity_vtables.hpp"
 #include "modloader/vcs_x64/menu_table_runtime.hpp"
+#include "modloader/vcs_x64/remote_hook_manager.hpp"
 
 int main() {
     modloader::vcs_x64::TargetProfile profile{};

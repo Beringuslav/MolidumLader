@@ -84,19 +84,9 @@ public:
         state->callback = callback;
         state->original = reinterpret_cast<Function>(original);
         state->idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-        if (!state->idle_event) {
-            FreeLibrary(pinned_import);
-            FreeLibrary(pinned_target);
-            return false;
-        }
+        if (!state->idle_event) return false;
         state->thunk = CreateThunk(state.get());
-        if (!state->thunk) {
-            CloseHandle(state->idle_event);
-            state->idle_event = nullptr;
-            FreeLibrary(pinned_import);
-            FreeLibrary(pinned_target);
-            return false;
-        }
+        if (!state->thunk) return false;
 
         State* raw_state = state.get();
         AcquireSRWLockExclusive(&states_lock_);
@@ -128,13 +118,7 @@ public:
             }
         }
         ReleaseSRWLockExclusive(&states_lock_);
-        if (!stored) {
-            if (state && state->thunk) VirtualFree(state->thunk, 0, MEM_RELEASE);
-            if (state && state->idle_event) CloseHandle(state->idle_event);
-            FreeLibrary(pinned_import);
-            FreeLibrary(pinned_target);
-            return false;
-        }
+        if (!stored) return false;
         const bool applied = vcsml_iat::Apply(
             raw_state->target_module, raw_state->import_name.c_str(),
             raw_state->symbol.c_str(),
@@ -177,7 +161,7 @@ public:
             }
         }
         ReleaseSRWLockShared(&states_lock_);
-        if (!state) return false;
+        if (!state || ActiveDispatchState() == state) return false;
 
         AcquireSRWLockExclusive(&state->lock);
         state->active = false;
@@ -235,6 +219,17 @@ public:
         return count;
     }
 
+    // Retired thunks remain allocated until manager destruction. The owner
+    // must keep its containing module resident until process exit after the
+    // first installation, because another thread may already have fetched
+    // an IAT target immediately before it was restored.
+    bool HasRetainedStates() const {
+        AcquireSRWLockShared(&states_lock_);
+        const bool retained = !states_.empty();
+        ReleaseSRWLockShared(&states_lock_);
+        return retained;
+    }
+
 private:
     using Function = DWORD (WINAPI *)();
 
@@ -258,6 +253,13 @@ private:
         uint32_t active_calls = 0;
         bool active = false;
         bool installed = false;
+
+        ~State() {
+            if (idle_event) CloseHandle(idle_event);
+            if (thunk) VirtualFree(thunk, 0, MEM_RELEASE);
+            if (import_module) FreeLibrary(import_module);
+            if (target_module) FreeLibrary(target_module);
+        }
     };
 
     static constexpr std::size_t kMaxRetainedStates = 256;
@@ -321,6 +323,8 @@ private:
 
         if (!callback) return state->original();
 
+        State* previous_dispatch = ActiveDispatchState();
+        ActiveDispatchState() = state;
         if (policy == vcsml_bridge::rpc::HookPolicyBefore)
             InvokeCallback(callback, context, callback_id, callback_token,
                 policy, vcsml_bridge::rpc::HookCallbackPhaseBefore, 0);
@@ -330,6 +334,7 @@ private:
         if (policy == vcsml_bridge::rpc::HookPolicyAfter)
             InvokeCallback(callback, context, callback_id, callback_token,
                 policy, vcsml_bridge::rpc::HookCallbackPhaseAfter, result);
+        ActiveDispatchState() = previous_dispatch;
 
         AcquireSRWLockExclusive(&state->lock);
         if (state->active_calls) --state->active_calls;
@@ -337,6 +342,11 @@ private:
             SetEvent(state->idle_event);
         ReleaseSRWLockExclusive(&state->lock);
         return result;
+    }
+
+    static State*& ActiveDispatchState() {
+        static thread_local State* current = nullptr;
+        return current;
     }
 
     static void InvokeCallback(

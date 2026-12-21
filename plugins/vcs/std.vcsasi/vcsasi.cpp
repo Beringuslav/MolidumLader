@@ -14,6 +14,7 @@
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/vcs_plugin_api.hpp>
+#include <modloader/vcs_x64/remote_hook_manager.hpp>
 
 #include <intrin.h>
 
@@ -149,6 +150,7 @@ private:
 };
 
 modloader_plugin_t* g_plugin = nullptr;
+modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
@@ -5757,6 +5759,11 @@ int OnStartup(modloader_plugin_t* data) {
 int OnShutdown(modloader_plugin_t*) {
 
     bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
+    if (g_remote_hook_manager.HasRetainedStates()) {
+        keep_process_resident = true;
+        if (!PinStdVcsasiUntilProcessExit())
+            Log("critical: could not pin std.vcsasi while retired remote hook thunks remain.");
+    }
     if (!StopVcsPluginLoaderThread()) {
         keep_process_resident = true;
         if (!PinStdVcsasiUntilProcessExit())

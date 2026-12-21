@@ -1178,6 +1178,18 @@ void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
 
 
 
+
+void TestDynamicCrtFindFirstVariantRedirects(HMODULE parent) {
+    using ParentStatusProbeFn = DWORD (WINAPI *)(void);
+    const auto probe = reinterpret_cast<ParentStatusProbeFn>(
+        GetProcAddress(parent, "VcsasiParentDynamicCrtFindFirstVariantsProbe"));
+    const DWORD status = probe ? probe() : 0xFFFFFFFFu;
+    std::cout << "[native module tests] dynamic CRT findfirst variants="
+        << status << std::endl;
+    Require((status & 0x80000000u) == 0 && status >= 8,
+        "Dynamic CRT ANSI/wide _findfirst variants did not resolve module-local files.");
+}
+
 void TestDynamicCrtRenameRemoveRedirects(
     HMODULE parent, const std::string& root, const std::string& module_directory) {
     const std::string module_ansi_source =
@@ -1775,6 +1787,7 @@ void TestInstallAndUninstallNativeModule(
         "Could not create CRT enumeration path fixtures.");
 
     TestDynamicCrtAccessStatAndWideDirectoryRedirects(parent, root, module_directory);
+    TestDynamicCrtFindFirstVariantRedirects(parent);
 
     using ParentDiagnosticFn = DWORD (WINAPI *)(void);
     const auto dynamic_crt_findfirst_result = reinterpret_cast<ParentDiagnosticFn>(

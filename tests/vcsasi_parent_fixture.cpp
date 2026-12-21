@@ -822,3 +822,57 @@ DWORD WINAPI VcsasiParentDynamicCrtRenameRemoveProbe(void) {
         return 6;
     return 0;
 }
+
+extern "C" __declspec(dllexport)
+DWORD WINAPI VcsasiParentDynamicCrtFindFirstVariantsProbe(void) {
+    HMODULE crt = GetModuleHandleA("ucrtbase.dll");
+    if (!crt) crt = GetModuleHandleA("msvcrt.dll");
+    if (!crt) return 0x80000001u;
+
+    using FindFirstAFn = intptr_t (__cdecl *)(const char*, void*);
+    using FindFirstWFn = intptr_t (__cdecl *)(const wchar_t*, void*);
+    using FindCloseFn = int (__cdecl *)(intptr_t);
+    auto find_close = reinterpret_cast<FindCloseFn>(
+        GetProcAddress(crt, "_findclose"));
+    if (!find_close) return 0x80000002u;
+
+    const char* ansi_symbols[] = {
+        "_findfirst", "_findfirst64", "_findfirsti64",
+        "_findfirst32", "_findfirst32i64", "_findfirst64i32"
+    };
+    const char* wide_symbols[] = {
+        "_wfindfirst", "_wfindfirst64", "_wfindfirsti64",
+        "_wfindfirst32", "_wfindfirst32i64", "_wfindfirst64i32"
+    };
+    DWORD checked = 0;
+    alignas(16) unsigned char find_data[1024] = {};
+
+    for (const char* symbol : ansi_symbols) {
+        auto find_first = reinterpret_cast<FindFirstAFn>(
+            GetProcAddress(crt, symbol));
+        if (!find_first) continue;
+        std::memset(find_data, 0, sizeof(find_data));
+        const intptr_t handle =
+            find_first("dynamic-crt-enum-module.marker", find_data);
+        if (handle == static_cast<intptr_t>(-1))
+            return 0x80000010u + checked;
+        if (find_close(handle) != 0)
+            return 0x80000020u + checked;
+        ++checked;
+    }
+
+    for (const char* symbol : wide_symbols) {
+        auto find_first = reinterpret_cast<FindFirstWFn>(
+            GetProcAddress(crt, symbol));
+        if (!find_first) continue;
+        std::memset(find_data, 0, sizeof(find_data));
+        const intptr_t handle =
+            find_first(L"dynamic-crt-wide-enum-module.marker", find_data);
+        if (handle == static_cast<intptr_t>(-1))
+            return 0x80000030u + checked;
+        if (find_close(handle) != 0)
+            return 0x80000040u + checked;
+        ++checked;
+    }
+    return checked;
+}

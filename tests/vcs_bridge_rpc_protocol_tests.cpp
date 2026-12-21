@@ -145,11 +145,41 @@ bool TestHeaderValidation() {
     if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
             "responses require a nonzero method ID")) return false;
 
+    MessageHeader cancel{};
+    cancel.magic = kMagic;
+    cancel.major = kMajorVersion;
+    cancel.minor = kMinorVersion;
+    cancel.header_size = static_cast<uint32_t>(sizeof(MessageHeader));
+    cancel.message_kind = Cancel;
+    cancel.request_id = 42;
+    if (!Check(ValidateHeader(cancel, kDefaultMaxPayload),
+            "valid cancellation frame should pass")) return false;
+
+    invalid = cancel;
+    invalid.request_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "cancellation frames require a nonzero request ID")) return false;
+
+    invalid = cancel;
+    invalid.payload_size = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "cancellation frames must not carry a payload")) return false;
+
     invalid = header;
     invalid.message_kind = Cancel;
     invalid.method_id = 1;
     if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
             "cancel frames must not carry a method ID")) return false;
+
+    MessageHeader valid_response = header;
+    valid_response.message_kind = Response;
+    if (!Check(ValidateHeader(valid_response, kDefaultMaxPayload),
+            "valid response frame should pass")) return false;
+
+    invalid = valid_response;
+    invalid.request_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "responses require a nonzero request ID")) return false;
 
     invalid = header;
     invalid.message_kind = Hello;

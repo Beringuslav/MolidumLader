@@ -212,10 +212,11 @@ bool PatchModulePathImports(HMODULE module);
 void RestoreModuleImportPatches(HMODULE module);
 FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol);
 
-// The RPC v2 reader and request writers operate concurrently on the same
-// duplex named-pipe handle. The handle must therefore use true overlapped I/O;
-// synchronous handles serialize ReadFile/WriteFile and deadlock this pattern.
-bool PipeTransfer(HANDLE handle, void* buffer, DWORD size, bool write) {
+// RPC v2 uses a dedicated reader thread while request threads write to the
+// same duplex pipe. Use true overlapped I/O so those operations can coexist.
+bool PipeTransfer(HANDLE handle, void* buffer, DWORD size,
+                  bool write, DWORD& transferred) {
+    transferred = 0;
     if (handle == INVALID_HANDLE_VALUE || (!buffer && size != 0))
         return false;
     if (size == 0)
@@ -226,10 +227,10 @@ bool PipeTransfer(HANDLE handle, void* buffer, DWORD size, bool write) {
     if (!overlapped.hEvent)
         return false;
 
-    DWORD transferred = 0;
+    DWORD completed_bytes = 0;
     BOOL completed = write
-        ? WriteFile(handle, buffer, size, &transferred, &overlapped)
-        : ReadFile(handle, buffer, size, &transferred, &overlapped);
+        ? WriteFile(handle, buffer, size, &completed_bytes, &overlapped)
+        : ReadFile(handle, buffer, size, &completed_bytes, &overlapped);
     if (!completed) {
         const DWORD error = GetLastError();
         if (error != ERROR_IO_PENDING) {
@@ -237,14 +238,15 @@ bool PipeTransfer(HANDLE handle, void* buffer, DWORD size, bool write) {
             return false;
         }
         if (WaitForSingleObject(overlapped.hEvent, INFINITE) != WAIT_OBJECT_0 ||
-            !GetOverlappedResult(handle, &overlapped, &transferred, FALSE)) {
+            !GetOverlappedResult(handle, &overlapped, &completed_bytes, FALSE)) {
             CloseHandle(overlapped.hEvent);
             return false;
         }
     }
 
     CloseHandle(overlapped.hEvent);
-    return transferred == size;
+    transferred = completed_bytes;
+    return true;
 }
 
 bool ReadExact(HANDLE handle, void* data, DWORD size) {
@@ -252,12 +254,10 @@ bool ReadExact(HANDLE handle, void* data, DWORD size) {
     DWORD total = 0;
     while (total < size) {
         DWORD read = 0;
-        if (!PipeTransfer(handle, cursor + total, size - total, false) ||
-            read != 0)
+        if (!PipeTransfer(handle, cursor + total, size - total, false, read) ||
+            read == 0)
             return false;
-        // PipeTransfer completes the whole requested chunk. Keep the loop
-        // structure so callers retain the same exact-transfer contract.
-        total = size;
+        total += read;
     }
     return true;
 }
@@ -266,11 +266,12 @@ bool WriteExact(HANDLE handle, const void* data, DWORD size) {
     const auto* cursor = static_cast<const unsigned char*>(data);
     DWORD total = 0;
     while (total < size) {
+        DWORD written = 0;
         if (!PipeTransfer(handle,
                 const_cast<unsigned char*>(cursor + total),
-                size - total, true))
+                size - total, true, written) || written == 0)
             return false;
-        total = size;
+        total += written;
     }
     return true;
 }
@@ -3860,17 +3861,13 @@ uint32_t __cdecl HostWriteMainMemory(uint64_t address, const void* buffer, uint3
 }
 
 bool ProbeBridgeExports(const char* path) {
-    HostLog("bridge trace: ProbeBridgeExports entered");
     const std::string extended_path =
         vcsml_module_path::ExtendedLengthPathA(path ? path : "");
-    HostLog("bridge trace: loading probe module");
     HMODULE probe = LoadLibraryExA(
         extended_path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
     if (!probe) {
-        HostLog("bridge trace: probe LoadLibraryExA failed");
         return false;
     }
-    HostLog("bridge trace: probe module loaded");
 
     const bool valid =
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_INITIALIZE) != nullptr &&
@@ -3880,7 +3877,6 @@ bool ProbeBridgeExports(const char* path) {
         "bridge trace: probe exports missing");
 
     FreeLibrary(probe);
-    HostLog("bridge trace: probe module released");
     return valid;
 }
 
@@ -3971,9 +3967,7 @@ int Run(const char* pipe_name, const char* module_path) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
 
-    HostLog("bridge trace: before bridge export probe");
     if (!ProbeBridgeExports(module_path)) {
-        HostLog("bridge trace: bridge export probe rejected module");
         send_ready_error(ERROR_PROC_NOT_FOUND);
         StopRpcReader();
         CloseHandle(g_pipe);
@@ -3981,7 +3975,6 @@ int Run(const char* pipe_name, const char* module_path) {
         return 13;
     }
 
-    HostLog("bridge trace: before initial GetGameRoot RPC");
     char game_root_buffer[32768] = {};
     if (!HostGetGameRoot(game_root_buffer,
             static_cast<uint32_t>(sizeof(game_root_buffer)))) {
@@ -3991,7 +3984,6 @@ int Run(const char* pipe_name, const char* module_path) {
         g_pipe = INVALID_HANDLE_VALUE;
         return 17;
     }
-    HostLog("bridge trace: initial GetGameRoot RPC completed");
     g_game_root.assign(game_root_buffer);
     g_translation_directory = translation_directory;
     char windows_directory[MAX_PATH] = {};

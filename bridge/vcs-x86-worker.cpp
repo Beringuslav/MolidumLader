@@ -46,6 +46,8 @@ struct BridgeCallbackHandler {
     uint16_t flags = 0;
     VCSML_BridgeCallbackFn callback = nullptr;
     uint32_t active_calls = 0;
+    bool unregister_in_progress = false;
+    bool host_unregistered = false;
     HANDLE idle_event = nullptr;
 };
 struct CallbackInvocation {
@@ -969,34 +971,70 @@ uint32_t __cdecl HostUnregisterCallback(
     if (!g_rpc_v2_active || callback_id == 0 || registration_token == 0 ||
         g_active_callback_id == callback_id)
         return 0;
-    AcquireSRWLockShared(&g_callback_handlers_lock);
-    const auto found = g_callback_handlers.find(callback_id);
-    const bool matches = found != g_callback_handlers.end() &&
-        found->second.registration_token == registration_token;
-    ReleaseSRWLockShared(&g_callback_handlers_lock);
-    if (!matches) return 0;
-    vcsml_bridge::rpc::CallbackUnregistrationRequest request{};
-    request.registration_token = registration_token;
-    request.callback_id = callback_id;
-    std::vector<unsigned char> response;
-    if (!SendRpcMessage(vcsml_bridge::rpc::MethodUnregisterCallback,
-            &request, sizeof(request), response) || !response.empty())
-        return 0;
-    HANDLE idle_event = nullptr;
+
+    bool host_unregistered = false;
     AcquireSRWLockExclusive(&g_callback_handlers_lock);
-    const auto current = g_callback_handlers.find(callback_id);
-    if (current != g_callback_handlers.end() &&
-        current->second.registration_token == registration_token) {
-        idle_event = current->second.idle_event;
-        g_callback_handlers.erase(current);
+    auto found = g_callback_handlers.find(callback_id);
+    if (found == g_callback_handlers.end() ||
+        found->second.registration_token != registration_token ||
+        found->second.unregister_in_progress) {
+        ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+        return 0;
     }
+    host_unregistered = found->second.host_unregistered;
+    if (!host_unregistered)
+        found->second.unregister_in_progress = true;
     ReleaseSRWLockExclusive(&g_callback_handlers_lock);
-    if (idle_event) {
-        if (WaitForSingleObject(idle_event, 30000) != WAIT_OBJECT_0)
-            return 0; // Keep the callback code mapped if an invocation did not drain.
-        CloseHandle(idle_event);
+
+    if (!host_unregistered) {
+        vcsml_bridge::rpc::CallbackUnregistrationRequest request{};
+        request.registration_token = registration_token;
+        request.callback_id = callback_id;
+        std::vector<unsigned char> response;
+        const bool rpc_ok = SendRpcMessage(
+            vcsml_bridge::rpc::MethodUnregisterCallback,
+            &request, sizeof(request), response) && response.empty();
+
+        AcquireSRWLockExclusive(&g_callback_handlers_lock);
+        found = g_callback_handlers.find(callback_id);
+        if (found == g_callback_handlers.end() ||
+            found->second.registration_token != registration_token) {
+            ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+            return 0;
+        }
+        found->second.unregister_in_progress = false;
+        if (rpc_ok)
+            found->second.host_unregistered = true;
+        ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+        if (!rpc_ok) return 0;
     }
-    return 1;
+
+    // The host no longer emits new events for this token. Keep the local
+    // callback entry until all invocations already dispatched by the worker
+    // have drained. The active_calls check and erase happen under one lock so
+    // a dispatcher cannot start between a signaled event and map removal.
+    for (;;) {
+        HANDLE idle_event = nullptr;
+        AcquireSRWLockExclusive(&g_callback_handlers_lock);
+        found = g_callback_handlers.find(callback_id);
+        if (found == g_callback_handlers.end() ||
+            found->second.registration_token != registration_token) {
+            ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+            return 0;
+        }
+        if (found->second.active_calls == 0) {
+            idle_event = found->second.idle_event;
+            g_callback_handlers.erase(found);
+            ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+            if (idle_event) CloseHandle(idle_event);
+            return 1;
+        }
+        idle_event = found->second.idle_event;
+        ReleaseSRWLockExclusive(&g_callback_handlers_lock);
+
+        if (!idle_event || WaitForSingleObject(idle_event, 30000) != WAIT_OBJECT_0)
+            return 0; // Keep the handler and callback code mapped for a retry.
+    }
 }
 
 uint32_t __cdecl HostInvokeService(

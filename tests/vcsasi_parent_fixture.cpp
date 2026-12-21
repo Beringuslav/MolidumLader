@@ -393,9 +393,9 @@ BOOL WINAPI VcsasiParentDynamicCrtWFindFirstProbe(void) {
 }
 
 extern "C" __declspec(dllexport)
-BOOL WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
+DWORD WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
     HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
-    if (!kernel32) return FALSE;
+    if (!kernel32) return 1;
 
     using CreateFileAFn = HANDLE (WINAPI*)(
         LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -428,50 +428,50 @@ BOOL WINAPI VcsasiParentDynamicWinApiExtendedProbe(void) {
         GetProcAddress(kernel32, "GetPrivateProfileStringA"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
         !move_file || !delete_file || !write_profile || !read_profile)
-        return FALSE;
+        return 2;
 
     HANDLE source = create_file("dynamic-winapi-source.marker", GENERIC_WRITE,
         FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (source == INVALID_HANDLE_VALUE) return FALSE;
+    if (source == INVALID_HANDLE_VALUE) return 3;
     static const char payload[] = "dynamic-winapi";
     DWORD written = 0;
     const BOOL write_ok = WriteFile(source, payload,
         static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr);
     CloseHandle(source);
-    if (!write_ok || written != sizeof(payload) - 1) return FALSE;
+    if (!write_ok || written != sizeof(payload) - 1) return 4;
 
     if (!copy_file("dynamic-winapi-source.marker",
-            "dynamic-winapi-copy.marker", FALSE)) return FALSE;
+            "dynamic-winapi-copy.marker", FALSE)) return 5;
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
     if (!get_attributes("dynamic-winapi-copy.marker",
-            GetFileExInfoStandard, &attributes)) return FALSE;
+            GetFileExInfoStandard, &attributes)) return 6;
 
     WIN32_FIND_DATAA find_data{};
     HANDLE search = find_first("dynamic-winapi-copy.marker",
         FindExInfoStandard, &find_data, FindExSearchNameMatch, nullptr, 0);
-    if (search == INVALID_HANDLE_VALUE) return FALSE;
+    if (search == INVALID_HANDLE_VALUE) return 7;
     const BOOL found = std::strcmp(find_data.cFileName,
         "dynamic-winapi-copy.marker") == 0;
     FindClose(search);
-    if (!found) return FALSE;
+    if (!found) return 8;
 
     if (!move_file("dynamic-winapi-copy.marker",
-            "dynamic-winapi-moved.marker", MOVEFILE_REPLACE_EXISTING)) return FALSE;
-    if (!delete_file("dynamic-winapi-moved.marker")) return FALSE;
+            "dynamic-winapi-moved.marker", MOVEFILE_REPLACE_EXISTING)) return 9;
+    if (!delete_file("dynamic-winapi-moved.marker")) return 10;
 
     if (!write_profile("dynamic", "key", "value", "dynamic-winapi.ini"))
-        return FALSE;
+        return 11;
     char value[32] = {};
     const DWORD length = read_profile("dynamic", "key", "", value,
         static_cast<DWORD>(sizeof(value)), "dynamic-winapi.ini");
-    if (length != 5 || std::strcmp(value, "value") != 0) return FALSE;
-    return delete_file("dynamic-winapi.ini");
+    if (length != 5 || std::strcmp(value, "value") != 0) return 12;
+    return 0;
 }
 
 extern "C" __declspec(dllexport)
-BOOL WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
+DWORD WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
     HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
-    if (!kernel32) return FALSE;
+    if (!kernel32) return 101;
 
     using CreateFileWFn = HANDLE (WINAPI*)(
         LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -504,44 +504,44 @@ BOOL WINAPI VcsasiParentDynamicWinApiWideExtendedProbe(void) {
         GetProcAddress(kernel32, "GetPrivateProfileStringW"));
     if (!create_file || !copy_file || !get_attributes || !find_first ||
         !move_file || !delete_file || !write_profile || !read_profile)
-        return FALSE;
+        return 102;
 
     HANDLE source = create_file(L"dynamic-winapi-wide-source.marker", GENERIC_WRITE,
         FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (source == INVALID_HANDLE_VALUE) return FALSE;
+    if (source == INVALID_HANDLE_VALUE) return 103;
     static const char payload[] = "dynamic-winapi-wide";
     DWORD written = 0;
     const BOOL write_ok = WriteFile(source, payload,
         static_cast<DWORD>(sizeof(payload) - 1), &written, nullptr);
     CloseHandle(source);
-    if (!write_ok || written != sizeof(payload) - 1) return FALSE;
+    if (!write_ok || written != sizeof(payload) - 1) return 104;
 
     if (!copy_file(L"dynamic-winapi-wide-source.marker",
-            L"dynamic-winapi-wide-copy.marker", FALSE)) return FALSE;
+            L"dynamic-winapi-wide-copy.marker", FALSE)) return 105;
     WIN32_FILE_ATTRIBUTE_DATA attributes{};
     if (!get_attributes(L"dynamic-winapi-wide-copy.marker",
-            GetFileExInfoStandard, &attributes)) return FALSE;
+            GetFileExInfoStandard, &attributes)) return 106;
 
     WIN32_FIND_DATAW find_data{};
     HANDLE search = find_first(L"dynamic-winapi-wide-copy.marker",
         FindExInfoStandard, &find_data, FindExSearchNameMatch, nullptr, 0);
-    if (search == INVALID_HANDLE_VALUE) return FALSE;
+    if (search == INVALID_HANDLE_VALUE) return 107;
     const BOOL found = std::wcscmp(find_data.cFileName,
         L"dynamic-winapi-wide-copy.marker") == 0;
     FindClose(search);
-    if (!found) return FALSE;
+    if (!found) return 108;
 
     if (!move_file(L"dynamic-winapi-wide-copy.marker",
-            L"dynamic-winapi-wide-moved.marker", MOVEFILE_REPLACE_EXISTING)) return FALSE;
-    if (!delete_file(L"dynamic-winapi-wide-moved.marker")) return FALSE;
+            L"dynamic-winapi-wide-moved.marker", MOVEFILE_REPLACE_EXISTING)) return 109;
+    if (!delete_file(L"dynamic-winapi-wide-moved.marker")) return 110;
 
     if (!write_profile(L"dynamic", L"key", L"value", L"dynamic-winapi-wide.ini"))
-        return FALSE;
+        return 111;
     wchar_t value[32] = {};
     const DWORD length = read_profile(L"dynamic", L"key", L"", value,
         static_cast<DWORD>(sizeof(value) / sizeof(value[0])),
         L"dynamic-winapi-wide.ini");
-    if (length != 5 || std::wcscmp(value, L"value") != 0) return FALSE;
-    return delete_file(L"dynamic-winapi-wide.ini");
+    if (length != 5 || std::wcscmp(value, L"value") != 0) return 112;
+    return 0;
 }
 

@@ -1279,13 +1279,24 @@ void TestInstallAndUninstallNativeModule(
         (root + "dynamic-runtime-wide.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
         "Dynamically resolved CreateFileW wrote into the game root.");
 
-    const auto dynamic_winapi_extended_probe = reinterpret_cast<ParentDynamicProbeFn>(
+    using ParentStatusProbeFn = DWORD (WINAPI *)(void);
+    const auto dynamic_winapi_extended_probe = reinterpret_cast<ParentStatusProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicWinApiExtendedProbe"));
-    Require(dynamic_winapi_extended_probe && dynamic_winapi_extended_probe() != FALSE,
-        "Dynamically resolved WinAPI CopyFile/MoveFileEx/FindFirstFileEx/GetFileAttributesEx/profile APIs failed.");
+    const DWORD dynamic_winapi_status = dynamic_winapi_extended_probe
+        ? dynamic_winapi_extended_probe() : MAXDWORD;
+    std::cout << "[native module tests] dynamic WinAPI extended status="
+        << dynamic_winapi_status << std::endl;
+    Require(dynamic_winapi_status == 0,
+        "Dynamically resolved ANSI WinAPI extended probe failed at stage " +
+            std::to_string(dynamic_winapi_status));
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-winapi.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA((root + "dynamic-winapi.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved WritePrivateProfileStringA did not create its new INI in the module directory.");
+    DeleteFileA((module_directory + "\\dynamic-winapi.ini").c_str());
     const char* dynamic_winapi_files[] = {
         "dynamic-winapi-source.marker", "dynamic-winapi-copy.marker",
-        "dynamic-winapi-moved.marker", "dynamic-winapi.ini"
+        "dynamic-winapi-moved.marker"
     };
     for (const char* name : dynamic_winapi_files) {
         const std::string module_path = module_directory + "\\" + name;
@@ -1301,14 +1312,23 @@ void TestInstallAndUninstallNativeModule(
         }
     }
 
-    const auto dynamic_winapi_wide_extended_probe = reinterpret_cast<ParentDynamicProbeFn>(
+    const auto dynamic_winapi_wide_extended_probe = reinterpret_cast<ParentStatusProbeFn>(
         GetProcAddress(parent, "VcsasiParentDynamicWinApiWideExtendedProbe"));
-    Require(dynamic_winapi_wide_extended_probe &&
-            dynamic_winapi_wide_extended_probe() != FALSE,
-        "Dynamically resolved wide WinAPI CopyFile/MoveFileEx/FindFirstFileEx/GetFileAttributesEx/profile APIs failed.");
+    const DWORD dynamic_winapi_wide_status = dynamic_winapi_wide_extended_probe
+        ? dynamic_winapi_wide_extended_probe() : MAXDWORD;
+    std::cout << "[native module tests] dynamic WinAPI wide extended status="
+        << dynamic_winapi_wide_status << std::endl;
+    Require(dynamic_winapi_wide_status == 0,
+        "Dynamically resolved wide WinAPI extended probe failed at stage " +
+            std::to_string(dynamic_winapi_wide_status));
+    Require(GetFileAttributesA(
+        (module_directory + "\\dynamic-winapi-wide.ini").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA((root + "dynamic-winapi-wide.ini").c_str()) == INVALID_FILE_ATTRIBUTES,
+        "Dynamically resolved WritePrivateProfileStringW did not create its new INI in the module directory.");
+    DeleteFileA((module_directory + "\\dynamic-winapi-wide.ini").c_str());
     const char* dynamic_winapi_wide_files[] = {
         "dynamic-winapi-wide-source.marker", "dynamic-winapi-wide-copy.marker",
-        "dynamic-winapi-wide-moved.marker", "dynamic-winapi-wide.ini"
+        "dynamic-winapi-wide-moved.marker"
     };
     for (const char* name : dynamic_winapi_wide_files) {
         const std::string module_path = module_directory + "\\" + name;

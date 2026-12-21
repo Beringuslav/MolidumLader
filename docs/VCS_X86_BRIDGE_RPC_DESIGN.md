@@ -27,7 +27,7 @@ RPC v2 uses a distinct fixed-width envelope. All integer fields are little-endia
 | message_kind | u32 | HELLO, REQUEST, RESPONSE, EVENT, CANCEL, or PROTOCOL_ERROR. |
 | flags | u32 | Defined flags only; unknown mandatory flags cause rejection. |
 | payload_size | u32 | Exact payload byte count, bounded by the negotiated maximum. |
-| request_id | u64 | Nonzero for a request/response pair; zero for unsolicited events and connection control. |
+| request_id | u64 | Nonzero for a request/response pair and for a callback EVENT that expects a result; zero for unsolicited events and connection control. |
 | method_id | u32 | Stable numeric method identifier. |
 | reserved | u32 | Must be zero in this revision. |
 
@@ -76,7 +76,7 @@ Errors may include a bounded diagnostic string, but callers branch on the numeri
 
 Callbacks are registered by the worker using a callback ID and descriptor. The host stores the registration against the worker connection and returns an opaque registration token. Unregistration invalidates the token and prevents new deliveries; in-flight deliveries are drained or cancelled before the worker is released.
 
-The host delivers callbacks as EVENT frames. An event contains the registration token, callback ID, invocation ID, and typed arguments. A callback result is returned as a correlated response. Callback IDs are scoped to one worker connection and cannot be reused while an invocation is in flight.
+The host delivers callbacks as EVENT frames. An event contains the registration token, callback ID, and typed arguments. When a result is required, the EVENT carries a nonzero request_id; the worker returns a RESPONSE with that same ID and the callback-result method ID. Notifications that do not expect a result use request_id zero. Callback IDs are scoped to one worker connection and cannot be reused while an invocation is in flight.
 
 The transport reader never executes plugin code. It validates and demultiplexes frames, then queues callback work to a dedicated callback executor. This allows a callback to call a host service without deadlocking the pipe reader. Callback execution is serialized by default; concurrent execution requires an explicit thread-safe declaration by the module.
 
@@ -128,7 +128,42 @@ Worker termination, pipe closure, malformed frames, callback timeout, host shutd
 
 The bridge does not grant arbitrary remote code execution. Memory services remain explicitly bounded and validated; hook operations require registered capabilities and host-side policy checks.
 
-## 9. Implementation sequence and acceptance tests
+## 9. B0 audit — current ABI v1
+
+The following describes the implementation at the Etap B starting point (branch Molidum, commit 58c83f97c6ffe61f380a71afbeb93f039e021b50). It is an audit of the existing code, not a claim that the v2 design is implemented.
+
+### Wire and call flow
+
+- The v1 wire header is 20 bytes: five 32-bit fields (magic, version, type, payload_size, request_id). The protocol magic is VCML, the wire version is 1, and responses set the high response bit in type.
+- The v1 payload ceiling is 64 KiB. Message types are a fixed enum; there is no generic method ID, typed argument descriptor, result schema, or method registry.
+- The x86 worker allocates a 32-bit request ID and performs a complete write-then-read exchange inside one exclusive SRW lock. Only one request/response can be outstanding on a worker connection. The request ID counter has no explicit wraparound handling.
+- The x64 host starts one BridgeHostThread per worker. That thread reads one complete request, dispatches a fixed switch statement, and writes its response before reading the next request.
+- Host responses and the shutdown command share the same byte stream. The host has a separate write lock so response frames and shutdown frames do not interleave.
+- The worker's main thread runs the plugin Tick callback and polls for the host Shutdown command between ticks. A synchronous host-service call blocks that worker thread until its response arrives. While waiting, the worker recognizes Shutdown and defers it; there is no general unsolicited-event dispatcher.
+- The only current host-to-worker control command is Shutdown. There is no host-initiated callback/event registry and no correlated callback-result path.
+
+### Existing ABI surface
+
+- The x86 DLL exports VCSML_BridgeInitialize, VCSML_BridgeTick, and VCSML_BridgeShutdown. These callbacks execute in the isolated x86 worker process, not in the x64 game process.
+- VCSML_BridgeHostAPI is a size-prefixed ABI v1 table. The first three entries are log, read_game_file, and get_game_root; later services are optional tail fields guarded by the size member.
+- Existing host services cover logging, game-root and module-path queries, VCSFS-aware game-file resolution/read, module-local file read/write, x64 executable/module metadata, and bounded main-image/module/process memory operations.
+- The memory services transfer address values as 64-bit integers and data buffers as bytes. They do not invoke x64 functions and do not convert an x86 function pointer into an x64 callable address.
+- The worker applies its path-import translation to supported Win32, CRT, D3DX, D3DCompiler, and BASS path APIs, including recognized dynamically resolved exports. This is a path compatibility layer, not a general RPC call translator.
+
+### Lifetime, locking, and current tests
+
+- The host creates a local-only named pipe with remote clients rejected, launches the worker process, completes the HELLO handshake, then starts the host request thread. The handshake identifies the module path; the current startup path does not establish a general authenticated RPC session or a negotiated method capability table.
+- The worker loads the x86 DLL and its dependencies, runs initialization, periodically calls Tick, and invokes Shutdown before unloading on the normal stop path.
+- If the worker process or host thread cannot be stopped safely, the host retains the worker state and handles rather than freeing state that may still be in use.
+- Existing bridge integration tests cover the v1 handshake and service exchange, module/game path behavior, module-file persistence, initialization/tick/shutdown behavior, and rejection of an x86 DLL without the bridge exports.
+- The workflow also runs separate x64 inline-hook unit tests. Those tests validate the existing x64 hook helper; they do not prove that an x86 worker can register or execute a hook in the VCS process.
+- Current bridge tests do not establish concurrent outstanding RPC calls, host-to-worker callbacks, callback reentrancy, request cancellation, mixed-version negotiation, or bridge-managed x64 hook installation/removal. These remain Etap B work.
+
+### B0 conclusions
+
+The existing v1 path is a useful, working service tunnel and must remain intact. It is not yet a universal RPC system. In particular, adding callbacks on top of the current single-threaded read/write exchange would deadlock or race unless the transport is first changed to demultiplex frames and execute plugin callbacks away from the reader thread. Likewise, hook execution must be implemented as an x64-owned detour plus a typed callback contract; an x86 address cannot be installed as an x64 detour.
+
+## 10. Implementation sequence and acceptance tests
 
 Implementation is split into independently testable changes. Each commit must pass the complete GitHub Actions workflow before the next change begins.
 

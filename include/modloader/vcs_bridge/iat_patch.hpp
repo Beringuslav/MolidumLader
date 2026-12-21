@@ -36,6 +36,18 @@ struct Patch {
     const char* symbol = nullptr;
 };
 
+inline bool ReservePatchRecord(std::vector<Patch>& patches) noexcept {
+    // Reserve before changing an IAT slot. Patch is trivially copyable, so
+    // push_back cannot allocate or throw after this succeeds.
+    try {
+        if (patches.size() == patches.max_size()) return false;
+        patches.reserve(patches.size() + 1);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 inline bool RangeInside(std::size_t offset, std::size_t length, std::size_t image_size) {
     return offset <= image_size && length <= image_size - offset;
 }
@@ -159,6 +171,9 @@ inline bool Apply(HMODULE module, const char* library, const char* symbol,
             return true;
         }
         if (*slot == replacement) return true;
+        // A failed vector allocation after the IAT write would leave an
+        // untracked patch. Secure the bookkeeping capacity first.
+        if (!ReservePatchRecord(patches)) return false;
 
         DWORD old_protection = 0;
         if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old_protection))
@@ -195,6 +210,9 @@ inline bool ApplyAnyLibrary(HMODULE module, const char* symbol,
             if (imported_address == 0 || *slot != imported_address) return true;
         }
         if (*slot == replacement) return true;
+        // A failed vector allocation after the IAT write would leave an
+        // untracked patch. Secure the bookkeeping capacity first.
+        if (!ReservePatchRecord(patches)) return false;
 
         DWORD old_protection = 0;
         if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old_protection))

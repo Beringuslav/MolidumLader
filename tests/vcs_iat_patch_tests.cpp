@@ -16,6 +16,21 @@ void Require(bool value, const char* message) {
 }
 
 
+void TestPatchRecordReservation() {
+    std::vector<vcsml_iat::Patch> patches;
+    Require(vcsml_iat::ReservePatchRecord(patches),
+        "Could not reserve the first IAT patch record.");
+    Require(patches.capacity() >= 1 && patches.empty(),
+        "IAT patch record reservation changed entries or failed to reserve capacity.");
+    patches.push_back(vcsml_iat::Patch{});
+    const std::size_t old_capacity = patches.capacity();
+    Require(vcsml_iat::ReservePatchRecord(patches),
+        "Could not reserve capacity for a subsequent IAT patch record.");
+    Require(patches.capacity() >= 2 && patches.size() == 1 &&
+            patches.capacity() >= old_capacity,
+        "Subsequent IAT patch reservation corrupted existing records.");
+}
+
 void TestModuleScopedRestore() {
     auto* slots = static_cast<ULONG_PTR*>(VirtualAlloc(
         nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
@@ -127,6 +142,7 @@ void TestBoundImportWithoutOriginalThunk() {
 int main() {
     try {
         TestBoundImportWithoutOriginalThunk();
+        TestPatchRecordReservation();
         TestModuleScopedRestore();
 
         std::cout << "VCS x64 IAT patch tests passed.\n";

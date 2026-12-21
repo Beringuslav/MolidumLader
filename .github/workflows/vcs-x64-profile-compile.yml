@@ -358,3 +358,14 @@ jobs:
           path: build/vcs-x64/**
           if-no-files-found: error
           include-hidden-files: true
+
+      - name: Package bridge-aware x86 in-game integration fixture
+        shell: pwsh
+        run: |
+          ./tools/package-vcs-x86-bridge-fixture.ps1
+      - name: Upload bridge-aware x86 in-game integration fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcs-x86-bridge-integration-fixture
+          path: build/vcs-x86-bridge-integration/**
+          if-no-files-found: error

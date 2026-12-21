@@ -1174,39 +1174,51 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     }
 
     // Exercise LoadLibrary fallback when the DLL exists only beside this mod.
+    // CI may override the path to exercise an external dependency directory;
+    // the in-game fixture defaults to the dependency shipped beside this DLL.
     char module_dependency_path[MAX_PATH] = {};
     const DWORD module_dependency_path_length = GetEnvironmentVariableA(
         "VCSML_BRIDGE_TEST_MODULE_DEPENDENCY", module_dependency_path,
         static_cast<DWORD>(sizeof(module_dependency_path)));
     if (module_dependency_path_length >= sizeof(module_dependency_path))
         return 84;
+    std::string dependency_full_path;
     if (module_dependency_path_length) {
-        const std::string dependency_full_path(module_dependency_path);
-        const std::size_t dependency_separator =
-            dependency_full_path.find_last_of("\\\\/");
-        if (dependency_separator == std::string::npos ||
-            dependency_separator + 1 >= dependency_full_path.size())
+        dependency_full_path.assign(module_dependency_path);
+    } else {
+        const std::string module_full_path(g_module_path);
+        const std::size_t module_separator =
+            module_full_path.find_last_of("\\\\/");
+        if (module_separator == std::string::npos)
             return 84;
-        const std::string dependency_name =
-            dependency_full_path.substr(dependency_separator + 1);
-
-        const std::wstring dependency_name_w(
-            dependency_name.begin(), dependency_name.end());
-        if (!VerifyLoadedDependency(
-                LoadLibraryA(dependency_name.c_str()), dependency_full_path))
-            return 86;
-        if (!VerifyLoadedDependency(
-                LoadLibraryW(dependency_name_w.c_str()), dependency_full_path))
-            return 87;
-        if (!VerifyLoadedDependency(
-                LoadLibraryExA(dependency_name.c_str(), nullptr, 0),
-                dependency_full_path))
-            return 88;
-        if (!VerifyLoadedDependency(
-                LoadLibraryExW(dependency_name_w.c_str(), nullptr, 0),
-                dependency_full_path))
-            return 89;
+        dependency_full_path =
+            module_full_path.substr(0, module_separator + 1) +
+            "bridge_dependency_x86.dll";
     }
+    const std::size_t dependency_separator =
+        dependency_full_path.find_last_of("\\\\/");
+    if (dependency_separator == std::string::npos ||
+        dependency_separator + 1 >= dependency_full_path.size())
+        return 84;
+    const std::string dependency_name =
+        dependency_full_path.substr(dependency_separator + 1);
+
+    const std::wstring dependency_name_w(
+        dependency_name.begin(), dependency_name.end());
+    if (!VerifyLoadedDependency(
+            LoadLibraryA(dependency_name.c_str()), dependency_full_path))
+        return 86;
+    if (!VerifyLoadedDependency(
+            LoadLibraryW(dependency_name_w.c_str()), dependency_full_path))
+        return 87;
+    if (!VerifyLoadedDependency(
+            LoadLibraryExA(dependency_name.c_str(), nullptr, 0),
+            dependency_full_path))
+        return 88;
+    if (!VerifyLoadedDependency(
+            LoadLibraryExW(dependency_name_w.c_str(), nullptr, 0),
+            dependency_full_path))
+        return 89;
 
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)

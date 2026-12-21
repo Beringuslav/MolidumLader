@@ -328,6 +328,10 @@ The current branch has passing CI coverage for the following Etap B integration 
 - The module integration test repeats normal x86 worker install/uninstall cycles, then force-terminates a worker after initialization and verifies cleanup.
 - The same bridge-aware x86 sample is loaded once as an ASI and once as a standalone DLL.
 
-Remaining B6 gap: the test suite validates CANCEL frame rules, but does not yet force a host-service call to exceed its RPC timeout and assert the resulting CANCEL exchange end to end. B6 must not be marked complete until that case is covered.
+## B6 completion — end-to-end RPC cancellation
 
-B7 and the overall stage are also not complete: no test in this checkpoint replaces testing the finished bridge in the actual VCS x64 game process. A passing CI workflow or isolated worker smoke test is not proof of in-game compatibility.
+B6 is complete. Workflow #992 (https://github.com/Beringuslav/MolidumLader/actions/runs/50913967892), commit 772d0a48f950717b7eaa1e520f558c77d13dec9a, finished with the complete workflow conclusion SUCCESS. All 43 workflow steps passed, including the x86 bridge IPC smoke test and the final VCS x64 core/package verification.
+
+The cancellation test builds a dedicated x86 worker with a 1000 ms RPC deadline (the production worker retains its 30000 ms default). The test host deliberately holds ServiceGetGameRoot beyond that deadline, then validates the received CANCEL frame against the pending request: valid RPC header, matching 64-bit request ID, method_id=0, and payload_size=0. The #992 log records "verified RPC CANCEL for request=67"; the same run also records "VCS x86 bridge IPC smoke test passed." The worker's expected cancellation failure is asserted by the sample rather than treated as a successful service response. This closes the B6 end-to-end cancellation gap.
+
+B7 and the overall stage remain incomplete until the bridge-aware x86 sample runs inside the actual GTA Vice City Stories 20th Anniversary Edition x64 process with the production Mod Loader core, std.vcsasi, std.vcsfs, and packaged worker. The in-game fixture artifact and its test procedure are documented in docs/VCS_X86_BRIDGE_B7_IN_GAME_TEST.md. A green isolated IPC test is not a substitute for that game-process validation.

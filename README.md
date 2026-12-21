@@ -42,6 +42,7 @@ The VCS work is separated into target-specific components:
 - `bridge/` and `include/modloader/vcs_bridge/` — explicit IPC bridge for compatible x86 modules; this is not transparent in-process loading of arbitrary 32-bit ASI/DLL files.
 - `docs/UPSTREAM_FEATURE_PARITY_AUDIT.md` — source-backed checklist of original Mod Loader features and remaining VCS port gaps.
 - `docs/VCS_PLUGIN_API_COMPATIBILITY.md` — native x64 VCS plugin API v2/v3 ABI, context, lifetime, and compatibility details.
+- `docs/VCS_X86_BRIDGE_B7_IN_GAME_TEST.md` — B7 in-game validation procedure for the bridge-aware x86 integration fixture.
 
 
 

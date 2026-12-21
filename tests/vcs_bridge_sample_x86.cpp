@@ -276,16 +276,28 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
     if (!VerifyConcurrentRpcCalls()) return 120;
 
-    if (host->size < offsetof(VCSML_BridgeHostAPI, unregister_callback) +
-            sizeof(host->unregister_callback) ||
-        !host->register_callback || !host->unregister_callback)
+    const bool callback_api_present =
+        host->size >= offsetof(VCSML_BridgeHostAPI, unregister_callback) +
+            sizeof(host->unregister_callback);
+    if (callback_api_present &&
+        ((host->register_callback == nullptr) !=
+            (host->unregister_callback == nullptr)))
         return 121;
+
+    // Callback execution is exercised by the dedicated RPC IPC host, which
+    // advertises FeatureCallbacks and sends a correlated EVENT. The production
+    // host must leave these optional entries null until it has a real event
+    // source; registration-only support is not reported as callback support.
     uint64_t callback_token = 0;
-    if (!host->register_callback(0xB3B3u, 0,
+    const bool callback_api_available = callback_api_present &&
+        host->register_callback && host->unregister_callback;
+    if (callback_api_available &&
+        (!host->register_callback(0xB3B3u, 0,
             static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ValueHeader) +
                 sizeof(uint32_t)),
-            &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0)
+            &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0))
         return 122;
+
     char file_data[64] = {};
     const uint32_t file_size = g_host->read_game_file(
         "bridge_probe.txt", file_data, sizeof(file_data));
@@ -293,9 +305,12 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (file_size != sizeof(expected) - 1 ||
         std::memcmp(file_data, expected, sizeof(expected) - 1) != 0)
         return 3;
-    if (InterlockedCompareExchange(&g_callback_probe_completed, 0, 0) != 1)
-        return 124;
-    if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
+
+    if (callback_api_available) {
+        if (InterlockedCompareExchange(&g_callback_probe_completed, 0, 0) != 1)
+            return 124;
+        if (!host->unregister_callback(0xB3B3u, callback_token)) return 125;
+    }
 
     if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +
             sizeof(host->resolve_game_file_path) ||

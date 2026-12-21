@@ -4373,8 +4373,10 @@ int Run(const char* pipe_name, const char* module_path) {
     host.read_process_memory = &HostReadProcessMemory;
     host.write_process_memory = &HostWriteProcessMemory;
     host.resolve_game_file_path = &HostResolveGameFilePath;
-    host.register_callback = &HostRegisterCallback;
-    host.unregister_callback = &HostUnregisterCallback;
+    if ((g_rpc_features & vcsml_bridge::rpc::FeatureCallbacks) != 0) {
+        host.register_callback = &HostRegisterCallback;
+        host.unregister_callback = &HostUnregisterCallback;
+    }
 
     bool initialize_called = false;
     int init_result = 0;

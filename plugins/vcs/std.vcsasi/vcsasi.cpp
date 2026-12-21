@@ -4618,9 +4618,11 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
     offer.max_major = vcsml_bridge::rpc::kMajorVersion;
     offer.min_minor = vcsml_bridge::rpc::kMinorVersion;
     offer.max_minor = vcsml_bridge::rpc::kMinorVersion;
-    offer.supported_features =
-        vcsml_bridge::rpc::FeatureRequestMultiplexing |
-        vcsml_bridge::rpc::FeatureCallbacks;
+    // The production host currently supports multiplexed RPC and callback
+    // registration bookkeeping, but has no general game-event source that can
+    // invoke worker callbacks. Do not advertise FeatureCallbacks until that
+    // host-side delivery path is implemented and covered by integration tests.
+    offer.supported_features = vcsml_bridge::rpc::FeatureRequestMultiplexing;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;

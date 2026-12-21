@@ -398,6 +398,38 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         GetFileAttributesA(resolved_game_path) == INVALID_FILE_ATTRIBUTES)
         return 23;
 
+    if (invoke_service_present) {
+        const char requested_path[] = "bridge_resolve_probe.txt";
+        vcsml_bridge::rpc::ValueHeader path_argument{};
+        path_argument.field_id = 1;
+        path_argument.value_type = vcsml_bridge::rpc::ValueUtf8;
+        path_argument.value_size = sizeof(requested_path) - 1;
+        unsigned char typed_arguments[sizeof(path_argument) + sizeof(requested_path) - 1] = {};
+        std::memcpy(typed_arguments, &path_argument, sizeof(path_argument));
+        std::memcpy(typed_arguments + sizeof(path_argument),
+            requested_path, sizeof(requested_path) - 1);
+        unsigned char typed_result[sizeof(vcsml_bridge::rpc::ValueHeader) + MAX_PATH] = {};
+        uint32_t typed_result_size = 0;
+        if (!host->invoke_service(vcsml_bridge::rpc::ServiceResolveGameFilePath,
+                vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
+                typed_arguments, sizeof(typed_arguments), 1,
+                typed_result, sizeof(typed_result), &typed_result_size) ||
+            !vcsml_bridge::rpc::ValidateValueSequence(
+                typed_result, typed_result_size, 1) ||
+            typed_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+            return 129;
+        vcsml_bridge::rpc::ValueHeader resolved_value{};
+        std::memcpy(&resolved_value, typed_result, sizeof(resolved_value));
+        if (resolved_value.field_id != 1 ||
+            resolved_value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+            resolved_value.value_size != typed_result_size -
+                sizeof(vcsml_bridge::rpc::ValueHeader) ||
+            resolved_value.value_size != std::strlen(resolved_game_path) ||
+            std::memcmp(typed_result + sizeof(resolved_value),
+                resolved_game_path, resolved_value.value_size) != 0)
+            return 130;
+    }
+
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)
         return 25;
     if (GetFileAttributesA("bridge_resolve_probe.txt") == INVALID_FILE_ATTRIBUTES ||

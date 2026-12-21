@@ -990,7 +990,11 @@ uint32_t __cdecl HostInvokeService(
     if (result_size) *result_size = 0;
     if (!g_rpc_v2_active || service_id == 0 || !result_size ||
         (arguments_size != 0 && !arguments) ||
-        (result_capacity != 0 && !result))
+        (result_capacity != 0 && !result) ||
+        arguments_size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::CallPrefix) ||
+        !vcsml_bridge::rpc::ValidateValueSequence(
+            arguments, arguments_size, argument_count))
         return 0;
 
     vcsml_bridge::rpc::CallPrefix prefix{};

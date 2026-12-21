@@ -4641,6 +4641,8 @@ bool AppendBridgeTypedValue(
     uint32_t field_id, uint16_t value_type, const void* value,
     uint32_t value_size, std::vector<unsigned char>& output) {
     if ((value_size != 0 && !value) ||
+        value_size > vcsml_bridge::rpc::kDefaultMaxPayload -
+            sizeof(vcsml_bridge::rpc::ValueHeader) ||
         output.size() > vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::ValueHeader) - value_size)
         return false;
@@ -4713,6 +4715,7 @@ struct BridgeRpcServiceDescriptor {
     uint32_t service_id;
     uint16_t descriptor_version;
     uint16_t argument_count;
+    uint16_t result_count;
     uint32_t max_argument_size;
     uint32_t max_result_size;
     bool (*handler)(BridgeWorker*, const void*, uint32_t,
@@ -4721,10 +4724,10 @@ struct BridgeRpcServiceDescriptor {
 
 const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
     {vcsml_bridge::rpc::ServiceGetGameRoot,
-        vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 0, 4096,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 1, 0, 4096,
         &BridgeRpcServiceGetGameRoot},
     {vcsml_bridge::rpc::ServiceResolveGameFilePath,
-        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 2048, 32768,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 1, 2048, 32768,
         &BridgeRpcServiceResolveGameFilePath}
 };
 
@@ -4751,8 +4754,8 @@ bool DispatchBridgeRpcService(
     const void* arguments = argument_size
         ? payload.data() + sizeof(prefix) : nullptr;
     if (prefix.descriptor_version != descriptor->descriptor_version ||
-        prefix.argument_count != descriptor->argument_count ||
-        prefix.call_flags != 0 ||
+        !vcsml_bridge::rpc::ValidateCallPrefix(
+            prefix, descriptor->argument_count) ||
         argument_size > descriptor->max_argument_size ||
         !vcsml_bridge::rpc::ValidateValueSequence(
             arguments, argument_size, descriptor->argument_count))
@@ -4772,7 +4775,7 @@ bool DispatchBridgeRpcService(
     }
     if (!vcsml_bridge::rpc::ValidateValueSequence(
             response.empty() ? nullptr : response.data(),
-            static_cast<uint32_t>(response.size()), 1)) {
+            static_cast<uint32_t>(response.size()), descriptor->result_count)) {
         status = vcsml_bridge::rpc::StatusProtocolFailure;
         response.clear();
         return true;

@@ -427,6 +427,70 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
+        case vcsml_bridge::rpc::ServiceResolveGameFilePath: {
+            if (!using_rpc_v2 ||
+                payload.size() < sizeof(vcsml_bridge::rpc::CallPrefix) +
+                    sizeof(vcsml_bridge::rpc::ValueHeader))
+                return false;
+            vcsml_bridge::rpc::CallPrefix call{};
+            std::memcpy(&call, payload.data(), sizeof(call));
+            if (!vcsml_bridge::rpc::ValidateCallPrefix(call, 1))
+                return false;
+            const unsigned char* argument_bytes =
+                payload.data() + sizeof(call);
+            const uint32_t argument_size = static_cast<uint32_t>(
+                payload.size() - sizeof(call));
+            if (!vcsml_bridge::rpc::ValidateValueSequence(
+                    argument_bytes, argument_size, 1))
+                return false;
+            vcsml_bridge::rpc::ValueHeader path_value{};
+            std::memcpy(&path_value, argument_bytes, sizeof(path_value));
+            if (path_value.field_id != 1 ||
+                path_value.value_type != vcsml_bridge::rpc::ValueUtf8 ||
+                path_value.flags != vcsml_bridge::rpc::ValueFlagNone ||
+                path_value.value_size != argument_size - sizeof(path_value) ||
+                path_value.value_size == 0 ||
+                std::memchr(argument_bytes + sizeof(path_value), 0,
+                    path_value.value_size) != nullptr)
+                return false;
+            std::string requested(reinterpret_cast<const char*>(
+                argument_bytes + sizeof(path_value)), path_value.value_size);
+            for (char& separator : requested) {
+                if (separator == '/') separator = '\\';
+            }
+            for (std::size_t duplicate = requested.find("\\\\");
+                 duplicate != std::string::npos;
+                 duplicate = requested.find("\\\\")) {
+                requested.replace(duplicate, 2, "\\");
+            }
+            if (requested.empty() || requested[0] == '\\' ||
+                requested.find(':') != std::string::npos)
+                return false;
+            const std::string root_full = FullPath(game_root.c_str());
+            const std::string resolved = FullPath(
+                (root_full + "\\" + requested).c_str());
+            if (root_full.empty() || resolved.empty())
+                return false;
+            if (_stricmp(resolved.c_str(), root_full.c_str()) != 0) {
+                const size_t root_length = root_full.size();
+                if (resolved.size() <= root_length ||
+                    _strnicmp(resolved.c_str(), root_full.c_str(),
+                        root_length) != 0 ||
+                    resolved[root_length] != '\\')
+                    return false;
+            }
+            vcsml_bridge::rpc::ValueHeader resolved_header{};
+            resolved_header.field_id = 1;
+            resolved_header.value_type = vcsml_bridge::rpc::ValueUtf8;
+            resolved_header.value_size = static_cast<uint32_t>(resolved.size());
+            response.resize(sizeof(resolved_header) + resolved.size());
+            std::memcpy(response.data(), &resolved_header, sizeof(resolved_header));
+            if (!resolved.empty())
+                std::memcpy(response.data() + sizeof(resolved_header),
+                    resolved.data(), resolved.size());
+            break;
+        }
+
         case Log:
             if (!payload.empty()) {
                 payload.back() = 0;

@@ -204,7 +204,7 @@ A callback delivery has a 30-second response deadline. If the callback response 
 
 RPC v2 now exposes an optional `invoke_service` tail entry in VCSML_BridgeHostAPI. It accepts a service method ID, descriptor version, typed argument count and sequence, expected result count, and caller-owned result buffer. The entry is available only when RPC v2 is active; older ABI v1 fields and offsets remain unchanged.
 
-The production x64 host dispatches registered service descriptors before falling back to the original fixed service switch. Each descriptor defines its method ID, descriptor version, argument count, payload/result bounds, and handler. The first generic services are GetGameRoot and ResolveGameFilePath. Both use CallPrefix plus typed ValueHeader records and return typed results. The fixed ABI v1 services remain supported unchanged.
+The production x64 host dispatches registered service descriptors before falling back to the original fixed service switch. Each descriptor defines its method ID, descriptor version, argument count, payload/result bounds, and handler. The first generic services are GetGameRoot and ResolveGameFilePath. Both use CallPrefix plus typed ValueHeader records and return typed results. The x86 sample verifies both methods and checks that the generic path resolver returns the same canonical game path as the fixed ABI v1 entry. The fixed ABI v1 services remain supported unchanged.
 
 The x86 sample exercises the generic GetGameRoot service through the new API, and the IPC host verifies the same wire contract. This is the initial registry foundation; additional service families, memory/resource semantics, and hook registration remain separate B4/B5 work.
 ## B3a — callback wire contract

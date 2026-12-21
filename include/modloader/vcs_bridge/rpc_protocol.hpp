@@ -97,9 +97,16 @@ enum CallbackMethod : uint32_t {
 
 enum CallbackFlags : uint16_t {
     CallbackFlagNone = 0,
-    CallbackFlagThreadSafe = 1u << 0
+    CallbackFlagThreadSafe = 1u << 0,
+    // Subscribe to the host's ReadGameFile service-request event.
+    CallbackFlagOnGameFileRead = 1u << 1
 };
-static const uint16_t kKnownCallbackFlags = CallbackFlagThreadSafe;
+static const uint16_t kKnownCallbackFlags =
+    CallbackFlagThreadSafe | CallbackFlagOnGameFileRead;
+
+enum CallbackEventKind : uint32_t {
+    CallbackEventReadGameFileRequest = 1u
+};
 static const uint16_t kCallbackDescriptorVersion = 1u;
 
 #pragma pack(push, 1)
@@ -291,6 +298,8 @@ inline bool ValidateCallbackRegistration(
         (request.flags & ~kKnownCallbackFlags) == 0 &&
         request.max_argument_size <= kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(CallbackEventPrefix)) &&
+        ((request.flags & CallbackFlagOnGameFileRead) == 0 ||
+            request.max_argument_size >= sizeof(ValueHeader) + sizeof(uint32_t)) &&
         request.reserved == 0;
 }
 

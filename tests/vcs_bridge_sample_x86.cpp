@@ -245,7 +245,7 @@ int __cdecl BridgeCallbackRegistrationProbe(
     std::memcpy(&marker,
         static_cast<const unsigned char*>(arguments) + sizeof(marker_value),
         sizeof(marker));
-    if (marker != 0xC0B3C0DEu || !g_host || !g_host->get_game_root ||
+    if (marker != vcsml_bridge::rpc::CallbackEventReadGameFileRequest || !g_host || !g_host->get_game_root ||
         !g_host->unregister_callback || g_callback_registration_token == 0)
         return 0;
     // Unregistering the callback from its own executor must fail immediately;
@@ -320,7 +320,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         host->register_callback && host->unregister_callback;
     char file_data[64] = {};
     if (callback_api_available &&
-        (!host->register_callback(0xB3B3u, 0,
+        (!host->register_callback(0xB3B3u,
+            vcsml_bridge::rpc::CallbackFlagOnGameFileRead,
             static_cast<uint32_t>(sizeof(vcsml_bridge::rpc::ValueHeader) +
                 sizeof(uint32_t)),
             &BridgeCallbackRegistrationProbe, &callback_token) || callback_token == 0))

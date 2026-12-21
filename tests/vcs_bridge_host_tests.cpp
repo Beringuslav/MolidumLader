@@ -247,7 +247,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 return false;
             vcsml_bridge::rpc::CallbackRegistrationRequest registration{};
             std::memcpy(&registration, payload.data(), sizeof(registration));
-            if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration))
+            if (!vcsml_bridge::rpc::ValidateCallbackRegistration(registration) ||
+                (registration.flags & vcsml_bridge::rpc::CallbackFlagOnGameFileRead) == 0)
                 return false;
             vcsml_bridge::rpc::CallbackRegistrationResult result{};
             result.registration_token = 0xB3B3000000000000ull |
@@ -279,7 +280,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             // Exercise a real host-to-worker callback. The callback itself
             // performs GetGameRoot, so the host must service nested RPC while
             // waiting for the correlated callback RESPONSE.
-            const uint32_t marker = 0xC0B3C0DEu;
+            const uint32_t marker = vcsml_bridge::rpc::CallbackEventReadGameFileRequest;
             vcsml_bridge::rpc::CallbackEventPrefix event{};
             event.registration_token = callback_token;
             event.callback_id = 0xB3B3u;

@@ -126,7 +126,7 @@ bool TestCallbackWireContract() {
     CallbackRegistrationRequest registration{};
     registration.callback_id = 7;
     registration.descriptor_version = kCallbackDescriptorVersion;
-    registration.flags = CallbackFlagThreadSafe;
+    registration.flags = CallbackFlagThreadSafe | CallbackFlagOnGameFileRead;
     registration.max_argument_size = 1024;
     if (!Check(ValidateCallbackRegistration(registration),
             "valid callback registration should pass")) return false;

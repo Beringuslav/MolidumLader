@@ -196,7 +196,13 @@ bool IsCurrentDirectoryGameRoot() {
 }
 
 bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
-    if (!module) return false;
+    if (!module) {
+        const DWORD error = GetLastError();
+        if (g_host && g_host->log)
+            g_host->log("bridge sample: dependency LoadLibrary returned null (error=%lu)",
+                static_cast<unsigned long>(error));
+        return false;
+    }
     char loaded_path[32768] = {};
     char normalized_loaded_path[32768] = {};
     char normalized_expected_path[32768] = {};
@@ -209,16 +215,31 @@ bool VerifyLoadedDependency(HMODULE module, const std::string& expected_path) {
     const DWORD expected_full_length = GetFullPathNameA(
         expected_path.c_str(), static_cast<DWORD>(sizeof(normalized_expected_path)),
         normalized_expected_path, nullptr);
+    if (!loaded_length || loaded_length >= sizeof(loaded_path) ||
+        !loaded_full_length || loaded_full_length >= sizeof(normalized_loaded_path) ||
+        !expected_full_length || expected_full_length >= sizeof(normalized_expected_path) ||
+        _stricmp(normalized_loaded_path, normalized_expected_path) != 0) {
+        if (g_host && g_host->log)
+            g_host->log("bridge sample: dependency path mismatch (loaded='%s', expected='%s')",
+                normalized_loaded_path, normalized_expected_path);
+        FreeLibrary(module);
+        return false;
+    }
     using DependencyProbe = unsigned char (__cdecl *)();
     auto probe = reinterpret_cast<DependencyProbe>(
         GetProcAddress(module, "VCSML_BridgeDependencyProbe"));
-    const bool valid = loaded_length && loaded_length < sizeof(loaded_path) &&
-        loaded_full_length && loaded_full_length < sizeof(normalized_loaded_path) &&
-        expected_full_length && expected_full_length < sizeof(normalized_expected_path) &&
-        _stricmp(normalized_loaded_path, normalized_expected_path) == 0 &&
-        probe && probe() == 'm';
+    if (!probe) {
+        if (g_host && g_host->log)
+            g_host->log("bridge sample: dependency probe export was not found");
+        FreeLibrary(module);
+        return false;
+    }
+    const unsigned char probe_byte = probe();
+    if (probe_byte != 'm' && g_host && g_host->log)
+        g_host->log("bridge sample: dependency probe returned 0x%02X, expected 0x6D",
+            static_cast<unsigned>(probe_byte));
     FreeLibrary(module);
-    return valid;
+    return probe_byte == 'm';
 }
 
 DWORD WINAPI CallbackUnregisterProbeThread(void*) {

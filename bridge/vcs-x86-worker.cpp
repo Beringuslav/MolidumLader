@@ -212,15 +212,52 @@ bool PatchModulePathImports(HMODULE module);
 void RestoreModuleImportPatches(HMODULE module);
 FARPROC WINAPI RedirectGetProcAddress(HMODULE module, LPCSTR symbol);
 
-bool ReadExact(HANDLE handle, void* data, DWORD size) {
+// The RPC v2 reader and request writers operate concurrently on the same
+// duplex named-pipe handle. The handle must therefore use true overlapped I/O;
+// synchronous handles serialize ReadFile/WriteFile and deadlock this pattern.
+bool PipeTransfer(HANDLE handle, void* buffer, DWORD size, bool write) {
+    if (handle == INVALID_HANDLE_VALUE || (!buffer && size != 0))
+        return false;
+    if (size == 0)
+        return true;
 
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!overlapped.hEvent)
+        return false;
+
+    DWORD transferred = 0;
+    BOOL completed = write
+        ? WriteFile(handle, buffer, size, &transferred, &overlapped)
+        : ReadFile(handle, buffer, size, &transferred, &overlapped);
+    if (!completed) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_IO_PENDING) {
+            CloseHandle(overlapped.hEvent);
+            return false;
+        }
+        if (WaitForSingleObject(overlapped.hEvent, INFINITE) != WAIT_OBJECT_0 ||
+            !GetOverlappedResult(handle, &overlapped, &transferred, FALSE)) {
+            CloseHandle(overlapped.hEvent);
+            return false;
+        }
+    }
+
+    CloseHandle(overlapped.hEvent);
+    return transferred == size;
+}
+
+bool ReadExact(HANDLE handle, void* data, DWORD size) {
     auto* cursor = static_cast<unsigned char*>(data);
     DWORD total = 0;
     while (total < size) {
         DWORD read = 0;
-        if (!ReadFile(handle, cursor + total, size - total, &read, nullptr) || read == 0)
+        if (!PipeTransfer(handle, cursor + total, size - total, false) ||
+            read != 0)
             return false;
-        total += read;
+        // PipeTransfer completes the whole requested chunk. Keep the loop
+        // structure so callers retain the same exact-transfer contract.
+        total = size;
     }
     return true;
 }
@@ -229,10 +266,11 @@ bool WriteExact(HANDLE handle, const void* data, DWORD size) {
     const auto* cursor = static_cast<const unsigned char*>(data);
     DWORD total = 0;
     while (total < size) {
-        DWORD written = 0;
-        if (!WriteFile(handle, cursor + total, size - total, &written, nullptr) || written == 0)
+        if (!PipeTransfer(handle,
+                const_cast<unsigned char*>(cursor + total),
+                size - total, true))
             return false;
-        total += written;
+        total = size;
     }
     return true;
 }
@@ -3865,7 +3903,8 @@ int Run(const char* pipe_name, const char* module_path) {
         return 16;
 
     g_pipe = CreateFileA(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
-                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                         OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
     if (g_pipe == INVALID_HANDLE_VALUE) return 11;
 
     DWORD mode = PIPE_READMODE_BYTE;

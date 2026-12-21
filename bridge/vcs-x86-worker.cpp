@@ -3303,8 +3303,6 @@ __declspec(noinline) DWORD WINAPI RedirectBassStreamCreateFile(
 __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
 
     if (!g_original_load_library_a) return nullptr;
-    const bool trace_dependency = path &&
-        _stricmp(path, "bridge_dependency_x86.dll") == 0;
     HMODULE caller_module = nullptr;
     std::string translation_directory, resolved;
     const bool have_context = GetCallerModule(
@@ -3312,41 +3310,13 @@ __declspec(noinline) HMODULE WINAPI RedirectLoadLibraryA(LPCSTR path) {
     ScopedPendingTranslationDirectory pending(
         have_context ? &translation_directory : nullptr);
     HMODULE loaded = g_original_load_library_a(path);
-    const DWORD initial_error = loaded ? ERROR_SUCCESS : GetLastError();
-    if (!loaded && trace_dependency) {
-        HostLog(have_context
-            ? "x86 bridge LoadLibraryA dependency lookup missed the Windows search path."
-            : "x86 bridge LoadLibraryA dependency lookup has no caller-module context.");
+    if (!loaded && have_context &&
+        ResolveWorkerLoadLibraryFallbackA(translation_directory, path, resolved)) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(resolved);
+        loaded = g_original_load_library_a(extended.c_str());
     }
-    if (!loaded && have_context) {
-        const bool fallback_resolved =
-            ResolveWorkerLoadLibraryFallbackA(translation_directory, path, resolved);
-        if (trace_dependency) {
-            std::string message = fallback_resolved
-                ? "x86 bridge LoadLibraryA dependency fallback resolved to: "
-                : "x86 bridge LoadLibraryA dependency fallback could not resolve from: ";
-            message += fallback_resolved ? resolved : translation_directory;
-            message += " (initial error=" + std::to_string(initial_error) + ").";
-            HostLog(message.c_str());
-        }
-        if (fallback_resolved) {
-            const std::string extended =
-                vcsml_module_path::ExtendedLengthPathA(resolved);
-            loaded = g_original_load_library_a(extended.c_str());
-            if (!loaded && trace_dependency) {
-                const DWORD fallback_error = GetLastError();
-                std::string message =
-                    "x86 bridge LoadLibraryA dependency fallback load failed (error=" +
-                    std::to_string(fallback_error) + "): " + extended;
-                HostLog(message.c_str());
-            }
-        }
-    }
-    if (loaded) {
-        if (trace_dependency)
-            HostLog("x86 bridge LoadLibraryA dependency loaded successfully.");
-        PatchLoadedGameModules();
-    }
+    if (loaded) PatchLoadedGameModules();
     return loaded;
 }
 

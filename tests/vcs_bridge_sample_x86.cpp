@@ -286,7 +286,7 @@ int __cdecl BridgeRemoteHookCallbackProbe(
     uint32_t callback_id, const void* arguments, uint32_t arguments_size,
     void* result, uint32_t, uint32_t* result_size) {
     if (result_size) *result_size = 0;
-    if (callback_id != 0xB4B4u || !arguments || !result ||
+    if (callback_id != 0xB4B4u || !arguments ||
         !result_size || !g_host || !g_host->get_game_root ||
         !g_remote_hook_callback_event ||
         !vcsml_bridge::rpc::ValidateHookCallbackArguments(

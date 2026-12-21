@@ -1072,7 +1072,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
 }
 
 int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg,
-        const char* dependency_arg) {
+        const char* dependency_arg, bool offer_rpc_v2) {
     const std::string worker = FullPath(worker_arg);
     const std::string sample_source = FullPath(sample_arg);
     const std::string path_stubs_source = FullPath(path_stubs_arg);
@@ -1410,12 +1410,16 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         vcsml_bridge::rpc::FeatureCallbacks |
         vcsml_bridge::rpc::FeatureRemoteHooks;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
-    hello_response.payload_size = static_cast<uint32_t>(sizeof(host_rpc_offer));
+    hello_response.payload_size = offer_rpc_v2
+        ? static_cast<uint32_t>(sizeof(host_rpc_offer)) : 0;
     bool rpc_v2_active = false;
-    std::fprintf(stderr, "[host] HELLO received; sending RPC offer\n");
+    std::fprintf(stderr, "[host] HELLO received; sending %s response\n",
+        offer_rpc_v2 ? "RPC v2 offer" : "legacy-only");
     if (!WriteExact(pipe, &hello_response, sizeof(hello_response)) ||
-        !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer)) ||
-        !ServiceRequests(pipe, game_root, module_path, rpc_v2_active)) {
+        (offer_rpc_v2 &&
+            !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer))) ||
+        !ServiceRequests(pipe, game_root, module_path, rpc_v2_active) ||
+        rpc_v2_active != offer_rpc_v2) {
         std::fprintf(stderr, "Bridge IPC service phase failed.\n");
         TerminateProcess(process.hProcess, 13);
         WaitForSingleObject(process.hProcess, 1000);
@@ -1652,8 +1656,17 @@ int main(int argc, char** argv) {
     std::setvbuf(stderr, nullptr, _IONBF, 0);
     std::fprintf(stderr, "[host] test process started; argc=%d\n", argc);
     if (argc != 6) return 1;
-    const int smoke_result = Run(argv[1], argv[2], argv[4], argv[5]);
+    const int smoke_result = Run(argv[1], argv[2], argv[4], argv[5], true);
     if (smoke_result != 0) return smoke_result;
+    const int legacy_fallback_result =
+        Run(argv[1], argv[2], argv[4], argv[5], false);
+    if (legacy_fallback_result != 0) {
+        std::fprintf(stderr,
+            "The x86 bridge worker failed to retain the v1 transport with a legacy host; result=%d\n",
+            legacy_fallback_result);
+        return 22;
+    }
+    std::puts("VCS x86 bridge legacy-host fallback test passed.");
     if (!RunLegacyX86Rejection(argv[1], argv[3])) {
         std::fprintf(stderr,
             "A legacy x86 DLL without bridge exports was not safely rejected before DllMain.\\n");

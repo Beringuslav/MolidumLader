@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
+#include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <cstddef>
 #include <cstdio>
 #include <fcntl.h>
@@ -236,9 +237,17 @@ int __cdecl BridgeCallbackRegistrationProbe(
         _stricmp(root, g_game_root) != 0)
         return 0;
     const uint32_t length = static_cast<uint32_t>(std::strlen(root));
-    if (length > result_capacity) return 0;
-    std::memcpy(result, root, length);
-    *result_size = length;
+    const uint32_t encoded_size = static_cast<uint32_t>(
+        sizeof(vcsml_bridge::rpc::ValueHeader)) + length;
+    if (encoded_size > result_capacity) return 0;
+    vcsml_bridge::rpc::ValueHeader root_value{};
+    root_value.field_id = 1;
+    root_value.value_type = vcsml_bridge::rpc::ValueUtf8;
+    root_value.value_size = length;
+    std::memcpy(result, &root_value, sizeof(root_value));
+    std::memcpy(static_cast<unsigned char*>(result) + sizeof(root_value),
+        root, length);
+    *result_size = encoded_size;
     InterlockedExchange(&g_callback_probe_completed, 1);
     return 1;
 }

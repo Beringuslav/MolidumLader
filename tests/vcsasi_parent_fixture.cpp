@@ -19,6 +19,12 @@ BOOL WINAPI VcsasiParentProbe(void) {
     return VcsasiWriteRuntimeMarker();
 }
 
+extern "C" __declspec(dllexport)
+HMODULE WINAPI VcsasiParentLoadDependencyDuringRuntime(LPCSTR path) {
+    if (!path || !path[0]) return nullptr;
+    return LoadLibraryA(path);
+}
+
 static char g_vcsasi_fixture_d3dx_path[MAX_PATH] = {};
 static char g_vcsasi_fixture_bass_path[MAX_PATH] = {};
 static char g_vcsasi_fixture_bass_music_path[MAX_PATH] = {};

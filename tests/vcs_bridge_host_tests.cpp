@@ -1113,13 +1113,19 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             const char* requested = reinterpret_cast<const char*>(payload.data());
             if (std::strcmp(requested, "../bridge_probe.txt") == 0)
                 break;
-            if (std::strcmp(requested, "bridge_module_probe.txt") != 0)
+            // The typed write-service fixture reads its result back through
+            // the legacy ABI as well. Keep this explicit test-only filename
+            // in the same module-local allowlist as the original probe.
+            const bool known_module_file =
+                std::strcmp(requested, "bridge_module_probe.txt") == 0 ||
+                std::strcmp(requested, "bridge_typed_write_probe.txt") == 0;
+            if (!known_module_file)
                 return false;
             {
                 const size_t slash = module_path.find_last_of("\\/");
                 if (slash == std::string::npos) return false;
                 const std::string module_file_path =
-                    module_path.substr(0, slash + 1) + "bridge_module_probe.txt";
+                    module_path.substr(0, slash + 1) + requested;
                 HANDLE file = CreateFileA(module_file_path.c_str(), GENERIC_READ,
                     FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
                 if (file == INVALID_HANDLE_VALUE) return false;
@@ -1933,6 +1939,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         CloseHandle(write_probe);
     }
     DeleteFileA(write_probe_path.c_str());
+    DeleteFileA((module_directory + "\\bridge_typed_write_probe.txt").c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_path.c_str());
     DeleteFileA(module_dependency_path.c_str());

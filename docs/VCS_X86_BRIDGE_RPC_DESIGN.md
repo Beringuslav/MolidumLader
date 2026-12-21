@@ -305,3 +305,13 @@ requests are never dropped because their caller is waiting for a response.
 Callbacks without the opt-in flag retain the existing connection-failure
 behavior on queue exhaustion. Allocation failures and dispatcher shutdown are
 not treated as queue-full drops.
+
+
+The first production remote-hook adapter accepts the special target-module
+name `@main), which resolves to the current process executable. The initial
+supported signature is the x64 Win64 no-argument DWORD-returning schema, and
+the first production target is `kernel32.dll!GetTickCount`. Hook events use
+fire-and-forget notifications; the callback registration must opt into
+`CallbackFlagDropIfBusy`. Only the after phase is meaningful for this
+asynchronous notification path; before/replace and inline execution remain
+unavailable.

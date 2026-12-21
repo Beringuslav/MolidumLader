@@ -5047,7 +5047,9 @@ bool ProcessBridgeRpcRequest(
                         // explicit permission to drop them under queue pressure.
                         rpc_status = vcsml_bridge::rpc::StatusInvalidArgument;
                     } else {
-                        HMODULE target_module = GetModuleHandleA(target_name.c_str());
+                        HMODULE target_module = target_name == "@main"
+                            ? GetModuleHandleA(nullptr)
+                            : GetModuleHandleA(target_name.c_str());
                         if (!target_module) {
                             rpc_status = vcsml_bridge::rpc::StatusNotFound;
                         } else {

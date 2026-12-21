@@ -333,7 +333,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 registration.max_argument_size != hook_callback_max_argument_size)
                 return false;
 
-            const std::string expected_target = "vcs_bridge_host_tests.exe";
+            const std::string expected_target = "@main";
             const std::string expected_import = "kernel32.dll";
             const std::string expected_symbol = "GetTickCount";
             const unsigned char* target = names;

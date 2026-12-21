@@ -34,7 +34,13 @@ void CreateDynamicMarkerFromDllMain(void) {
 
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
-        CreateMarker("dllmain.marker");
+        char marker_path[MAX_PATH] = {};
+        if (GetEnvironmentVariableA(
+                "VCSASI_DLLMAIN_MARKER_PATH", marker_path, MAX_PATH)) {
+            CreateMarker(marker_path);
+        } else {
+            CreateMarker("dllmain.marker");
+        }
         CreateDynamicMarkerFromDllMain();
     }
     return TRUE;

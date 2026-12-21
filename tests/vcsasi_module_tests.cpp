@@ -1720,17 +1720,23 @@ void TestInstallAndUninstallNativeModule(
         module_directory + "\\vcsasi_late_dependency_fixture.dll";
     Require(CopyFileA(absolute_dependency_fixture, late_dependency_path.c_str(), FALSE) != FALSE,
         "Could not copy the late-load dependency fixture.");
-    DeleteFileA((module_directory + "\\dllmain.marker").c_str());
-    DeleteFileA((root + "dllmain.marker").c_str());
+    const std::string late_marker_root_path =
+        root + "dllmain-late.marker";
+    const std::string late_marker_module_path =
+        module_directory + "\\dllmain-late.marker";
+    DeleteFileA(late_marker_root_path.c_str());
+    DeleteFileA(late_marker_module_path.c_str());
     const std::string late_dynamic_root_marker =
         root + "dllmain-late-dynamic.marker";
     const std::string late_dynamic_module_marker =
         module_directory + "\\dllmain-late-dynamic.marker";
     DeleteFileA(late_dynamic_root_marker.c_str());
     DeleteFileA(late_dynamic_module_marker.c_str());
-    Require(SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH",
-        late_dynamic_root_marker.c_str()) != FALSE,
-        "Could not configure the late dependency DllMain dynamic API probe.");
+    Require(SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH",
+        late_marker_root_path.c_str()) != FALSE &&
+        SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH",
+            late_dynamic_root_marker.c_str()) != FALSE,
+        "Could not configure the late dependency DllMain path probes.");
     using LoadDependencyDuringRuntimeFn = HMODULE (WINAPI *)(LPCSTR);
     const auto load_dependency_during_runtime =
         reinterpret_cast<LoadDependencyDuringRuntimeFn>(
@@ -1739,12 +1745,12 @@ void TestInstallAndUninstallNativeModule(
         "The parent fixture did not export its late dependency loader.");
     HMODULE late_dependency =
         load_dependency_during_runtime(late_dependency_path.c_str());
+    SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH", nullptr);
     SetEnvironmentVariableA("VCSASI_DLLMAIN_DYNAMIC_PATH", nullptr);
     Require(late_dependency != nullptr,
         "The parent plugin could not dynamically load a dependency after initialization.");
-    Require(GetFileAttributesA(
-            (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES &&
-            GetFileAttributesA((root + "dllmain.marker").c_str()) == INVALID_FILE_ATTRIBUTES,
+    Require(GetFileAttributesA(late_marker_module_path.c_str()) != INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesA(late_marker_root_path.c_str()) == INVALID_FILE_ATTRIBUTES,
         "A late-loaded dependency DllMain did not receive module-local file redirection.");
     Require(GetFileAttributesA(late_dynamic_module_marker.c_str()) != INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA(late_dynamic_root_marker.c_str()) == INVALID_FILE_ATTRIBUTES,
@@ -1752,7 +1758,7 @@ void TestInstallAndUninstallNativeModule(
     Require(FreeLibrary(late_dependency) != FALSE &&
             GetModuleHandleA("vcsasi_late_dependency_fixture.dll") == nullptr,
         "The late-loaded dependency could not be released independently.");
-    DeleteFileA((module_directory + "\\dllmain.marker").c_str());
+    DeleteFileA(late_marker_module_path.c_str());
     DeleteFileA(late_dynamic_module_marker.c_str());
 
     TestDynamicCrtRenameRemoveRedirects(parent, root, module_directory);

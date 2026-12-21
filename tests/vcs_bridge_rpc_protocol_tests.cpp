@@ -120,6 +120,83 @@ bool TestHeaderValidation() {
     if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
             "method requests require a nonzero method ID")) return false;
 
+    invalid = header;
+    invalid.magic ^= 0x1u;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "incorrect protocol magic must be rejected")) return false;
+
+    invalid = header;
+    ++invalid.major;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "unsupported protocol major must be rejected")) return false;
+
+    invalid = header;
+    invalid.reserved = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "nonzero reserved header fields must be rejected")) return false;
+
+    invalid = header;
+    if (!Check(!ValidateHeader(invalid, 32),
+            "payloads above the negotiated limit must be rejected")) return false;
+
+    invalid = header;
+    invalid.message_kind = Response;
+    invalid.method_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "responses require a nonzero method ID")) return false;
+
+    invalid = header;
+    invalid.message_kind = Cancel;
+    invalid.method_id = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "cancel frames must not carry a method ID")) return false;
+
+    invalid = header;
+    invalid.message_kind = Hello;
+    invalid.method_id = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "hello frames must not carry a method ID")) return false;
+
+    invalid = header;
+    invalid.message_kind = ProtocolError;
+    invalid.method_id = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "protocol-error frames must not carry a method ID")) return false;
+
+    MessageHeader shutdown{};
+    shutdown.magic = kMagic;
+    shutdown.major = kMajorVersion;
+    shutdown.minor = kMinorVersion;
+    shutdown.header_size = static_cast<uint32_t>(sizeof(MessageHeader));
+    shutdown.message_kind = Event;
+    shutdown.flags = HeaderFlagControl;
+    if (!Check(ValidateHeader(shutdown, kDefaultMaxPayload),
+            "empty control event should pass")) return false;
+
+    invalid = shutdown;
+    invalid.payload_size = 1;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "control events must not carry a payload")) return false;
+
+    MessageHeader callback_event = header;
+    callback_event.message_kind = Event;
+    callback_event.flags = HeaderFlagNone;
+    callback_event.request_id = 0;
+    callback_event.method_id = 77;
+    callback_event.payload_size = sizeof(CallbackEventPrefix);
+    if (!Check(ValidateHeader(callback_event, kDefaultMaxPayload),
+            "callback event header should pass")) return false;
+
+    invalid = callback_event;
+    invalid.method_id = 0;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "callback events require a callback method ID")) return false;
+
+    invalid = callback_event;
+    invalid.flags = HeaderFlagControl;
+    if (!Check(!ValidateHeader(invalid, kDefaultMaxPayload),
+            "callback events must not use control flags")) return false;
+
     return true;
 }
 

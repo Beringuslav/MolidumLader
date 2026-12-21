@@ -1439,7 +1439,6 @@ void TestInstallAndUninstallNativeModule(
         "The native ASI module or its imported dependency was not loaded.");
     TestDynamicGetProcAddressRedirectSymbolCoverage(parent);
     TestDynamicCrtStreamCreateRedirects(parent, root, module_directory);
-    TestDynamicCrtAccessStatAndWideDirectoryRedirects(parent, root, module_directory);
     Require(GetFileAttributesA(
         (module_directory + "\\dllmain.marker").c_str()) != INVALID_FILE_ATTRIBUTES,
         "The imported dependency's DllMain did not run from the mod directory.");
@@ -1703,6 +1702,8 @@ void TestInstallAndUninstallNativeModule(
             module_directory + "\\dynamic-crt-wide-enum-module.marker") &&
         create_enumeration_fixture(root + "dynamic-crt-wide-enum-root.marker"),
         "Could not create CRT enumeration path fixtures.");
+
+    TestDynamicCrtAccessStatAndWideDirectoryRedirects(parent, root, module_directory);
 
     using ParentDiagnosticFn = DWORD (WINAPI *)(void);
     const auto dynamic_crt_findfirst_result = reinterpret_cast<ParentDiagnosticFn>(

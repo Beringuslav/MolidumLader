@@ -5664,14 +5664,28 @@ bool ProcessBridgeRpcRequest(
                                 InterlockedIncrement64(&worker->hook_token_counter));
                             if (hook_token == 0) {
                                 rpc_status = vcsml_bridge::rpc::StatusHostFailure;
-                            } else if (!g_remote_hook_manager.Install(
+                            } else {
+                                const char* hook_failure_reason = nullptr;
+                                const bool hook_installed = g_remote_hook_manager.Install(
                                     target_module, import_name.c_str(),
                                     symbol.c_str(), hook_request.hook_id,
                                     hook_token, hook_request.callback_id,
                                     hook_request.callback_registration_token,
                                     hook_request.policy, worker,
-                                    &NotifyRemoteHookCallback)) {
-                                rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                                    &NotifyRemoteHookCallback, &hook_failure_reason);
+                                if (!hook_installed) {
+                                    Log("x86 bridge remote IAT hook install failed: target='%s', import='%s', symbol='%s', reason='%s'.",
+                                        target_name.c_str(), import_name.c_str(),
+                                        symbol.c_str(), hook_failure_reason
+                                            ? hook_failure_reason : "unknown");
+                                    rpc_status = vcsml_bridge::rpc::StatusHostFailure;
+                                } else {
+                                    vcsml_bridge::rpc::HookRegistrationResult result{};
+                                    result.hook_registration_token = hook_token;
+                                    response_payload.resize(sizeof(result));
+                                    std::memcpy(response_payload.data(), &result,
+                                        sizeof(result));
+                                }
                             } else {
                                 vcsml_bridge::rpc::HookRegistrationResult result{};
                                 result.hook_registration_token = hook_token;

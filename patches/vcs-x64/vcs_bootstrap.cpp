@@ -591,7 +591,7 @@ HRESULT WINAPI BootstrapReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* p
     bool quiescent = false;
     if (!g_d3d9_device_registry.BeginReset(handle, quiescent)) return D3DERR_DEVICELOST;
     if (!quiescent) {
-        g_d3d9_device_registry.CompleteReset(handle, false);
+        g_d3d9_device_registry.AbortReset(handle);
         return D3DERR_DEVICELOST;
     }
     const HRESULT result = original(device, parameters);
@@ -636,8 +636,6 @@ bool InstallDeviceHooks(IDirect3DDevice9* device) {
         if (selected->present.installed) RemoveIatHook(selected->present);
         if (selected->reset.installed) RemoveIatHook(selected->reset);
         if (selected->release.installed) RemoveIatHook(selected->release);
-        if (!selected->release.installed && !selected->reset.installed && !selected->present.installed)
-            *selected = {};
     }
     ReleaseSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
     return present_ok;
@@ -653,8 +651,6 @@ void RemoveD3D9DeviceHooks() {
             OutputDebugStringA("VCS-ModLoader: failed to remove one D3D9 Reset vtable hook.\n");
         if (hooks.release.installed && !RemoveIatHook(hooks.release))
             OutputDebugStringA("VCS-ModLoader: failed to remove one D3D9 Release vtable hook.\n");
-        if (!hooks.present.installed && !hooks.reset.installed && !hooks.release.installed)
-            hooks = {};
     }
     ReleaseSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
 }
@@ -773,8 +769,8 @@ HRESULT WINAPI BootstrapPresent(
     auto fn = reinterpret_cast<PresentFn>(GetD3D9Original(device, 2));
     const HRESULT result = fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region) : D3DERR_INVALIDCALL;
     if (dispatch_started) {
-        if (result == D3DERR_DEVICELOST) g_d3d9_device_registry.MarkLost(device_handle);
         g_d3d9_device_registry.EndDispatch(device_handle);
+        if (result == D3DERR_DEVICELOST) g_d3d9_device_registry.MarkLost(device_handle);
         FinalizeRetiredD3D9Device(device_handle);
     }
     return result;

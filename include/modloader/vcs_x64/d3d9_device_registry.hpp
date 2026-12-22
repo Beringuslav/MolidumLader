@@ -121,6 +121,7 @@ public:
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }
+        found->state_before_reset = found->state;
         found->state = DeviceState::Resetting;
         quiescent = found->active_dispatches == 0;
         ReleaseSRWLockExclusive(&lock_);
@@ -157,6 +158,23 @@ public:
         } else {
             found->state = DeviceState::Lost;
         }
+        found->state_before_reset = DeviceState::Lost;
+        ReleaseSRWLockExclusive(&lock_);
+        return true;
+    }
+
+    bool AbortReset(const DeviceHandle& handle) {
+        if (!handle.IsValid()) return false;
+        AcquireSRWLockExclusive(&lock_);
+        const auto found = Find(handle);
+        if (found == entries_.end() || found->state != DeviceState::Resetting ||
+            (found->state_before_reset != DeviceState::Ready &&
+             found->state_before_reset != DeviceState::Lost)) {
+            ReleaseSRWLockExclusive(&lock_);
+            return false;
+        }
+        found->state = found->state_before_reset;
+        found->state_before_reset = DeviceState::Lost;
         ReleaseSRWLockExclusive(&lock_);
         return true;
     }
@@ -165,8 +183,7 @@ public:
         if (!handle.IsValid()) return false;
         AcquireSRWLockExclusive(&lock_);
         const auto found = Find(handle);
-        if (found == entries_.end() ||
-            found->state != DeviceState::Ready) {
+        if (found == entries_.end() || found->state != DeviceState::Ready) {
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }
@@ -174,7 +191,6 @@ public:
         ReleaseSRWLockExclusive(&lock_);
         return true;
     }
-
     // Retiring prevents new callbacks. The device may be detached only after
     // all dispatch leases have been released.
     bool BeginRetire(const DeviceHandle& handle, bool& quiescent) {
@@ -236,6 +252,7 @@ private:
         std::uint32_t device_generation = 0;
         std::uint32_t active_dispatches = 0;
         DeviceState state = DeviceState::Lost;
+        DeviceState state_before_reset = DeviceState::Lost;
     };
 
     using Iterator = std::vector<Entry>::iterator;

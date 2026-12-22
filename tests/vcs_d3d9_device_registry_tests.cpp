@@ -37,7 +37,13 @@ int main() {
     assert(!registry.BeginDispatch(first));
     assert(!registry.CanCompleteReset(first));
     assert(!registry.CompleteReset(first, true));
+    assert(registry.AbortReset(first));
+    assert(registry.GetSnapshot(first, snapshot));
+    assert(snapshot.state == DeviceState::Ready);
+    assert(snapshot.active_dispatches == 1);
     assert(registry.EndDispatch(first));
+    assert(registry.BeginReset(first, quiescent) && quiescent);
+    assert(!registry.MarkLost(first));
     assert(registry.CanCompleteReset(first));
     assert(registry.CompleteReset(first, true));
     assert(registry.GetSnapshot(first, snapshot));

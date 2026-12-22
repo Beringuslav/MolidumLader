@@ -1,0 +1,71 @@
+#include <modloader/vcs_x64/overlay_window_subclass.hpp>
+#include <cassert>
+
+using namespace modloader::vcs_x64::overlay;
+
+namespace {
+int g_forwarded_key_down = 0;
+
+LRESULT CALLBACK GameWindowProc(HWND window, UINT message,
+                                WPARAM wparam, LPARAM lparam) {
+    if (message == WM_KEYDOWN) ++g_forwarded_key_down;
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+}
+
+int main() {
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const wchar_t* class_name = L"MolidumOverlaySubclassTestWindow";
+    WNDCLASSW window_class{};
+    window_class.lpfnWndProc = &GameWindowProc;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = class_name;
+    assert(RegisterClassW(&window_class) != 0);
+
+    HWND window = CreateWindowExW(0, class_name, L"", WS_OVERLAPPED,
+        0, 0, 64, 64, nullptr, nullptr, instance, nullptr);
+    assert(window != nullptr);
+
+    OverlayRegistry registry;
+    InputEventQueue queue;
+    InputRouter router(registry, queue);
+    OverlayHandle overlay{};
+    assert(registry.Register(1, 1, 10, overlay));
+    assert(registry.SetVisible(overlay, true));
+    assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
+
+    WindowInputSubclass input(registry, router);
+    assert(input.Attach(window));
+    assert(input.IsAttached() && input.Window() == window);
+
+    // Captured messages are queued and do not reach the game's WndProc.
+    SendMessageW(window, WM_KEYDOWN, 'A', 1);
+    assert(g_forwarded_key_down == 0);
+    InputEvent event{};
+    assert(router.TryPop(event));
+    assert(event.target.token == overlay.token);
+    assert(event.type == InputEventType::KeyDown && event.code == 'A');
+
+    // Mouse coordinates remain client-relative and captured input is queued.
+    SendMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(23, 17));
+    assert(router.TryPop(event));
+    assert(event.type == InputEventType::MouseMove);
+    assert(event.x == 23 && event.y == 17);
+
+    // Focus loss releases capture; subsequent input is forwarded unchanged.
+    SendMessageW(window, WM_ACTIVATEAPP, FALSE, 0);
+    assert(registry.GetSnapshot(overlay, *new OverlaySnapshot{})); // snapshot remains registered
+    SendMessageW(window, WM_KEYDOWN, 'B', 1);
+    assert(g_forwarded_key_down == 1);
+
+    // Explicit detach restores the next procedure in the subclass chain.
+    assert(input.Detach());
+    assert(!input.IsAttached());
+    SendMessageW(window, WM_KEYDOWN, 'C', 1);
+    assert(g_forwarded_key_down == 2);
+
+    DestroyWindow(window);
+    assert(!input.IsAttached());
+    assert(UnregisterClassW(class_name, instance));
+    return 0;
+}

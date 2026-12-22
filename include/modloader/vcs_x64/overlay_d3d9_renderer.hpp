@@ -527,10 +527,66 @@ private:
     static void RenderDrawList(IDirect3DDevice9* device,
                                const std::uint8_t* data, std::uint32_t size,
                                const D3DVIEWPORT9& viewport) {
-        if (!vcsml_bridge::overlay::ValidateDrawList(data, size)) return;
-        DrawShapes(device, data, size, viewport);
-        if (HasText(data, size))
-            DrawTextTexture(device, data, size, viewport);
+        namespace draw = vcsml_bridge::overlay;
+        if (!device || !draw::ValidateDrawList(data, size)) return;
+
+        draw::DrawListHeader source{};
+        std::memcpy(&source, data, sizeof(source));
+
+        // Preserve the command stream's painter order. Text commands are
+        // batched only while contiguous; a shape command flushes the text
+        // batch before it is drawn. This keeps text and shapes composited in
+        // the exact order submitted by the overlay.
+        std::uint8_t text_batch[draw::kMaxDrawListBytes]{};
+        draw::DrawListHeader text_header = source;
+        text_header.command_count = 0;
+        text_header.total_size = static_cast<std::uint32_t>(sizeof(text_header));
+        std::memcpy(text_batch, &text_header, sizeof(text_header));
+        std::uint32_t text_size = static_cast<std::uint32_t>(sizeof(text_header));
+
+        const auto flush_text = [&]() {
+            if (text_header.command_count == 0) return;
+            text_header.total_size = text_size;
+            std::memcpy(text_batch, &text_header, sizeof(text_header));
+            DrawTextTexture(device, text_batch, text_size, viewport);
+            text_header.command_count = 0;
+            text_size = static_cast<std::uint32_t>(sizeof(text_header));
+        };
+
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(source));
+        for (std::uint16_t index = 0; index < source.command_count; ++index) {
+            draw::DrawCommandHeader command{};
+            std::memcpy(&command, data + offset, sizeof(command));
+            const std::uint32_t command_size =
+                static_cast<std::uint32_t>(sizeof(command)) + command.payload_size;
+
+            if (command.type == draw::DrawText) {
+                if (command_size > draw::kMaxDrawListBytes - text_size) {
+                    flush_text();
+                }
+                if (command_size > draw::kMaxDrawListBytes - text_size)
+                    return;
+                std::memcpy(text_batch + text_size, data + offset, command_size);
+                text_size += command_size;
+                ++text_header.command_count;
+            } else {
+                flush_text();
+                std::uint8_t shape_command[
+                    sizeof(draw::DrawListHeader) +
+                    sizeof(draw::DrawCommandHeader) +
+                    sizeof(draw::DrawOutlineRectPayload)]{};
+                draw::DrawListHeader shape_header = source;
+                shape_header.command_count = 1;
+                shape_header.total_size = static_cast<std::uint32_t>(
+                    sizeof(shape_header) + command_size);
+                std::memcpy(shape_command, &shape_header, sizeof(shape_header));
+                std::memcpy(shape_command + sizeof(shape_header),
+                    data + offset, command_size);
+                DrawShapes(device, shape_command, shape_header.total_size, viewport);
+            }
+            offset += command_size;
+        }
+        flush_text();
     }
 };
 

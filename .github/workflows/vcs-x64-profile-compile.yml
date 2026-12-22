@@ -240,7 +240,7 @@ jobs:
       - name: Build and run native module validation tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link /OUT:build\vcsasi_module_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcsasi_module_tests.cpp /I include /link user32.lib /OUT:build\vcsasi_module_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Native module validation test compilation failed." }
           $testProcess = Start-Process -FilePath "build\vcsasi_module_tests.exe" -ArgumentList @("build\vcsasi_parent_fixture.dll", "build\vcsasi_dependency_fixture.dll", "build\vcs-bridge-sample-x86.dll", "build\vcs-bridge-path-stubs-x86.dll", "build\vcs-bridge-dependency-x86.dll", "build\vcs_plugin_api_v2_fixture.dll", "build\vcs_plugin_api_v3_fixture.dll") -NoNewWindow -PassThru -RedirectStandardOutput "build\vcsasi_module_tests.stdout.log" -RedirectStandardError "build\vcsasi_module_tests.stderr.log"
           if (-not $testProcess.WaitForExit(90000)) {

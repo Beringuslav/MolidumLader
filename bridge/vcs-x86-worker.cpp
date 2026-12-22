@@ -4424,6 +4424,7 @@ bool RestoreModuleTranslationDirectoryForShutdown() {
     // Prefer the ordinary DOS path. The extended-length prefix is only needed
     // for paths that exceed MAX_PATH and is not accepted consistently by every
     // current-directory API implementation.
+    SetLastError(ERROR_SUCCESS);
     BOOL restored = g_original_set_current_directory_a(
         g_translation_directory.c_str());
     DWORD error = restored ? ERROR_SUCCESS : GetLastError();

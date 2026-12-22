@@ -20,6 +20,8 @@
 #include <modloader/vcs_x64/overlay_window_input.hpp>
 #include <modloader/vcs_x64/overlay_window_subclass.hpp>
 #include <modloader/vcs_x64/overlay_draw_list_store.hpp>
+#include <modloader/vcs_x64/overlay_d3d9_renderer.hpp>
+#include <d3d9.h>
 
 #include <intrin.h>
 
@@ -171,6 +173,7 @@ modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
 modloader::vcs_x64::overlay::DrawListStore g_overlay_draw_list_store;
+modloader::vcs_x64::overlay::D3D9OverlayRenderer g_overlay_renderer;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
@@ -7484,6 +7487,11 @@ BOOL WINAPI AttachOverlayWindow(HWND window) {
 }
 
 } // namespace
+
+extern "C" __declspec(dllexport)
+void WINAPI VCSML_OverlayRender(IDirect3DDevice9* device) {
+    g_overlay_renderer.Render(device, g_overlay_registry, g_overlay_draw_list_store);
+}
 
 extern "C" __declspec(dllexport)
 BOOL WINAPI VCSML_OverlayAttachWindow(HWND window) {

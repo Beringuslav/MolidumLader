@@ -106,7 +106,7 @@ jobs:
       - name: Build native x64 ASI and DLL module plugin
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsasi\vcsasi.cpp /I include /link user32.lib /OUT:build\std.vcsasi.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD plugins\vcs\std.vcsasi\vcsasi.cpp /I include /link user32.lib gdi32.lib /OUT:build\std.vcsasi.dll
       - name: Configure 32-bit MSVC toolchain for x86 bridge worker
         uses: ilammy/msvc-dev-cmd@v1
         with:

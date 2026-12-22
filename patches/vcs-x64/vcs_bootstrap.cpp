@@ -519,6 +519,16 @@ HRESULT WINAPI BootstrapPresent(
     IDirect3DDevice9* device, const RECT* source_rect, const RECT* destination_rect,
     HWND destination_window, const RGNDATA* dirty_region);
 
+void RenderOverlayOnDevice(IDirect3DDevice9* device) {
+    if (!device) return;
+    HMODULE overlay_host = GetModuleHandleW(L"std.vcsasi.dll");
+    if (!overlay_host) return;
+    using RenderOverlayFn = void (WINAPI*)(IDirect3DDevice9*);
+    auto render = reinterpret_cast<RenderOverlayFn>(
+        GetProcAddress(overlay_host, "VCSML_OverlayRender"));
+    if (render) render(device);
+}
+
 bool NotifyOverlayWindow(HWND window) {
     if (!window) return false;
     HMODULE overlay_host = GetModuleHandleW(L"std.vcsasi.dll");
@@ -783,6 +793,7 @@ HRESULT WINAPI BootstrapPresent(
     const bool dispatch_started = FindD3D9DeviceBinding(device, device_handle) &&
         g_d3d9_device_registry.BeginDispatch(device_handle, &device_snapshot);
     loader.TickVcs();
+    if (dispatch_started) RenderOverlayOnDevice(device);
     auto fn = reinterpret_cast<PresentFn>(GetD3D9Original(device, 2));
     const HRESULT result = fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region) : D3DERR_INVALIDCALL;
     if (dispatch_started) {

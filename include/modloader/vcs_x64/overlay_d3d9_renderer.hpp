@@ -1,0 +1,387 @@
+#pragma once
+
+#if !defined(_WIN64)
+#error The VCS D3D9 overlay renderer is host-side and requires a 64-bit Windows process.
+#endif
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <Windows.h>
+#include <d3d9.h>
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#pragma comment(lib, "gdi32.lib")
+
+#include <modloader/vcs_bridge/overlay_draw_list.hpp>
+#include <modloader/vcs_x64/overlay_runtime.hpp>
+#include <modloader/vcs_x64/overlay_draw_list_store.hpp>
+
+namespace modloader { namespace vcs_x64 { namespace overlay {
+
+class D3D9OverlayRenderer {
+public:
+    void Render(IDirect3DDevice9* device, const OverlayRegistry& registry,
+                DrawListStore& draw_lists) const {
+        if (!device) return;
+        std::vector<OverlaySnapshot> overlays;
+        if (!registry.SnapshotVisible(overlays) || overlays.empty()) return;
+
+        IDirect3DStateBlock9* state = nullptr;
+        if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state)
+            return;
+        if (FAILED(state->Capture())) {
+            state->Release();
+            return;
+        }
+
+        IDirect3DSurface9* render_target = nullptr;
+        IDirect3DSurface9* depth_surface = nullptr;
+        D3DVIEWPORT9 viewport{};
+        RECT scissor{};
+        const bool have_render_target = SUCCEEDED(device->GetRenderTarget(0, &render_target));
+        const bool have_depth_surface = SUCCEEDED(device->GetDepthStencilSurface(&depth_surface));
+        const bool have_viewport = SUCCEEDED(device->GetViewport(&viewport));
+        const bool have_scissor = SUCCEEDED(device->GetScissorRect(&scissor));
+        if (!have_viewport || viewport.Width == 0 || viewport.Height == 0) {
+            Restore(device, state, render_target, depth_surface,
+                    have_render_target, have_depth_surface, viewport, have_viewport,
+                    scissor, have_scissor);
+            return;
+        }
+
+        ConfigureSolidPass(device);
+        for (const OverlaySnapshot& overlay : overlays) {
+            DrawListLease lease{};
+            if (!draw_lists.Acquire(overlay.handle, lease)) continue;
+            RenderDrawList(device, lease.data, lease.size, viewport);
+            draw_lists.Release(lease);
+        }
+
+        Restore(device, state, render_target, depth_surface,
+                have_render_target, have_depth_surface, viewport, have_viewport,
+                scissor, have_scissor);
+    }
+
+private:
+    struct SolidVertex {
+        float x, y, z, rhw;
+        D3DCOLOR color;
+    };
+
+    struct TexturedVertex {
+        float x, y, z, rhw;
+        D3DCOLOR color;
+        float u, v;
+    };
+
+    static void Restore(IDirect3DDevice9* device,
+                        IDirect3DStateBlock9* state,
+                        IDirect3DSurface9* render_target,
+                        IDirect3DSurface9* depth_surface,
+                        bool have_render_target, bool have_depth_surface,
+                        const D3DVIEWPORT9& viewport, bool have_viewport,
+                        const RECT& scissor, bool have_scissor) {
+        if (state) state->Apply();
+        if (have_render_target && render_target)
+            device->SetRenderTarget(0, render_target);
+        if (have_depth_surface)
+            device->SetDepthStencilSurface(depth_surface);
+        if (have_viewport)
+            device->SetViewport(&viewport);
+        if (have_scissor)
+            device->SetScissorRect(&scissor);
+        if (render_target) render_target->Release();
+        if (depth_surface) depth_surface->Release();
+        if (state) state->Release();
+    }
+
+    static void ConfigureSolidPass(IDirect3DDevice9* device) {
+        device->SetVertexShader(nullptr);
+        device->SetPixelShader(nullptr);
+        device->SetTexture(0, nullptr);
+        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+        device->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+        device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+        device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+        device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+        device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        device->SetRenderState(D3DRS_LIGHTING, FALSE);
+        device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+        device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        device->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE,
+            D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
+            D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
+        device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+        device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+        device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    }
+
+    static void DrawSolidQuad(IDirect3DDevice9* device,
+                              float left, float top, float right, float bottom,
+                              D3DCOLOR color) {
+        if (right <= left || bottom <= top) return;
+        const SolidVertex vertices[4] = {
+            {left - 0.5f, top - 0.5f, 0.0f, 1.0f, color},
+            {right - 0.5f, top - 0.5f, 0.0f, 1.0f, color},
+            {left - 0.5f, bottom - 0.5f, 0.0f, 1.0f, color},
+            {right - 0.5f, bottom - 0.5f, 0.0f, 1.0f, color}
+        };
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SolidVertex));
+    }
+
+    static void DrawLine(IDirect3DDevice9* device,
+                         float x1, float y1, float x2, float y2,
+                         float thickness, D3DCOLOR color) {
+        const float dx = x2 - x1;
+        const float dy = y2 - y1;
+        const float length = std::sqrt(dx * dx + dy * dy);
+        if (length < 0.001f) {
+            DrawSolidQuad(device, x1 - thickness * 0.5f,
+                y1 - thickness * 0.5f, x1 + thickness * 0.5f,
+                y1 + thickness * 0.5f, color);
+            return;
+        }
+        const float half = thickness * 0.5f;
+        const float px = -dy / length * half;
+        const float py = dx / length * half;
+        const SolidVertex vertices[4] = {
+            {x1 + px - 0.5f, y1 + py - 0.5f, 0.0f, 1.0f, color},
+            {x2 + px - 0.5f, y2 + py - 0.5f, 0.0f, 1.0f, color},
+            {x1 - px - 0.5f, y1 - py - 0.5f, 0.0f, 1.0f, color},
+            {x2 - px - 0.5f, y2 - py - 0.5f, 0.0f, 1.0f, color}
+        };
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SolidVertex));
+    }
+
+    static bool HasText(const std::uint8_t* data, std::uint32_t size) {
+        if (!vcsml_bridge::overlay::ValidateDrawList(data, size)) return false;
+        vcsml_bridge::overlay::DrawListHeader list{};
+        std::memcpy(&list, data, sizeof(list));
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
+        for (std::uint16_t i = 0; i < list.command_count; ++i) {
+            vcsml_bridge::overlay::DrawCommandHeader command{};
+            std::memcpy(&command, data + offset, sizeof(command));
+            offset += static_cast<std::uint32_t>(sizeof(command));
+            if (command.type == vcsml_bridge::overlay::DrawText) return true;
+            offset += command.payload_size;
+        }
+        return false;
+    }
+
+    static void DrawShapes(IDirect3DDevice9* device, const std::uint8_t* data,
+                           std::uint32_t size, const D3DVIEWPORT9& viewport) {
+        vcsml_bridge::overlay::DrawListHeader list{};
+        std::memcpy(&list, data, sizeof(list));
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
+        for (std::uint16_t i = 0; i < list.command_count; ++i) {
+            vcsml_bridge::overlay::DrawCommandHeader command{};
+            std::memcpy(&command, data + offset, sizeof(command));
+            offset += static_cast<std::uint32_t>(sizeof(command));
+            const std::uint8_t* payload = data + offset;
+            if (command.type == vcsml_bridge::overlay::DrawFillRect) {
+                vcsml_bridge::overlay::DrawRectPayload rect{};
+                std::memcpy(&rect, payload, sizeof(rect));
+                DrawSolidQuad(device, viewport.X + rect.x, viewport.Y + rect.y,
+                    viewport.X + rect.x + rect.width,
+                    viewport.Y + rect.y + rect.height, rect.color);
+            } else if (command.type == vcsml_bridge::overlay::DrawOutlineRect) {
+                vcsml_bridge::overlay::DrawOutlineRectPayload rect{};
+                std::memcpy(&rect, payload, sizeof(rect));
+                const float left = viewport.X + rect.x;
+                const float top = viewport.Y + rect.y;
+                const float right = left + rect.width;
+                const float bottom = top + rect.height;
+                const float thickness = (std::min)(rect.thickness,
+                    (std::min)(rect.width, rect.height) * 0.5f);
+                DrawSolidQuad(device, left, top, right, top + thickness, rect.color);
+                DrawSolidQuad(device, left, bottom - thickness, right, bottom, rect.color);
+                DrawSolidQuad(device, left, top + thickness,
+                    left + thickness, bottom - thickness, rect.color);
+                DrawSolidQuad(device, right - thickness, top + thickness,
+                    right, bottom - thickness, rect.color);
+            } else if (command.type == vcsml_bridge::overlay::DrawLine) {
+                vcsml_bridge::overlay::DrawLinePayload line{};
+                std::memcpy(&line, payload, sizeof(line));
+                DrawLine(device, viewport.X + line.x1, viewport.Y + line.y1,
+                    viewport.X + line.x2, viewport.Y + line.y2,
+                    line.thickness, line.color);
+            }
+            offset += command.payload_size;
+        }
+    }
+
+    static bool DrawTextTexture(IDirect3DDevice9* device,
+                                const std::uint8_t* data, std::uint32_t size,
+                                const D3DVIEWPORT9& viewport) {
+        const std::uint64_t pixel_count =
+            static_cast<std::uint64_t>(viewport.Width) * viewport.Height;
+        if (viewport.Width > 8192 || viewport.Height > 8192 ||
+            pixel_count == 0 || pixel_count > 16u * 1024u * 1024u)
+            return false;
+
+        BITMAPINFO bitmap_info{};
+        bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bitmap_info.bmiHeader.biWidth = static_cast<LONG>(viewport.Width);
+        bitmap_info.bmiHeader.biHeight = -static_cast<LONG>(viewport.Height);
+        bitmap_info.bmiHeader.biPlanes = 1;
+        bitmap_info.bmiHeader.biBitCount = 32;
+        bitmap_info.bmiHeader.biCompression = BI_RGB;
+
+        HDC dc = CreateCompatibleDC(nullptr);
+        if (!dc) return false;
+        void* bitmap_bits = nullptr;
+        HBITMAP bitmap = CreateDIBSection(dc, &bitmap_info, DIB_RGB_COLORS,
+            &bitmap_bits, nullptr, 0);
+        if (!bitmap || !bitmap_bits) {
+            if (bitmap) DeleteObject(bitmap);
+            DeleteDC(dc);
+            return false;
+        }
+        HGDIOBJ old_bitmap = SelectObject(dc, bitmap);
+        const std::size_t byte_count =
+            static_cast<std::size_t>(pixel_count) * sizeof(std::uint32_t);
+        std::memset(bitmap_bits, 0, byte_count);
+        SetBkMode(dc, TRANSPARENT);
+
+        vcsml_bridge::overlay::DrawListHeader list{};
+        std::memcpy(&list, data, sizeof(list));
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
+        for (std::uint16_t i = 0; i < list.command_count; ++i) {
+            vcsml_bridge::overlay::DrawCommandHeader command{};
+            std::memcpy(&command, data + offset, sizeof(command));
+            offset += static_cast<std::uint32_t>(sizeof(command));
+            const std::uint8_t* payload = data + offset;
+            if (command.type == vcsml_bridge::overlay::DrawText) {
+                vcsml_bridge::overlay::DrawTextPayload text{};
+                std::memcpy(&text, payload, sizeof(text));
+                wchar_t wide[vcsml_bridge::overlay::kMaxDrawTextBytes + 1]{};
+                const int wide_length = MultiByteToWideChar(CP_UTF8,
+                    MB_ERR_INVALID_CHARS,
+                    reinterpret_cast<const char*>(payload + sizeof(text)),
+                    static_cast<int>(text.text_size), wide,
+                    static_cast<int>(vcsml_bridge::overlay::kMaxDrawTextBytes));
+                if (wide_length > 0) {
+                    const int alpha = static_cast<int>((text.color >> 24) & 0xFFu);
+                    const int red = static_cast<int>((text.color >> 16) & 0xFFu);
+                    const int green = static_cast<int>((text.color >> 8) & 0xFFu);
+                    const int blue = static_cast<int>(text.color & 0xFFu);
+                    const COLORREF color = RGB(
+                        (red * alpha + 127) / 255,
+                        (green * alpha + 127) / 255,
+                        (blue * alpha + 127) / 255);
+                    SetTextColor(dc, color);
+                    HFONT font = CreateFontW(-static_cast<int>(text.font_size),
+                        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                        L"Segoe UI");
+                    if (font) {
+                        HGDIOBJ old_font = SelectObject(dc, font);
+                        TextOutW(dc, static_cast<int>(text.x),
+                            static_cast<int>(text.y), wide, wide_length);
+                        SelectObject(dc, old_font);
+                        DeleteObject(font);
+                    }
+                }
+            }
+            offset += command.payload_size;
+        }
+        GdiFlush();
+
+        auto* pixels = static_cast<std::uint32_t*>(bitmap_bits);
+        for (std::uint64_t i = 0; i < pixel_count; ++i) {
+            const std::uint32_t pixel = pixels[i];
+            const std::uint32_t blue = pixel & 0xFFu;
+            const std::uint32_t green = (pixel >> 8) & 0xFFu;
+            const std::uint32_t red = (pixel >> 16) & 0xFFu;
+            const std::uint32_t alpha = (std::max)(red, (std::max)(green, blue));
+            if (alpha == 0) {
+                pixels[i] = 0;
+                continue;
+            }
+            const std::uint32_t out_red = (std::min)(255u, (red * 255u + alpha / 2u) / alpha);
+            const std::uint32_t out_green = (std::min)(255u, (green * 255u + alpha / 2u) / alpha);
+            const std::uint32_t out_blue = (std::min)(255u, (blue * 255u + alpha / 2u) / alpha);
+            pixels[i] = (alpha << 24) | (out_red << 16) |
+                (out_green << 8) | out_blue;
+        }
+
+        IDirect3DTexture9* texture = nullptr;
+        HRESULT result = device->CreateTexture(viewport.Width, viewport.Height,
+            1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+            &texture, nullptr);
+        if (SUCCEEDED(result) && texture) {
+            D3DLOCKED_RECT locked{};
+            result = texture->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD);
+            if (SUCCEEDED(result) && locked.pBits && locked.Pitch >=
+                static_cast<INT>(viewport.Width * sizeof(std::uint32_t))) {
+                const auto* source = reinterpret_cast<const std::uint8_t*>(pixels);
+                auto* destination = static_cast<std::uint8_t*>(locked.pBits);
+                const std::size_t row_bytes =
+                    static_cast<std::size_t>(viewport.Width) * sizeof(std::uint32_t);
+                for (UINT y = 0; y < viewport.Height; ++y)
+                    std::memcpy(destination + static_cast<std::size_t>(y) * locked.Pitch,
+                        source + static_cast<std::size_t>(y) * row_bytes, row_bytes);
+                texture->UnlockRect(0);
+
+                device->SetTexture(0, texture);
+                device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+                device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+                device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+                device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+                device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                const float left = static_cast<float>(viewport.X) - 0.5f;
+                const float top = static_cast<float>(viewport.Y) - 0.5f;
+                const float right = left + static_cast<float>(viewport.Width);
+                const float bottom = top + static_cast<float>(viewport.Height);
+                const TexturedVertex vertices[4] = {
+                    {left, top, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 0.0f},
+                    {right, top, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 0.0f},
+                    {left, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 1.0f},
+                    {right, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 1.0f}
+                };
+                device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2,
+                    vertices, sizeof(TexturedVertex));
+                device->SetTexture(0, nullptr);
+            } else if (SUCCEEDED(result)) {
+                texture->UnlockRect(0);
+            }
+            texture->Release();
+        }
+
+        SelectObject(dc, old_bitmap);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        return SUCCEEDED(result);
+    }
+
+    static void RenderDrawList(IDirect3DDevice9* device,
+                               const std::uint8_t* data, std::uint32_t size,
+                               const D3DVIEWPORT9& viewport) {
+        if (!vcsml_bridge::overlay::ValidateDrawList(data, size)) return;
+        DrawShapes(device, data, size, viewport);
+        if (HasText(data, size))
+            DrawTextTexture(device, data, size, viewport);
+    }
+};
+
+}}} // namespace modloader::vcs_x64::overlay

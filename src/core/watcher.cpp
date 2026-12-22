@@ -217,9 +217,18 @@ static DWORD __stdcall WatcherThread(void*)
             }
 
             default:
-                loader.Log("Warning: Failed to wait for the directory watcher, something is really wrong");
+            {
+                const DWORD wait_error = GetLastError();
+                // Do not reuse the OVERLAPPED structure while its request may
+                // still be pending. Stop the watcher cleanly if the wait itself
+                // fails, and request a full reconciliation on the next game tick.
+                CancelIo(hDirectory);
+                GetOverlappedResult(hDirectory, &overlapped, &bytes, TRUE);
+                loader.Log("Warning: Failed to wait for the directory watcher (error %u); stopping the watcher.", wait_error);
                 NotifyCompleteRefresh();
+                _InterlockedOr(&kill_watcher, TRUE);
                 break;
+            }
         }
     }
 

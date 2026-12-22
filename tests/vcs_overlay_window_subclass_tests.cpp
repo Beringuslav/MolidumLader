@@ -72,14 +72,25 @@ int main() {
     assert(registry.GetSnapshot(overlay, after_capture_change));
     assert(after_capture_change.input_capture == CaptureNone);
 
-    // Explicit detach restores the next procedure in the subclass chain.
+    // Explicit detach restores the next procedure in the subclass chain
+    // and releases any capture that would otherwise outlive the window hook.
+    assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
     assert(input.Detach());
     assert(!input.IsAttached());
+    OverlaySnapshot after_detach{};
+    assert(registry.GetSnapshot(overlay, after_detach));
+    assert(after_detach.input_capture == CaptureNone);
     SendMessageW(window, WM_KEYDOWN, 'C', 1);
     assert(g_forwarded_key_down == 2);
 
+    // Destroying an attached window must also clear capture and attachment.
+    assert(input.Attach(window));
+    assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
     DestroyWindow(window);
     assert(!input.IsAttached());
+    OverlaySnapshot after_destroy{};
+    assert(registry.GetSnapshot(overlay, after_destroy));
+    assert(after_destroy.input_capture == CaptureNone);
     assert(UnregisterClassW(class_name, instance));
     return 0;
 }

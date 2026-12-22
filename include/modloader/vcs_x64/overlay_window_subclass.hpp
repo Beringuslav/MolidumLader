@@ -54,6 +54,7 @@ public:
         if (!RemoveWindowSubclass(window_, &WindowInputSubclass::SubclassProc,
                 subclass_id_))
             return false;
+        registry_.ClearAllInputCapture();
         ClearAttachment();
         return true;
     }
@@ -71,6 +72,7 @@ private:
             return DefSubclassProc(window, message, wparam, lparam);
 
         if (message == WM_NCDESTROY) {
+            self->registry_.ClearAllInputCapture();
             RemoveWindowSubclass(window, &WindowInputSubclass::SubclassProc,
                 subclass_id);
             self->ClearAttachment();

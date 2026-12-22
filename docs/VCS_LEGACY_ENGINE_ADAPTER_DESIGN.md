@@ -136,7 +136,7 @@ The following user-supplied third-party binaries were inspected locally as compa
 - PE32 / x86 DLL image; preferred image base `0x10000000`; no exported bridge entry points were found.
 - Imports include Win32 process/memory, file, threading and synchronization functions, plus USER32, SHELL32 and IMM32 APIs.
 - Embedded identification strings explicitly recognize classic GTA San Andreas 1.0 US, Vice City 1.0 and GTA III 1.0 executable variants and include an unsupported-executable path.
-- Binary strings indicate engine-facing collision/impact, melee, repair, wheel/tyre-force and vehicle-damage integration, alongside a Jolt-based vehicle/physics implementation and an editor UI.
+- Binary strings indicate engine-facing collision/impact, melee, repair, wheel/tyre-force and vehicle-damage integration, alongside a Jolt-based vehicle/physics implementation and an editor UI. Its imports also include window-procedure subclassing and keyboard/mouse state APIs, so editor input and focus behavior are part of compatibility.
 - Compatibility implications: executable/profile translation, engine object and vehicle semantics, collision/impact events, safe host-owned hooks, mutation APIs and a bounded high-frequency physics data path. These requirements cannot be satisfied by the current file/module/memory services alone.
 
 ### ProperShaders (San Andreas alpha ASI supplied for analysis)
@@ -151,21 +151,73 @@ The following user-supplied third-party binaries were inspected locally as compa
 
 These are static PE/import/export/string observations. They do not prove successful runtime behavior, exact hook targets, every structure layout, every supported classic executable revision, or the complete semantics of either mod. Those details require independent target analysis and tests. The inventory is intentionally about compatibility requirements, not a reconstruction of third-party source code.
 
-## 6. Implementation sequence
+## 6. Shared in-game UI and overlay compatibility
+
+In-game configuration menus are a first-class legacy-mod dependency, not a feature unique to ProperShaders. Both inspected samples contain editor/UI-related code, and ProperShaders exposes a substantial runtime API whose settings are expected to be changed while the game is running. A compatibility result that loads a plugin but leaves its menu invisible, non-interactive or unable to update settings is incomplete.
+
+### 6.1 Separate UI contract from renderer backend
+
+The compatibility runtime must separate four contracts:
+
+1. **Overlay lifecycle:** create/destroy, show/hide, focus, z-order, ownership and device-reset notifications. Each plugin keeps its own menu, state, labels, layout and configuration; MolidumLader must not replace those with a loader-owned menu.
+2. **Input routing:** keyboard, mouse buttons, cursor position, wheel, text input, focus loss and window activation. Input is routed to the active overlay first only when it requests capture; otherwise the original game procedure receives the event unchanged. Capture must be released on hide, focus loss, module unload and device loss.
+3. **Rendering contract:** frame begin/end, display metrics, clipping, texture/resource handles, draw data and device lifecycle. No raw x86 pointers, COM interface pointers, ImGui context pointers or compiler-native draw structures may cross the process boundary.
+4. **Settings and persistence:** runtime changes remain owned by the plugin. The host provides only the documented file/path and lifecycle services; it must not silently reinterpret plugin settings or claim that a setting was applied when the plugin reports a restart requirement.
+
+### 6.2 Legacy x86 UI execution boundary
+
+The current x86 bridge is out-of-process. Therefore an x86 plugin cannot subclass the VCS x64 window with its own SetWindowLongA/W call, receive the game's native window messages directly, or use an x86 IDirect3DDevice9 pointer as if it were a VCS x64 renderer object.
+
+A future compatibility path must provide an explicit x86-facing facade and a host-owned x64 implementation. The facade may expose only versioned, validated handles and serialized events/commands. All window hooks, renderer hooks, device resources and actual game-window interaction remain in the x64 process. IPC must be bounded and nonblocking on render/input-sensitive paths; a render callback must never wait synchronously for a worker while holding renderer or window-procedure locks.
+
+### 6.3 Dear ImGui and Direct3D 9 compatibility
+
+The ProperShaders sample imports D3D9/D3DX9 entry points and contains Dear ImGui-related runtime strings. This establishes a D3D9/UI dependency in that plugin; it does not establish that the VCS x64 game exposes a compatible D3D9 device or that its renderer can accept D3D9 resources.
+
+The implementation must first identify and validate the actual VCS renderer, device lifecycle, presentation path, window ownership and supported resource-sharing mechanism. Only then can we select a backend. Candidate approaches to evaluate are:
+
+- a host-native overlay renderer, with an x86 compatibility facade that translates supported UI draw data and input events;
+- a deliberately scoped D3D9 compatibility device/proxy, if the VCS renderer and resource-sharing path make that viable;
+- a separate UI surface composed by the host, if cross-process GPU sharing is supported and its synchronization can be proven safe.
+
+These are alternatives to investigate, not claims that any is implemented or already compatible. A generic D3D9 proxy cannot be declared complete from the import table alone: COM interface methods, state blocks, textures, shaders, device loss/reset, presentation and plugin-specific render callbacks must be inventoried and tested.
+
+### 6.4 Multiple overlays and input arbitration
+
+The host must support multiple independently owned overlays without assuming that only one mod uses ImGui. Registration must be keyed by module identity and generation, not by plugin filename. Input arbitration must define deterministic priority, visibility, focus and capture rules. Unregistering or unloading one plugin must not remove another plugin's window hook, renderer callback, textures or input state.
+
+At minimum, tests must cover:
+- two overlays visible at once and deterministic draw order;
+- keyboard-only, mouse-only and combined capture;
+- forwarding uncaptured input to the game;
+- focus loss, hide, unload and device-reset cleanup;
+- stale overlay/resource handles and duplicate registration;
+- bounded queue saturation and dropped-event accounting;
+- worker timeout or crash without stalling the game render/input thread;
+- no cross-process raw pointers or unbounded allocations.
+
+### 6.5 Current implementation status
+
+The current VCS plugin loader contains a special duplicate-module-name allowance for d3d9.dll, but this is loader coexistence behavior, not a D3D9 proxy implementation. The current native plugin API and x86 RPC bridge do not yet expose a shared overlay lifecycle, input-routing or draw-data contract. The inspected vcsasi.cpp has no VCS window-procedure or renderer callback registration path. No VCS D3D9/D3D11 renderer backend has been verified by the current target profile.
+
+Consequently, **legacy in-game menus and overlays are not yet supported by the bridge**. This remains a required compatibility milestone. Do not mark ProperShaders or other menu-driven legacy mods compatible until their menu can open during gameplay, render correctly, receive input without breaking game controls, and apply/persist settings according to the plugin's own behavior.
+
+## 7. Implementation sequence
 
 1. **C1 — dependency inventory:** record PE architecture, imports, exports, executable assumptions, engine-facing behavior categories and unknowns. Keep third-party binaries and implementation details out of the repository.
-2. **C2 — profile audit:** verify the VCS target profile and identify the first engine functions/structures whose semantics can be proven from the VCS executable.
+2. **C2 — profile audit:** verify the VCS target profile and identify the actual renderer, window ownership, presentation/device lifecycle, input path, and the first engine functions/structures whose semantics can be proven from the VCS executable.
 3. **C3 — read-only semantic API:** implement target capability discovery, opaque handles and versioned snapshots for the first verified object classes.
 4. **C4 — event/hook layer:** add host-owned hooks for a small number of verified signatures and safe execution contexts, with deterministic teardown tests.
 5. **C5 — mutation and performance path:** add only proven operations and, where required, a separately tested shared-memory data plane.
 6. **C6 — compatibility fixtures:** test schemas, stale handles, invalid objects, unsupported profiles, callback pressure, thread restrictions, shutdown and failure recovery without depending on an unverified third-party binary.
+7. **C7 — shared overlay runtime:** implement the versioned overlay lifecycle/input contract, host-owned renderer backend and x86 facade only after the VCS renderer and cross-process resource path are verified; test multiple independent overlays and complete teardown.
 
 Each stage must have native tests and CI verification before the next stage is merged. A green CI result does not replace the eventual in-game acceptance test.
 
-## 7. Reverse-engineering and authorship boundary
+## 8. Reverse-engineering and authorship boundary
 
 Third-party plugins are external copyrighted works. Static inspection may be used only to identify compatibility requirements and observable binary contracts. Do not copy or publish their implementation, include their binaries in the repository or release packages, or claim their authorship. Implement independent, documented adapters based on verified engine semantics. Any use of third-party source or assets requires separate permission and license review.
 
-## 8. Current conclusion
+## 9. Current conclusion
 
-The bridge foundation is real and useful, but it is not yet a transparent compatibility runtime for legacy x86 engine plugins. The project goal remains support for representative engine-dependent mods, including vehicle/physics and graphics/rendering plugins. The next milestone is to turn the two reference-mod inventories into independently testable capability requirements, then audit the VCS renderer and engine profiles before implementing read-only semantic APIs, renderer/resource translation, and safe host-owned hooks. Mutating physics and rendering paths follow only after their target semantics and execution contexts are verified.
+The bridge foundation is real and useful, but it is not yet a transparent compatibility runtime for legacy x86 engine plugins. The project goal remains support for representative engine-dependent mods, including vehicle/physics and graphics/rendering plugins. The next milestone is to audit the VCS renderer, window/input ownership and engine profiles before implementing read-only semantic APIs, renderer/resource translation, shared in-game overlays and safe host-owned hooks. Mutating physics and rendering paths follow only after their target semantics and execution contexts are verified.

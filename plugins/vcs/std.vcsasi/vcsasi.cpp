@@ -19,6 +19,7 @@
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
 #include <modloader/vcs_x64/overlay_window_subclass.hpp>
+#include <modloader/vcs_x64/overlay_draw_list_store.hpp>
 
 #include <intrin.h>
 
@@ -169,6 +170,7 @@ private:
 modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
+modloader::vcs_x64::overlay::DrawListStore g_overlay_draw_list_store;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
@@ -5061,9 +5063,42 @@ bool BridgeRpcServiceOverlayUnregister(
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
-    status = g_overlay_registry.Unregister(handle)
+    if (!g_overlay_registry.Unregister(handle)) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    g_overlay_draw_list_store.Clear(handle);
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceOverlaySubmitDrawList(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t token = 0;
+    uint32_t generation = 0;
+    const unsigned char* draw_list = nullptr;
+    uint32_t draw_list_size = 0;
+    if (!worker || !worker->overlay_owner_id ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 3, 1, token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 3, 2, generation) ||
+        !ReadBridgeTypedField(arguments, argument_size, 3, 3,
+            vcsml_bridge::rpc::ValueBytes, draw_list, draw_list_size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle handle{};
+    handle.token = token;
+    handle.generation = generation;
+    if (!IsBridgeOverlayOwnedBy(worker, handle)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_draw_list_store.Submit(handle,
+        worker->overlay_owner_id, worker->overlay_owner_generation,
+        draw_list, draw_list_size)
         ? vcsml_bridge::rpc::StatusSuccess
-        : vcsml_bridge::rpc::StatusHostFailure;
+        : vcsml_bridge::rpc::StatusBusy;
     return true;
 }
 
@@ -5618,7 +5653,12 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         &BridgeRpcServiceOverlayUnregister},
     {vcsml_bridge::rpc::ServiceOverlayPollInput,
         vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 7, 0, 160,
-        &BridgeRpcServiceOverlayPollInput}
+        &BridgeRpcServiceOverlayPollInput},
+    {vcsml_bridge::rpc::ServiceOverlaySubmitDrawList,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 0,
+        3 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
+            sizeof(uint32_t) + vcsml_bridge::overlay::kMaxDrawListBytes,
+        0, &BridgeRpcServiceOverlaySubmitDrawList}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
@@ -6536,6 +6576,11 @@ bool StopBridgeWorker(BridgeWorker* worker) {
     if (worker->process) CloseHandle(worker->process);
     const std::size_t removed_overlays = g_overlay_registry.UnregisterOwner(
         worker->overlay_owner_id, worker->overlay_owner_generation);
+    const std::size_t removed_draw_lists = g_overlay_draw_list_store.ClearOwner(
+        worker->overlay_owner_id, worker->overlay_owner_generation);
+    if (removed_draw_lists != 0)
+        Log("x86 bridge shutdown: cleared %llu overlay draw list(s).",
+            static_cast<unsigned long long>(removed_draw_lists));
     if (removed_overlays != 0)
         Log("x86 bridge shutdown: removed %llu owned overlay(s).",
             static_cast<unsigned long long>(removed_overlays));

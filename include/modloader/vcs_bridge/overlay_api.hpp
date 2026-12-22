@@ -202,6 +202,31 @@ static inline uint32_t VCSML_OverlayPollInput(
             vcsml_bridge::rpc::ValueUInt64, &output->sequence, sizeof(output->sequence));
 }
 
+
+static inline uint32_t VCSML_OverlaySubmitDrawList(
+    const VCSML_BridgeHostAPI* host, VCSML_OverlayHandle handle,
+    const void* draw_list, uint32_t draw_list_size) {
+    if (!handle.token || !handle.generation ||
+        !vcsml_bridge::overlay::ValidateDrawList(draw_list, draw_list_size))
+        return 0;
+    uint8_t arguments[
+        3 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(uint64_t) + sizeof(uint32_t) +
+        vcsml_bridge::overlay::kMaxDrawListBytes] = {};
+    uint32_t offset = 0;
+    if (!VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 1,
+            vcsml_bridge::rpc::ValueUInt64, &handle.token, sizeof(handle.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &handle.generation, sizeof(handle.generation)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 3,
+            vcsml_bridge::rpc::ValueBytes, draw_list, draw_list_size))
+        return 0;
+    uint32_t result_size = 0;
+    return VCSML_OverlayInvoke(host,
+        vcsml_bridge::rpc::ServiceOverlaySubmitDrawList,
+        3, arguments, offset, 0, NULL, 0, &result_size) && result_size == 0;
+}
+
 static inline uint32_t VCSML_OverlayUnregister(
     const VCSML_BridgeHostAPI* host, VCSML_OverlayHandle handle) {
     if (!handle.token || !handle.generation) return 0;

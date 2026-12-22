@@ -93,6 +93,31 @@ int main() {
     assert(VCSML_OverlaySetInputCapture(&host, handle,
         VCSML_OVERLAY_CAPTURE_KEYBOARD | VCSML_OVERLAY_CAPTURE_MOUSE));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlaySetInputCapture);
+
+    // Draw-list submission is validated locally and sent as bounded bytes.
+    uint8_t draw_list[sizeof(vcsml_bridge::overlay::DrawListHeader) +
+        sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(vcsml_bridge::overlay::DrawRectPayload)] = {};
+    vcsml_bridge::overlay::DrawListHeader draw_header{};
+    draw_header.magic = vcsml_bridge::overlay::kDrawListMagic;
+    draw_header.version = vcsml_bridge::overlay::kDrawListVersion;
+    draw_header.command_count = 1;
+    draw_header.total_size = sizeof(draw_list);
+    vcsml_bridge::rpc::DrawCommandHeader draw_command{};
+    draw_command.type = vcsml_bridge::overlay::DrawFillRect;
+    draw_command.payload_size = sizeof(vcsml_bridge::overlay::DrawRectPayload);
+    vcsml_bridge::overlay::DrawRectPayload draw_rect{};
+    draw_rect.x = 10.0f; draw_rect.y = 20.0f;
+    draw_rect.width = 100.0f; draw_rect.height = 40.0f;
+    draw_rect.color = 0xFF00FF00u;
+    std::memcpy(draw_list, &draw_header, sizeof(draw_header));
+    std::memcpy(draw_list + sizeof(draw_header), &draw_command, sizeof(draw_command));
+    std::memcpy(draw_list + sizeof(draw_header) + sizeof(draw_command),
+        &draw_rect, sizeof(draw_rect));
+    assert(vcsml_bridge::overlay::ValidateDrawList(draw_list, sizeof(draw_list)));
+    assert(VCSML_OverlaySubmitDrawList(&host, handle, draw_list, sizeof(draw_list)));
+    assert(g_last_service == vcsml_bridge::rpc::ServiceOverlaySubmitDrawList);
+
     assert(VCSML_OverlayUnregister(&host, handle));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayUnregister);
 

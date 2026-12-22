@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <cstring>
+#include <modloader/vcs_bridge/overlay_draw_list.hpp>
 
 namespace vcsml_bridge {
 namespace rpc {
@@ -116,12 +117,13 @@ enum ServiceMethod : uint32_t {
     ServiceOverlaySetVisible = 0x2011u,
     ServiceOverlaySetInputCapture = 0x2012u,
     ServiceOverlayUnregister = 0x2013u,
-    ServiceOverlayPollInput = 0x2014u
+    ServiceOverlayPollInput = 0x2014u,
+    ServiceOverlaySubmitDrawList = 0x2015u
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceOverlayPollInput;
+        method_id <= ServiceOverlaySubmitDrawList;
 }
 
 enum HookMethod : uint32_t {
@@ -685,6 +687,12 @@ static const ValueFieldSchema kServiceOverlayUnregisterArguments[] = {
     {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
 };
+static const ValueFieldSchema kServiceOverlaySubmitDrawListArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueBytes, sizeof(vcsml_bridge::overlay::DrawListHeader),
+        vcsml_bridge::overlay::kMaxDrawListBytes}
+};
 static const ValueFieldSchema kServiceOverlayPollInputResults[] = {
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
@@ -735,7 +743,9 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceOverlayUnregister, kServiceDescriptorVersion, 2, 0,
         kServiceOverlayUnregisterArguments, nullptr},
     {ServiceOverlayPollInput, kServiceDescriptorVersion, 0, 7,
-        nullptr, kServiceOverlayPollInputResults}
+        nullptr, kServiceOverlayPollInputResults},
+    {ServiceOverlaySubmitDrawList, kServiceDescriptorVersion, 3, 0,
+        kServiceOverlaySubmitDrawListArguments, nullptr}
 };
 
 inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {

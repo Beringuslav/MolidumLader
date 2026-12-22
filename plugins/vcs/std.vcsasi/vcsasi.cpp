@@ -4737,7 +4737,7 @@ bool BridgeRpcServiceResolveGameFilePath(
 }
 
 bool BridgeRpcServiceReadGameFile(
-    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
     if (!arguments || argument_size < sizeof(vcsml_bridge::rpc::ValueHeader)) {
         status = vcsml_bridge::rpc::StatusInvalidArgument;
@@ -4760,6 +4760,8 @@ bool BridgeRpcServiceReadGameFile(
         value.value_size);
     std::string full_path;
     if (!ResolveBridgeGameFilePath(relative, full_path)) {
+        Log("x86 bridge ReadGameFile: path resolution failed for '%s' (%s).",
+            relative.c_str(), worker ? worker->identity.c_str() : "unknown module");
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
@@ -4768,6 +4770,10 @@ bool BridgeRpcServiceReadGameFile(
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        Log("x86 bridge ReadGameFile: cannot open '%s' for '%s' (Win32 error 0x%08lX).",
+            full_path.c_str(), worker ? worker->identity.c_str() : "unknown module",
+            static_cast<unsigned long>(error));
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
@@ -4776,6 +4782,10 @@ bool BridgeRpcServiceReadGameFile(
         static_cast<ULONGLONG>(size.QuadPart) >
             vcsml_bridge::rpc::kDefaultMaxPayload -
                 sizeof(vcsml_bridge::rpc::ValueHeader)) {
+        const DWORD error = GetLastError();
+        Log("x86 bridge ReadGameFile: invalid size for '%s' (size=%lld, Win32 error 0x%08lX).",
+            full_path.c_str(), static_cast<long long>(size.QuadPart),
+            static_cast<unsigned long>(error));
         CloseHandle(file);
         status = vcsml_bridge::rpc::StatusOutOfRange;
         return true;
@@ -4792,8 +4802,13 @@ bool BridgeRpcServiceReadGameFile(
     const bool read_ok = bytes.empty() ||
         (ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()),
             &read, nullptr) && read == bytes.size());
+    const DWORD read_error = read_ok ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file);
     if (!read_ok) {
+        Log("x86 bridge ReadGameFile: read failed for '%s' (%lu/%llu bytes, Win32 error 0x%08lX).",
+            full_path.c_str(), static_cast<unsigned long>(read),
+            static_cast<unsigned long long>(bytes.size()),
+            static_cast<unsigned long>(read_error));
         status = vcsml_bridge::rpc::StatusHostFailure;
         return true;
     }

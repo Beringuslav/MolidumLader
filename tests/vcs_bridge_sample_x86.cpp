@@ -638,11 +638,13 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (!host->invoke_service(vcsml_bridge::rpc::ServiceReadGameFile,
                 vcsml_bridge::rpc::kServiceDescriptorVersion, 1,
                 read_arguments, sizeof(read_arguments), 1,
-                read_result, sizeof(read_result), &read_result_size) ||
-            !vcsml_bridge::rpc::ValidateValueSequence(
-                read_result, read_result_size, 1) ||
-            read_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
-            return 131;
+                read_result, sizeof(read_result), &read_result_size))
+            return 148;
+        if (!vcsml_bridge::rpc::ValidateValueSequence(
+                read_result, read_result_size, 1))
+            return 149;
+        if (read_result_size < sizeof(vcsml_bridge::rpc::ValueHeader))
+            return 150;
         vcsml_bridge::rpc::ValueHeader read_value{};
         std::memcpy(&read_value, read_result, sizeof(read_value));
         const char expected_file[] = "bridge-test-ok";

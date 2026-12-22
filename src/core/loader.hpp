@@ -195,6 +195,7 @@ class Loader : public modloader_t
                 std::string                     pathbuf;        // Path buffer (as used in base.buffer)
                 ref_list<PluginInformation>     callme;         // Those plugins should receive this file, but they won't handle it
                 bool                            installed;      // Is the mod installed?
+                bool                            install_failed; // Last install attempt failed; retry only after a relevant state change
                 Status                          status;         // File status
                 
             public:
@@ -203,7 +204,7 @@ class Loader : public modloader_t
                                 PluginInformation* xhandler, ref_list<PluginInformation>&& xcallme)
                 
                     : parent(parent), handler(xhandler), pathbuf(std::move(xpathbuf)), callme(std::move(xcallme)),
-                      installed(false), status(Status::Unchanged)
+                      installed(false), install_failed(false), status(Status::Unchanged)
                 {
                     std::memcpy(this, &m, sizeof(modloader::file));
                     modloader::file::parent = &parent;

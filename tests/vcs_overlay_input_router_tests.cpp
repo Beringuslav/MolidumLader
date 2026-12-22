@@ -53,7 +53,9 @@ int main() {
     // instead of being delivered to an unloaded or hidden UI.
     assert(router.Route(key));
     assert(registry.SetVisible(high, false));
-    assert(!router.TryPop(output));
+    assert(router.TryPop(output));
+    assert(output.target.token == low.token);
+    assert(registry.SetInputCapture(low, CaptureNone));
     assert(!router.Route(key));
 
     // An event type outside the contract is never swallowed.

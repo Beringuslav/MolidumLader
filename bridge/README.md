@@ -71,6 +71,16 @@ Byte-count-returning file services return zero on failure; consequently, a zero-
 
 The CLEO-specific `FindNextFileA/W` and `FindClose` script-enumeration interception, CLEO script injection, and `.cs`/`.cm` script execution are not part of this ASI/DLL compatibility milestone. A path key or a `.cleo` module path does not imply a CLEO script runtime.
 
+## Remote x64 hooks
+
+The optional `register_hook` / `unregister_hook` host services are available only after RPC v2 feature negotiation. Hook descriptors contain data and a callback registration token; an x86 function pointer is never installed in the x64 process.
+
+The current production backend supports **IAT hooks only**, with the explicitly described Win64 signature `HookSignatureWin64UInt32NoArgs` (no arguments, `uint32_t` result) and the `before` / `after` notification policies. The x64 host owns the IAT patch, thunk, original call, callback dispatch, and safe removal.
+
+Inline hook descriptors are recognized by the wire-format validator but are rejected by the production host as unsupported. The standalone inline-hook helper is not a generic cross-bitness hook backend: instruction decoding and relocation are not available, and it must not be used to patch arbitrary game instructions. The `replace` policy and arbitrary function signatures are also unsupported.
+
+A module must check the host API `size` before using the optional hook fields and must unregister hooks before releasing its callback state. The host drains active calls and retains worker state if safe removal cannot be completed.
+ 
 ## Compatibility boundary
 
 A normal 32-bit ASI that expects to run inside the game's address space is not made compatible merely by placing it in the Mod Loader folder. A module must be built or adapted to this bridge contract. It must use host services for supported operations instead of assuming that its pointers, callbacks, imports, hooks, or memory addresses refer to the x64 VCS process.

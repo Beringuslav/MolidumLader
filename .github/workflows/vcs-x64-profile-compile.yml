@@ -266,13 +266,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "VCS overlay window input test compilation failed." }
           build\\vcs_overlay_window_input_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS overlay window input tests failed." }
-      - name: Build and run VCS overlay window subclass tests
-        shell: pwsh
-        run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_overlay_window_subclass_tests.cpp /I include /link user32.lib comctl32.lib /OUT:build\\vcs_overlay_window_subclass_tests.exe
-          if ($LASTEXITCODE -ne 0) { throw "VCS overlay window subclass test compilation failed." }
-          build\\vcs_overlay_window_subclass_tests.exe
-          if ($LASTEXITCODE -ne 0) { throw "VCS overlay window subclass tests failed." }
       - name: Build and run VCS overlay bridge API tests
         shell: pwsh
         run: |

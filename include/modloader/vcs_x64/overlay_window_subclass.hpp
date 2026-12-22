@@ -8,6 +8,8 @@
 #include <CommCtrl.h>
 #include <cstdint>
 
+#pragma comment(lib, "Comctl32.lib")
+
 #include <modloader/vcs_x64/overlay_runtime.hpp>
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
@@ -75,7 +77,8 @@ private:
             return DefSubclassProc(window, message, wparam, lparam);
         }
 
-        if (message == WM_KILLFOCUS ||
+        if (message == WM_KILLFOCUS || message == WM_CANCELMODE ||
+            message == WM_CAPTURECHANGED ||
             (message == WM_ACTIVATEAPP && wparam == FALSE))
             self->registry_.ClearAllInputCapture();
 

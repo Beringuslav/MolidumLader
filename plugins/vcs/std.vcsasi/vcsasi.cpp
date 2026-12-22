@@ -18,6 +18,7 @@
 #include <modloader/vcs_x64/overlay_runtime.hpp>
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
+#include <modloader/vcs_x64/overlay_window_subclass.hpp>
 
 #include <intrin.h>
 
@@ -172,9 +173,8 @@ modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
 volatile LONG64 g_overlay_owner_counter = 0;
-HWND g_overlay_window = nullptr;
-WNDPROC g_overlay_original_wndproc = nullptr;
-SRWLOCK g_overlay_window_lock = SRWLOCK_INIT;
+modloader::vcs_x64::overlay::WindowInputSubclass g_overlay_window_subclass(
+    g_overlay_registry, g_overlay_input_router);
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
@@ -7414,69 +7414,28 @@ const char* GetAuthor(modloader_plugin_t*) {
     return "VCS-ModLoader project";
 }
 
-LRESULT CALLBACK OverlayWindowProc(
-    HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-    WNDPROC original = nullptr;
-    AcquireSRWLockShared(&g_overlay_window_lock);
-    if (window == g_overlay_window)
-        original = g_overlay_original_wndproc;
-    ReleaseSRWLockShared(&g_overlay_window_lock);
-
-    if (message == WM_KILLFOCUS || message == WM_CANCELMODE ||
-        (message == WM_ACTIVATEAPP && wparam == FALSE) ||
-        message == WM_CAPTURECHANGED)
-        g_overlay_registry.ClearAllInputCapture();
-
-    modloader::vcs_x64::overlay::InputEvent event{};
-    if (original && modloader::vcs_x64::overlay::TranslateWindowInputMessage(
-            window, message, wparam, lparam, event) &&
-        g_overlay_input_router.Route(event)) {
-        if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP ||
-            message == WM_XBUTTONDBLCLK)
-            return TRUE;
-        return 0;
-    }
-
-    const LRESULT result = original
-        ? CallWindowProcW(original, window, message, wparam, lparam)
-        : DefWindowProcW(window, message, wparam, lparam);
-
-    if (message == WM_NCDESTROY) {
-        AcquireSRWLockExclusive(&g_overlay_window_lock);
-        if (window == g_overlay_window) {
-            g_overlay_window = nullptr;
-            g_overlay_original_wndproc = nullptr;
-        }
-        ReleaseSRWLockExclusive(&g_overlay_window_lock);
-    }
-    return result;
-}
-
 BOOL WINAPI AttachOverlayWindow(HWND window) {
     if (!window || !IsWindow(window)) return FALSE;
-    AcquireSRWLockExclusive(&g_overlay_window_lock);
-    if (g_overlay_window == window &&
-        reinterpret_cast<WNDPROC>(GetWindowLongPtrW(window, GWLP_WNDPROC)) ==
-            &OverlayWindowProc) {
-        ReleaseSRWLockExclusive(&g_overlay_window_lock);
-        return TRUE;
-    }
-    if (g_overlay_window && IsWindow(g_overlay_window)) {
-        ReleaseSRWLockExclusive(&g_overlay_window_lock);
+    if (g_overlay_window_subclass.IsAttached())
+        return g_overlay_window_subclass.Window() == window ? TRUE : FALSE;
+
+    // The subclass callback executes from this module on the game's window
+    // thread. Keep the module resident until process exit once the callback
+    // is installed; unloading it while the HWND still references the callback
+    // would leave a dangling function pointer in the subclass chain.
+    if (!PinStdVcsasiUntilProcessExit()) {
+        Log("could not pin std.vcsasi before attaching the overlay window subclass.");
         return FALSE;
     }
 
-    SetLastError(ERROR_SUCCESS);
-    const LONG_PTR previous = SetWindowLongPtrW(
-        window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&OverlayWindowProc));
-    if (previous == 0 && GetLastError() != ERROR_SUCCESS) {
-        ReleaseSRWLockExclusive(&g_overlay_window_lock);
+    if (!g_overlay_window_subclass.Attach(window)) {
+        Log("could not attach the overlay window subclass (HWND=%p).",
+            static_cast<void*>(window));
         return FALSE;
     }
-    g_overlay_window = window;
-    g_overlay_original_wndproc = reinterpret_cast<WNDPROC>(previous);
-    ReleaseSRWLockExclusive(&g_overlay_window_lock);
-    return g_overlay_original_wndproc != nullptr;
+    Log("overlay window subclass attached (HWND=%p).",
+        static_cast<void*>(window));
+    return TRUE;
 }
 
 } // namespace

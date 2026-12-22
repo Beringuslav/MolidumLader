@@ -1,6 +1,21 @@
 # VCS x86 bridge — extensible RPC design (Etap B)
 
-Status: design specification. This document describes the target protocol and implementation boundaries; it does not claim that RPC v2, callbacks, or remote hook execution are already implemented.
+Status: design specification plus implementation record. The original target design below is retained for architectural context; the current implementation status is summarized here so that planned capabilities are not confused with shipped behavior.
+
+## Current implementation status
+
+| Area | Current state |
+| --- | --- |
+| RPC v2 framing and negotiation | Implemented: version/feature negotiation, bounded payloads, typed values, request IDs, response schemas, and validation. |
+| Multiplexing and timeout handling | Implemented: one reader, pending-request correlation, serialized frame writes, per-request deadlines, and best-effort CANCEL delivery. |
+| Bidirectional callbacks | Implemented: registration tokens, bounded callback queue, dedicated dispatcher, callback responses, nested host RPC, and unregister/drain handling. |
+| x64 host services | Implemented baseline: game-root/path resolution, VCSFS-aware file access, module metadata and module-local files, plus validated main/module/process memory services. |
+| Remote hooks | Implemented baseline: x64 IAT hooks with before/after notification for the explicitly supported Win64 no-argument `uint32_t` signature. |
+| Inline hooks and arbitrary signatures | Not implemented by the RPC host. Inline descriptors are recognized by the wire validator but rejected by the host; generic machine-code relocation and arbitrary function signatures are not available. |
+| Semantic GTA III/VC/SA engine adapters | Deferred to Etap C. The bridge does not translate arbitrary legacy engine structures, vtables, hard-coded addresses, or x86 function pointers. |
+| ABI and concurrency tests | Implemented in protocol, host/worker IPC, native module, and x86 fixture tests; live-game acceptance remains tied to the B7 runtime criteria. |
+
+The bridge is therefore a functioning, extensible cross-bitness service boundary, not a transparent loader for arbitrary legacy x86 ASI/DLL files. The limitations in the final rows are deliberate compatibility boundaries, not claims of automatic legacy-plugin support.
 
 ## 1. Goals and compatibility
 

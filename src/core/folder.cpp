@@ -281,23 +281,44 @@ void Loader::FolderInformation::Scan(const Journal& journal)
     {
         for(auto& change : journal)
         {
-            if(change.second == Status::Removed)
+            const auto separator = change.first.find(cNormalizedSlash);
+            if(separator == std::string::npos)
             {
-                auto it = this->mods.find(change.first);
-                if(it != this->mods.end()) it->second.status = Status::Removed;
-            }
-            else if(change.second == Status::Added
-                 || change.second == Status::Updated)
-            {
-                if(IsDirectoryA(change.first.c_str()))  // the journal might contain unrelated files...
+                // A root-level mod folder was added, removed or renamed.
+                if(change.second == Status::Removed)
+                {
+                    auto it = this->mods.find(change.first);
+                    if(it != this->mods.end()) it->second.status = Status::Removed;
+                }
+                else if((change.second == Status::Added || change.second == Status::Updated)
+                     && IsDirectoryA(change.first.c_str()))
+                {
                     this->AddMod(change.first).Scan();
+                }
+                continue;
             }
+
+            // A path inside a mod changed. Only directory changes require a full
+            // reconciliation of that mod; ordinary files are handled individually.
+            const std::string modname = change.first.substr(0, separator);
+            const std::string relative_path = change.first.substr(separator + 1);
+            if(modname.empty() || relative_path.empty())
+                continue;
+
+            auto& mod = this->AddMod(modname);
+            const bool directory_exists = IsDirectoryA(change.first.c_str());
+            const bool removed_directory = change.second == Status::Removed
+                                        && mod.IsTrackedDirectoryPath(relative_path);
+
+            if(directory_exists || removed_directory)
+                mod.Scan();
+            else
+                mod.ScanFile(relative_path, change.second);
         }
     }
 
     UpdateStatus(*this, this->mods, true);
 }
-
 /*
  *  FolderInformation::Update
  *      Updates the state of all mods.

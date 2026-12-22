@@ -1897,7 +1897,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
             static_cast<DWORD>(sizeof(shutdown_marker_text) - 1),
             &marker_size, nullptr);
         if (marker_read && marker_size < sizeof(shutdown_marker_text))
-            shutdown_marker_text[marker_size] = '\\0';
+            shutdown_marker_text[marker_size] = '\0';
         const char expected_marker[] = "shutdown-ok";
         shutdown_marker_ok = marker_read != FALSE &&
             marker_size == sizeof(expected_marker) - 1 &&

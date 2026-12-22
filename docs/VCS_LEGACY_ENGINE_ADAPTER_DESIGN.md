@@ -200,6 +200,22 @@ At minimum, tests must cover:
 
 The VCS target bootstrap validates the main executable's Direct3DCreate9 import at IAT RVA 0x2597A78. The existing vcs_bootstrap.cpp then hooks IDirect3D9::CreateDevice (vtable slot 16) and IDirect3DDevice9::Present (vtable slot 17); BootstrapPresent is an existing host frame boundary and currently calls Loader::TickVcs before forwarding to the original Present method. This is useful verified D3D9 integration, not yet a reusable plugin overlay backend. The existing Present path does not expose per-plugin draw callbacks, a shared input-capture router, a device-state isolation contract or a remote x86 D3D9 COM facade. The current native plugin API and x86 RPC bridge do not yet expose a shared overlay lifecycle, input-routing or draw-data contract. The inspected vcsasi.cpp has no plugin-facing window-procedure/input registration path.
 
+
+### 6.6 Source-level audit of the current D3D9 and input hooks
+
+The current implementation has a narrower lifetime and ownership model than a reusable overlay backend requires:
+
+- `BootstrapDirect3DCreate9` obtains the game's `IDirect3D9` object and installs `BootstrapCreateDevice` into vtable slot 16. The hook state is held in one global `g_create_device_hook`; there is no per-`IDirect3D9` instance registry or explicit handling for a second implementation with a different vtable.
+- `BootstrapCreateDevice` forwards the original call and, on success, installs `BootstrapPresent` into `IDirect3DDevice9::Present` (slot 17). A single global `g_present_hook` is used. Once marked installed, later devices are treated as already covered without checking their vtable or runtime identity.
+- The bootstrap does not currently hook `IDirect3DDevice9::Reset` (slot 16) or `IUnknown::Release` (slot 2), retain a device reference, track device generations, or expose a device-created/device-lost/reset lifecycle to plugins. It also does not preserve presentation parameters or identify the render thread beyond executing from the game's Present call.
+- `BootstrapPresent` currently performs frontend-table/menu setup when ready, calls `Loader::TickVcs`, and forwards to the original Present. There is no per-plugin render dispatch, no D3D state save/restore boundary, and no resource registry with reset-aware destruction/recreation.
+- The existing native menu input/draw detours target the VCS frontend's own menu-manager routines. They are not a general Win32 window-procedure hook and must not be reused as though they supplied arbitrary plugin overlay input.
+- A source audit of `plugins/vcs/std.vcsasi/vcsasi.cpp` found no plugin-facing `WndProc` subclass, window-message registration, keyboard/mouse polling or D3D9 device/render callback API. Its `d3d9.dll` handling is a module-name/loading exception for proxy coexistence, not a D3D9 proxy implementation.
+
+These observations are constraints for C7, not a reason to patch the current menu hooks in place. The overlay backend needs its own host-owned device registry and explicit lifetime protocol. It must install hooks transactionally, distinguish devices by stable host-side identity/generation, and avoid freeing hook state while a Present/Reset/Release dispatch is in flight. Device reset must invalidate GPU resources without invalidating plugin registrations; device destruction must retire resources and detach the device only after active dispatches have drained. Multiple-device and alternate-vtable behavior must be covered by fixtures before runtime enablement.
+
+Input requires a separate host-owned window/input router. It must capture only registered overlay requests, preserve the original window procedure and forwarding behavior, and safely chain with other subclasses. The legacy x86 process receives serialized input events and capture acknowledgements only; it never receives the game's HWND/WndProc or native x64 pointers. Because synchronous IPC from a window procedure or Present can stall the game, capture decisions must be based on host-local state updated asynchronously, with bounded queues and explicit stale-state behavior.
+
 Consequently, **legacy in-game menus and overlays are not yet supported by the bridge**. This remains a required compatibility milestone. Do not mark ProperShaders or other menu-driven legacy mods compatible until their menu can open during gameplay, render correctly, receive input without breaking game controls, and apply/persist settings according to the plugin's own behavior.
 
 ## 7. Implementation sequence

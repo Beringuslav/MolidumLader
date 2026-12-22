@@ -93,7 +93,6 @@ void Loader::ModInformation::Scan()
                 m.behaviour = n.behaviour;
                 file.recursive = false;
                 n.status = n.Update(m)? Status::Updated : Status::Unchanged;
-                if(n.status == Status::Updated) n.install_failed = false;
                 return true;
             }
 
@@ -253,7 +252,6 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
         const bool force_reinstall = change == Status::Added || change == Status::Removed;
         file.status = (force_reinstall || metadata_changed)
                     ? Status::Updated : Status::Unchanged;
-        if(file.status == Status::Updated) file.install_failed = false;
     }
     else
     {
@@ -373,7 +371,6 @@ void Loader::ModInformation::InstallNecessaryFiles()
             if(file.status == Status::Added || file.status == Status::Updated)
             {
                 // A changed file is an explicit new installation attempt.
-                file.install_failed = false;
                 if(file.installed)
                     file.Reinstall();
                 else
@@ -381,9 +378,7 @@ void Loader::ModInformation::InstallNecessaryFiles()
             }
             else if(file.status == Status::Unchanged)
             {
-                // Do not retry a failed handler on unrelated AutoRefresh batches.
-                // A real file/profile change clears install_failed and permits a retry.
-                if(file.handler && !file.installed && !file.install_failed)
+                if(file.handler && !file.installed)
                     TryInstall(file);
             }
         }
@@ -401,7 +396,6 @@ Loader::ModInformation& Loader::ModInformation::UpdateIgnoreStatus()
     {
         this->ignored = ignored;
         for(auto& entry : this->files)
-            entry.second.install_failed = false;
     }
     return *this;
 }
@@ -418,7 +412,6 @@ bool Loader::ModInformation::UpdatePriority()
     {
         this->priority = priority;
         for(auto& entry : this->files)
-            entry.second.install_failed = false;
         return true;
     }
     return false;
@@ -473,10 +466,6 @@ bool Loader::FileInformation::Install()
         for(auto& p : this->callme) p.get().Install(*this);
     }
     
-    // Remember a failed attempt so unrelated watcher batches cannot repeatedly
-    // invoke a broken module and its shutdown callback.
-    this->install_failed = !this->installed;
-
     // Refresh state
     this->status = Status::Unchanged;
     return this->installed;
@@ -505,8 +494,6 @@ bool Loader::FileInformation::Reinstall()
         return this->Install();
     }
         
-    this->install_failed = !this->installed;
-
     // Refresh state
     this->status = Status::Unchanged;
     return this->installed;
@@ -530,8 +517,6 @@ bool Loader::FileInformation::Uninstall()
         }
     }
     
-    if(!this->installed) this->install_failed = false;
-
     // Refresh state
     this->status = Status::Unchanged;
     return !this->installed;

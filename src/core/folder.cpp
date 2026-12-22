@@ -276,6 +276,7 @@ void Loader::FolderInformation::Scan()
 void Loader::FolderInformation::Scan(const Journal& journal)
 {
     ::scoped_mldir xdir(this->path.c_str());
+    std::set<std::string> fully_scanned_mods;
 
     if(this->Profile().IsIgnoring() == false)
     {
@@ -289,11 +290,13 @@ void Loader::FolderInformation::Scan(const Journal& journal)
                 {
                     auto it = this->mods.find(change.first);
                     if(it != this->mods.end()) it->second.status = Status::Removed;
+                    fully_scanned_mods.emplace(change.first);
                 }
                 else if((change.second == Status::Added || change.second == Status::Updated)
                      && IsDirectoryA(change.first.c_str()))
                 {
                     this->AddMod(change.first).Scan();
+                    fully_scanned_mods.emplace(change.first);
                 }
                 continue;
             }
@@ -302,7 +305,8 @@ void Loader::FolderInformation::Scan(const Journal& journal)
             // reconciliation of that mod; ordinary files are handled individually.
             const std::string modname = change.first.substr(0, separator);
             const std::string relative_path = change.first.substr(separator + 1);
-            if(modname.empty() || relative_path.empty())
+            if(modname.empty() || relative_path.empty()
+            || fully_scanned_mods.find(modname) != fully_scanned_mods.end())
                 continue;
 
             auto& mod = this->AddMod(modname);
@@ -311,15 +315,17 @@ void Loader::FolderInformation::Scan(const Journal& journal)
                                         && mod.IsTrackedDirectoryPath(relative_path);
 
             if(directory_exists || removed_directory)
+            {
                 mod.Scan();
+                fully_scanned_mods.emplace(modname);
+            }
             else
                 mod.ScanFile(relative_path, change.second);
         }
     }
 
     UpdateStatus(*this, this->mods, true);
-}
-/*
+}/*
  *  FolderInformation::Update
  *      Updates the state of all mods.
  *      This is normally called after Scan()

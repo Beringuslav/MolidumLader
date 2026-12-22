@@ -1598,7 +1598,7 @@ void __cdecl VCSML_BridgeShutdown(void) {
         g_init_translation_directory_active &&
         IsCurrentDirectoryTranslationDirectory(g_module_path);
 
-    HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
+    HANDLE marker = CreateFileA(".bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker != INVALID_HANDLE_VALUE) {
         const char message[] = "shutdown-ok";

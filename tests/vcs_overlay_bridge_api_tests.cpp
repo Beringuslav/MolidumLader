@@ -9,6 +9,7 @@ uint16_t g_last_arguments = 0;
 uint32_t g_last_payload_size = 0;
 uint32_t g_calls = 0;
 bool g_fail = false;
+bool g_poll_empty = false;
 
 uint32_t __cdecl FakeInvoke(
     uint32_t service_id, uint16_t descriptor_version, uint16_t argument_count,
@@ -34,6 +35,36 @@ uint32_t __cdecl FakeInvoke(
             vcsml_bridge::rpc::ValueUInt64, &token, sizeof(token)));
         assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 2,
             vcsml_bridge::rpc::ValueUInt32, &generation, sizeof(generation)));
+        *result_size = offset;
+        return 1;
+    }
+    if (service_id == vcsml_bridge::rpc::ServiceOverlayPollInput) {
+        if (g_poll_empty) return 0;
+        if (argument_count != 0 || result_count != 7 ||
+            result_capacity < 7 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+                sizeof(uint32_t) * 5 + sizeof(uint64_t) * 2)
+            return 0;
+        const uint32_t type = VCSML_OVERLAY_EVENT_MOUSE_MOVE;
+        const uint32_t code = 0;
+        const int32_t x = 640, y = 360, value = 0;
+        const uint32_t modifiers = 3;
+        const uint64_t sequence = 42;
+        uint32_t offset = 0;
+        auto* bytes = static_cast<uint8_t*>(result);
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 1,
+            vcsml_bridge::rpc::ValueUInt32, &type, sizeof(type)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &code, sizeof(code)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 3,
+            vcsml_bridge::rpc::ValueInt32, &x, sizeof(x)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 4,
+            vcsml_bridge::rpc::ValueInt32, &y, sizeof(y)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 5,
+            vcsml_bridge::rpc::ValueInt32, &value, sizeof(value)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 6,
+            vcsml_bridge::rpc::ValueUInt32, &modifiers, sizeof(modifiers)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 7,
+            vcsml_bridge::rpc::ValueUInt64, &sequence, sizeof(sequence)));
         *result_size = offset;
         return 1;
     }
@@ -65,10 +96,15 @@ int main() {
     assert(VCSML_OverlayUnregister(&host, handle));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayUnregister);
 
-    // Empty polls are reported as no event by the host; a successful event
-    // response is decoded field-by-field without exposing native pointers.
+    // Poll results are decoded field-by-field without exposing native pointers.
     VCSML_OverlayInputEvent event{};
-    assert(VCSML_OverlayPollInput(&host, &event) == 0);
+    assert(VCSML_OverlayPollInput(&host, &event));
+    assert(event.type == VCSML_OVERLAY_EVENT_MOUSE_MOVE);
+    assert(event.x == 640 && event.y == 360);
+    assert(event.modifiers == 3 && event.sequence == 42);
+    g_poll_empty = true;
+    assert(!VCSML_OverlayPollInput(&host, &event));
+    assert(event.type == 0 && event.sequence == 0);
 
     const uint32_t calls_before_invalid = g_calls;
     assert(!VCSML_OverlaySetVisible(&host, handle, 2));

@@ -79,7 +79,8 @@ inline bool TranslateWindowInputMessage(
     }
     default: return false;
     }
-    if (message != WM_MOUSEMOVE) {
+    if (message != WM_MOUSEMOVE && message != WM_MOUSEWHEEL &&
+        message != WM_MOUSEHWHEEL) {
         output.x = GetSignedLowWord(lparam);
         output.y = GetSignedHighWord(lparam);
     }

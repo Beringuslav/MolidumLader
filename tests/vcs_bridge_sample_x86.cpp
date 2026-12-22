@@ -947,12 +947,25 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         }
 
         uint64_t remote_hook_token = 0;
+        // In the game, std.vcsasi.dll is a separate loaded module and
+        // provides a known GetTickCount IAT import. The native integration
+        // harness compiles the host into its own executable, so use @main
+        // there when the plugin DLL is not present.
+        const char* hook_target_module = "@main";
+        uint64_t host_module_base = 0;
+        uint64_t host_module_size = 0;
+        if (host->get_module_info &&
+            host->get_module_info("std.vcsasi.dll",
+                &host_module_base, &host_module_size) &&
+            host_module_base != 0 && host_module_size != 0)
+            hook_target_module = "std.vcsasi.dll";
+
         const uint32_t hook_registered = host->register_hook(
             0xC4C4u, vcsml_bridge::rpc::HookKindIat,
             vcsml_bridge::rpc::HookPolicyAfter,
             vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
             vcsml_bridge::rpc::kHookSignatureVersion,
-            "std.vcsasi.dll", "kernel32.dll", "GetTickCount",
+            hook_target_module, "kernel32.dll", "GetTickCount",
             0xB4B4u, remote_callback_token, callback_argument_capacity,
             &remote_hook_token);
         if (!hook_registered || remote_hook_token == 0) {

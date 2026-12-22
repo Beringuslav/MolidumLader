@@ -29,7 +29,10 @@ int main() {
         ConvertNotificationPathToAnsi(
             long_wide_path.c_str(), static_cast<int>(long_wide_path.size()), converted_path),
         true) && ok;
-    std::string expected_path;\n    expected_path.reserve(long_wide_path.size());\n    for (wchar_t character : long_wide_path)\n        expected_path.push_back(static_cast<char>(character)); // Fixture contains ASCII only.
+    std::string expected_path;
+    expected_path.reserve(long_wide_path.size());
+    for (wchar_t character : long_wide_path)
+        expected_path.push_back(static_cast<char>(character)); // Fixture contains ASCII only.
     ok = Check("long notification path is not truncated",
         converted_path == expected_path && converted_path.size() > MAX_PATH, true) && ok;
     converted_path = "stale";

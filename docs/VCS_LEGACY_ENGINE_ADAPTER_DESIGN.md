@@ -196,46 +196,39 @@ At minimum, tests must cover:
 - worker timeout or crash without stalling the game render/input thread;
 - no cross-process raw pointers or unbounded allocations.
 
-### 6.5 Current implementation status — implementation baseline present, compatibility incomplete
+### 6.5 Current implementation status
 
-The overlay path has advanced beyond the earlier bootstrap-only state:
+The VCS target bootstrap validates the main executable's Direct3DCreate9 import at IAT RVA 0x2597A78. The existing vcs_bootstrap.cpp then hooks IDirect3D9::CreateDevice (vtable slot 16) and IDirect3DDevice9::Present (vtable slot 17); BootstrapPresent is an existing host frame boundary and currently calls Loader::TickVcs before forwarding to the original Present method. This is useful verified D3D9 integration, not yet a reusable plugin overlay backend. The existing Present path does not expose per-plugin draw callbacks, a shared input-capture router, a device-state isolation contract or a remote x86 D3D9 COM facade. The current native plugin API and x86 RPC bridge do not yet expose a shared overlay lifecycle, input-routing or draw-data contract. The inspected vcsasi.cpp has no plugin-facing window-procedure/input registration path.
 
-- The VCS bootstrap tracks D3D9 device instances and generations and installs host-side hooks for `CreateDevice`, `Present`, `Reset`, and `Release`. Active Present dispatches are tracked so a retiring device is not finalized while a frame callback is in flight.
-- On successful device creation, the bootstrap attempts to attach the game's focus/device window to the shared input subclass.
-- The bootstrap resolves and pins `std.vcsasi.dll`, calls its `VCSML_OverlayRender(IDirect3DDevice9*)` export from the Present path, and uses `VCSML_OverlayAttachWindow(HWND)` to connect window input. The renderer is therefore connected to the game's D3D9 frame path; it is not merely an unreferenced helper.
-- `OverlayRegistry` provides generation-scoped ownership, visibility, z-order and input-capture arbitration. `DrawListStore` provides bounded double-buffered draw-list storage with reader leases and owner cleanup. The input queue/router and chain-safe window subclass translate keyboard, text and mouse messages into pointer-free events.
-- The x86 facade exposes versioned overlay registration, visibility, capture, input polling, draw-list submission and unregister operations through the negotiated RPC service layer. Handles are opaque tokens; HWNDs, COM pointers and x86 addresses are not serialized.
-- The host D3D9 renderer consumes the validated draw-list format, preserves painter order, captures/restores a D3D9 state block and renders the currently supported primitives and text.
 
-This is a real shared overlay baseline, but it is **not equivalent to general Dear ImGui or arbitrary D3D9 compatibility**. The draw-list contract is MolidumLader's own bounded format; it does not yet accept arbitrary native `ImDrawData`, ImGui context pointers, plugin-owned COM objects, texture/font-atlas handles, arbitrary vertex/index buffers, shader/effect state or plugin D3D9 callbacks. The renderer currently implements only the command types defined by the bridge draw-list schema.
+### 6.6 Source-level audit of the current D3D9 and input hooks
 
-The overlay implementation also does not by itself translate the engine-facing renderer assumptions of ProperShaders. Its D3D9 imports and ImGui-related strings establish dependencies to investigate, not proof that the VCS renderer exposes the same device, resources, render states or callback timing.
+The current implementation has a narrower lifetime and ownership model than a reusable overlay backend requires:
 
-### 6.6 Remaining overlay and renderer work
+- `BootstrapDirect3DCreate9` obtains the game's `IDirect3D9` object and installs `BootstrapCreateDevice` into vtable slot 16. The hook state is held in one global `g_create_device_hook`; there is no per-`IDirect3D9` instance registry or explicit handling for a second implementation with a different vtable.
+- `BootstrapCreateDevice` forwards the original call and, on success, installs `BootstrapPresent` into `IDirect3DDevice9::Present` (slot 17). A single global `g_present_hook` is used. Once marked installed, later devices are treated as already covered without checking their vtable or runtime identity.
+- The bootstrap does not currently hook `IDirect3DDevice9::Reset` (slot 16) or `IUnknown::Release` (slot 2), retain a device reference, track device generations, or expose a device-created/device-lost/reset lifecycle to plugins. It also does not preserve presentation parameters or identify the render thread beyond executing from the game's Present call.
+- `BootstrapPresent` currently performs frontend-table/menu setup when ready, calls `Loader::TickVcs`, and forwards to the original Present. There is no per-plugin render dispatch, no D3D state save/restore boundary, and no resource registry with reset-aware destruction/recreation.
+- The existing native menu input/draw detours target the VCS frontend's own menu-manager routines. They are not a general Win32 window-procedure hook and must not be reused as though they supplied arbitrary plugin overlay input.
+- A source audit of `plugins/vcs/std.vcsasi/vcsasi.cpp` found no plugin-facing `WndProc` subclass, window-message registration, keyboard/mouse polling or D3D9 device/render callback API. Its `d3d9.dll` handling is a module-name/loading exception for proxy coexistence, not a D3D9 proxy implementation.
 
-The following work is still required before a legacy menu-driven plugin can be declared compatible:
+These observations are constraints for C7, not a reason to patch the current menu hooks in place. The overlay backend needs its own host-owned device registry and explicit lifetime protocol. It must install hooks transactionally, distinguish devices by stable host-side identity/generation, and avoid freeing hook state while a Present/Reset/Release dispatch is in flight. Device reset must invalidate GPU resources without invalidating plugin registrations; device destruction must retire resources and detach the device only after active dispatches have drained. Multiple-device and alternate-vtable behavior must be covered by fixtures before runtime enablement.
 
-- Verify device/window behavior in the actual VCS runtime, including whether the game's window thread is the thread that calls `CreateDevice`; `WindowInputSubclass::Attach` deliberately rejects cross-thread attachment.
-- Add explicit integration tests around the complete bootstrap-to-`std.vcsasi` render/input path. Existing unit tests cover registry arbitration, draw-list storage/validation, input translation and subclass forwarding separately; they do not prove the full in-game chain.
-- Define and test device-loss/reset behavior for overlay resources and in-flight draw-list leases. The device registry tracks reset generations, but the overlay facade does not yet expose a complete plugin-facing device lifecycle/resource recreation contract.
-- Extend the draw-list/resource ABI only through versioned descriptors and opaque resource handles. Do not pass D3D9 COM pointers or ImGui native structures across the x86/x64 boundary.
-- Design an ImGui compatibility facade that accepts a documented subset of ImGui draw commands and texture identifiers, then translates them into host-owned rendering resources. Do not claim compatibility with arbitrary Dear ImGui backends until clipping, callbacks, font atlases, textures, vertex/index data, DPI/display metrics and device reset are covered.
-- Verify that input capture, focus loss, window deactivation, subclass chaining, multiple overlays and worker shutdown never block Present or the window procedure on synchronous worker IPC.
-- Keep each overlay independently owned. Unregistering one worker must not clear another worker's overlay, draw list, capture state or window integration.
+Input requires a separate host-owned window/input router. It must capture only registered overlay requests, preserve the original window procedure and forwarding behavior, and safely chain with other subclasses. The legacy x86 process receives serialized input events and capture acknowledgements only; it never receives the game's HWND/WndProc or native x64 pointers. Because synchronous IPC from a window procedure or Present can stall the game, capture decisions must be based on host-local state updated asynchronously, with bounded queues and explicit stale-state behavior.
 
-The current implementation supports an extensible overlay transport and a limited host renderer. It does **not** yet prove that ProperShaders' menu, a third-party ImGui menu, or Proper Vehicle Damage's editor can render and receive input correctly in VCS.
+Consequently, **legacy in-game menus and overlays are not yet supported by the bridge**. This remains a required compatibility milestone. Do not mark ProperShaders or other menu-driven legacy mods compatible until their menu can open during gameplay, render correctly, receive input without breaking game controls, and apply/persist settings according to the plugin's own behavior.
 
 ## 7. Implementation sequence
 
-1. **C1 — dependency inventory: completed as a static reference-mod inventory.** The current record covers the observed PE32 architecture, imports/exports, executable assumptions and broad engine/UI dependency classes for Proper Vehicle Damage and ProperShaders. Runtime semantics and exact hook contracts remain unverified.
-2. **C2 — target-profile and renderer audit: partially implemented.** The VCS profile validates the target image and selected SCM/resource entry points and verifies entity vtable locations. The D3D9 bootstrap tracks device creation, Present, Reset and Release and connects the overlay renderer/input subclass. The semantic meaning of most entity vtable slots, full window-thread behavior and the plugin-facing renderer contract still require verification.
-3. **C3 — read-only semantic API: not implemented.** The current target profile and vtable classifiers are not an object API. There are no generation-checked engine-object handles or versioned entity/physical/ped/vehicle snapshots exposed to the bridge. Implement this before any legacy plugin is allowed to mutate engine state.
-4. **C4 — event/hook layer: baseline only.** RPC callbacks and host-owned IAT hooks exist for the explicitly supported Win64 no-argument `uint32_t` signature with before/after notification. This does not provide arbitrary signatures, bridge-managed inline hooks, safe synchronous replacement callbacks or the engine event set required by vehicle/physics mods.
-5. **C5 — mutation and performance path: not implemented for legacy vehicle/physics compatibility.** No verified VCS vehicle damage/repair/wheel/force semantic API or bounded high-frequency physics data plane is exposed yet.
-6. **C6 — compatibility fixtures: partial.** Protocol, callback, hook, target-profile, overlay registry, draw-list, input translation and window-subclass unit fixtures exist. Add target-backed semantic fixtures, end-to-end bootstrap/render/input tests, and failure/concurrency tests for the engine adapters.
-7. **C7 — shared overlay runtime: implementation baseline present, acceptance incomplete.** The x86 overlay facade, host registry, bounded draw-list store, input routing/window subclass and D3D9 renderer are connected to the bootstrap Present/device path. The current schema is not a general ImGui/D3D9 facade; device lifecycle, texture/resource translation, complete input integration and third-party menu acceptance remain open.
+1. **C1 — dependency inventory:** record PE architecture, imports, exports, executable assumptions, engine-facing behavior categories and unknowns. Keep third-party binaries and implementation details out of the repository.
+2. **C2 — profile audit:** verify the VCS target profile and identify the actual renderer, window ownership, presentation/device lifecycle, input path, and the first engine functions/structures whose semantics can be proven from the VCS executable.
+3. **C3 — read-only semantic API:** implement target capability discovery, opaque handles and versioned snapshots for the first verified object classes.
+4. **C4 — event/hook layer:** add host-owned hooks for a small number of verified signatures and safe execution contexts, with deterministic teardown tests.
+5. **C5 — mutation and performance path:** add only proven operations and, where required, a separately tested shared-memory data plane.
+6. **C6 — compatibility fixtures:** test schemas, stale handles, invalid objects, unsupported profiles, callback pressure, thread restrictions, shutdown and failure recovery without depending on an unverified third-party binary.
+7. **C7 — shared overlay runtime:** implement the versioned overlay lifecycle/input contract, host-owned renderer backend and x86 facade only after the VCS renderer and cross-process resource path are verified; test multiple independent overlays and complete teardown.
 
-Each stage must have native tests and CI verification before the next stage is marked complete. A green CI result does not replace the eventual VCS in-game acceptance test.
+Each stage must have native tests and CI verification before the next stage is merged. A green CI result does not replace the eventual in-game acceptance test.
 
 ## 8. Reverse-engineering and authorship boundary
 

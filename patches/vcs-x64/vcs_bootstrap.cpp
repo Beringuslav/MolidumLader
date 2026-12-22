@@ -15,6 +15,7 @@
 #include <modloader/vcs_x64/menu_table_runtime.hpp>
 #include <modloader/vcs_x64/menu_extender_backend.hpp>
 #include <modloader/vcs_x64/menu_hook_profile.hpp>
+#include <modloader/vcs_x64/d3d9_device_registry.hpp>
 
 extern Loader loader;
 
@@ -29,6 +30,12 @@ IatHook g_bootstrap_hooks[4];
 IatHook g_direct3d_create9_hook;
 IatHook g_create_device_hook;
 IatHook g_present_hook;
+IatHook g_reset_hook;
+IatHook g_device_release_hook;
+modloader::vcs_x64::d3d9::DeviceRegistry g_d3d9_device_registry;
+struct D3D9DeviceBinding { IDirect3DDevice9* device = nullptr; modloader::vcs_x64::d3d9::DeviceHandle handle{}; };
+SRWLOCK g_d3d9_device_bindings_lock = SRWLOCK_INIT;
+D3D9DeviceBinding g_d3d9_device_bindings[8]{};
 InlineHook g_menu_input_hook;
 InlineHook g_menu_action_wheel_hook;
 InlineHook g_menu_action_enter_hook;
@@ -165,6 +172,8 @@ using CreateDeviceFn = HRESULT (WINAPI*)(
     IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
 using PresentFn = HRESULT (WINAPI*)(
     IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
+using ResetFn = HRESULT (WINAPI*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+using DeviceReleaseFn = ULONG (WINAPI*)(IDirect3DDevice9*);
 using MenuInputFn = void(__fastcall*)(
     void*, std::uint8_t, std::uint8_t, std::uint8_t, std::uint8_t, std::int8_t);
 using MenuActionWheelFn = void(__fastcall*)(void*, int);
@@ -513,14 +522,65 @@ bool NotifyOverlayWindow(HWND window) {
     return attach && attach(window) != FALSE;
 }
 
-bool InstallPresentHook(IDirect3DDevice9* device) {
-    if (!device) return false;
-    if (g_present_hook.installed) return true;
-    PVOID* vtable = *reinterpret_cast<PVOID**>(device);
-    return modloader::vcs_x64::InstallIatHook(
-        &vtable[17], reinterpret_cast<PVOID>(&BootstrapPresent), g_present_hook);
+bool FindD3D9DeviceBinding(IDirect3DDevice9* device, modloader::vcs_x64::d3d9::DeviceHandle& handle) {
+    handle = {}; if (!device) return false;
+    AcquireSRWLockShared(&g_d3d9_device_bindings_lock);
+    for (const auto& binding : g_d3d9_device_bindings) if (binding.device == device && binding.handle.IsValid()) {
+        handle = binding.handle; ReleaseSRWLockShared(&g_d3d9_device_bindings_lock); return true;
+    }
+    ReleaseSRWLockShared(&g_d3d9_device_bindings_lock); return false;
 }
 
+bool RegisterD3D9Device(IDirect3DDevice9* device) {
+    if (!device) return false; PVOID* vtable = *reinterpret_cast<PVOID**>(device); if (!vtable) return false;
+    AcquireSRWLockExclusive(&g_d3d9_device_bindings_lock);
+    D3D9DeviceBinding* free_slot = nullptr;
+    for (auto& binding : g_d3d9_device_bindings) {
+        if (binding.device == device) { ReleaseSRWLockExclusive(&g_d3d9_device_bindings_lock); return true; }
+        if (!binding.device && !free_slot) free_slot = &binding;
+    }
+    if (!free_slot) { ReleaseSRWLockExclusive(&g_d3d9_device_bindings_lock); return false; }
+    modloader::vcs_x64::d3d9::DeviceHandle handle{};
+    const bool attached = g_d3d9_device_registry.Attach(reinterpret_cast<std::uintptr_t>(device), reinterpret_cast<std::uintptr_t>(vtable), handle);
+    if (attached) { free_slot->device = device; free_slot->handle = handle; }
+    ReleaseSRWLockExclusive(&g_d3d9_device_bindings_lock); return attached;
+}
+
+void FinalizeRetiredD3D9Device(const modloader::vcs_x64::d3d9::DeviceHandle& handle) {
+    modloader::vcs_x64::d3d9::DeviceSnapshot snapshot{};
+    if (g_d3d9_device_registry.GetSnapshot(handle, snapshot) && snapshot.state == modloader::vcs_x64::d3d9::DeviceState::Retiring && snapshot.active_dispatches == 0)
+        g_d3d9_device_registry.FinalizeRetire(handle);
+}
+
+void UnregisterD3D9Device(IDirect3DDevice9* device) {
+    modloader::vcs_x64::d3d9::DeviceHandle handle{};
+    AcquireSRWLockExclusive(&g_d3d9_device_bindings_lock);
+    for (auto& binding : g_d3d9_device_bindings) if (binding.device == device) { handle = binding.handle; binding = {}; break; }
+    ReleaseSRWLockExclusive(&g_d3d9_device_bindings_lock);
+    if (!handle.IsValid()) return; bool quiescent = false;
+    if (g_d3d9_device_registry.BeginRetire(handle, quiescent) && quiescent) g_d3d9_device_registry.FinalizeRetire(handle);
+}
+
+HRESULT WINAPI BootstrapReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* parameters) {
+    auto original = reinterpret_cast<ResetFn>(g_reset_hook.original); if (!original) return D3DERR_INVALIDCALL;
+    modloader::vcs_x64::d3d9::DeviceHandle handle{}; if (!FindD3D9DeviceBinding(device, handle)) return original(device, parameters);
+    bool quiescent = false; if (!g_d3d9_device_registry.BeginReset(handle, quiescent)) return D3DERR_DEVICELOST;
+    if (!quiescent) { g_d3d9_device_registry.CompleteReset(handle, false); return D3DERR_DEVICELOST; }
+    const HRESULT result = original(device, parameters); g_d3d9_device_registry.CompleteReset(handle, SUCCEEDED(result)); return result;
+}
+
+ULONG WINAPI BootstrapDeviceRelease(IDirect3DDevice9* device) {
+    auto original = reinterpret_cast<DeviceReleaseFn>(g_device_release_hook.original); if (!original) return 0;
+    const ULONG references = original(device); if (references == 0) UnregisterD3D9Device(device); return references;
+}
+
+bool InstallDeviceHooks(IDirect3DDevice9* device) {
+    if (!device) return false; PVOID* vtable = *reinterpret_cast<PVOID**>(device); if (!vtable) return false;
+    if (!g_device_release_hook.installed && !modloader::vcs_x64::InstallIatHook(&vtable[2], reinterpret_cast<PVOID>(&BootstrapDeviceRelease), g_device_release_hook)) return false;
+    if (!g_reset_hook.installed && !modloader::vcs_x64::InstallIatHook(&vtable[16], reinterpret_cast<PVOID>(&BootstrapReset), g_reset_hook)) return false;
+    if (!g_present_hook.installed && !modloader::vcs_x64::InstallIatHook(&vtable[17], reinterpret_cast<PVOID>(&BootstrapPresent), g_present_hook)) return false;
+    return true;
+}
 HRESULT WINAPI BootstrapCreateDevice(
     IDirect3D9* d3d, UINT adapter, D3DDEVTYPE device_type, HWND focus_window,
     DWORD behavior_flags, D3DPRESENT_PARAMETERS* parameters, IDirect3DDevice9** device) {
@@ -529,8 +589,10 @@ HRESULT WINAPI BootstrapCreateDevice(
     const HRESULT result = fn(d3d, adapter, device_type, focus_window,
                               behavior_flags, parameters, device);
     if (SUCCEEDED(result) && device && *device) {
-        if (!InstallPresentHook(*device))
-            OutputDebugStringA("VCS-ModLoader: failed to hook IDirect3DDevice9::Present.\n");
+        if (!RegisterD3D9Device(*device))
+            OutputDebugStringA("VCS-ModLoader: failed to register created D3D9 device.\n");
+        if (!InstallDeviceHooks(*device))
+            OutputDebugStringA("VCS-ModLoader: failed to install D3D9 Release/Reset/Present hooks.\n");
         HWND overlay_window = focus_window;
         if (!overlay_window && parameters)
             overlay_window = parameters->hDeviceWindow;
@@ -628,10 +690,17 @@ HRESULT WINAPI BootstrapPresent(
             }
         }
     }
+    modloader::vcs_x64::d3d9::DeviceHandle device_handle{};
+    const bool dispatch_started = FindD3D9DeviceBinding(device, device_handle) && g_d3d9_device_registry.BeginDispatch(device_handle);
     loader.TickVcs();
     auto fn = reinterpret_cast<PresentFn>(g_present_hook.original);
-    return fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region)
-              : D3DERR_INVALIDCALL;
+    const HRESULT result = fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region) : D3DERR_INVALIDCALL;
+    if (dispatch_started) {
+        if (result == D3DERR_DEVICELOST) g_d3d9_device_registry.MarkLost(device_handle);
+        g_d3d9_device_registry.EndDispatch(device_handle);
+        FinalizeRetiredD3D9Device(device_handle);
+    }
+    return result;
 }
 
 IDirect3D9* WINAPI BootstrapDirect3DCreate9(UINT sdk_version) {
@@ -750,6 +819,9 @@ modloader::vcs_x64::menu::MenuExtenderBackend* GetVcsMenuExtenderBackend() {
 }
 
 void ShutdownVcsBootstrapHooks() {
+    if (g_present_hook.installed) RemoveIatHook(g_present_hook);
+    if (g_reset_hook.installed) RemoveIatHook(g_reset_hook);
+    if (g_device_release_hook.installed) RemoveIatHook(g_device_release_hook);
     if (g_menu_state_text_hook.installed &&
         !RemoveInlineHook(g_menu_state_text_hook)) {
         OutputDebugStringA("VCS-ModLoader: failed to remove the native menu state-text hook.\n");

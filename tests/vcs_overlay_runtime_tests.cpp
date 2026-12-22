@@ -73,6 +73,9 @@ int main() {
     assert(registry.FindInputTarget(CaptureKeyboard, target) == false);
     assert(registry.FindInputTarget(CaptureMouse, target) == false);
     assert(registry.SetInputCapture(second, CaptureKeyboard));
+    // The replacement belongs to generation 2 and must retain its own
+    // capture when generation 1 is torn down below.
+    assert(registry.SetInputCapture(replacement, CaptureKeyboard));
 
     // Module teardown is scoped to the exact module generation.
     assert(registry.UnregisterOwner(10, 1) == 1);

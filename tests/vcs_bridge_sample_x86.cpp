@@ -952,7 +952,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             vcsml_bridge::rpc::HookPolicyAfter,
             vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
             vcsml_bridge::rpc::kHookSignatureVersion,
-            "@main", "kernel32.dll", "GetTickCount",
+            "std.vcsasi.dll", "kernel32.dll", "GetTickCount",
             0xB4B4u, remote_callback_token, callback_argument_capacity,
             &remote_hook_token);
         if (!hook_registered || remote_hook_token == 0) {

@@ -92,6 +92,7 @@ int main() {
 
     // Hiding an overlay releases capture; queued events for it are discarded
     // instead of being delivered to an unloaded or hidden UI.
+    assert(registry.SetInputCapture(high, CaptureKeyboard));
     assert(router.Route(key));
     assert(registry.SetVisible(high, false));
     assert(!router.TryPop(output));

@@ -89,6 +89,8 @@ int main() {
     assert(output.target.token == owner_a.token);
     assert(owner_queue.Size() == 0);
     assert(!owner_router.TryPopForOwner(0, 1, output));
+    assert(registry.Unregister(owner_a));
+    assert(registry.Unregister(owner_b));
 
     // Hiding an overlay releases capture; queued events for it are discarded
     // instead of being delivered to an unloaded or hidden UI.

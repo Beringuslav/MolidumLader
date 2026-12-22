@@ -172,6 +172,14 @@ private:
 modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
+SRWLOCK g_overlay_service_lock = SRWLOCK_INIT;
+class OverlayServiceLock {
+public:
+    OverlayServiceLock() { AcquireSRWLockExclusive(&g_overlay_service_lock); }
+    ~OverlayServiceLock() { ReleaseSRWLockExclusive(&g_overlay_service_lock); }
+    OverlayServiceLock(const OverlayServiceLock&) = delete;
+    OverlayServiceLock& operator=(const OverlayServiceLock&) = delete;
+};
 modloader::vcs_x64::overlay::DrawListStore g_overlay_draw_list_store;
 modloader::vcs_x64::overlay::D3D9OverlayRenderer g_overlay_renderer;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
@@ -4976,6 +4984,7 @@ bool BridgeRpcServiceOverlayRegister(
         status = vcsml_bridge::rpc::StatusInvalidArgument;
         return true;
     }
+    OverlayServiceLock service_lock;
     modloader::vcs_x64::overlay::OverlayHandle handle{};
     if (!g_overlay_registry.Register(worker->overlay_owner_id,
             worker->overlay_owner_generation, z_order, handle)) {
@@ -5010,6 +5019,7 @@ bool BridgeRpcServiceOverlaySetVisible(
     modloader::vcs_x64::overlay::OverlayHandle handle{};
     handle.token = token;
     handle.generation = generation;
+    OverlayServiceLock service_lock;
     if (!IsBridgeOverlayOwnedBy(worker, handle)) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
@@ -5039,6 +5049,7 @@ bool BridgeRpcServiceOverlaySetInputCapture(
     modloader::vcs_x64::overlay::OverlayHandle handle{};
     handle.token = token;
     handle.generation = generation;
+    OverlayServiceLock service_lock;
     if (!IsBridgeOverlayOwnedBy(worker, handle)) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
@@ -5062,15 +5073,16 @@ bool BridgeRpcServiceOverlayUnregister(
     modloader::vcs_x64::overlay::OverlayHandle handle{};
     handle.token = token;
     handle.generation = generation;
+    OverlayServiceLock service_lock;
     if (!IsBridgeOverlayOwnedBy(worker, handle)) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
+    g_overlay_draw_list_store.Clear(handle);
     if (!g_overlay_registry.Unregister(handle)) {
         status = vcsml_bridge::rpc::StatusHostFailure;
         return true;
     }
-    g_overlay_draw_list_store.Clear(handle);
     status = vcsml_bridge::rpc::StatusSuccess;
     return true;
 }
@@ -5093,6 +5105,7 @@ bool BridgeRpcServiceOverlaySubmitDrawList(
     modloader::vcs_x64::overlay::OverlayHandle handle{};
     handle.token = token;
     handle.generation = generation;
+    OverlayServiceLock service_lock;
     if (!IsBridgeOverlayOwnedBy(worker, handle)) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
@@ -6577,10 +6590,15 @@ bool StopBridgeWorker(BridgeWorker* worker) {
     }
     if (worker->ready_event) CloseHandle(worker->ready_event);
     if (worker->process) CloseHandle(worker->process);
-    const std::size_t removed_overlays = g_overlay_registry.UnregisterOwner(
-        worker->overlay_owner_id, worker->overlay_owner_generation);
-    const std::size_t removed_draw_lists = g_overlay_draw_list_store.ClearOwner(
-        worker->overlay_owner_id, worker->overlay_owner_generation);
+    std::size_t removed_overlays = 0;
+    std::size_t removed_draw_lists = 0;
+    {
+        OverlayServiceLock service_lock;
+        removed_draw_lists = g_overlay_draw_list_store.ClearOwner(
+            worker->overlay_owner_id, worker->overlay_owner_generation);
+        removed_overlays = g_overlay_registry.UnregisterOwner(
+            worker->overlay_owner_id, worker->overlay_owner_generation);
+    }
     if (removed_draw_lists != 0)
         Log("x86 bridge shutdown: cleared %llu overlay draw list(s).",
             static_cast<unsigned long long>(removed_draw_lists));

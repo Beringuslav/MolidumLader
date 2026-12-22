@@ -68,7 +68,9 @@ int main() {
     assert(output.target.token == high.token);
 
     // Owner polling leaves other modules' valid events queued and preserves
-    // their FIFO order, while stale events are discarded.
+    // their FIFO order, while stale events are discarded. Clear the earlier
+    // test overlay's keyboard capture so the new owner can become the target.
+    assert(registry.SetInputCapture(high, CaptureNone));
     InputEventQueue owner_queue;
     InputRouter owner_router(registry, owner_queue);
     OverlayHandle owner_a{}, owner_b{};

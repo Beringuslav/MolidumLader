@@ -282,10 +282,12 @@ private:
                                 extent.cx > 0 && extent.cy > 0) {
                                 const int x = static_cast<int>(text.x);
                                 const int y = static_cast<int>(text.y);
+                                const int text_width = static_cast<int>(extent.cx);
+                                const int text_height = static_cast<int>(extent.cy);
                                 minimum_x = (std::min)(minimum_x, x);
                                 minimum_y = (std::min)(minimum_y, y);
-                                maximum_x = (std::max)(maximum_x, x + extent.cx);
-                                maximum_y = (std::max)(maximum_y, y + extent.cy);
+                                maximum_x = (std::max)(maximum_x, x + text_width);
+                                maximum_y = (std::max)(maximum_y, y + text_height);
                                 has_visible_text = true;
                             }
                             if (old_font && old_font != HGDI_ERROR)

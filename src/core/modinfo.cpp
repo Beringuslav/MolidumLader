@@ -191,7 +191,6 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
     if(this->UpdateIgnoreStatus().IsIgnored())
     {
         MarkStatus(this->files, Status::Removed);
-        UpdateStatus(*this, this->files, true);
         return;
     }
 
@@ -251,9 +250,10 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
 
         // A remove/add or rename may replace a file with identical size and timestamp.
         // Treat an explicit add as an update so the installed copy is reconciled.
-        file.status = (change == Status::Added || change == Status::Removed)
-                    ? Status::Updated
-                    : (file.Update(m) ? Status::Updated : Status::Unchanged);
+        const bool metadata_changed = file.Update(m);
+        const bool force_reinstall = change == Status::Added || change == Status::Removed;
+        file.status = (force_reinstall || metadata_changed)
+                    ? Status::Updated : Status::Unchanged;
     }
     else
     {
@@ -274,11 +274,19 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
         }
     }
 
+}
+
+
+/*
+ *  ModInformation::FinalizeFileScan
+ *      Recalculates mod state once after all changed paths in a journal batch.
+ */
+void Loader::ModInformation::FinalizeFileScan()
+{
     UpdateStatus(*this, this->files, true);
     if(this->UpdatePriority() && this->status == Status::Unchanged)
         this->status = Status::Updated;
 }
-
 
 
 /*

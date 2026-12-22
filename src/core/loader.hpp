@@ -250,6 +250,7 @@ class Loader : public modloader_t
                 // Updates one changed file without walking the entire mod directory.
                 void ScanFile(const std::string& relative_path, Status change);
                 bool IsTrackedDirectoryPath(const std::string& relative_path) const;
+                void FinalizeFileScan();
                 
                 // Uninstall / Install files after scanning and finding out the status of mods
                 void ExtinguishNecessaryFiles();

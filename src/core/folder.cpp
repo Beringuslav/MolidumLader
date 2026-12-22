@@ -277,6 +277,7 @@ void Loader::FolderInformation::Scan(const Journal& journal)
 {
     ::scoped_mldir xdir(this->path.c_str());
     std::set<std::string> fully_scanned_mods;
+    std::set<std::string> file_scanned_mods;
 
     if(this->Profile().IsIgnoring() == false)
     {
@@ -318,10 +319,21 @@ void Loader::FolderInformation::Scan(const Journal& journal)
             {
                 mod.Scan();
                 fully_scanned_mods.emplace(modname);
+                file_scanned_mods.erase(modname);
             }
             else
+            {
                 mod.ScanFile(relative_path, change.second);
+                file_scanned_mods.emplace(modname);
+            }
         }
+    }
+
+    for(const auto& modname : file_scanned_mods)
+    {
+        auto it = this->mods.find(modname);
+        if(it != this->mods.end())
+            it->second.FinalizeFileScan();
     }
 
     UpdateStatus(*this, this->mods, true);

@@ -42,6 +42,7 @@ constexpr std::size_t kOverlayInputQueueCapacity = 256;
 // IPC or invoke plugin code. Overflow is counted and reported to the caller.
 class InputEventQueue {
 public:
+    enum class Selection : std::uint8_t { Keep, Discard, Deliver };
     InputEventQueue() = default;
     InputEventQueue(const InputEventQueue&) = delete;
     InputEventQueue& operator=(const InputEventQueue&) = delete;
@@ -77,6 +78,43 @@ public:
         --count_;
         ReleaseSRWLockExclusive(&lock_);
         return true;
+    }
+
+    template <typename Selector>
+    bool TryPopSelected(InputEvent& output, Selector selector) {
+        output = {};
+        AcquireSRWLockExclusive(&lock_);
+        std::size_t offset = 0;
+        while (offset < count_) {
+            const std::size_t index =
+                (head_ + offset) % kOverlayInputQueueCapacity;
+            const Selection selection = selector(events_[index]);
+            if (selection == Selection::Keep) {
+                ++offset;
+                continue;
+            }
+
+            const InputEvent selected = events_[index];
+            for (std::size_t move = offset; move + 1 < count_; ++move) {
+                const std::size_t destination =
+                    (head_ + move) % kOverlayInputQueueCapacity;
+                const std::size_t source =
+                    (head_ + move + 1) % kOverlayInputQueueCapacity;
+                events_[destination] = events_[source];
+            }
+            tail_ = (tail_ + kOverlayInputQueueCapacity - 1) %
+                kOverlayInputQueueCapacity;
+            events_[tail_] = {};
+            --count_;
+
+            if (selection == Selection::Deliver) {
+                output = selected;
+                ReleaseSRWLockExclusive(&lock_);
+                return true;
+            }
+        }
+        ReleaseSRWLockExclusive(&lock_);
+        return false;
     }
 
     std::size_t Size() const {
@@ -152,6 +190,30 @@ public:
             }
         }
         return false;
+    }
+
+    bool TryPopForOwner(std::uint64_t owner_id,
+                        std::uint32_t owner_generation,
+                        InputEvent& output) {
+        output = {};
+        if (owner_id == 0 || owner_generation == 0) return false;
+        return queue_.TryPopSelected(output,
+            [this, owner_id, owner_generation](const InputEvent& candidate) {
+                const std::uint32_t capture = CaptureForEvent(candidate.type);
+                OverlaySnapshot current{};
+                OverlaySnapshot target{};
+                if (capture == CaptureNone ||
+                    !registry_.GetSnapshot(candidate.target, current) ||
+                    !current.visible || (current.input_capture & capture) == 0 ||
+                    !registry_.FindInputTargetSnapshot(capture, target) ||
+                    target.handle.token != candidate.target.token ||
+                    target.handle.generation != candidate.target.generation)
+                    return InputEventQueue::Selection::Discard;
+                if (current.owner_id == owner_id &&
+                    current.owner_generation == owner_generation)
+                    return InputEventQueue::Selection::Deliver;
+                return InputEventQueue::Selection::Keep;
+            });
     }
 
 private:

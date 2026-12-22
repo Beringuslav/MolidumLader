@@ -115,12 +115,13 @@ enum ServiceMethod : uint32_t {
     ServiceOverlayRegister = 0x2010u,
     ServiceOverlaySetVisible = 0x2011u,
     ServiceOverlaySetInputCapture = 0x2012u,
-    ServiceOverlayUnregister = 0x2013u
+    ServiceOverlayUnregister = 0x2013u,
+    ServiceOverlayPollInput = 0x2014u
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceOverlayUnregister;
+        method_id <= ServiceOverlayPollInput;
 }
 
 enum HookMethod : uint32_t {
@@ -684,6 +685,15 @@ static const ValueFieldSchema kServiceOverlayUnregisterArguments[] = {
     {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
 };
+static const ValueFieldSchema kServiceOverlayPollInputResults[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueInt32, sizeof(int32_t), sizeof(int32_t)},
+    {ValueInt32, sizeof(int32_t), sizeof(int32_t)},
+    {ValueInt32, sizeof(int32_t), sizeof(int32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
 
 static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceGetGameRoot, kServiceDescriptorVersion, 0, 1,
@@ -723,7 +733,9 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceOverlaySetInputCapture, kServiceDescriptorVersion, 3, 0,
         kServiceOverlaySetInputCaptureArguments, nullptr},
     {ServiceOverlayUnregister, kServiceDescriptorVersion, 2, 0,
-        kServiceOverlayUnregisterArguments, nullptr}
+        kServiceOverlayUnregisterArguments, nullptr},
+    {ServiceOverlayPollInput, kServiceDescriptorVersion, 0, 7,
+        nullptr, kServiceOverlayPollInputResults}
 };
 
 inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {

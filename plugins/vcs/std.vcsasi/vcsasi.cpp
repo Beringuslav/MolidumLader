@@ -16,6 +16,7 @@
 #include <modloader/vcs_x64/vcs_plugin_api.hpp>
 #include <modloader/vcs_x64/remote_hook_manager.hpp>
 #include <modloader/vcs_x64/overlay_runtime.hpp>
+#include <modloader/vcs_x64/overlay_input_router.hpp>
 
 #include <intrin.h>
 
@@ -166,6 +167,9 @@ private:
 modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
+modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
+modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
+    g_overlay_registry, g_overlay_input_queue);
 volatile LONG64 g_overlay_owner_counter = 0;
 std::string g_game_root;
 std::string g_worker_path;
@@ -5059,6 +5063,42 @@ bool BridgeRpcServiceOverlayUnregister(
     return true;
 }
 
+bool BridgeRpcServiceOverlayPollInput(
+    BridgeWorker* worker, const void*, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    if (!worker || argument_size != 0 || !worker->overlay_owner_id) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::InputEvent event{};
+    if (!g_overlay_input_router.TryPopForOwner(worker->overlay_owner_id,
+            worker->overlay_owner_generation, event)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    const uint32_t type = static_cast<uint32_t>(event.type);
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &type, sizeof(type), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt32,
+            &event.code, sizeof(event.code), result) ||
+        !AppendBridgeTypedValue(3, vcsml_bridge::rpc::ValueInt32,
+            &event.x, sizeof(event.x), result) ||
+        !AppendBridgeTypedValue(4, vcsml_bridge::rpc::ValueInt32,
+            &event.y, sizeof(event.y), result) ||
+        !AppendBridgeTypedValue(5, vcsml_bridge::rpc::ValueInt32,
+            &event.value, sizeof(event.value), result) ||
+        !AppendBridgeTypedValue(6, vcsml_bridge::rpc::ValueUInt32,
+            &event.modifiers, sizeof(event.modifiers), result) ||
+        !AppendBridgeTypedValue(7, vcsml_bridge::rpc::ValueUInt64,
+            &event.sequence, sizeof(event.sequence), result)) {
+        result.clear();
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 bool BridgeRpcServiceGetMainModuleInfo(
     BridgeWorker*, const void*, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -5571,7 +5611,10 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         &BridgeRpcServiceOverlaySetInputCapture},
     {vcsml_bridge::rpc::ServiceOverlayUnregister,
         vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 0, 48, 0,
-        &BridgeRpcServiceOverlayUnregister}
+        &BridgeRpcServiceOverlayUnregister},
+    {vcsml_bridge::rpc::ServiceOverlayPollInput,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 0, 7, 0, 160,
+        &BridgeRpcServiceOverlayPollInput}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(

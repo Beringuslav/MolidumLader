@@ -65,6 +65,11 @@ int main() {
     assert(VCSML_OverlayUnregister(&host, handle));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayUnregister);
 
+    // Empty polls are reported as no event by the host; a successful event
+    // response is decoded field-by-field without exposing native pointers.
+    VCSML_OverlayInputEvent event{};
+    assert(VCSML_OverlayPollInput(&host, &event) == 0);
+
     const uint32_t calls_before_invalid = g_calls;
     assert(!VCSML_OverlaySetVisible(&host, handle, 2));
     assert(!VCSML_OverlaySetInputCapture(&host, handle, 0x80000000u));

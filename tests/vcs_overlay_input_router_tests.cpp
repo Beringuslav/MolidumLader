@@ -67,6 +67,27 @@ int main() {
     assert(router.TryPop(output));
     assert(output.target.token == high.token);
 
+    // Owner polling leaves other modules' valid events queued and preserves
+    // their FIFO order, while stale events are discarded.
+    InputEventQueue owner_queue;
+    InputRouter owner_router(registry, owner_queue);
+    OverlayHandle owner_a{}, owner_b{};
+    assert(registry.Register(101, 1, 10, owner_a));
+    assert(registry.Register(202, 1, 20, owner_b));
+    assert(registry.SetVisible(owner_a, true));
+    assert(registry.SetVisible(owner_b, true));
+    assert(registry.SetInputCapture(owner_a, CaptureKeyboard));
+    assert(registry.SetInputCapture(owner_b, CaptureMouse));
+    assert(owner_router.Route(key));
+    assert(owner_router.Route(mouse));
+    assert(owner_router.TryPopForOwner(202, 1, output));
+    assert(output.target.token == owner_b.token);
+    assert(owner_queue.Size() == 1);
+    assert(owner_router.TryPopForOwner(101, 1, output));
+    assert(output.target.token == owner_a.token);
+    assert(owner_queue.Size() == 0);
+    assert(!owner_router.TryPopForOwner(0, 1, output));
+
     // Hiding an overlay releases capture; queued events for it are discarded
     // instead of being delivered to an unloaded or hidden UI.
     assert(router.Route(key));

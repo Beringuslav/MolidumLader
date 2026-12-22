@@ -24,6 +24,26 @@ enum VCSML_OverlayInputCapture {
     VCSML_OVERLAY_CAPTURE_TEXT = 1u << 2
 };
 
+enum VCSML_OverlayInputEventType {
+    VCSML_OVERLAY_EVENT_KEY_DOWN = 1,
+    VCSML_OVERLAY_EVENT_KEY_UP = 2,
+    VCSML_OVERLAY_EVENT_TEXT = 3,
+    VCSML_OVERLAY_EVENT_MOUSE_MOVE = 4,
+    VCSML_OVERLAY_EVENT_MOUSE_BUTTON_DOWN = 5,
+    VCSML_OVERLAY_EVENT_MOUSE_BUTTON_UP = 6,
+    VCSML_OVERLAY_EVENT_MOUSE_WHEEL = 7
+};
+
+typedef struct VCSML_OverlayInputEvent {
+    uint32_t type;
+    uint32_t code;
+    int32_t x;
+    int32_t y;
+    int32_t value;
+    uint32_t modifiers;
+    uint64_t sequence;
+} VCSML_OverlayInputEvent;
+
 static inline uint32_t VCSML_OverlayInvoke(
     const VCSML_BridgeHostAPI* host, uint32_t service_id,
     uint16_t argument_count, const void* arguments, uint32_t arguments_size,
@@ -154,6 +174,32 @@ static inline uint32_t VCSML_OverlaySetInputCapture(
     return VCSML_OverlayInvoke(host,
         vcsml_bridge::rpc::ServiceOverlaySetInputCapture,
         3, arguments, offset, 0, NULL, 0, &result_size) && result_size == 0;
+}
+
+static inline uint32_t VCSML_OverlayPollInput(
+    const VCSML_BridgeHostAPI* host, VCSML_OverlayInputEvent* output) {
+    if (output) memset(output, 0, sizeof(*output));
+    if (!output) return 0;
+    uint8_t result[7 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t))] = {};
+    uint32_t result_size = 0;
+    if (!VCSML_OverlayInvoke(host,
+            vcsml_bridge::rpc::ServiceOverlayPollInput,
+            0, NULL, 0, 7, result, sizeof(result), &result_size))
+        return 0;
+    return VCSML_OverlayReadValue(result, result_size, 7, 1,
+            vcsml_bridge::rpc::ValueUInt32, &output->type, sizeof(output->type)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 2,
+            vcsml_bridge::rpc::ValueUInt32, &output->code, sizeof(output->code)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 3,
+            vcsml_bridge::rpc::ValueInt32, &output->x, sizeof(output->x)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 4,
+            vcsml_bridge::rpc::ValueInt32, &output->y, sizeof(output->y)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 5,
+            vcsml_bridge::rpc::ValueInt32, &output->value, sizeof(output->value)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 6,
+            vcsml_bridge::rpc::ValueUInt32, &output->modifiers, sizeof(output->modifiers)) &&
+        VCSML_OverlayReadValue(result, result_size, 7, 7,
+            vcsml_bridge::rpc::ValueUInt64, &output->sequence, sizeof(output->sequence));
 }
 
 static inline uint32_t VCSML_OverlayUnregister(

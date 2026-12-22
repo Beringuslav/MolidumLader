@@ -574,6 +574,18 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     std::memcpy(g_game_root, root, root_size);
     g_game_root[root_size] = '\0';
 
+    // Capture the module identity and verify the worker's initial translated
+    // current directory before any later probe can fail. The shutdown callback
+    // also runs after a failed initialization, so its diagnostic must not depend
+    // on reaching the later path-translation tests below.
+    if (!g_host->get_module_path(g_module_path, sizeof(g_module_path)) ||
+        (!std::strstr(g_module_path, "bridge_sample_x86.dll") &&
+         !std::strstr(g_module_path, "bridge_sample_x86.asi")))
+        return 151;
+    g_init_translation_directory_active =
+        IsCurrentDirectoryTranslationDirectory(g_module_path);
+    if (!g_init_translation_directory_active) return 152;
+
     if (!VerifyConcurrentRpcCalls()) return 120;
 
     const bool invoke_service_present =

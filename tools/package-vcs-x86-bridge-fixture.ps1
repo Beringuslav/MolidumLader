@@ -78,8 +78,13 @@ x86 worker executable.
 2. Merge the "modloader" directory from this fixture into the game's existing
    game-root\modloader directory. The module will be installed as:
    modloader\mods\bridge_test\bridge_sample_x86.dll
-3. Copy the CONTENTS of this fixture's "game-root" directory into the actual
-   game installation root. Back up same-name files before replacing them.
+3. Copy the CONTENTS of this fixture's "game-root" directory directly into
+   the actual game installation root (the same directory that contains the
+   GTA VCS executable). Do NOT copy the "game-root" folder itself as a nested
+   subfolder. The required file must end up at:
+   <GTA VCS folder>\\bridge_probe.txt
+   and NOT at <GTA VCS folder>\\game-root\\bridge_probe.txt.
+   Back up same-name files before replacing them.
 4. Start GTA VCS 20th Anniversary Edition x64 and let it reach the main menu.
 5. Exit the game normally so the bridge shutdown path is exercised.
 6. Inspect modloader.log for:

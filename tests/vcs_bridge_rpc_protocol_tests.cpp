@@ -556,14 +556,15 @@ void AppendSchemaTestValue(
 bool TestServiceSchemas() {
     if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
             IsServiceMethod(ServiceOverlayRegister) &&
-            IsServiceMethod(ServiceOverlayUnregister) &&
-            !IsServiceMethod(ServiceOverlayUnregister + 1),
+            IsServiceMethod(ServiceOverlayPollInput) &&
+            !IsServiceMethod(ServiceOverlayPollInput + 1),
             "service method range must match the declared service registry"))
         return false;
     if (!Check(FindServiceSchema(ServiceOverlayRegister) != nullptr &&
             FindServiceSchema(ServiceOverlaySetVisible) != nullptr &&
             FindServiceSchema(ServiceOverlaySetInputCapture) != nullptr &&
-            FindServiceSchema(ServiceOverlayUnregister) != nullptr,
+            FindServiceSchema(ServiceOverlayUnregister) != nullptr &&
+            FindServiceSchema(ServiceOverlayPollInput) != nullptr,
             "overlay lifecycle services must expose typed schemas"))
         return false;
 

@@ -395,7 +395,6 @@ Loader::ModInformation& Loader::ModInformation::UpdateIgnoreStatus()
     if(this->ignored != ignored)
     {
         this->ignored = ignored;
-        for(auto& entry : this->files)
     }
     return *this;
 }
@@ -411,7 +410,6 @@ bool Loader::ModInformation::UpdatePriority()
     if(this->priority != priority)
     {
         this->priority = priority;
-        for(auto& entry : this->files)
         return true;
     }
     return false;

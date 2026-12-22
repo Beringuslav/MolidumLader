@@ -110,7 +110,7 @@ int main() {
     draw_header.version = vcsml_bridge::overlay::kDrawListVersion;
     draw_header.command_count = 1;
     draw_header.total_size = sizeof(draw_list);
-    vcsml_bridge::rpc::DrawCommandHeader draw_command{};
+    vcsml_bridge::overlay::DrawCommandHeader draw_command{};
     draw_command.type = vcsml_bridge::overlay::DrawFillRect;
     draw_command.payload_size = sizeof(vcsml_bridge::overlay::DrawRectPayload);
     vcsml_bridge::overlay::DrawRectPayload draw_rect{};

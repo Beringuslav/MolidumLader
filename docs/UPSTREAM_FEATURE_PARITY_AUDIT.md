@@ -1,0 +1,72 @@
+# Original Mod Loader feature parity audit — VCS x64
+
+**Scope:** source-level comparison of the pinned original Mod Loader revision and the VCS 20th Anniversary Edition x64 implementation on branch `Molidum`.
+
+**Pinned upstream revision:** `c44a5bdbf2e56223ca0023f25d4d2d1d996ec9b5`
+
+This document distinguishes source preservation from actual VCS runtime support. A feature is not considered fully ported merely because its original source remains in the repository or because a similarly named file extension is accepted.
+
+## Source preservation
+
+- The original `src/plugins/gta3/` plugin sources are retained unchanged from the pinned upstream revision.
+- The original Premake plugin list and `release.lua` are retained. The original plugin projects remain available in the source tree.
+- The VCS x64 build is a separate target: `tools/prepare-upstream-x64.ps1` configures and builds the original core for x64 and packages the VCS-specific handlers. It does not build the GTA III/VC/SA plugin DLLs as if they were VCS plugins.
+- The VCS runtime handlers are `std.vcsfs.dll` and `std.vcsasi.dll`. They must be assessed against the behaviours of the original plugin set.
+
+## Original plugin mapping
+
+| Original plugin | VCS x64 implementation | Source-level status |
+|---|---|---|
+| `std.stream` | `std.vcsfs` | Loose DFF/TXD/COL/IFP/ANIM resources, IMG V1 archive overlays, and IMG V2-to-V1 conversion are implemented. The stream classifier does not include `nodes%d.dat`; other unverified streaming behaviours are deliberately not enabled. |
+| `std.data` | `std.vcsfs` | VCS DAT overlays, IDE merging, and dedicated merges for carcols, handling, pedstats, surface, ped, pedgrp, weapon, object, particle, procobj, surfaud/surfaceaudio, and surfinfo/surfaceinfo are present. Readme parsing is wired for selected data types. Other original merge behaviours still need a VCS-specific parity review. |
+| `std.text` | `std.vcsfs` | GXT overlays and FXT-to-GXT merging are implemented. |
+| `std.scm` | `std.vcsfs` | Filename-based `.scm` overrides are present. This is not a CLEO script runtime. |
+| `std.movies` | `std.vcsfs` | MPG/Bink filename overlays and a BinkOpen path hook are present. The Bink hook is optional and depends on the target executable exposing the expected import. |
+| `std.fx` | `std.vcsfs` | Named overlays for `effects.fxp` and `player.bmp`, plus generic loose-file overlays, are present. |
+| `std.bank` | `std.vcsfs` | SFX RAW/SDT and related filename overlays are present. The original `Bank_<X>/sound_<Y>.wav` to SFXPak mapping is not established by the current source audit. |
+| `std.dmaudio` | `std.vcsfs` | BASS stream, music, and sample path hooks are present when the target import profile resolves them. Full parity for every original WAV/MP3/ADF path is not yet established. |
+| `std.tracks` | `std.vcsfs` | Track and bank lookup filename overlays and BASS path hooks are present. Exact parity with every original streamed-radio behaviour still needs target-backed verification. |
+| `std.sprites` | `std.vcsfs` | TXD resources are included in the stream-resource classification and archive/loose-resource overlay paths. |
+| `std.asi` | `std.vcsasi` | Native x64 ASI/DLL loading, VCSPLUGIN API handling, dependency path contexts, and bridge-aware x86 modules are implemented. The x86 bridge requires its explicit ABI; arbitrary legacy x86 ASIs are not automatically compatible. |
+
+## Confirmed gaps and conditions
+
+### CLEO scripts are not ported
+
+The original `std.asi` handles CLEO 3/4/5 script extensions such as `.cs`, `.cs3`, `.cs4`, `.cs5`, and `.cm`, in addition to CLEO plugins.
+
+The VCS implementation is different:
+
+- `std.vcsfs` explicitly rejects these script extensions in its behaviour classifier.
+- `std.vcsasi` recognizes `.asi`, `.dll`, and `.cleo` module files.
+- Recognizing a `.cleo` module does **not** implement the CLEO script runtime or make `.cs`/`.cm` scripts executable.
+
+A compatible VCS x64 CLEO runtime or a deliberate script-runtime port is required before this feature can be marked supported. Merely adding script extensions to a module list would be incorrect.
+
+### Streamed node files
+
+The original `std.stream` documents support for `nodes%d.dat` inside IMG folders. The VCS stream-resource classifier currently handles DFF, TXD, COL, IFP, and the VCS-specific ANIM resource, but not `nodes%d.dat`. Whether VCS uses an equivalent node-resource path must be established before porting it.
+
+### Data merge parity
+
+The original `std.data` supports merging more data types than the current dedicated VCS merge helpers. Some original names have VCS filename overrides, but override is not the same as merge. In particular, the source audit has not found equivalent merge implementations for every original merge-capable type, including candidates such as `ar_stats.dat`, `animgrp.dat`, `carmods.dat`, `plants.dat`, `melee.dat`, `water.dat`, `cargrp.dat`, `statdisp.dat`, `shopping.dat`, `fistfite.dat`, and `stream.ini`.
+
+These files must first be checked against the actual VCS data set and parser semantics. GTA III/VC/SA merge logic must not be copied blindly into VCS when the game format or load path differs.
+
+### Optional audio and movie hooks
+
+BinkOpen and BASS hooks are installed only when the executable profile resolves the relevant imports. CI can compile and test the hook helpers, but it does not prove that every optional import exists or that each audio/movie path works in the live VCS executable.
+
+### Automatic refresh and long paths
+
+The VCS x64 watcher must preserve automatic refresh. Runtime log writes are filtered from content notifications, while add/remove/rename events remain visible. Notification paths must not be truncated at `MAX_PATH`, because the x64 file ABI supports longer mod paths.
+
+## Validation boundary
+
+- The VCS x64 CI workflow compiles the original core target, VCS plugins, x86 bridge worker, and the automated protocol/resource/overlay/data tests.
+- A successful CI run is build and automated-test evidence; it is not a live-game compatibility result for every feature or third-party mod.
+- No GTA III, Vice City, or San Andreas runtime tests are part of this project's current target.
+- The VCS in-game validation should be requested only after the integrated package and required feature set are ready.
+- The Mod Loader menu remains deferred until the end of the development work.
+
+This audit is a living checklist. Do not mark an original feature as VCS-complete until its VCS implementation and relevant tests or runtime evidence have been reviewed.

@@ -2,6 +2,7 @@
 #include <modloader/vcs_x64/autorefresh_filter.hpp>
 
 #include <cstdio>
+#include <string>
 
 namespace {
 
@@ -17,8 +18,27 @@ bool Check(const char* label, bool actual, bool expected) {
 
 int main() {
     using modloader::vcs_x64::IsRuntimeLogModification;
+    using modloader::vcs_x64::ConvertNotificationPathToAnsi;
 
     bool ok = true;
+    std::wstring long_wide_path = L"modloader\\";
+    long_wide_path.append(320, L'M');
+    long_wide_path += L"\\models\\fronten1.txd";
+    std::string converted_path;
+    ok = Check("long notification path converts",
+        ConvertNotificationPathToAnsi(
+            long_wide_path.c_str(), static_cast<int>(long_wide_path.size()), converted_path),
+        true) && ok;
+    const std::string expected_path(long_wide_path.begin(), long_wide_path.end());
+    ok = Check("long notification path is not truncated",
+        converted_path == expected_path && converted_path.size() > MAX_PATH, true) && ok;
+    converted_path = "stale";
+    ok = Check("empty notification path is rejected",
+        ConvertNotificationPathToAnsi(L"", 0, converted_path), false) && ok;
+    ok = Check("failed notification conversion clears output",
+        converted_path.empty(), true) && ok;
+    ok = Check("null notification path is rejected",
+        ConvertNotificationPathToAnsi(nullptr, 1, converted_path), false) && ok;
     ok = Check("plugin log modification",
         IsRuntimeLogModification("plugins\\carspawn.log", FILE_ACTION_MODIFIED), true) && ok;
     ok = Check("mixed-case log extension",

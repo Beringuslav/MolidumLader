@@ -75,8 +75,9 @@ run first. It supplies modloader.asi, std.vcsfs.dll, std.vcsasi.dll, and the
 x86 worker executable.
 
 1. Close GTA VCS.
-2. Merge the "modloader" directory from this fixture into the game's existing
-   game-root\modloader directory. The module will be installed as:
+2. Merge the fixture's "modloader" directory into the actual game's
+   "modloader" directory created from the x64 package's "game-root". The module
+   will be installed as:
    modloader\mods\bridge_test\bridge_sample_x86.dll
 3. Copy the CONTENTS of this fixture's "game-root" directory directly into
    the actual game installation root (the same directory that contains the

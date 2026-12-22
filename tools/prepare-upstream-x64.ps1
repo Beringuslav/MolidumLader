@@ -458,7 +458,11 @@ try {
 
     $coreOutput = Join-Path $UpstreamPath "bin\modloader.asi"
     if (-not (Test-Path $coreOutput)) { throw "Expected core output was not produced: $coreOutput" }
-    Copy-Item -LiteralPath $coreOutput -Destination (Join-Path $OutputPath "modloader.asi") -Force
+    $gameRootDirectory = Join-Path $OutputPath "game-root"
+$gameModloaderDirectory = Join-Path $gameRootDirectory "modloader"
+New-Item -ItemType Directory -Force -Path $gameRootDirectory, $gameModloaderDirectory | Out-Null
+$corePackagePath = Join-Path $gameRootDirectory "modloader.asi"
+Copy-Item -LiteralPath $coreOutput -Destination $corePackagePath -Force
 }
 finally {
     Pop-Location
@@ -468,7 +472,7 @@ $pluginOutput = Join-Path $repoRoot "build\std.vcsfs.dll"
 if (-not (Test-Path $pluginOutput)) {
     throw "The x64 VCS file plugin was not found at the expected build path: $pluginOutput"
 }
-$pluginDirectory = Join-Path $OutputPath "modloader\.data\plugins\vcs"
+$pluginDirectory = Join-Path $gameModloaderDirectory ".data\plugins\vcs"
 New-Item -ItemType Directory -Force -Path $pluginDirectory | Out-Null
 $packagedPlugin = Join-Path $pluginDirectory "std.vcsfs.dll"
 Copy-Item -LiteralPath $pluginOutput -Destination $packagedPlugin -Force
@@ -499,8 +503,9 @@ if (-not (Test-Path $packagedX86BridgeWorker)) {
 }
 Write-Host "Packaged x86 bridge worker at: $packagedX86BridgeWorker"
 
-$dataDirectory = Join-Path $OutputPath "modloader\.data"
-New-Item -ItemType Directory -Force -Path $dataDirectory | Out-Null
+$dataDirectory = Join-Path $gameModloaderDirectory ".data"
+$profilesDirectory = Join-Path $gameModloaderDirectory ".profiles"
+New-Item -ItemType Directory -Force -Path $dataDirectory, $profilesDirectory | Out-Null
 foreach ($configName in @("modloader.ini.0", "config.ini.0", "plugins.ini.0")) {
     $sourceConfig = Join-Path $UpstreamPath ("doc\config\" + $configName)
     if (-not (Test-Path $sourceConfig)) {
@@ -508,5 +513,34 @@ foreach ($configName in @("modloader.ini.0", "config.ini.0", "plugins.ini.0")) {
     }
     Copy-Item -LiteralPath $sourceConfig -Destination (Join-Path $dataDirectory $configName) -Force
 }
+
+$packageReadme = @'
+MolidumLader — GTA Vice City Stories 20th Anniversary Edition x64
+
+To jest eksperymentalny pakiet deweloperski MolidumLader dla VCS 20th AE x64.
+
+Instalacja:
+1. Zamknij grę.
+2. Upewnij się, że masz ASI Loader zgodny z używanym plikiem wykonywalnym VCS 20th AE x64. ASI Loader nie jest częścią tego pakietu.
+3. Otwórz folder "game-root" z tego pakietu.
+4. Skopiuj ZAWARTOŚĆ folderu "game-root" bezpośrednio do katalogu gry — tego, w którym znajduje się plik wykonywalny GTA VCS. Nie kopiuj samego folderu "game-root" jako dodatkowego podfolderu.
+5. Jeśli katalog "modloader" już istnieje, scal jego zawartość. Nie usuwaj istniejących modów ani własnych plików konfiguracyjnych.
+6. Plik "modloader.asi" pozostaw obok pliku wykonywalnego gry.
+7. Każdy mod umieszczaj we własnym podfolderze katalogu "modloader". Nie wrzucaj luźnych plików bezpośrednio do katalogu "modloader" ani do "modloader/.data".
+8. Uruchom grę. Log Mod Loadera znajduje się w "modloader/modloader.log".
+
+Zawartość pakietu:
+- game-root/modloader.asi — rdzeń oryginalnego Mod Loadera z integracją VCS x64;
+- game-root/modloader/.data/plugins/vcs/std.vcsfs.dll — obsługa zasobów i nakładek VCS;
+- game-root/modloader/.data/plugins/vcs/std.vcsasi.dll — obsługa natywnych modułów VCS x64;
+- game-root/modloader/.data/plugins/vcs/vcs-x86-worker.exe — proces roboczy jawnego bridge x86;
+- game-root/modloader/.data — szablony konfiguracji;
+- game-root/modloader/.profiles — katalog profili.
+
+Ważne:
+- Bridge x86 obsługuje moduły przygotowane dla jawnego ABI MolidumLader. Nie oznacza automatycznej zgodności z dowolnym starym 32-bitowym ASI/DLL.
+- Sam pomyślny build i testy CI nie gwarantują działania każdego zewnętrznego moda w grze.
+'@
+Write-Utf8NoBom (Join-Path $OutputPath "README-PL.txt") $packageReadme
 
 Write-Host "VCS x64 core build package created at: $OutputPath"

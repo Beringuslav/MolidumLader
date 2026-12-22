@@ -115,9 +115,11 @@ static inline uint32_t modloader_file_path_length(const modloader_file_t* file)
 static inline uint32_t modloader_file_mod_relative_offset(const modloader_file_t* file)
 {
     if (!file) return 0;
-    return modloader_file_has_extended_path(file)
-        ? (file->_rsv1 & MODLOADER_FILE_EXTENDED_PATH_OFFSET_MASK)
-        : file->pos_filedir;
+    if (!modloader_file_has_extended_path(file)) return file->pos_filedir;
+
+    const uint32_t offset = file->_rsv1 & MODLOADER_FILE_EXTENDED_PATH_OFFSET_MASK;
+    const uint32_t length = modloader_file_path_length(file);
+    return offset > length ? length : offset;
 }
 static inline uint32_t modloader_file_filename_offset(const modloader_file_t* file)
 {

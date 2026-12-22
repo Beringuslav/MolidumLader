@@ -2,9 +2,35 @@
 
 #include <Windows.h>
 #include <cstring>
+#include <string>
 
 namespace modloader {
 namespace vcs_x64 {
+
+// Convert a counted UTF-16 notification path without imposing MAX_PATH.
+// FILE_NOTIFY_INFORMATION names are not null-terminated.
+inline bool ConvertNotificationPathToAnsi(
+    const wchar_t* path, int path_length, std::string& converted_path) {
+    if (!path || path_length <= 0) {
+        converted_path.clear();
+        return false;
+    }
+    const int required = WideCharToMultiByte(
+        CP_ACP, 0, path, path_length, nullptr, 0, nullptr, nullptr);
+    if (required <= 0) {
+        converted_path.clear();
+        return false;
+    }
+    std::string candidate(static_cast<std::size_t>(required), '\0');
+    const int written = WideCharToMultiByte(
+        CP_ACP, 0, path, path_length, &candidate[0], required, nullptr, nullptr);
+    if (written != required) {
+        converted_path.clear();
+        return false;
+    }
+    converted_path.swap(candidate);
+    return true;
+}
 
 // Runtime log files are output, not game resources. Their contents can change
 // while a plugin is running; those writes must not schedule a mod rescan.

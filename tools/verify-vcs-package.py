@@ -117,16 +117,27 @@ def parse_pe(path: Path) -> dict:
 
 def main() -> None:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else "build/vcs-x64").resolve()
-    core_path = root / "modloader.asi"
-    plugin_path = root / "modloader" / ".data" / "plugins" / "vcs" / "std.vcsfs.dll"
-    module_plugin_path = root / "modloader" / ".data" / "plugins" / "vcs" / "std.vcsasi.dll"
-    bridge_worker_path = root / "modloader" / ".data" / "plugins" / "vcs" / "vcs-x86-worker.exe"
+    game_root = root / "game-root"
+    modloader_root = game_root / "modloader"
+    readme_path = root / "README-PL.txt"
+    profiles_path = modloader_root / ".profiles"
+    core_path = game_root / "modloader.asi"
+    plugin_path = modloader_root / ".data" / "plugins" / "vcs" / "std.vcsfs.dll"
+    module_plugin_path = modloader_root / ".data" / "plugins" / "vcs" / "std.vcsasi.dll"
+    bridge_worker_path = modloader_root / ".data" / "plugins" / "vcs" / "vcs-x86-worker.exe"
     config_templates = {
-        "modloader.ini.0": root / "modloader" / ".data" / "modloader.ini.0",
-        "config.ini.0": root / "modloader" / ".data" / "config.ini.0",
-        "plugins.ini.0": root / "modloader" / ".data" / "plugins.ini.0",
+        "modloader.ini.0": modloader_root / ".data" / "modloader.ini.0",
+        "config.ini.0": modloader_root / ".data" / "config.ini.0",
+        "plugins.ini.0": modloader_root / ".data" / "plugins.ini.0",
     }
 
+    require(game_root.is_dir(), f"missing installable game-root directory: {game_root}")
+    require(modloader_root.is_dir(), f"missing {modloader_root}")
+    require(profiles_path.is_dir(), f"missing profiles directory: {profiles_path}")
+    require(readme_path.is_file(), f"missing Polish installation instructions: {readme_path}")
+    readme_text = readme_path.read_text(encoding="utf-8")
+    require("game-root" in readme_text and "ZAWARTOŚĆ" in readme_text,
+            "README-PL.txt must explain copying the contents of game-root into the game directory")
     require(core_path.is_file(), f"missing {core_path}")
     require(plugin_path.is_file(), f"missing {plugin_path}")
     require(module_plugin_path.is_file(), f"missing {module_plugin_path}")
@@ -195,6 +206,12 @@ def main() -> None:
             },
         ],
         "config_templates": sorted(config_templates),
+        "installation_layout": {
+            "directory": "game-root",
+            "core": "game-root/modloader.asi",
+            "modloader": "game-root/modloader",
+            "readme": "README-PL.txt",
+        },
     }
     print(json.dumps(result, indent=2))
 

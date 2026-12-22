@@ -267,14 +267,33 @@ static Loader::Journal CheckoutJournal()
  */
 static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify)
 {
+#ifdef MODLOADER_VCS_X64
+    const int wide_length = (notify->FileNameLength % sizeof(WCHAR)) == 0
+        ? static_cast<int>(notify->FileNameLength / sizeof(WCHAR)) : 0;
+    std::string buffer;
+    const bool converted = wide_length > 0 &&
+        modloader::vcs_x64::ConvertNotificationPathToAnsi(
+            notify->FileName, wide_length, buffer);
+#else
     char buffer[MAX_PATH];
-    auto size = WideCharToMultiByte(CP_ACP, 0, notify->FileName, notify->FileNameLength / sizeof(WCHAR), buffer, sizeof(buffer), NULL, NULL);
+    const auto size = WideCharToMultiByte(
+        CP_ACP, 0, notify->FileName, notify->FileNameLength / sizeof(WCHAR),
+        buffer, sizeof(buffer), NULL, NULL);
+#endif
+#ifdef MODLOADER_VCS_X64
+    if(converted)
+#else
     if(size != 0)
+#endif
     {
         static auto regex = make_regex(R"___(^([^\.\\/].*?)([\\/].+)?$)___",  // anything that doesn't begin with '.', match the first dir part
                                        sregex::ECMAScript|sregex::optimize/*|sregex::icase*/);
 
+#ifdef MODLOADER_VCS_X64
+        auto filepath = NormalizePath(std::move(buffer));
+#else
         auto filepath = NormalizePath(std::string(buffer, size));
+#endif
 #ifdef MODLOADER_VCS_X64
         // Runtime log output is not a mod-content change. Ignore append/write
         // notifications so they cannot trigger a rescan from the game thread.

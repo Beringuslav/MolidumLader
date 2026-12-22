@@ -53,6 +53,17 @@ int main() {
     assert(std::string(extended_wrapper.filename()) == "fronten1.txd");
     assert(std::string(extended_wrapper.filext()) == "txd");
 
+    // A malformed extended offset must never expose a pointer past the path buffer.
+    modloader_file_t malformed = extended;
+    malformed._rsv1 = MODLOADER_FILE_EXTENDED_PATH_FLAG |
+        static_cast<uint32_t>(full_path.size() + 100);
+    assert(modloader_file_mod_relative_offset(&malformed) == full_path.size());
+    assert(modloader_file_filename_offset(&malformed) == full_path.size());
+    assert(modloader_file_extension_offset(&malformed) == full_path.size());
+    modloader::file malformed_wrapper{};
+    static_cast<modloader_file_t&>(malformed_wrapper) = malformed;
+    assert(std::string(malformed_wrapper.filedir()).empty());
+
     const std::string legacy_path = "modloader\\short\\models\\car.dff";
     modloader_file_t legacy{};
     legacy.buffer = legacy_path.c_str();

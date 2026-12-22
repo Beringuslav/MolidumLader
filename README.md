@@ -1,16 +1,16 @@
 # MolidumLader
 
-**MolidumLader** is a community development fork of the original [LINK/2012 Mod Loader](https://github.com/thelink2012/modloader), focused on extending its runtime, resource-loading, and architecture support while preserving the original project as its foundation.
+**MolidumLader preserves the complete original Mod Loader implementation and its mechanisms** — the core, mod discovery, priorities, profiles, configuration, automatic refreshing, plugin lifecycle, behaviour API, and original plugin sources. It extends those mechanisms with target-specific integration for **GTA Vice City Stories 20th Anniversary Edition x64**; it is not a simplified replacement.
 
-The original source remains in the repository. New functionality is developed as an adaptation of the existing loader—not as a clean-room replacement or a simplified reimplementation.
+The original source and its licensing notices remain preserved in the repository. VCS-specific code is added as adapters and extensions required by the x64 target.
 
 ## Project goals
 
-- Preserve the original loader core, mod discovery, priorities, profiles, configuration, watcher, plugin lifecycle, and behaviour API.
-- Keep target-specific extensions isolated from the original supported game targets wherever possible.
-- Add native support for additional runtime environments and executable architectures.
-- Keep cross-architecture compatibility in a separate, explicit bridge rather than attempting to load incompatible binaries in-process.
-- Follow the original loader's resource and archive behaviour instead of introducing unsupported assumptions.
+- Preserve the complete original loader mechanisms and plugin sources; do not simplify or silently replace existing behaviour.
+- Keep automatic refreshing as the default filesystem update mechanism.
+- Extend the loader with native GTA VCS 20th Anniversary Edition x64 runtime and resource support.
+- Keep cross-architecture compatibility in an explicit bridge rather than attempting to load incompatible binaries in-process.
+- Adapt resource and archive handling to verified VCS behaviour instead of assuming every GTA III/VC/SA engine detail is identical.
 
 ## Upstream and licensing
 
@@ -32,7 +32,7 @@ The Windows build requires Visual Studio 2022 C++ tools, the Windows SDK, Premak
 
 ## VCS 20th Anniversary Edition x64 development track
 
-The `Molidum` branch contains an experimental adaptation for **GTA Vice City Stories 20th Anniversary Edition (x64)**. It is developed on top of the original Mod Loader core at the pinned baseline above; the original loader remains in the repository and is not replaced by a standalone imitation.
+The `Molidum` branch is focused on **GTA Vice City Stories 20th Anniversary Edition (x64)**. It retains the complete original Mod Loader mechanisms and adds VCS-specific runtime adapters and handlers. The original GTA III/VC/SA plugin sources remain preserved; their presence does not mean those game targets are being separately tested or used as MolidumLader's runtime target.
 
 The VCS work is separated into target-specific components:
 
@@ -44,6 +44,19 @@ The VCS work is separated into target-specific components:
 - `docs/VCS_PLUGIN_API_COMPATIBILITY.md` — native x64 VCS plugin API v2/v3 ABI, context, lifetime, and compatibility details.
 - `docs/VCS_X86_BRIDGE_B7_IN_GAME_TEST.md` — B7 in-game validation procedure for the bridge-aware x86 integration fixture.
 
+
+
+## Installing the VCS x64 package
+
+The `vcs-modloader-x64-package` CI artifact contains a `game-root/` directory and a Polish `README-PL.txt` installation guide.
+
+1. Close GTA VCS.
+2. Make sure a compatible ASI Loader is installed for the VCS 20th Anniversary Edition x64 executable. The ASI Loader is not included in the MolidumLader package.
+3. Copy the **contents** of the package's `game-root/` directory into the actual game directory containing the VCS executable. Do not copy `game-root/` as a nested folder.
+4. Merge the packaged `modloader/` directory with any existing one; preserve existing mods and configuration.
+5. Keep `modloader.asi` next to the game executable. Put each mod in its own subfolder inside `modloader/`; do not place loose mod files directly in `modloader/` or inside `modloader/.data/`.
+
+The package includes the original Mod Loader core, the VCS x64 resource and module handlers, and the x86 bridge worker. The worker accepts only modules built for the explicit MolidumLader bridge ABI; it does not make arbitrary legacy x86 ASI/DLL files automatically compatible. CI success confirms compilation, automated tests, and package checks, not every third-party mod's live-game behaviour.
 
 
 ## VCS plugin compatibility credits

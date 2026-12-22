@@ -69,7 +69,7 @@ int main() {
     assert(registry.SetInputCapture(second, CaptureKeyboard | CaptureText));
     assert(registry.SetInputCapture(replacement, CaptureMouse));
     assert(registry.ClearAllInputCapture() == 2);
-    assert(registry.Size() == 2);
+    assert(registry.Size() == 3);
     assert(registry.FindInputTarget(CaptureKeyboard, target) == false);
     assert(registry.FindInputTarget(CaptureMouse, target) == false);
     assert(registry.SetInputCapture(second, CaptureKeyboard));

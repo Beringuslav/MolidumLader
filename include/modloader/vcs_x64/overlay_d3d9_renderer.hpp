@@ -232,18 +232,91 @@ private:
     static bool DrawTextTexture(IDirect3DDevice9* device,
                                 const std::uint8_t* data, std::uint32_t size,
                                 const D3DVIEWPORT9& viewport) {
-        if (!vcsml_bridge::overlay::ValidateDrawList(data, size))
+        if (!vcsml_bridge::overlay::ValidateDrawList(data, size) ||
+            viewport.Width == 0 || viewport.Height == 0)
             return false;
+
+        // Measure the actual glyph bounds first. Allocating a full-screen pair
+        // of GDI bitmaps and a full-screen D3D texture for a short label would
+        // multiply memory traffic by the number of visible overlays.
+        HDC measure_dc = CreateCompatibleDC(nullptr);
+        if (!measure_dc) return false;
+        SetBkMode(measure_dc, TRANSPARENT);
+
+        int minimum_x = static_cast<int>(viewport.Width);
+        int minimum_y = static_cast<int>(viewport.Height);
+        int maximum_x = 0;
+        int maximum_y = 0;
+        bool has_visible_text = false;
+
+        vcsml_bridge::overlay::DrawListHeader list{};
+        std::memcpy(&list, data, sizeof(list));
+        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
+        for (std::uint16_t i = 0; i < list.command_count; ++i) {
+            vcsml_bridge::overlay::DrawCommandHeader command{};
+            std::memcpy(&command, data + offset, sizeof(command));
+            offset += static_cast<std::uint32_t>(sizeof(command));
+            const std::uint8_t* payload = data + offset;
+            if (command.type == vcsml_bridge::overlay::DrawText) {
+                vcsml_bridge::overlay::DrawTextPayload text{};
+                std::memcpy(&text, payload, sizeof(text));
+                if (((text.color >> 24) & 0xFFu) != 0) {
+                    wchar_t wide[vcsml_bridge::overlay::kMaxDrawTextBytes + 1]{};
+                    const int wide_length = MultiByteToWideChar(CP_UTF8,
+                        MB_ERR_INVALID_CHARS,
+                        reinterpret_cast<const char*>(payload + sizeof(text)),
+                        static_cast<int>(text.text_size), wide,
+                        static_cast<int>(vcsml_bridge::overlay::kMaxDrawTextBytes));
+                    if (wide_length > 0) {
+                        HFONT font = CreateFontW(-static_cast<int>(text.font_size),
+                            0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                            L"Segoe UI");
+                        if (font) {
+                            HGDIOBJ old_font = SelectObject(measure_dc, font);
+                            SIZE extent{};
+                            if (old_font && old_font != HGDI_ERROR &&
+                                GetTextExtentPoint32W(measure_dc, wide,
+                                    wide_length, &extent) &&
+                                extent.cx > 0 && extent.cy > 0) {
+                                const int x = static_cast<int>(text.x);
+                                const int y = static_cast<int>(text.y);
+                                minimum_x = (std::min)(minimum_x, x);
+                                minimum_y = (std::min)(minimum_y, y);
+                                maximum_x = (std::max)(maximum_x, x + extent.cx);
+                                maximum_y = (std::max)(maximum_y, y + extent.cy);
+                                has_visible_text = true;
+                            }
+                            if (old_font && old_font != HGDI_ERROR)
+                                SelectObject(measure_dc, old_font);
+                            DeleteObject(font);
+                        }
+                    }
+                }
+            }
+            offset += command.payload_size;
+        }
+        DeleteDC(measure_dc);
+        if (!has_visible_text) return false;
+
+        const int left = (std::max)(0, minimum_x);
+        const int top = (std::max)(0, minimum_y);
+        const int right = (std::min)(static_cast<int>(viewport.Width), maximum_x);
+        const int bottom = (std::min)(static_cast<int>(viewport.Height), maximum_y);
+        if (right <= left || bottom <= top) return false;
+        const UINT texture_width = static_cast<UINT>(right - left);
+        const UINT texture_height = static_cast<UINT>(bottom - top);
         const std::uint64_t pixel_count =
-            static_cast<std::uint64_t>(viewport.Width) * viewport.Height;
-        if (viewport.Width > 8192 || viewport.Height > 8192 ||
+            static_cast<std::uint64_t>(texture_width) * texture_height;
+        if (texture_width > 8192 || texture_height > 8192 ||
             pixel_count == 0 || pixel_count > 16u * 1024u * 1024u)
             return false;
 
         BITMAPINFO bitmap_info{};
         bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bitmap_info.bmiHeader.biWidth = static_cast<LONG>(viewport.Width);
-        bitmap_info.bmiHeader.biHeight = -static_cast<LONG>(viewport.Height);
+        bitmap_info.bmiHeader.biWidth = static_cast<LONG>(texture_width);
+        bitmap_info.bmiHeader.biHeight = -static_cast<LONG>(texture_height);
         bitmap_info.bmiHeader.biPlanes = 1;
         bitmap_info.bmiHeader.biBitCount = 32;
         bitmap_info.bmiHeader.biCompression = BI_RGB;
@@ -292,9 +365,7 @@ private:
         SetBkMode(color_dc, TRANSPARENT);
         SetBkMode(mask_dc, TRANSPARENT);
 
-        vcsml_bridge::overlay::DrawListHeader list{};
-        std::memcpy(&list, data, sizeof(list));
-        std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
+        offset = static_cast<std::uint32_t>(sizeof(list));
         for (std::uint16_t i = 0; i < list.command_count; ++i) {
             vcsml_bridge::overlay::DrawCommandHeader command{};
             std::memcpy(&command, data + offset, sizeof(command));
@@ -303,50 +374,52 @@ private:
             if (command.type == vcsml_bridge::overlay::DrawText) {
                 vcsml_bridge::overlay::DrawTextPayload text{};
                 std::memcpy(&text, payload, sizeof(text));
-                wchar_t wide[vcsml_bridge::overlay::kMaxDrawTextBytes + 1]{};
-                const int wide_length = MultiByteToWideChar(CP_UTF8,
-                    MB_ERR_INVALID_CHARS,
-                    reinterpret_cast<const char*>(payload + sizeof(text)),
-                    static_cast<int>(text.text_size), wide,
-                    static_cast<int>(vcsml_bridge::overlay::kMaxDrawTextBytes));
-                if (wide_length > 0) {
-                    const int alpha = static_cast<int>((text.color >> 24) & 0xFFu);
-                    const int red = static_cast<int>((text.color >> 16) & 0xFFu);
-                    const int green = static_cast<int>((text.color >> 8) & 0xFFu);
-                    const int blue = static_cast<int>(text.color & 0xFFu);
-                    SetTextColor(color_dc, RGB(
-                        (red * alpha + 127) / 255,
-                        (green * alpha + 127) / 255,
-                        (blue * alpha + 127) / 255));
-                    SetTextColor(mask_dc, RGB(alpha, alpha, alpha));
+                if (((text.color >> 24) & 0xFFu) != 0) {
+                    wchar_t wide[vcsml_bridge::overlay::kMaxDrawTextBytes + 1]{};
+                    const int wide_length = MultiByteToWideChar(CP_UTF8,
+                        MB_ERR_INVALID_CHARS,
+                        reinterpret_cast<const char*>(payload + sizeof(text)),
+                        static_cast<int>(text.text_size), wide,
+                        static_cast<int>(vcsml_bridge::overlay::kMaxDrawTextBytes));
+                    if (wide_length > 0) {
+                        const int alpha = static_cast<int>((text.color >> 24) & 0xFFu);
+                        const int red = static_cast<int>((text.color >> 16) & 0xFFu);
+                        const int green = static_cast<int>((text.color >> 8) & 0xFFu);
+                        const int blue = static_cast<int>(text.color & 0xFFu);
+                        SetTextColor(color_dc, RGB(
+                            (red * alpha + 127) / 255,
+                            (green * alpha + 127) / 255,
+                            (blue * alpha + 127) / 255));
+                        SetTextColor(mask_dc, RGB(alpha, alpha, alpha));
 
-                    HFONT color_font = CreateFontW(-static_cast<int>(text.font_size),
-                        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-                        L"Segoe UI");
-                    HFONT mask_font = CreateFontW(-static_cast<int>(text.font_size),
-                        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-                        L"Segoe UI");
-                    if (color_font && mask_font) {
-                        HGDIOBJ old_color_font = SelectObject(color_dc, color_font);
-                        HGDIOBJ old_mask_font = SelectObject(mask_dc, mask_font);
-                        if (old_color_font && old_color_font != HGDI_ERROR &&
-                            old_mask_font && old_mask_font != HGDI_ERROR) {
-                            const int x = static_cast<int>(text.x);
-                            const int y = static_cast<int>(text.y);
-                            TextOutW(color_dc, x, y, wide, wide_length);
-                            TextOutW(mask_dc, x, y, wide, wide_length);
+                        HFONT color_font = CreateFontW(-static_cast<int>(text.font_size),
+                            0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                            L"Segoe UI");
+                        HFONT mask_font = CreateFontW(-static_cast<int>(text.font_size),
+                            0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                            L"Segoe UI");
+                        if (color_font && mask_font) {
+                            HGDIOBJ old_color_font = SelectObject(color_dc, color_font);
+                            HGDIOBJ old_mask_font = SelectObject(mask_dc, mask_font);
+                            if (old_color_font && old_color_font != HGDI_ERROR &&
+                                old_mask_font && old_mask_font != HGDI_ERROR) {
+                                const int x = static_cast<int>(text.x) - left;
+                                const int y = static_cast<int>(text.y) - top;
+                                TextOutW(color_dc, x, y, wide, wide_length);
+                                TextOutW(mask_dc, x, y, wide, wide_length);
+                            }
+                            if (old_color_font && old_color_font != HGDI_ERROR)
+                                SelectObject(color_dc, old_color_font);
+                            if (old_mask_font && old_mask_font != HGDI_ERROR)
+                                SelectObject(mask_dc, old_mask_font);
                         }
-                        if (old_color_font && old_color_font != HGDI_ERROR)
-                            SelectObject(color_dc, old_color_font);
-                        if (old_mask_font && old_mask_font != HGDI_ERROR)
-                            SelectObject(mask_dc, old_mask_font);
+                        if (color_font) DeleteObject(color_font);
+                        if (mask_font) DeleteObject(mask_font);
                     }
-                    if (color_font) DeleteObject(color_font);
-                    if (mask_font) DeleteObject(mask_font);
                 }
             }
             offset += command.payload_size;
@@ -381,7 +454,7 @@ private:
         }
 
         IDirect3DTexture9* texture = nullptr;
-        HRESULT result = device->CreateTexture(viewport.Width, viewport.Height,
+        HRESULT result = device->CreateTexture(texture_width, texture_height,
             1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
             &texture, nullptr);
         if (SUCCEEDED(result) && texture) {
@@ -389,7 +462,7 @@ private:
             result = texture->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD);
             if (SUCCEEDED(result)) {
                 const INT minimum_pitch =
-                    static_cast<INT>(viewport.Width * sizeof(std::uint32_t));
+                    static_cast<INT>(texture_width * sizeof(std::uint32_t));
                 if (!locked.pBits || locked.Pitch < minimum_pitch) {
                     texture->UnlockRect(0);
                     result = D3DERR_INVALIDCALL;
@@ -398,8 +471,8 @@ private:
                         reinterpret_cast<const std::uint8_t*>(color_pixels);
                     auto* destination = static_cast<std::uint8_t*>(locked.pBits);
                     const std::size_t row_bytes =
-                        static_cast<std::size_t>(viewport.Width) * sizeof(std::uint32_t);
-                    for (UINT y = 0; y < viewport.Height; ++y) {
+                        static_cast<std::size_t>(texture_width) * sizeof(std::uint32_t);
+                    for (UINT y = 0; y < texture_height; ++y) {
                         std::memcpy(destination +
                             static_cast<std::size_t>(y) * locked.Pitch,
                             source + static_cast<std::size_t>(y) * row_bytes,
@@ -418,15 +491,19 @@ private:
                         device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
                         device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
                         device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-                        const float left = static_cast<float>(viewport.X) - 0.5f;
-                        const float top = static_cast<float>(viewport.Y) - 0.5f;
-                        const float right = left + static_cast<float>(viewport.Width);
-                        const float bottom = top + static_cast<float>(viewport.Height);
+                        const float draw_left =
+                            static_cast<float>(viewport.X + left) - 0.5f;
+                        const float draw_top =
+                            static_cast<float>(viewport.Y + top) - 0.5f;
+                        const float draw_right =
+                            draw_left + static_cast<float>(texture_width);
+                        const float draw_bottom =
+                            draw_top + static_cast<float>(texture_height);
                         const TexturedVertex vertices[4] = {
-                            {left, top, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 0.0f},
-                            {right, top, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 0.0f},
-                            {left, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 1.0f},
-                            {right, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 1.0f}
+                            {draw_left, draw_top, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 0.0f},
+                            {draw_right, draw_top, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 0.0f},
+                            {draw_left, draw_bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 1.0f},
+                            {draw_right, draw_bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 1.0f}
                         };
                         device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2,
                             vertices, sizeof(TexturedVertex));

@@ -4245,8 +4245,16 @@ void InitializeVcsPlugin(
 bool GetLoadedModuleInfo(const char* module_name, MainModuleInfo& info) {
     if (!module_name || !module_name[0]) return false;
     HMODULE module = nullptr;
-    if (!GetModuleHandleExA(0, module_name, &module)) return false;
+    if (!GetModuleHandleExA(0, module_name, &module)) {
+        const DWORD error = GetLastError();
+        Log("x86 bridge GetModuleInfo could not resolve loaded module '%s' (Win32 error 0x%08lX).",
+            module_name, static_cast<unsigned long>(error));
+        return false;
+    }
     const bool valid = GetImageInfo(module, info);
+    if (!valid)
+        Log("x86 bridge GetModuleInfo resolved '%s' but its PE image information was invalid.",
+            module_name);
     FreeLibrary(module);
     return valid;
 }

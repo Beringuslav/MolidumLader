@@ -954,11 +954,21 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         const char* hook_target_module = "@main";
         uint64_t host_module_base = 0;
         uint64_t host_module_size = 0;
-        if (host->get_module_info &&
-            host->get_module_info("std.vcsasi.dll",
-                &host_module_base, &host_module_size) &&
-            host_module_base != 0 && host_module_size != 0)
+        if (!host->get_module_info) {
+            g_host->log("bridge sample: get_module_info is unavailable; using @main for the remote-hook fixture");
+        } else if (!host->get_module_info("std.vcsasi.dll",
+                &host_module_base, &host_module_size) ||
+            host_module_base == 0 || host_module_size == 0) {
+            g_host->log("bridge sample: host could not resolve loaded module 'std.vcsasi.dll'; using @main for the remote-hook fixture");
+        } else {
             hook_target_module = "std.vcsasi.dll";
+            char target_message[192] = {};
+            std::snprintf(target_message, sizeof(target_message),
+                "bridge sample: remote-hook fixture target resolved to std.vcsasi.dll (base=0x%llX, size=0x%llX)",
+                static_cast<unsigned long long>(host_module_base),
+                static_cast<unsigned long long>(host_module_size));
+            g_host->log(target_message);
+        }
 
         const uint32_t hook_registered = host->register_hook(
             0xC4C4u, vcsml_bridge::rpc::HookKindIat,

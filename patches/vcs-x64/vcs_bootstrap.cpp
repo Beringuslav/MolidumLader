@@ -35,6 +35,7 @@ struct D3D9VtableHooks {
     IatHook reset;
     IatHook present;
     bool occupied = false;
+    bool poisoned = false;
 };
 D3D9VtableHooks g_d3d9_vtable_hooks[8]{};
 SRWLOCK g_d3d9_vtable_hooks_lock = SRWLOCK_INIT;
@@ -622,20 +623,27 @@ bool InstallDeviceHooks(IDirect3DDevice9* device) {
         OutputDebugStringA("VCS-ModLoader: D3D9 vtable hook capacity exhausted.\n");
         return false;
     }
-    if (selected->occupied) {
-        const bool complete = selected->release.installed && selected->reset.installed && selected->present.installed;
+    if (selected->occupied && selected->poisoned) {
         ReleaseSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
-        return complete;
+        OutputDebugStringA("VCS-ModLoader: refusing to reuse a D3D9 vtable after an incomplete hook rollback.\n");
+        return false;
     }
-    selected->vtable = vtable;
-    selected->occupied = true;
-    const bool release_ok = InstallIatHook(&vtable[2], reinterpret_cast<PVOID>(&BootstrapDeviceRelease), selected->release);
-    const bool reset_ok = release_ok && InstallIatHook(&vtable[16], reinterpret_cast<PVOID>(&BootstrapReset), selected->reset);
-    const bool present_ok = reset_ok && InstallIatHook(&vtable[17], reinterpret_cast<PVOID>(&BootstrapPresent), selected->present);
+    if (!selected->occupied) {
+        selected->vtable = vtable;
+        selected->occupied = true;
+    }
+    const bool release_ok = selected->release.installed ||
+        InstallIatHook(&vtable[2], reinterpret_cast<PVOID>(&BootstrapDeviceRelease), selected->release);
+    const bool reset_ok = release_ok && (selected->reset.installed ||
+        InstallIatHook(&vtable[16], reinterpret_cast<PVOID>(&BootstrapReset), selected->reset));
+    const bool present_ok = reset_ok && (selected->present.installed ||
+        InstallIatHook(&vtable[17], reinterpret_cast<PVOID>(&BootstrapPresent), selected->present));
     if (!present_ok) {
-        if (selected->present.installed) RemoveIatHook(selected->present);
-        if (selected->reset.installed) RemoveIatHook(selected->reset);
-        if (selected->release.installed) RemoveIatHook(selected->release);
+        bool rollback_ok = true;
+        if (selected->present.installed) rollback_ok = RemoveIatHook(selected->present) && rollback_ok;
+        if (selected->reset.installed) rollback_ok = RemoveIatHook(selected->reset) && rollback_ok;
+        if (selected->release.installed) rollback_ok = RemoveIatHook(selected->release) && rollback_ok;
+        selected->poisoned = !rollback_ok;
     }
     ReleaseSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
     return present_ok;
@@ -645,12 +653,18 @@ void RemoveD3D9DeviceHooks() {
     AcquireSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
     for (auto& hooks : g_d3d9_vtable_hooks) {
         if (!hooks.occupied) continue;
-        if (hooks.present.installed && !RemoveIatHook(hooks.present))
+        if (hooks.present.installed && !RemoveIatHook(hooks.present)) {
+            hooks.poisoned = true;
             OutputDebugStringA("VCS-ModLoader: failed to remove one D3D9 Present vtable hook.\n");
-        if (hooks.reset.installed && !RemoveIatHook(hooks.reset))
+        }
+        if (hooks.reset.installed && !RemoveIatHook(hooks.reset)) {
+            hooks.poisoned = true;
             OutputDebugStringA("VCS-ModLoader: failed to remove one D3D9 Reset vtable hook.\n");
-        if (hooks.release.installed && !RemoveIatHook(hooks.release))
+        }
+        if (hooks.release.installed && !RemoveIatHook(hooks.release)) {
+            hooks.poisoned = true;
             OutputDebugStringA("VCS-ModLoader: failed to remove one D3D9 Release vtable hook.\n");
+        }
     }
     ReleaseSRWLockExclusive(&g_d3d9_vtable_hooks_lock);
 }
@@ -662,10 +676,11 @@ HRESULT WINAPI BootstrapCreateDevice(
     const HRESULT result = fn(d3d, adapter, device_type, focus_window,
                               behavior_flags, parameters, device);
     if (SUCCEEDED(result) && device && *device) {
-        if (!RegisterD3D9Device(*device))
-            OutputDebugStringA("VCS-ModLoader: failed to register created D3D9 device.\n");
-        if (!InstallDeviceHooks(*device))
+        if (!InstallDeviceHooks(*device)) {
             OutputDebugStringA("VCS-ModLoader: failed to install D3D9 Release/Reset/Present hooks.\n");
+        } else if (!RegisterD3D9Device(*device)) {
+            OutputDebugStringA("VCS-ModLoader: failed to register created D3D9 device.\n");
+        }
         HWND overlay_window = focus_window;
         if (!overlay_window && parameters)
             overlay_window = parameters->hDeviceWindow;

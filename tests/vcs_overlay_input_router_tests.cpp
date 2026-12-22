@@ -49,6 +49,24 @@ int main() {
     assert(output.target.token == high.token);
     assert(output.code == 0x20AC);
 
+    // If a higher overlay takes capture after an event was queued, the stale
+    // event is not delivered to the former target.
+    assert(router.Route(key));
+    OverlayHandle highest{};
+    assert(registry.Register(3, 1, 30, highest));
+    assert(registry.SetVisible(highest, true));
+    assert(registry.SetInputCapture(highest, CaptureKeyboard));
+    assert(!router.TryPop(output));
+    assert(router.Route(key));
+    assert(router.TryPop(output));
+    assert(output.target.token == highest.token);
+
+    // Removing the highest overlay restores the previous keyboard target.
+    assert(registry.Unregister(highest));
+    assert(router.Route(key));
+    assert(router.TryPop(output));
+    assert(output.target.token == high.token);
+
     // Hiding an overlay releases capture; queued events for it are discarded
     // instead of being delivered to an unloaded or hidden UI.
     assert(router.Route(key));

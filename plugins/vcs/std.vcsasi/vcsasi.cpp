@@ -5110,6 +5110,10 @@ bool BridgeRpcServiceOverlaySubmitDrawList(
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
+    if (!vcsml_bridge::overlay::ValidateDrawList(draw_list, draw_list_size)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
     status = g_overlay_draw_list_store.Submit(handle,
         worker->overlay_owner_id, worker->overlay_owner_generation,
         draw_list, draw_list_size)

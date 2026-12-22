@@ -398,9 +398,19 @@ static void NotifyJournal(std::string modname, int action, bool is_root)
         }
         else
         {
-            // Something changed INSIDE the mod directory, assume update unless the previous state is Added/Removed
-            if(it->second != Loader::Status::Added && it->second != Loader::Status::Removed)
+#ifdef MODLOADER_VCS_X64
+            it->second = modloader::vcs_x64::MergeFileChangeStatus(
+                it->second, static_cast<DWORD>(action),
+                Loader::Status::Added, Loader::Status::Updated, Loader::Status::Removed);
+#else
+            if(action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME)
+                it->second = Loader::Status::Added;
+            else if(action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME)
+                it->second = Loader::Status::Removed;
+            else if(action == FILE_ACTION_MODIFIED
+                 && it->second != Loader::Status::Added && it->second != Loader::Status::Removed)
                 it->second = Loader::Status::Updated;
+#endif
         }
 
         // Notify that the journal is dirty now
@@ -432,8 +442,20 @@ static void NotifyJournal(std::string modname, int action, bool is_root)
         }
         else
         {
-            // Something changed inside the mod directory, so the mod just updated
-            AddToJournal(Loader::Status::Updated);
+#ifdef MODLOADER_VCS_X64
+            const auto status = modloader::vcs_x64::MergeFileChangeStatus(
+                Loader::Status::Unchanged, static_cast<DWORD>(action),
+                Loader::Status::Added, Loader::Status::Updated, Loader::Status::Removed);
+            if(status != Loader::Status::Unchanged)
+                AddToJournal(status);
+#else
+            if(action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME)
+                AddToJournal(Loader::Status::Added);
+            else if(action == FILE_ACTION_REMOVED || action == FILE_ACTION_RENAMED_OLD_NAME)
+                AddToJournal(Loader::Status::Removed);
+            else if(action == FILE_ACTION_MODIFIED)
+                AddToJournal(Loader::Status::Updated);
+#endif
         }
     }
 }

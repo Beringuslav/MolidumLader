@@ -503,6 +503,16 @@ HRESULT WINAPI BootstrapPresent(
     IDirect3DDevice9* device, const RECT* source_rect, const RECT* destination_rect,
     HWND destination_window, const RGNDATA* dirty_region);
 
+bool NotifyOverlayWindow(HWND window) {
+    if (!window) return false;
+    HMODULE overlay_host = GetModuleHandleW(L"std.vcsasi.dll");
+    if (!overlay_host) return false;
+    using AttachWindowFn = BOOL (WINAPI*)(HWND);
+    auto attach = reinterpret_cast<AttachWindowFn>(
+        GetProcAddress(overlay_host, "VCSML_OverlayAttachWindow"));
+    return attach && attach(window) != FALSE;
+}
+
 bool InstallPresentHook(IDirect3DDevice9* device) {
     if (!device) return false;
     if (g_present_hook.installed) return true;
@@ -518,8 +528,15 @@ HRESULT WINAPI BootstrapCreateDevice(
     if (!fn) return D3DERR_INVALIDCALL;
     const HRESULT result = fn(d3d, adapter, device_type, focus_window,
                               behavior_flags, parameters, device);
-    if (SUCCEEDED(result) && device && *device && !InstallPresentHook(*device))
-        OutputDebugStringA("VCS-ModLoader: failed to hook IDirect3DDevice9::Present.\n");
+    if (SUCCEEDED(result) && device && *device) {
+        if (!InstallPresentHook(*device))
+            OutputDebugStringA("VCS-ModLoader: failed to hook IDirect3DDevice9::Present.\n");
+        HWND overlay_window = focus_window;
+        if (!overlay_window && parameters)
+            overlay_window = parameters->hDeviceWindow;
+        if (overlay_window && !NotifyOverlayWindow(overlay_window))
+            OutputDebugStringA("VCS-ModLoader: shared overlay window input hook is not attached yet.\n");
+    }
     return result;
 }
 

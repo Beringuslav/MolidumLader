@@ -207,7 +207,6 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
     {
         if(existing != this->files.end())
             existing->second.status = Status::Removed;
-        UpdateStatus(*this, this->files, true);
         return;
     }
 

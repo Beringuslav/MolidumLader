@@ -4,7 +4,9 @@ Status: architecture/design specification. This document describes the compatibi
 
 ## 1. Purpose
 
-The x86 bridge is a separate-process service boundary. It can host modules that explicitly implement the VCSML bridge ABI, but it cannot make a conventional x86 ASI execute inside the x64 VCS address space.
+A primary compatibility goal of MolidumLader is to support meaningful legacy GTA III/VC/SA x86 ASI/DLL mods in VCS 20th Anniversary Edition x64, including mods that depend on engine internals, physics, RenderWare and graphics APIs. This is a required project direction, not an optional convenience feature. Compatibility must be delivered through explicit, independently implemented adapters and validated contracts; merely loading an x86 file or redirecting file paths is not sufficient.
+
+The current x86 bridge is a separate-process service boundary. It can host modules that explicitly implement the VCSML bridge ABI, but it cannot make a conventional x86 ASI execute transparently inside the x64 VCS address space. The design below describes the additional compatibility layers required to reach the project goal; it does not lower that goal to the current bridge's limitations.
 
 Legacy GTA III/VC/SA plugins may depend on several independent contracts:
 
@@ -123,9 +125,33 @@ Each discovered legacy dependency must be classified separately:
 | RenderWare and mutable geometry | Dedicated host-side resource adapter; no raw x86 RenderWare pointers |
 | Timing-sensitive physics | Native host integration or a bounded data plane, not per-operation synchronous RPC |
 
-A plugin that has no bridge exports and expects direct access to a classic 32-bit game image is not made compatible by loading it into the current worker. Supporting it requires a deliberate compatibility implementation for the engine contracts it actually uses. There is no universal safe thunk for arbitrary legacy machine code.
+A plugin that has no bridge exports and expects direct access to a classic 32-bit game image is not made compatible by loading it into the current worker. Such plugins remain in scope for the compatibility goal, but require a deliberate compatibility path for the engine contracts they actually use. Depending on the contract, this may require x86 ABI shims in the worker, x64 host-owned engine adapters, a renderer/resource adapter, event translation, or a carefully bounded compatibility runtime. There is no universal safe thunk for arbitrary legacy machine code, so support must be built by dependency class and verified against representative mods.
 
-## 5. Implementation sequence
+## 5. C1 reference-mod inventory (static binary observations)
+
+The following user-supplied third-party binaries were inspected locally as compatibility samples. The binaries themselves, their code, assets and implementation are not included in this repository. These observations identify external contracts to support; they are not permission to copy or redistribute either mod.
+
+### Proper Vehicle Damage (legacy x86 ASI)
+
+- PE32 / x86 DLL image; preferred image base `0x10000000`; no exported bridge entry points were found.
+- Imports include Win32 process/memory, file, threading and synchronization functions, plus USER32, SHELL32 and IMM32 APIs.
+- Embedded identification strings explicitly recognize classic GTA San Andreas 1.0 US, Vice City 1.0 and GTA III 1.0 executable variants and include an unsupported-executable path.
+- Binary strings indicate engine-facing collision/impact, melee, repair, wheel/tyre-force and vehicle-damage integration, alongside a Jolt-based vehicle/physics implementation and an editor UI.
+- Compatibility implications: executable/profile translation, engine object and vehicle semantics, collision/impact events, safe host-owned hooks, mutation APIs and a bounded high-frequency physics data path. These requirements cannot be satisfied by the current file/module/memory services alone.
+
+### ProperShaders (San Andreas alpha ASI supplied for analysis)
+
+- PE32 / x86 DLL image; preferred image base `0x10000000`.
+- Imports `d3d9.dll` (`Direct3DCreate9`, `Direct3DCreate9Ex`) and `d3dx9_43.dll` functions for effects, textures, shader constants and matrix/vector operations, in addition to Win32/UI APIs.
+- Exports a substantial `PS_*` API for renderer state, world/vehicle pipelines, depth/deferred buffers, lighting, feature queries and settings reload; it also exports `ML_AddJsonFile` and `ML_RemoveJsonFile`. Dependent plugins may rely on these exports, so compatibility includes preserving or translating the public API contract, not just starting the ASI.
+- Embedded resource/configuration strings identify shader binaries (`.cso`), textures (`.dds`), configuration files and D3D9 proxy/depth-buffer behavior.
+- Compatibility implications: Direct3D device/proxy lifecycle, renderer-thread-safe host hooks, shader/effect and texture resource translation, RenderWare-to-host-renderer integration, file/config overlays, and a versioned x86-facing export shim for dependent plugins. The exact VCS renderer backend and equivalent resource semantics must be verified before implementation; D3D9 symbols alone do not prove that VCS uses a compatible D3D9 device.
+
+### What this inventory does and does not establish
+
+These are static PE/import/export/string observations. They do not prove successful runtime behavior, exact hook targets, every structure layout, every supported classic executable revision, or the complete semantics of either mod. Those details require independent target analysis and tests. The inventory is intentionally about compatibility requirements, not a reconstruction of third-party source code.
+
+## 6. Implementation sequence
 
 1. **C1 — dependency inventory:** record PE architecture, imports, exports, executable assumptions, engine-facing behavior categories and unknowns. Keep third-party binaries and implementation details out of the repository.
 2. **C2 — profile audit:** verify the VCS target profile and identify the first engine functions/structures whose semantics can be proven from the VCS executable.
@@ -136,10 +162,10 @@ A plugin that has no bridge exports and expects direct access to a classic 32-bi
 
 Each stage must have native tests and CI verification before the next stage is merged. A green CI result does not replace the eventual in-game acceptance test.
 
-## 6. Reverse-engineering and authorship boundary
+## 7. Reverse-engineering and authorship boundary
 
 Third-party plugins are external copyrighted works. Static inspection may be used only to identify compatibility requirements and observable binary contracts. Do not copy or publish their implementation, include their binaries in the repository or release packages, or claim their authorship. Implement independent, documented adapters based on verified engine semantics. Any use of third-party source or assets requires separate permission and license review.
 
-## 7. Current conclusion
+## 8. Current conclusion
 
-The bridge foundation is real and useful, but it is not a transparent loader for arbitrary legacy x86 engine plugins. The next technically sound milestone is a small, verified VCS semantic API—starting with read-only entity/vehicle snapshots and object lifetime—before attempting broad hook coverage, mutable geometry or physics integration.
+The bridge foundation is real and useful, but it is not yet a transparent compatibility runtime for legacy x86 engine plugins. The project goal remains support for representative engine-dependent mods, including vehicle/physics and graphics/rendering plugins. The next milestone is to turn the two reference-mod inventories into independently testable capability requirements, then audit the VCS renderer and engine profiles before implementing read-only semantic APIs, renderer/resource translation, and safe host-owned hooks. Mutating physics and rendering paths follow only after their target semantics and execution contexts are verified.

@@ -133,7 +133,7 @@ void Loader::CheckWatcher()
 
 // All those functions should run in a separate thread from the main thread
 static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify);
-static void RegisterError();
+static void RegisterError(DWORD code);
 static void NotifyCompleteRefresh();
 static void NotifyJournal(std::string modname, int action, bool is_root);
 static void NotifyJournalChange();
@@ -148,53 +148,79 @@ static DWORD __stdcall WatcherThread(void*)
     static const size_t notifies_bufsize = 15750 * sizeof(DWORD);   // 63000 bytes -- 63KB... buffer must be dword aligned and below 64KB
     char* noticies_buf = new char[notifies_bufsize];
     FILE_NOTIFY_INFORMATION* notifies = (FILE_NOTIFY_INFORMATION*)(noticies_buf);
-    DWORD bytes;
+    DWORD bytes = 0;
 
-    // First time using the overlapped structure, zero it up and associate a event object with it
+    // First time using the overlapped structure, zero it up and associate an event object with it.
     memset(&overlapped, 0, sizeof(overlapped));
     overlapped.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (!overlapped.hEvent)
+    {
+        loader.Log("Warning: Failed to create the directory watcher event, automatic refreshing has stopped.");
+        delete[] noticies_buf;
+        return 0;
+    }
 
     while(_InterlockedAnd(&kill_watcher, TRUE) == FALSE)
     {
-        // Watch the next changes in the modloader directory
-        if(ReadDirectoryChangesW(hDirectory, notifies, notifies_bufsize, TRUE,
-            (FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE),
-            &bytes, &overlapped, NULL))
-        {
-            // Wait for the changes to come up or the request to be cancelled by the main thread
-            HANDLE pHandles[] = { hCancelEvent, overlapped.hEvent  };   // cancel should be the first event
-            switch(WaitForMultipleObjects(2, pHandles, FALSE, INFINITE))
-            {
-                case (WAIT_OBJECT_0 + 0):   // hCancelEvent
-                {
-                    CancelIo(hDirectory);
-                    _InterlockedOr(&kill_watcher, TRUE);
-                    break;
-                }
+        // An OVERLAPPED event is manual-reset, so reset it before reusing the request.
+        ResetEvent(overlapped.hEvent);
+        bytes = 0;
 
-                case (WAIT_OBJECT_0 + 1):   // hDirectory (overlapped.hEvent)
+        // With OVERLAPPED I/O, lpBytesReturned must be NULL. A pending request
+        // normally returns FALSE with ERROR_IO_PENDING; that is not a failure.
+        BOOL request_started = ReadDirectoryChangesW(hDirectory, notifies, static_cast<DWORD>(notifies_bufsize), TRUE,
+            (FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE),
+            NULL, &overlapped, NULL);
+        DWORD request_error = request_started ? ERROR_SUCCESS : GetLastError();
+
+        if (!request_started && request_error != ERROR_IO_PENDING)
+        {
+            RegisterError(request_error);
+            if (request_error == ERROR_OPERATION_ABORTED)
+                break;
+            continue;
+        }
+
+        // Wait for changes or cancellation.
+        HANDLE pHandles[] = { hCancelEvent, overlapped.hEvent };
+        switch(WaitForMultipleObjects(2, pHandles, FALSE, INFINITE))
+        {
+            case (WAIT_OBJECT_0 + 0):
+            {
+                // CancelIo only cancels requests issued by this thread. Wait for
+                // cancellation to complete before destroying the OVERLAPPED state.
+                CancelIo(hDirectory);
+                GetOverlappedResult(hDirectory, &overlapped, &bytes, TRUE);
+                _InterlockedOr(&kill_watcher, TRUE);
+                break;
+            }
+
+            case (WAIT_OBJECT_0 + 1):
+            {
+                if(GetOverlappedResult(hDirectory, &overlapped, &bytes, FALSE))
                 {
-                    if(GetOverlappedResult(hDirectory, &overlapped, &bytes, FALSE))
+                    if(bytes == 0)
                     {
-                        if(bytes)
-                        {
-                            // Pass notifications forward
-                            for(auto notify = notifies; notify;  notify = (FILE_NOTIFY_INFORMATION*)(notify->NextEntryOffset? ((char*)notify + notify->NextEntryOffset) : nullptr))
-                                RegisterNotification(notify);
-                        }
+                        // Windows reports zero bytes when the notification buffer
+                        // overflowed and individual changes are unavailable.
+                        NotifyCompleteRefresh();
                     }
                     else
-                        RegisterError();
-                    break;
+                    {
+                        for(auto notify = notifies; notify; notify = (FILE_NOTIFY_INFORMATION*)(notify->NextEntryOffset ? ((char*)notify + notify->NextEntryOffset) : nullptr))
+                            RegisterNotification(notify);
+                    }
                 }
-
-                default: // this should never happen
-                    loader.Log("Warning: Failed to wait for the directory watcher, something is really wrong");
-                    break;
+                else
+                    RegisterError(GetLastError());
+                break;
             }
+
+            default:
+                loader.Log("Warning: Failed to wait for the directory watcher, something is really wrong");
+                NotifyCompleteRefresh();
+                break;
         }
-        else
-            RegisterError();
     }
 
     // Finish up the thread
@@ -250,9 +276,13 @@ static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify)
         smatch match;
         if(filepath == "modloader.ini" || filepath == ".profiles")
         {
-            // Tell the loader to refresh configs
-            journal.emplace("modloader.ini", Loader::Status::Updated);
-            NotifyJournalChange();
+            // The watcher thread shares this journal with the game thread.
+            // Protect configuration notifications just like all other entries.
+            {
+                scoped_lock xlock(mutex);
+                journal.emplace("modloader.ini", Loader::Status::Updated);
+                NotifyJournalChange();
+            }
         }
         else if(regex_match(filepath, match, regex))
         {
@@ -276,9 +306,9 @@ static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify)
  *  RegisterError
  *      Takes care of some errors from the watcher API
  */
-static void RegisterError()
+static void RegisterError(DWORD code)
 {
-    switch(auto code = GetLastError())
+    switch(code)
     {
         case ERROR_NOTIFY_ENUM_DIR:     // This happens when our notification buffer overflows, 
             NotifyCompleteRefresh();    // we then need to enumerate the directory manually to checkout the changes.

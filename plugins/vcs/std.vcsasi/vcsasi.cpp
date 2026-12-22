@@ -5686,13 +5686,6 @@ bool ProcessBridgeRpcRequest(
                                     std::memcpy(response_payload.data(), &result,
                                         sizeof(result));
                                 }
-                            } else {
-                                vcsml_bridge::rpc::HookRegistrationResult result{};
-                                result.hook_registration_token = hook_token;
-                                response_payload.resize(sizeof(result));
-                                std::memcpy(response_payload.data(), &result,
-                                    sizeof(result));
-                            }
                         }
                     }
                 }

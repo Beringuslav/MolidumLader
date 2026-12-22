@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_x64/module_path.hpp>
 #include <cstddef>
 #include <cstdio>
 #include <fcntl.h>
@@ -121,24 +122,37 @@ struct ScopedCurrentDirectory {
 };
 
 bool IsCurrentDirectoryPath(const char* expected_path) {
-    char current_directory[MAX_PATH] = {};
-    char expected[MAX_PATH] = {};
     if (!expected_path || !expected_path[0]) return false;
-    const DWORD current_length = GetCurrentDirectoryA(
-        static_cast<DWORD>(sizeof(current_directory)), current_directory);
-    if (!current_length || current_length >= sizeof(current_directory))
+
+    const DWORD current_length = GetCurrentDirectoryA(0, nullptr);
+    if (!current_length) return false;
+    std::string current_directory(current_length, '\0');
+    const DWORD copied = GetCurrentDirectoryA(
+        current_length, &current_directory[0]);
+    if (!copied || copied >= current_length) return false;
+    current_directory.resize(copied);
+
+    // Windows may canonicalize repeated separators when setting the worker's
+    // current directory. Compare canonical absolute paths rather than their
+    // original textual spellings.
+    std::string expected_full, current_full;
+    std::string expected_normalized, current_normalized;
+    if (!vcsml_module_path::FullPathA(expected_path, expected_full) ||
+        !vcsml_module_path::FullPathA(current_directory, current_full) ||
+        !vcsml_module_path::NormalizeAbsolutePathA(
+            expected_full, expected_normalized) ||
+        !vcsml_module_path::NormalizeAbsolutePathA(
+            current_full, current_normalized))
         return false;
-    strncpy_s(expected, expected_path, _TRUNCATE);
-    size_t expected_length = std::strlen(expected);
-    while (expected_length > 3 &&
-        (expected[expected_length - 1] == '\\' || expected[expected_length - 1] == '/'))
-        expected[--expected_length] = '\0';
-    size_t current_size = std::strlen(current_directory);
-    while (current_size > 3 &&
-        (current_directory[current_size - 1] == '\\' ||
-         current_directory[current_size - 1] == '/'))
-        current_directory[--current_size] = '\0';
-    return _stricmp(current_directory, expected) == 0;
+
+    while (expected_normalized.size() > 3 &&
+        expected_normalized.back() == '\\')
+        expected_normalized.pop_back();
+    while (current_normalized.size() > 3 &&
+        current_normalized.back() == '\\')
+        current_normalized.pop_back();
+    return _stricmp(
+        current_normalized.c_str(), expected_normalized.c_str()) == 0;
 }
 
 bool IsSpecialTranslationParent(const char* module_path) {
@@ -584,7 +598,21 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         return 151;
     g_init_translation_directory_active =
         IsCurrentDirectoryTranslationDirectory(g_module_path);
-    if (!g_init_translation_directory_active) return 152;
+    if (!g_init_translation_directory_active) {
+        char current_directory[MAX_PATH] = {};
+        const DWORD current_length = GetCurrentDirectoryA(
+            static_cast<DWORD>(sizeof(current_directory)), current_directory);
+        const std::string expected_directory =
+            vcsml_module_path::TranslationDirectory(g_module_path, true);
+        char message[1024] = {};
+        std::snprintf(message, sizeof(message),
+            "bridge sample: module CWD mismatch (expected='%s', actual='%s')",
+            expected_directory.c_str(),
+            current_length && current_length < sizeof(current_directory)
+                ? current_directory : "<unavailable>");
+        g_host->log(message);
+        return 152;
+    }
 
     if (!VerifyConcurrentRpcCalls()) return 120;
 

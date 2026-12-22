@@ -140,9 +140,13 @@ public:
         while (queue_.TryPop(candidate)) {
             OverlaySnapshot current{};
             const std::uint32_t capture = CaptureForEvent(candidate.type);
+            OverlaySnapshot current_target{};
             if (capture != CaptureNone &&
                 registry_.GetSnapshot(candidate.target, current) &&
-                current.visible && (current.input_capture & capture) != 0) {
+                current.visible && (current.input_capture & capture) != 0 &&
+                registry_.FindInputTargetSnapshot(capture, current_target) &&
+                current_target.handle.token == candidate.target.token &&
+                current_target.handle.generation == candidate.target.generation) {
                 output = candidate;
                 return true;
             }

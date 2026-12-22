@@ -252,6 +252,13 @@ jobs:
           if (Test-Path "build\vcsasi_module_tests.stdout.log") { Get-Content "build\vcsasi_module_tests.stdout.log" }
           if (Test-Path "build\vcsasi_module_tests.stderr.log") { Get-Content "build\vcsasi_module_tests.stderr.log" }
           if ($testProcess.ExitCode -ne 0) { throw "Native module validation tests failed with exit code $($testProcess.ExitCode)." }
+      - name: Build and run VCS D3D9 device lifecycle registry tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_d3d9_device_registry_tests.cpp /I include /link /OUT:build\\vcs_d3d9_device_registry_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS D3D9 device lifecycle test compilation failed." }
+          build\\vcs_d3d9_device_registry_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS D3D9 device lifecycle tests failed." }
       - name: Build and run VCS overlay registry tests
         shell: pwsh
         run: |

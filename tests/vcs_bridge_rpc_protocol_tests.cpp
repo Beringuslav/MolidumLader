@@ -555,8 +555,16 @@ void AppendSchemaTestValue(
 
 bool TestServiceSchemas() {
     if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
-            !IsServiceMethod(ServiceWriteModuleMemory + 1),
+            IsServiceMethod(ServiceOverlayRegister) &&
+            IsServiceMethod(ServiceOverlayUnregister) &&
+            !IsServiceMethod(ServiceOverlayUnregister + 1),
             "service method range must match the declared service registry"))
+        return false;
+    if (!Check(FindServiceSchema(ServiceOverlayRegister) != nullptr &&
+            FindServiceSchema(ServiceOverlaySetVisible) != nullptr &&
+            FindServiceSchema(ServiceOverlaySetInputCapture) != nullptr &&
+            FindServiceSchema(ServiceOverlayUnregister) != nullptr,
+            "overlay lifecycle services must expose typed schemas"))
         return false;
 
     const uint64_t address = 0x123456789ABCDEF0ull;

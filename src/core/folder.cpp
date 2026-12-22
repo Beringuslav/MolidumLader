@@ -337,7 +337,9 @@ void Loader::FolderInformation::Scan(const Journal& journal)
     }
 
     UpdateStatus(*this, this->mods, true);
-}/*
+}
+
+/*
  *  FolderInformation::Update
  *      Updates the state of all mods.
  *      This is normally called after Scan()

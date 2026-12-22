@@ -4421,18 +4421,65 @@ bool RestoreModuleTranslationDirectoryForShutdown() {
         return false;
     }
 
-    const std::string path =
-        vcsml_module_path::ExtendedLengthPathA(g_translation_directory);
-    if (!g_original_set_current_directory_a(path.c_str())) {
-        const DWORD error = GetLastError();
-        char message[256] = {};
+    // Prefer the ordinary DOS path. The extended-length prefix is only needed
+    // for paths that exceed MAX_PATH and is not accepted consistently by every
+    // current-directory API implementation.
+    BOOL restored = g_original_set_current_directory_a(
+        g_translation_directory.c_str());
+    DWORD error = restored ? ERROR_SUCCESS : GetLastError();
+    if (!restored) {
+        const std::string extended =
+            vcsml_module_path::ExtendedLengthPathA(g_translation_directory);
+        if (extended != g_translation_directory) {
+            restored = g_original_set_current_directory_a(extended.c_str());
+            error = restored ? ERROR_SUCCESS : GetLastError();
+        }
+    }
+    if (!restored) {
+        char message[512] = {};
         std::snprintf(message, sizeof(message),
-            "x86 bridge: failed to restore module translation directory before shutdown (error=%lu).",
-            static_cast<unsigned long>(error));
+            "x86 bridge: failed to restore module translation directory before shutdown (error=%lu, path='%s').",
+            static_cast<unsigned long>(error), g_translation_directory.c_str());
         HostLog(message);
         return false;
     }
 
+    const DWORD required = GetCurrentDirectoryA(0, nullptr);
+    if (!required) {
+        HostLog("x86 bridge: restored the module directory but could not verify the current directory.");
+        return false;
+    }
+    std::vector<char> current_buffer(required);
+    const DWORD length = GetCurrentDirectoryA(required, current_buffer.data());
+    if (!length || length >= required) {
+        HostLog("x86 bridge: restored the module directory but current-directory verification failed.");
+        return false;
+    }
+
+    std::string expected_full, actual_full;
+    if (!vcsml_module_path::FullPathA(
+            g_translation_directory, expected_full) ||
+        !vcsml_module_path::FullPathA(
+            std::string(current_buffer.data(), length), actual_full)) {
+        HostLog("x86 bridge: could not normalize the current directory after shutdown restoration.");
+        return false;
+    }
+    expected_full = vcsml_module_path::NormalizeSeparators(
+        std::move(expected_full));
+    actual_full = vcsml_module_path::NormalizeSeparators(
+        std::move(actual_full));
+    while (expected_full.size() > 3 && expected_full.back() == '\\\\')
+        expected_full.pop_back();
+    while (actual_full.size() > 3 && actual_full.back() == '\\\\')
+        actual_full.pop_back();
+    if (_stricmp(expected_full.c_str(), actual_full.c_str()) != 0) {
+        char message[2048] = {};
+        std::snprintf(message, sizeof(message),
+            "x86 bridge: shutdown directory verification mismatch (expected='%s', actual='%s').",
+            expected_full.c_str(), actual_full.c_str());
+        HostLog(message);
+        return false;
+    }
     return true;
 }
 

@@ -1890,14 +1890,19 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     HANDLE shutdown_probe = CreateFileA(shutdown_probe_path.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     bool shutdown_marker_ok = false;
+    char shutdown_marker_text[2048] = {};
     if (shutdown_probe != INVALID_HANDLE_VALUE) {
-        char marker[32] = {};
         DWORD marker_size = 0;
-        const BOOL marker_read = ReadFile(shutdown_probe, marker, sizeof(marker), &marker_size, nullptr);
+        const BOOL marker_read = ReadFile(shutdown_probe, shutdown_marker_text,
+            static_cast<DWORD>(sizeof(shutdown_marker_text) - 1),
+            &marker_size, nullptr);
+        if (marker_read && marker_size < sizeof(shutdown_marker_text))
+            shutdown_marker_text[marker_size] = '\\0';
         const char expected_marker[] = "shutdown-ok";
         shutdown_marker_ok = marker_read != FALSE &&
             marker_size == sizeof(expected_marker) - 1 &&
-            std::memcmp(marker, expected_marker, sizeof(expected_marker) - 1) == 0;
+            std::memcmp(shutdown_marker_text, expected_marker,
+                sizeof(expected_marker) - 1) == 0;
         CloseHandle(shutdown_probe);
     }
 
@@ -1954,7 +1959,9 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         return 20;
     }
     if (!shutdown_marker_ok) {
-        std::fprintf(stderr, "Bridge module shutdown callback did not use its translated module directory.\\n");
+        std::fprintf(stderr,
+            "Bridge module shutdown callback did not use its translated module directory. Marker: %s\\n",
+            shutdown_marker_text[0] ? shutdown_marker_text : "<missing>");
         return 19;
     }
     if (!resolved_path_ok) {

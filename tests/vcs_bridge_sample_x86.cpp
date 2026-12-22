@@ -1598,16 +1598,27 @@ void __cdecl VCSML_BridgeShutdown(void) {
         g_init_translation_directory_active &&
         IsCurrentDirectoryTranslationDirectory(g_module_path);
 
-    HANDLE marker = CreateFileA(".bridge_shutdown_probe.txt", GENERIC_WRITE,
+    HANDLE marker = CreateFileA("bridge_shutdown_probe.txt", GENERIC_WRITE,
         0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker != INVALID_HANDLE_VALUE) {
-        const char message[] = "shutdown-ok";
-        const char failure[] = "shutdown-cwd-failed";
-        const char* data = translated_directory_active ? message : failure;
-        const DWORD size = static_cast<DWORD>(translated_directory_active
-            ? sizeof(message) - 1 : sizeof(failure) - 1);
+        char current_directory[MAX_PATH] = {};
+        const DWORD current_length = GetCurrentDirectoryA(
+            static_cast<DWORD>(sizeof(current_directory)), current_directory);
+        char diagnostic[1024] = {};
+        const char* data = "shutdown-ok";
+        std::size_t size = std::strlen(data);
+        if (!translated_directory_active) {
+            std::snprintf(diagnostic, sizeof(diagnostic),
+                "shutdown-cwd-failed;init=%u;cwd=%s;module=%s",
+                g_init_translation_directory_active ? 1u : 0u,
+                current_length && current_length < sizeof(current_directory)
+                    ? current_directory : "<unavailable>",
+                g_module_path);
+            data = diagnostic;
+            size = std::strlen(diagnostic);
+        }
         DWORD written = 0;
-        WriteFile(marker, data, size, &written, nullptr);
+        WriteFile(marker, data, static_cast<DWORD>(size), &written, nullptr);
         CloseHandle(marker);
     }
     g_host = nullptr;

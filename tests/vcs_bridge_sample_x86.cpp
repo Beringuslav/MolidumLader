@@ -999,6 +999,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         g_remote_hook_callback_event = nullptr;
         if (!callback_valid || !hook_unregistered || !callback_unregistered)
             return 137;
+        g_host->log("bridge sample: remote IAT hook installed, callback invoked, and hook/callback unregistered successfully");
     }
 
     if (host->size < offsetof(VCSML_BridgeHostAPI, resolve_game_file_path) +
@@ -1337,6 +1338,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         host->log("bridge sample: LoadLibraryExW dependency verification failed");
         return 89;
     }
+    host->log("bridge sample: module-local dependency verified through LoadLibraryA/W and LoadLibraryExA/W");
 
     if (GetFileAttributesA("bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesW(L"bridge_module_probe.txt") == INVALID_FILE_ATTRIBUTES)

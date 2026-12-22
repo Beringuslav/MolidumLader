@@ -38,6 +38,13 @@ uint32_t __cdecl FakeInvoke(
         *result_size = offset;
         return 1;
     }
+    if (service_id == vcsml_bridge::rpc::ServiceOverlaySubmitDrawList) {
+        if (argument_count != 3 || result_count != 0 || result_capacity != 0 ||
+            result != nullptr || !vcsml_bridge::rpc::ValidateServiceArguments(
+                service_id, arguments, arguments_size)) return 0;
+        *result_size = 0;
+        return 1;
+    }
     if (service_id == vcsml_bridge::rpc::ServiceOverlayPollInput) {
         if (g_poll_empty) return 0;
         if (argument_count != 0 || result_count != 7 ||
@@ -96,7 +103,7 @@ int main() {
 
     // Draw-list submission is validated locally and sent as bounded bytes.
     uint8_t draw_list[sizeof(vcsml_bridge::overlay::DrawListHeader) +
-        sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(vcsml_bridge::overlay::DrawCommandHeader) +
         sizeof(vcsml_bridge::overlay::DrawRectPayload)] = {};
     vcsml_bridge::overlay::DrawListHeader draw_header{};
     draw_header.magic = vcsml_bridge::overlay::kDrawListMagic;
@@ -132,6 +139,7 @@ int main() {
     assert(event.type == 0 && event.sequence == 0);
 
     const uint32_t calls_before_invalid = g_calls;
+    assert(!VCSML_OverlaySubmitDrawList(&host, handle, nullptr, 0));
     assert(!VCSML_OverlaySetVisible(&host, handle, 2));
     assert(!VCSML_OverlaySetInputCapture(&host, handle, 0x80000000u));
     assert(!VCSML_OverlayUnregister(&host, VCSML_OverlayHandle{}));

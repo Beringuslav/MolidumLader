@@ -297,9 +297,9 @@ static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify)
         {
             if(match.size() == 3)
             {
-                // match[1] contains the mod name directory
-                // match[2] may contains subdirs or subfiles in the mod name directory
-                NotifyJournal(match[1], notify->Action, !match[2].length());
+                // Keep the complete path so file changes can be reconciled individually.
+                // An empty suffix means the notification targets the mod directory itself.
+                NotifyJournal(filepath, notify->Action, !match[2].length());
             }
         }
     }

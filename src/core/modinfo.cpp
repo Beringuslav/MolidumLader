@@ -175,6 +175,17 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
     if(filedir.empty())
         return;
 
+    // Match FilesWalk: entries beginning with '.' or '*' are not part of a mod scan.
+    for(size_t begin = 0; begin < filedir.size();)
+    {
+        const size_t end = filedir.find(cNormalizedSlash, begin);
+        if(filedir[begin] == '.' || filedir[begin] == '*')
+            return;
+        if(end == std::string::npos)
+            break;
+        begin = end + 1;
+    }
+
     auto existing = this->files.find(filedir);
 
     if(this->UpdateIgnoreStatus().IsIgnored())
@@ -210,7 +221,8 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
 
     const size_t filename_offset = this->path.length() + GetLastPathComponent(filedir);
     const size_t extension = filepath.find_last_of('.');
-    const size_t extension_offset = extension == std::string::npos ? filepath.length() : extension + 1;
+    const size_t extension_offset = extension == std::string::npos || extension < filename_offset
+                                    ? filepath.length() : extension + 1;
     m.pos_filename = static_cast<uint8_t>(filename_offset);
     m.pos_filext = static_cast<uint8_t>(extension_offset);
     m.hash = modloader::hash(filepath.data() + filename_offset);
@@ -262,10 +274,9 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
         }
     }
 
+    UpdateStatus(*this, this->files, true);
     if(this->UpdatePriority() && this->status == Status::Unchanged)
         this->status = Status::Updated;
-
-    UpdateStatus(*this, this->files, true);
 }
 
 

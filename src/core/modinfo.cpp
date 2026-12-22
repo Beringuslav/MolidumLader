@@ -144,6 +144,132 @@ void Loader::ModInformation::Scan()
 }
 
 
+
+/*
+ *  ModInformation::IsTrackedDirectoryPath
+ *      Returns true when a removed path is a known directory or contains tracked files.
+ */
+bool Loader::ModInformation::IsTrackedDirectoryPath(const std::string& relative_path) const
+{
+    auto exact = this->files.find(relative_path);
+    if(exact != this->files.end() && exact->second.is_dir())
+        return true;
+
+    const std::string prefix = relative_path + cNormalizedSlash;
+    auto child = this->files.lower_bound(prefix);
+    return child != this->files.end()
+        && child->first.compare(0, prefix.size(), prefix) == 0;
+}
+
+
+/*
+ *  ModInformation::ScanFile
+ *      Reconciles one changed file without enumerating the rest of the mod.
+ *      Plugin callbacks remain on the game thread, as in the original loader.
+ */
+void Loader::ModInformation::ScanFile(const std::string& relative_path, Status change)
+{
+    ::scoped_mldir xdir(this->path.c_str());
+
+    const std::string filedir = NormalizePath(relative_path);
+    if(filedir.empty())
+        return;
+
+    auto existing = this->files.find(filedir);
+
+    if(this->UpdateIgnoreStatus().IsIgnored())
+    {
+        MarkStatus(this->files, Status::Removed);
+        UpdateStatus(*this, this->files, true);
+        return;
+    }
+
+    if(parent.Profile().IsFilePathIgnored(filedir))
+    {
+        if(existing != this->files.end())
+            existing->second.status = Status::Removed;
+        UpdateStatus(*this, this->files, true);
+        return;
+    }
+
+    WIN32_FILE_ATTRIBUTE_DATA attributes = {};
+    if(!GetFileAttributesExA(filedir.c_str(), GetFileExInfoStandard, &attributes)
+    || (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    {
+        if(existing != this->files.end())
+            existing->second.status = Status::Removed;
+        UpdateStatus(*this, this->files, true);
+        return;
+    }
+
+    std::string filepath = this->path + filedir;
+    modloader::file m = {};
+    m.buffer = filepath.data();
+    m.pos_eos = static_cast<uint8_t>(filepath.length());
+    m.pos_filedir = static_cast<uint8_t>(this->path.length());
+
+    const size_t filename_offset = this->path.length() + GetLastPathComponent(filedir);
+    const size_t extension = filepath.find_last_of('.');
+    const size_t extension_offset = extension == std::string::npos ? filepath.length() : extension + 1;
+    m.pos_filename = static_cast<uint8_t>(filename_offset);
+    m.pos_filext = static_cast<uint8_t>(extension_offset);
+    m.hash = modloader::hash(filepath.data() + filename_offset);
+    m._rsv1 = 0;
+
+#ifdef MODLOADER_VCS_X64
+    // VCS x64 supports paths whose offsets do not fit the original 8-bit fields.
+    if(filepath.length() > UINT8_MAX || this->path.length() > UINT8_MAX)
+    {
+        m._rsv1 = MODLOADER_FILE_EXTENDED_PATH_FLAG
+                | static_cast<uint32_t>(this->path.length());
+    }
+#endif
+
+    m.flags = 0;
+    m.parent = this;
+    m.size = GetLongFromLargeInteger(attributes.nFileSizeLow, attributes.nFileSizeHigh);
+    m.time = GetLongFromLargeInteger(attributes.ftLastWriteTime.dwLowDateTime,
+                                     attributes.ftLastWriteTime.dwHighDateTime);
+    m.behaviour = static_cast<uint64_t>(-1);
+
+    if(existing != this->files.end())
+    {
+        auto& file = existing->second;
+        m.behaviour = file.behaviour;
+
+        // A remove/add or rename may replace a file with identical size and timestamp.
+        // Treat an explicit add as an update so the installed copy is reconciled.
+        file.status = (change == Status::Added || change == Status::Removed)
+                    ? Status::Updated
+                    : (file.Update(m) ? Status::Updated : Status::Unchanged);
+    }
+    else
+    {
+        ref_list<PluginInformation> callme;
+        PluginInformation* handler = loader.FindHandlerForFile(m, callme);
+        if(handler || !callme.empty())
+        {
+            auto inserted = this->files.emplace(
+                std::piecewise_construct,
+                std::forward_as_tuple(filedir),
+                std::forward_as_tuple(*this, std::move(filepath), m, handler, std::move(callme)));
+
+            auto& file = inserted.first->second;
+            file.status = Status::Added;
+            Log("Found file [0x%.16" PRIX64 "] \"%s\" with handler \"%s\"",
+                file.behaviour, file.filepath(),
+                file.handler ? file.handler->name : file.callme.size() ? "<callme>" : "<none>");
+        }
+    }
+
+    if(this->UpdatePriority() && this->status == Status::Unchanged)
+        this->status = Status::Updated;
+
+    UpdateStatus(*this, this->files, true);
+}
+
+
+
 /*
  *  ModInformation::ExtinguishingNecessaryFiles
  *      Uninstall anything that has the status Removed

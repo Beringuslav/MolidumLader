@@ -35,7 +35,9 @@ public:
         HMODULE target_module, const char* import_module, const char* symbol,
         uint32_t hook_id, uint64_t hook_token,
         uint32_t callback_id, uint64_t callback_token,
-        uint16_t policy, void* context, Callback callback) {
+        uint16_t policy, void* context, Callback callback,
+        const char** failure_reason = nullptr) {
+        if (failure_reason) *failure_reason = "unspecified remote IAT hook failure";
         if (!target_module || !import_module || !import_module[0] ||
             !symbol || !symbol[0] || hook_id == 0 || hook_token == 0 ||
             callback_id == 0 || callback_token == 0 || !context || !callback ||
@@ -131,6 +133,15 @@ public:
             }
         }
         if (!applied || !original_matches) {
+            if (failure_reason) {
+                *failure_reason = !applied
+                    ? (raw_state->patches.empty()
+                        ? "IAT import scan/patch failed before a slot was recorded"
+                        : "IAT slot patching failed")
+                    : (raw_state->patches.empty()
+                        ? "target module has no matching IAT slot for the requested import"
+                        : "patched IAT slot did not contain the expected original function");
+            }
             AcquireSRWLockExclusive(&raw_state->lock);
             raw_state->active = false;
             ReleaseSRWLockExclusive(&raw_state->lock);

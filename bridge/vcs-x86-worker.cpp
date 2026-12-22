@@ -1127,14 +1127,21 @@ uint32_t __cdecl HostRegisterHook(
         std::memcpy(names + target_size, import_module, import_size);
     std::memcpy(names + target_size + import_size, symbol, symbol_size);
     if (!vcsml_bridge::rpc::ValidateHookRegistration(
-            request, names, names_size))
+            request, names, names_size)) {
+        HostLog("x86 bridge register_hook rejected its locally encoded request.");
         return 0;
+    }
 
     std::vector<unsigned char> response;
     if (!SendRpcMessage(vcsml_bridge::rpc::MethodRegisterHook,
-            payload.data(), static_cast<uint32_t>(payload.size()), response) ||
-        response.size() != sizeof(vcsml_bridge::rpc::HookRegistrationResult))
+            payload.data(), static_cast<uint32_t>(payload.size()), response)) {
+        HostLog("x86 bridge register_hook RPC was rejected or failed in the host.");
         return 0;
+    }
+    if (response.size() != sizeof(vcsml_bridge::rpc::HookRegistrationResult)) {
+        HostLog("x86 bridge register_hook received an invalid response size.");
+        return 0;
+    }
     vcsml_bridge::rpc::HookRegistrationResult result{};
     std::memcpy(&result, response.data(), sizeof(result));
     if (result.hook_registration_token == 0) return 0;

@@ -344,6 +344,13 @@ jobs:
           name: vcs-x86-bridge-worker
           path: build\vcs-x86-worker.exe
           if-no-files-found: error
+      - name: Build and run AutoRefresh runtime-log filter tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_autorefresh_filter_tests.cpp /I include /link /OUT:build\vcs_autorefresh_filter_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "AutoRefresh filter test compilation failed." }
+          build\vcs_autorefresh_filter_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "AutoRefresh filter tests failed." }
       - name: Build original Mod Loader core for VCS x64
         shell: pwsh
         run: |

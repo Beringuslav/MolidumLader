@@ -7,6 +7,9 @@
 #include "loader.hpp"
 #include <regex/regex.hpp>
 #include <intrin.h>
+#ifdef MODLOADER_VCS_X64
+#include <modloader/vcs_x64/autorefresh_filter.hpp>
+#endif
 using namespace modloader;
 using time_point = std::chrono::steady_clock::time_point;
 
@@ -237,6 +240,12 @@ static void RegisterNotification(FILE_NOTIFY_INFORMATION* notify)
                                        sregex::ECMAScript|sregex::optimize/*|sregex::icase*/);
 
         auto filepath = NormalizePath(std::string(buffer, size));
+#ifdef MODLOADER_VCS_X64
+        // Runtime log output is not a mod-content change. Ignore append/write
+        // notifications so they cannot trigger a rescan from the game thread.
+        if (modloader::vcs_x64::IsRuntimeLogModification(filepath.c_str(), notify->Action))
+            return;
+#endif
 
         smatch match;
         if(filepath == "modloader.ini" || filepath == ".profiles")

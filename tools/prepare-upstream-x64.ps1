@@ -45,6 +45,10 @@ $vcsMenuDirectory = Join-Path $UpstreamPath "src\core\extras\vcs"
 New-Item -ItemType Directory -Force -Path $vcsMenuDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot "patches\vcs-x64\vcs_menu.cpp") -Destination (Join-Path $vcsMenuDirectory "menu.cpp") -Force
 
+# Build the VCS x64 core with the branch watcher implementation, including its
+# VCS-specific AutoRefresh notification filtering.
+Copy-Item -LiteralPath (Join-Path $repoRoot "src\core\watcher.cpp") -Destination (Join-Path $UpstreamPath "src\core\watcher.cpp") -Force
+
 # Expose the original per-frame Tick to the VCS D3D9 Present callback.
 $loaderHppPath = Join-Path $UpstreamPath "src\core\loader.hpp"
 $loaderHpp = [System.IO.File]::ReadAllText($loaderHppPath)

@@ -4415,6 +4415,39 @@ uint32_t __cdecl HostWriteMainMemory(uint64_t address, const void* buffer, uint3
     return status ? size : 0;
 }
 
+bool RestoreModuleTranslationDirectoryForShutdown() {
+    if (g_translation_directory.empty() || !g_original_set_current_directory_a) {
+        HostLog("x86 bridge: cannot restore the module translation directory before shutdown (path or SetCurrentDirectoryA unavailable).");
+        return false;
+    }
+
+    const std::string path =
+        vcsml_module_path::ExtendedLengthPathA(g_translation_directory);
+    if (!g_original_set_current_directory_a(path.c_str())) {
+        const DWORD error = GetLastError();
+        char message[256] = {};
+        std::snprintf(message, sizeof(message),
+            "x86 bridge: failed to restore module translation directory before shutdown (error=%lu).",
+            static_cast<unsigned long>(error));
+        HostLog(message);
+        return false;
+    }
+
+    return true;
+}
+
+void InvokeBridgeShutdown() {
+    if (!g_shutdown) return;
+
+    // The worker process has one process-wide current directory. A bridged
+    // module may change it while running, so restore its own translated
+    // directory immediately before its shutdown callback.
+    RestoreModuleTranslationDirectoryForShutdown();
+    g_in_shutdown_callback = true;
+    g_shutdown();
+    g_in_shutdown_callback = false;
+}
+
 bool ProbeBridgeExports(const char* path) {
     const std::string extended_path =
         vcsml_module_path::ExtendedLengthPathA(path ? path : "");
@@ -4630,11 +4663,8 @@ int Run(const char* pipe_name, const char* module_path) {
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||
         init_result != 0) {
-        if (initialize_called && g_shutdown) {
-            g_in_shutdown_callback = true;
-            g_shutdown();
-            g_in_shutdown_callback = false;
-        }
+        if (initialize_called)
+            InvokeBridgeShutdown();
         UnregisterDllNotifications();
         RestoreAllImportPatches();
         if (!StopRpcReader()) {
@@ -4691,11 +4721,7 @@ int Run(const char* pipe_name, const char* module_path) {
         Sleep(16);
     }
 
-    if (g_shutdown) {
-        g_in_shutdown_callback = true;
-        g_shutdown();
-        g_in_shutdown_callback = false;
-    }
+    InvokeBridgeShutdown();
     UnregisterDllNotifications();
     RestoreAllImportPatches();
     if (!StopRpcReader()) {

@@ -180,10 +180,17 @@ public:
     }
 
     bool MarkLost(const DeviceHandle& handle) {
+        return MarkLost(handle, 0);
+    }
+
+    // A delayed Present result must not mark a newer, successfully reset
+    // device generation as lost.
+    bool MarkLost(const DeviceHandle& handle, std::uint32_t expected_generation) {
         if (!handle.IsValid()) return false;
         AcquireSRWLockExclusive(&lock_);
         const auto found = Find(handle);
-        if (found == entries_.end() || found->state != DeviceState::Ready) {
+        if (found == entries_.end() || found->state != DeviceState::Ready ||
+            (expected_generation != 0 && found->device_generation != expected_generation)) {
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }

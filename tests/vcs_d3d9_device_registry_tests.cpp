@@ -65,6 +65,17 @@ int main() {
     assert(registry.GetSnapshot(first, snapshot));
     assert(snapshot.device_generation == 3);
 
+    // A delayed DEVICELOST result from an older generation cannot poison
+    // a device after a successful reset has advanced its generation.
+    assert(registry.GetSnapshot(second, snapshot));
+    const std::uint32_t stale_generation = snapshot.device_generation;
+    assert(registry.MarkLost(second, stale_generation));
+    assert(registry.BeginReset(second, quiescent) && quiescent);
+    assert(registry.CompleteReset(second, true));
+    assert(!registry.MarkLost(second, stale_generation));
+    assert(registry.GetSnapshot(second, snapshot));
+    assert(snapshot.state == DeviceState::Ready);
+    assert(snapshot.device_generation == stale_generation + 1);
     // Retirement blocks new work and waits for active callbacks to drain.
     assert(registry.BeginDispatch(second));
     assert(registry.BeginRetire(second, quiescent));

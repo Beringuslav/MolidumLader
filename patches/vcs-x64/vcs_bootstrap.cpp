@@ -764,13 +764,16 @@ HRESULT WINAPI BootstrapPresent(
         }
     }
     modloader::vcs_x64::d3d9::DeviceHandle device_handle{};
-    const bool dispatch_started = FindD3D9DeviceBinding(device, device_handle) && g_d3d9_device_registry.BeginDispatch(device_handle);
+    modloader::vcs_x64::d3d9::DeviceSnapshot device_snapshot{};
+    const bool dispatch_started = FindD3D9DeviceBinding(device, device_handle) &&
+        g_d3d9_device_registry.BeginDispatch(device_handle, &device_snapshot);
     loader.TickVcs();
     auto fn = reinterpret_cast<PresentFn>(GetD3D9Original(device, 2));
     const HRESULT result = fn ? fn(device, source_rect, destination_rect, destination_window, dirty_region) : D3DERR_INVALIDCALL;
     if (dispatch_started) {
         g_d3d9_device_registry.EndDispatch(device_handle);
-        if (result == D3DERR_DEVICELOST) g_d3d9_device_registry.MarkLost(device_handle);
+        if (result == D3DERR_DEVICELOST)
+            g_d3d9_device_registry.MarkLost(device_handle, device_snapshot.device_generation);
         FinalizeRetiredD3D9Device(device_handle);
     }
     return result;

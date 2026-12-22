@@ -43,6 +43,8 @@ modloader::vcs_x64::d3d9::DeviceRegistry g_d3d9_device_registry;
 struct D3D9DeviceBinding { IDirect3DDevice9* device = nullptr; modloader::vcs_x64::d3d9::DeviceHandle handle{}; };
 SRWLOCK g_d3d9_device_bindings_lock = SRWLOCK_INIT;
 D3D9DeviceBinding g_d3d9_device_bindings[8]{};
+SRWLOCK g_overlay_host_module_lock = SRWLOCK_INIT;
+HMODULE g_pinned_overlay_host_module = nullptr;
 InlineHook g_menu_input_hook;
 InlineHook g_menu_action_wheel_hook;
 InlineHook g_menu_action_enter_hook;
@@ -519,9 +521,20 @@ HRESULT WINAPI BootstrapPresent(
     IDirect3DDevice9* device, const RECT* source_rect, const RECT* destination_rect,
     HWND destination_window, const RGNDATA* dirty_region);
 
+HMODULE GetPinnedOverlayHostModule() {
+    AcquireSRWLockExclusive(&g_overlay_host_module_lock);
+    if (!g_pinned_overlay_host_module) {
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,
+            L"std.vcsasi.dll", &g_pinned_overlay_host_module);
+    }
+    HMODULE module = g_pinned_overlay_host_module;
+    ReleaseSRWLockExclusive(&g_overlay_host_module_lock);
+    return module;
+}
+
 void RenderOverlayOnDevice(IDirect3DDevice9* device) {
     if (!device) return;
-    HMODULE overlay_host = GetModuleHandleW(L"std.vcsasi.dll");
+    HMODULE overlay_host = GetPinnedOverlayHostModule();
     if (!overlay_host) return;
     using RenderOverlayFn = void (WINAPI*)(IDirect3DDevice9*);
     auto render = reinterpret_cast<RenderOverlayFn>(
@@ -531,7 +544,7 @@ void RenderOverlayOnDevice(IDirect3DDevice9* device) {
 
 bool NotifyOverlayWindow(HWND window) {
     if (!window) return false;
-    HMODULE overlay_host = GetModuleHandleW(L"std.vcsasi.dll");
+    HMODULE overlay_host = GetPinnedOverlayHostModule();
     if (!overlay_host) return false;
     using AttachWindowFn = BOOL (WINAPI*)(HWND);
     auto attach = reinterpret_cast<AttachWindowFn>(

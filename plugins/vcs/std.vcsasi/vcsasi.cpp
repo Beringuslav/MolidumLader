@@ -15,6 +15,7 @@
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/vcs_plugin_api.hpp>
 #include <modloader/vcs_x64/remote_hook_manager.hpp>
+#include <modloader/vcs_x64/overlay_runtime.hpp>
 
 #include <intrin.h>
 
@@ -128,6 +129,8 @@ struct BridgeWorker {
     DWORD ready_status = ERROR_GEN_FAILURE;
     std::string game_root;
     std::string module_path;
+    std::uint64_t overlay_owner_id = 0;
+    std::uint32_t overlay_owner_generation = 1;
     bool initialized = false;
     volatile LONG rpc_v2_enabled = 0;
     volatile LONG shutdown_requested = 0;
@@ -162,6 +165,8 @@ private:
 
 modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
+modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
+volatile LONG64 g_overlay_owner_counter = 0;
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
@@ -4914,6 +4919,146 @@ bool ReadBridgeTypedUInt32(
     return true;
 }
 
+bool ReadBridgeTypedInt32(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, int32_t& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueInt32, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
+bool ReadBridgeTypedBool(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, bool& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueBool, bytes, size) ||
+        size != sizeof(uint8_t) || bytes[0] > 1)
+        return false;
+    value = bytes[0] != 0;
+    return true;
+}
+
+bool IsBridgeOverlayOwnedBy(
+    BridgeWorker* worker, const modloader::vcs_x64::overlay::OverlayHandle& handle) {
+    if (!worker || !worker->overlay_owner_id) return false;
+    modloader::vcs_x64::overlay::OverlaySnapshot snapshot{};
+    return g_overlay_registry.GetSnapshot(handle, snapshot) &&
+        snapshot.owner_id == worker->overlay_owner_id &&
+        snapshot.owner_generation == worker->overlay_owner_generation;
+}
+
+bool BridgeRpcServiceOverlayRegister(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    int32_t z_order = 0;
+    if (!worker || !worker->overlay_owner_id ||
+        !ReadBridgeTypedInt32(arguments, argument_size, 1, 1, z_order)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle handle{};
+    if (!g_overlay_registry.Register(worker->overlay_owner_id,
+            worker->overlay_owner_generation, z_order, handle)) {
+        status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt64,
+            &handle.token, sizeof(handle.token), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt32,
+            &handle.generation, sizeof(handle.generation), result)) {
+        g_overlay_registry.Unregister(handle);
+        result.clear();
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceOverlaySetVisible(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t token = 0;
+    uint32_t generation = 0;
+    bool visible = false;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 3, 1, token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 3, 2, generation) ||
+        !ReadBridgeTypedBool(arguments, argument_size, 3, 3, visible)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle handle{};
+    handle.token = token;
+    handle.generation = generation;
+    if (!IsBridgeOverlayOwnedBy(worker, handle)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_registry.SetVisible(handle, visible)
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusHostFailure;
+    return true;
+}
+
+bool BridgeRpcServiceOverlaySetInputCapture(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t token = 0;
+    uint32_t generation = 0;
+    uint32_t capture = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 3, 1, token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 3, 2, generation) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 3, 3, capture)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if ((capture & ~modloader::vcs_x64::overlay::kKnownInputCapture) != 0) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle handle{};
+    handle.token = token;
+    handle.generation = generation;
+    if (!IsBridgeOverlayOwnedBy(worker, handle)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_registry.SetInputCapture(handle, capture)
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusBusy;
+    return true;
+}
+
+bool BridgeRpcServiceOverlayUnregister(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t token = 0;
+    uint32_t generation = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 2, 1, token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 2, 2, generation)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle handle{};
+    handle.token = token;
+    handle.generation = generation;
+    if (!IsBridgeOverlayOwnedBy(worker, handle)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_registry.Unregister(handle)
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusHostFailure;
+    return true;
+}
+
 bool BridgeRpcServiceGetMainModuleInfo(
     BridgeWorker*, const void*, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -5414,7 +5559,19 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 1,
         vcsml_bridge::rpc::kDefaultMaxPayload -
             sizeof(vcsml_bridge::rpc::CallPrefix), 16,
-        &BridgeRpcServiceWriteModuleMemory}
+        &BridgeRpcServiceWriteModuleMemory},
+    {vcsml_bridge::rpc::ServiceOverlayRegister,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 2, 32, 64,
+        &BridgeRpcServiceOverlayRegister},
+    {vcsml_bridge::rpc::ServiceOverlaySetVisible,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 0, 64, 0,
+        &BridgeRpcServiceOverlaySetVisible},
+    {vcsml_bridge::rpc::ServiceOverlaySetInputCapture,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 0, 64, 0,
+        &BridgeRpcServiceOverlaySetInputCapture},
+    {vcsml_bridge::rpc::ServiceOverlayUnregister,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 0, 48, 0,
+        &BridgeRpcServiceOverlayUnregister}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
@@ -5442,7 +5599,10 @@ bool DispatchBridgeRpcService(
         return true;
     }
     if (!worker || (worker->rpc_features &
-            vcsml_bridge::rpc::FeatureSemanticAdapters) == 0) {
+            vcsml_bridge::rpc::FeatureSemanticAdapters) == 0 ||
+        (service_id >= vcsml_bridge::rpc::ServiceOverlayRegister &&
+         (worker->rpc_features &
+            vcsml_bridge::rpc::FeatureOverlayRuntime) == 0)) {
         status = vcsml_bridge::rpc::StatusUnsupportedFeature;
         return true;
     }
@@ -6039,7 +6199,8 @@ vcsml_bridge::rpc::HelloPayload MakeBridgeRpcOffer() {
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
         vcsml_bridge::rpc::FeatureCallbacks |
         vcsml_bridge::rpc::FeatureRemoteHooks |
-        vcsml_bridge::rpc::FeatureSemanticAdapters;
+        vcsml_bridge::rpc::FeatureSemanticAdapters |
+        vcsml_bridge::rpc::FeatureOverlayRuntime;
     offer.required_features = 0;
     offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     return offer;
@@ -6326,6 +6487,11 @@ bool StopBridgeWorker(BridgeWorker* worker) {
     }
     if (worker->ready_event) CloseHandle(worker->ready_event);
     if (worker->process) CloseHandle(worker->process);
+    const std::size_t removed_overlays = g_overlay_registry.UnregisterOwner(
+        worker->overlay_owner_id, worker->overlay_owner_generation);
+    if (removed_overlays != 0)
+        Log("x86 bridge shutdown: removed %llu owned overlay(s).",
+            static_cast<unsigned long long>(removed_overlays));
     Log("x86 bridge shutdown: complete.");
     std::fprintf(stderr, "[vcsasi shutdown] cleanup complete\\n");
     std::fflush(stderr);
@@ -6341,6 +6507,13 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
 
     auto* worker = new BridgeWorker();
     worker->identity = identity;
+    worker->overlay_owner_id = static_cast<std::uint64_t>(
+        InterlockedIncrement64(&g_overlay_owner_counter));
+    if (worker->overlay_owner_id == 0) {
+        delete worker;
+        return false;
+    }
+    worker->overlay_owner_generation = 1;
     worker->game_root = g_game_root;
     worker->module_path = module_path;
     worker->ready_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);

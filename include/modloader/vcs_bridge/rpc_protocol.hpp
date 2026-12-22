@@ -35,7 +35,8 @@ enum Feature : uint64_t {
     FeatureRequestMultiplexing = 1ull << 1,
     FeatureCallbacks = 1ull << 2,
     FeatureRemoteHooks = 1ull << 3,
-    FeatureSemanticAdapters = 1ull << 4
+    FeatureSemanticAdapters = 1ull << 4,
+    FeatureOverlayRuntime = 1ull << 5
 };
 
 enum ValueType : uint16_t {
@@ -110,12 +111,16 @@ enum ServiceMethod : uint32_t {
     ServiceReadMainMemory = 0x200Bu,
     ServiceWriteMainMemory = 0x200Cu,
     ServiceReadModuleMemory = 0x200Du,
-    ServiceWriteModuleMemory = 0x200Eu
+    ServiceWriteModuleMemory = 0x200Eu,
+    ServiceOverlayRegister = 0x2010u,
+    ServiceOverlaySetVisible = 0x2011u,
+    ServiceOverlaySetInputCapture = 0x2012u,
+    ServiceOverlayUnregister = 0x2013u
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceWriteModuleMemory;
+        method_id <= ServiceOverlayUnregister;
 }
 
 enum HookMethod : uint32_t {
@@ -658,6 +663,27 @@ static const ValueFieldSchema kServiceWriteModuleMemoryArguments[] = {
     {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
     {ValueBytes, 1, 4096}
 };
+static const ValueFieldSchema kServiceOverlayRegisterArguments[] = {
+    {ValueInt32, sizeof(int32_t), sizeof(int32_t)}
+};
+static const ValueFieldSchema kServiceOverlayRegisterResults[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceOverlaySetVisibleArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueBool, sizeof(uint8_t), sizeof(uint8_t)}
+};
+static const ValueFieldSchema kServiceOverlaySetInputCaptureArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceOverlayUnregisterArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
 
 static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceGetGameRoot, kServiceDescriptorVersion, 0, 1,
@@ -689,7 +715,15 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceReadModuleMemory, kServiceDescriptorVersion, 3, 1,
         kServiceReadModuleMemoryArguments, kServiceReadMemoryResults},
     {ServiceWriteModuleMemory, kServiceDescriptorVersion, 3, 1,
-        kServiceWriteModuleMemoryArguments, kServiceWriteMemoryResults}
+        kServiceWriteModuleMemoryArguments, kServiceWriteMemoryResults},
+    {ServiceOverlayRegister, kServiceDescriptorVersion, 1, 2,
+        kServiceOverlayRegisterArguments, kServiceOverlayRegisterResults},
+    {ServiceOverlaySetVisible, kServiceDescriptorVersion, 3, 0,
+        kServiceOverlaySetVisibleArguments, nullptr},
+    {ServiceOverlaySetInputCapture, kServiceDescriptorVersion, 3, 0,
+        kServiceOverlaySetInputCaptureArguments, nullptr},
+    {ServiceOverlayUnregister, kServiceDescriptorVersion, 2, 0,
+        kServiceOverlayUnregisterArguments, nullptr}
 };
 
 inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {

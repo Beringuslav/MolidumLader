@@ -259,6 +259,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "VCS D3D9 device lifecycle test compilation failed." }
           build\\vcs_d3d9_device_registry_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS D3D9 device lifecycle tests failed." }
+      - name: Build and run VCS overlay bridge API tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_overlay_bridge_api_tests.cpp /I include /link /OUT:build\\vcs_overlay_bridge_api_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS overlay bridge API test compilation failed." }
+          build\\vcs_overlay_bridge_api_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS overlay bridge API tests failed." }
       - name: Build and run VCS overlay input router tests
         shell: pwsh
         run: |

@@ -21,6 +21,7 @@ on:
       - "patches/vcs-x64/**"
       - "bridge/**"
       - "docs/VCS_X86_BRIDGE_RPC_DESIGN.md"
+      - "docs/VCS_LEGACY_ENGINE_ADAPTER_DESIGN.md"
       - "premake5.lua"
       - "deps/**"
       - "include/modloader/vcs_x64/**"

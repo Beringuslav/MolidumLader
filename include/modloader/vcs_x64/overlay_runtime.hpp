@@ -32,6 +32,7 @@ struct OverlaySnapshot {
     std::uint32_t owner_generation = 0;
     std::uint32_t input_capture = CaptureNone;
     std::int32_t z_order = 0;
+    bool visible = false;
     std::uint32_t reserved = 0;
 };
 
@@ -147,6 +148,15 @@ public:
     bool FindInputTarget(std::uint32_t input_kind,
                          OverlayHandle& output) const {
         output = {};
+        OverlaySnapshot snapshot{};
+        if (!FindInputTargetSnapshot(input_kind, snapshot)) return false;
+        output = snapshot.handle;
+        return true;
+    }
+
+    bool FindInputTargetSnapshot(std::uint32_t input_kind,
+                                 OverlaySnapshot& output) const {
+        output = {};
         if (input_kind == CaptureNone ||
             (input_kind & ~kKnownInputCapture) != 0 ||
             (input_kind & (input_kind - 1u)) != 0)
@@ -162,9 +172,24 @@ public:
                 selected = &entry;
         }
         const bool found = selected != nullptr;
-        if (found) output = selected->handle;
+        if (found) FillSnapshot(*selected, output);
         ReleaseSRWLockShared(&lock_);
         return found;
+    }
+
+    bool GetSnapshot(const OverlayHandle& handle,
+                     OverlaySnapshot& output) const {
+        output = {};
+        if (!handle.IsValid()) return false;
+        AcquireSRWLockShared(&lock_);
+        const auto found = FindConst(handle);
+        if (found == entries_.cend()) {
+            ReleaseSRWLockShared(&lock_);
+            return false;
+        }
+        FillSnapshot(*found, output);
+        ReleaseSRWLockShared(&lock_);
+        return true;
     }
 
     bool SnapshotVisible(std::vector<OverlaySnapshot>& output) const {
@@ -180,6 +205,7 @@ public:
                 item.owner_generation = entry.owner_generation;
                 item.input_capture = entry.input_capture;
                 item.z_order = entry.z_order;
+                item.visible = entry.visible;
                 output.push_back(item);
             }
         } catch (...) {
@@ -214,6 +240,25 @@ private:
         bool visible = false;
     };
     using Iterator = std::vector<Entry>::iterator;
+    using ConstIterator = std::vector<Entry>::const_iterator;
+
+    static void FillSnapshot(const Entry& entry, OverlaySnapshot& output) {
+        output.handle = entry.handle;
+        output.owner_id = entry.owner_id;
+        output.owner_generation = entry.owner_generation;
+        output.input_capture = entry.input_capture;
+        output.z_order = entry.z_order;
+        output.visible = entry.visible;
+    }
+
+    ConstIterator FindConst(const OverlayHandle& handle) const {
+        return std::find_if(entries_.cbegin(), entries_.cend(),
+            [&handle](const Entry& entry) {
+                return entry.handle.token == handle.token &&
+                    entry.handle.generation == handle.generation;
+            });
+    }
+
     Iterator Find(const OverlayHandle& handle) {
         return std::find_if(entries_.begin(), entries_.end(),
             [&handle](const Entry& entry) {

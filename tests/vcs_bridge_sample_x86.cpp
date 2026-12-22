@@ -2,6 +2,8 @@
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/overlay_draw_list.hpp>
+#include <modloader/vcs_bridge/overlay_api.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <cstddef>
 #include <cstdio>
@@ -1650,6 +1652,77 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (g_host->read_main_memory(image_base - 1, outside, sizeof(outside)) != 0 ||
         g_host->write_main_memory(image_base + image_size, signature, sizeof(signature)) != 0)
         return 7;
+
+    if (invoke_service_present) {
+        VCSML_OverlayHandle overlay{};
+        if (!VCSML_OverlayRegister(g_host, 17, &overlay) ||
+            !overlay.token || !overlay.generation)
+            return 160;
+        if (!VCSML_OverlaySetVisible(g_host, overlay, 1))
+            return 161;
+        if (!VCSML_OverlaySetInputCapture(g_host, overlay,
+                VCSML_OVERLAY_CAPTURE_KEYBOARD |
+                VCSML_OVERLAY_CAPTURE_MOUSE))
+            return 162;
+
+        static const char label[] = "Bridge x86";
+        const uint32_t draw_list_size = static_cast<uint32_t>(
+            sizeof(vcsml_bridge::overlay::DrawListHeader) +
+            sizeof(vcsml_bridge::overlay::DrawCommandHeader) +
+            sizeof(vcsml_bridge::overlay::DrawRectPayload) +
+            sizeof(vcsml_bridge::overlay::DrawCommandHeader) +
+            sizeof(vcsml_bridge::overlay::DrawTextPayload) +
+            sizeof(label) - 1);
+        unsigned char draw_list[draw_list_size] = {};
+        vcsml_bridge::overlay::DrawListHeader draw_header{};
+        draw_header.magic = vcsml_bridge::overlay::kDrawListMagic;
+        draw_header.version = vcsml_bridge::overlay::kDrawListVersion;
+        draw_header.command_count = 2;
+        draw_header.total_size = draw_list_size;
+        uint32_t draw_offset = 0;
+        std::memcpy(draw_list + draw_offset, &draw_header, sizeof(draw_header));
+        draw_offset += sizeof(draw_header);
+
+        vcsml_bridge::overlay::DrawCommandHeader rectangle_command{};
+        rectangle_command.type = vcsml_bridge::overlay::DrawFillRect;
+        rectangle_command.payload_size =
+            sizeof(vcsml_bridge::overlay::DrawRectPayload);
+        std::memcpy(draw_list + draw_offset, &rectangle_command,
+            sizeof(rectangle_command));
+        draw_offset += sizeof(rectangle_command);
+        vcsml_bridge::overlay::DrawRectPayload rectangle{};
+        rectangle.x = 24.0f;
+        rectangle.y = 32.0f;
+        rectangle.width = 180.0f;
+        rectangle.height = 36.0f;
+        rectangle.color = 0xD0203040u;
+        std::memcpy(draw_list + draw_offset, &rectangle, sizeof(rectangle));
+        draw_offset += sizeof(rectangle);
+
+        vcsml_bridge::overlay::DrawCommandHeader text_command{};
+        text_command.type = vcsml_bridge::overlay::DrawText;
+        text_command.payload_size = static_cast<uint32_t>(
+            sizeof(vcsml_bridge::overlay::DrawTextPayload) + sizeof(label) - 1);
+        std::memcpy(draw_list + draw_offset, &text_command, sizeof(text_command));
+        draw_offset += sizeof(text_command);
+        vcsml_bridge::overlay::DrawTextPayload text{};
+        text.x = 34.0f;
+        text.y = 40.0f;
+        text.color = 0xFFFFFFFFu;
+        text.font_size = 16;
+        text.text_size = static_cast<uint32_t>(sizeof(label) - 1);
+        std::memcpy(draw_list + draw_offset, &text, sizeof(text));
+        draw_offset += sizeof(text);
+        std::memcpy(draw_list + draw_offset, label, sizeof(label) - 1);
+        draw_offset += static_cast<uint32_t>(sizeof(label) - 1);
+        if (draw_offset != draw_list_size ||
+            !VCSML_OverlaySubmitDrawList(g_host, overlay,
+                draw_list, draw_list_size))
+            return 163;
+        if (!VCSML_OverlayUnregister(g_host, overlay))
+            return 164;
+        g_host->log("bridge sample completed x86 overlay register/input/draw/unregister RPC cycle");
+    }
 
     g_host->log("bridge ABI sample read game files and accessed the x64 main image");
     return 0;

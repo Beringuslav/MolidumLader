@@ -4,6 +4,8 @@
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/overlay_draw_list.hpp>
+#include <modloader/vcs_bridge/overlay_api.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -537,6 +539,12 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     bool remote_hook_registered = false;
     uint64_t remote_hook_token = 0;
     bool remote_hook_callback_sent = false;
+    bool overlay_registered = false;
+    bool overlay_visible = false;
+    bool overlay_capture_verified = false;
+    bool overlay_draw_submitted = false;
+    const uint64_t overlay_test_token = 0x0A11CE5500000001ull;
+    const uint32_t overlay_test_generation = 3;
 
     while (!got_ready) {
         MessageHeader request{};
@@ -593,7 +601,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 vcsml_bridge::rpc::FeatureRequestMultiplexing |
                 vcsml_bridge::rpc::FeatureCallbacks |
                 vcsml_bridge::rpc::FeatureRemoteHooks |
-                vcsml_bridge::rpc::FeatureSemanticAdapters;
+                vcsml_bridge::rpc::FeatureSemanticAdapters |
+                vcsml_bridge::rpc::FeatureOverlayRuntime;
             local_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
             vcsml_bridge::rpc::NegotiatedProtocol negotiated{};
             if (vcsml_bridge::rpc::Negotiate(local_offer, remote_offer, negotiated) !=
@@ -879,6 +888,111 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         switch (request.type) {
+        case vcsml_bridge::rpc::ServiceOverlayRegister: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            const unsigned char* z_order_bytes = nullptr;
+            uint32_t z_order_size = 0;
+            int32_t z_order = 0;
+            if (!using_rpc_v2 || overlay_registered ||
+                !GetTypedServiceArguments(request.type, payload, 1,
+                    arguments, argument_size) ||
+                !ReadTypedServiceField(arguments, argument_size, 1, 1,
+                    vcsml_bridge::rpc::ValueInt32, z_order_bytes, z_order_size) ||
+                z_order_size != sizeof(z_order))
+                return false;
+            std::memcpy(&z_order, z_order_bytes, sizeof(z_order));
+            if (z_order != 17 ||
+                !AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt64,
+                    &overlay_test_token, sizeof(overlay_test_token), response) ||
+                !AppendTypedServiceValue(2, vcsml_bridge::rpc::ValueUInt32,
+                    &overlay_test_generation, sizeof(overlay_test_generation), response))
+                return false;
+            overlay_registered = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceOverlaySetVisible: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            const unsigned char* visible_bytes = nullptr;
+            uint32_t visible_size = 0;
+            uint64_t token = 0;
+            uint32_t generation = 0;
+            if (!using_rpc_v2 || !overlay_registered ||
+                !GetTypedServiceArguments(request.type, payload, 3,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 3, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 3, 2, generation) ||
+                !ReadTypedServiceField(arguments, argument_size, 3, 3,
+                    vcsml_bridge::rpc::ValueBool, visible_bytes, visible_size) ||
+                visible_size != sizeof(uint8_t) || token != overlay_test_token ||
+                generation != overlay_test_generation || visible_bytes[0] != 1)
+                return false;
+            overlay_visible = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceOverlaySetInputCapture: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint64_t token = 0;
+            uint32_t generation = 0;
+            uint32_t capture = 0;
+            if (!using_rpc_v2 || !overlay_registered ||
+                !GetTypedServiceArguments(request.type, payload, 3,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 3, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 3, 2, generation) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 3, 3, capture) ||
+                token != overlay_test_token || generation != overlay_test_generation ||
+                capture != (VCSML_OVERLAY_CAPTURE_KEYBOARD | VCSML_OVERLAY_CAPTURE_MOUSE))
+                return false;
+            overlay_capture_verified = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceOverlaySubmitDrawList: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            const unsigned char* draw_bytes = nullptr;
+            uint32_t draw_size = 0;
+            uint64_t token = 0;
+            uint32_t generation = 0;
+            if (!using_rpc_v2 || !overlay_registered || !overlay_visible ||
+                !overlay_capture_verified ||
+                !GetTypedServiceArguments(request.type, payload, 3,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 3, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 3, 2, generation) ||
+                !ReadTypedServiceBytes(arguments, argument_size, 3, 3,
+                    draw_bytes, draw_size) ||
+                token != overlay_test_token || generation != overlay_test_generation ||
+                !vcsml_bridge::overlay::ValidateDrawList(draw_bytes, draw_size))
+                return false;
+            vcsml_bridge::overlay::DrawListHeader draw_header{};
+            std::memcpy(&draw_header, draw_bytes, sizeof(draw_header));
+            if (draw_header.command_count != 2) return false;
+            overlay_draw_submitted = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceOverlayUnregister: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint64_t token = 0;
+            uint32_t generation = 0;
+            if (!using_rpc_v2 || !overlay_registered || !overlay_draw_submitted ||
+                !GetTypedServiceArguments(request.type, payload, 2,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 2, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 2, 2, generation) ||
+                token != overlay_test_token || generation != overlay_test_generation)
+                return false;
+            overlay_registered = false;
+            break;
+        }
+
         case vcsml_bridge::rpc::ServiceGetGameRoot: {
             if (!using_rpc_v2 ||
                 payload.size() != sizeof(vcsml_bridge::rpc::CallPrefix))
@@ -1442,6 +1556,13 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         "Bridge sample reached Ready without the expected shutdown injection.\n");
                     return false;
                 }
+                if (using_rpc_v2 && (!overlay_draw_submitted ||
+                        overlay_registered || !overlay_visible ||
+                        !overlay_capture_verified)) {
+                    std::fprintf(stderr,
+                        "Bridge sample reached Ready with an incomplete overlay RPC lifecycle.\\n");
+                    return false;
+                }
                 if (using_rpc_v2 &&
                     (!callback_invoked || callback_registered ||
                      !remote_hook_callback_sent || hook_callback_registered ||
@@ -1826,7 +1947,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         vcsml_bridge::rpc::FeatureRequestMultiplexing |
         vcsml_bridge::rpc::FeatureCallbacks |
         vcsml_bridge::rpc::FeatureRemoteHooks |
-        vcsml_bridge::rpc::FeatureSemanticAdapters;
+        vcsml_bridge::rpc::FeatureSemanticAdapters |
+                vcsml_bridge::rpc::FeatureOverlayRuntime;
     host_rpc_offer.max_payload_size = vcsml_bridge::rpc::kDefaultMaxPayload;
     hello_response.payload_size = offer_rpc_v2
         ? static_cast<uint32_t>(sizeof(host_rpc_offer)) : 0;

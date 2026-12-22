@@ -166,8 +166,7 @@ public:
         AcquireSRWLockExclusive(&lock_);
         const auto found = Find(handle);
         if (found == entries_.end() ||
-            (found->state != DeviceState::Ready &&
-             found->state != DeviceState::Resetting)) {
+            found->state != DeviceState::Ready) {
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }

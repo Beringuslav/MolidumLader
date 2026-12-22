@@ -47,7 +47,11 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "patches\vcs-x64\vcs_menu.cpp") -Des
 
 # Build the VCS x64 core with the branch watcher implementation, including its
 # VCS-specific AutoRefresh notification filtering.
-Copy-Item -LiteralPath (Join-Path $repoRoot "src\core\watcher.cpp") -Destination (Join-Path $UpstreamPath "src\core\watcher.cpp") -Force
+$watcherSource = Join-Path $repoRoot "src\core\watcher.cpp"
+$watcherDestination = Join-Path $UpstreamPath "src\core\watcher.cpp"
+if ([System.IO.Path]::GetFullPath($watcherSource) -ne [System.IO.Path]::GetFullPath($watcherDestination)) {
+    Copy-Item -LiteralPath $watcherSource -Destination $watcherDestination -Force
+}
 
 # Expose the original per-frame Tick to the VCS D3D9 Present callback.
 $loaderHppPath = Join-Path $UpstreamPath "src\core\loader.hpp"

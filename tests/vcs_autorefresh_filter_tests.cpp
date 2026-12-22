@@ -39,6 +39,12 @@ int main() {
         IsRuntimeLogModification("models\\vehicle.dff", FILE_ACTION_MODIFIED), false) && ok;
     ok = Check("log-like suffix is not treated as a log",
         IsRuntimeLogModification("plugins\\runtime.log.bak", FILE_ACTION_MODIFIED), false) && ok;
+    ok = Check("short extension is safe and not treated as a log",
+        IsRuntimeLogModification("plugins\\short.x", FILE_ACTION_MODIFIED), false) && ok;
+    ok = Check("long extension is not treated as a log",
+        IsRuntimeLogModification("plugins\\runtime.logg", FILE_ACTION_MODIFIED), false) && ok;
+    ok = Check("old-name rename notification remains visible to AutoRefresh",
+        IsRuntimeLogModification("plugins\\renamed.log", FILE_ACTION_RENAMED_OLD_NAME), false) && ok;
     ok = Check("null path is safe",
         IsRuntimeLogModification(nullptr, FILE_ACTION_MODIFIED), false) && ok;
 

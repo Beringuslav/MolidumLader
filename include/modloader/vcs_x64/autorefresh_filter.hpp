@@ -23,7 +23,7 @@ inline bool IsRuntimeLogModification(const char* path, DWORD action) {
         filename = separator + 1;
 
     const char* extension = std::strrchr(filename, '.');
-    if (!extension || extension[4] != '\0')
+    if (!extension || std::strlen(extension) != 4)
         return false;
 
     const char l = extension[1] >= 'A' && extension[1] <= 'Z'

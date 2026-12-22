@@ -114,6 +114,20 @@ public:
         return true;
     }
 
+    // Called on host-side focus loss/deactivation. A background window
+    // must never keep swallowing game input through stale overlay capture.
+    std::size_t ClearAllInputCapture() {
+        AcquireSRWLockExclusive(&lock_);
+        std::size_t cleared = 0;
+        for (Entry& entry : entries_) {
+            if (entry.input_capture == CaptureNone) continue;
+            entry.input_capture = CaptureNone;
+            ++cleared;
+        }
+        ReleaseSRWLockExclusive(&lock_);
+        return cleared;
+    }
+
     bool SetInputCapture(const OverlayHandle& handle,
                          std::uint32_t capture_flags) {
         if (!handle.IsValid() || (capture_flags & ~kKnownInputCapture) != 0)

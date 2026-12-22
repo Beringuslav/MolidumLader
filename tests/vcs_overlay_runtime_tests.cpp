@@ -64,6 +64,16 @@ int main() {
     assert(registry.FindInputTarget(CaptureKeyboard, target));
     assert(target.token == replacement.token);
 
+    // Window deactivation/focus loss releases every overlay's capture,
+    // without changing visibility or ownership.
+    assert(registry.SetInputCapture(second, CaptureKeyboard | CaptureText));
+    assert(registry.SetInputCapture(replacement, CaptureMouse));
+    assert(registry.ClearAllInputCapture() == 2);
+    assert(registry.Size() == 2);
+    assert(registry.FindInputTarget(CaptureKeyboard, target) == false);
+    assert(registry.FindInputTarget(CaptureMouse, target) == false);
+    assert(registry.SetInputCapture(second, CaptureKeyboard));
+
     // Module teardown is scoped to the exact module generation.
     assert(registry.UnregisterOwner(10, 1) == 1);
     assert(registry.Size() == 2);

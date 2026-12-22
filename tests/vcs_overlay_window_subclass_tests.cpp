@@ -54,7 +54,9 @@ int main() {
 
     // Focus loss releases capture; subsequent input is forwarded unchanged.
     SendMessageW(window, WM_ACTIVATEAPP, FALSE, 0);
-    assert(registry.GetSnapshot(overlay, *new OverlaySnapshot{})); // snapshot remains registered
+    OverlaySnapshot after_focus_loss{};
+    assert(registry.GetSnapshot(overlay, after_focus_loss));
+    assert(after_focus_loss.input_capture == CaptureNone);
     SendMessageW(window, WM_KEYDOWN, 'B', 1);
     assert(g_forwarded_key_down == 1);
 

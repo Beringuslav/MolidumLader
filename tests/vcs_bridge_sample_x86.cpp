@@ -951,6 +951,7 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         // provides a known GetTickCount IAT import. The native integration
         // harness compiles the host into its own executable, so use @main
         // there when the plugin DLL is not present.
+        // Resolve the actual host module before choosing the IAT target; log any fallback.
         const char* hook_target_module = "@main";
         uint64_t host_module_base = 0;
         uint64_t host_module_size = 0;

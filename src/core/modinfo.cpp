@@ -82,7 +82,21 @@ void Loader::ModInformation::Scan()
             m.size    = file.size;
             m.time    = file.time;
 
-            // Find a handler for this file
+            // Existing files already have a stable behaviour assignment. Reuse it instead
+            // of calling every plugin's GetBehaviour callback again on each filesystem
+            // notification. The full scan still discovers additions and removals, while
+            // updated metadata is checked by FileInformation::Update below.
+            auto existing = files.find(std::string(m.filedir()));
+            if(existing != files.end())
+            {
+                auto& n = existing->second;
+                m.behaviour = n.behaviour;
+                file.recursive = false;
+                n.status = n.Update(m)? Status::Updated : Status::Unchanged;
+                return true;
+            }
+
+            // Only newly discovered files need plugin behaviour classification.
             handler = loader.FindHandlerForFile(m, callme);
             if(handler || !callme.empty())
             {

@@ -4,8 +4,12 @@
 #error The VCS D3D9 overlay renderer is host-side and requires a 64-bit Windows process.
 #endif
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <Windows.h>
 #include <d3d9.h>
 #include <algorithm>
@@ -184,6 +188,7 @@ private:
 
     static void DrawShapes(IDirect3DDevice9* device, const std::uint8_t* data,
                            std::uint32_t size, const D3DVIEWPORT9& viewport) {
+        if (!vcsml_bridge::overlay::ValidateDrawList(data, size)) return;
         vcsml_bridge::overlay::DrawListHeader list{};
         std::memcpy(&list, data, sizeof(list));
         std::uint32_t offset = static_cast<std::uint32_t>(sizeof(list));
@@ -227,6 +232,8 @@ private:
     static bool DrawTextTexture(IDirect3DDevice9* device,
                                 const std::uint8_t* data, std::uint32_t size,
                                 const D3DVIEWPORT9& viewport) {
+        if (!vcsml_bridge::overlay::ValidateDrawList(data, size))
+            return false;
         const std::uint64_t pixel_count =
             static_cast<std::uint64_t>(viewport.Width) * viewport.Height;
         if (viewport.Width > 8192 || viewport.Height > 8192 ||
@@ -241,21 +248,49 @@ private:
         bitmap_info.bmiHeader.biBitCount = 32;
         bitmap_info.bmiHeader.biCompression = BI_RGB;
 
-        HDC dc = CreateCompatibleDC(nullptr);
-        if (!dc) return false;
-        void* bitmap_bits = nullptr;
-        HBITMAP bitmap = CreateDIBSection(dc, &bitmap_info, DIB_RGB_COLORS,
-            &bitmap_bits, nullptr, 0);
-        if (!bitmap || !bitmap_bits) {
-            if (bitmap) DeleteObject(bitmap);
-            DeleteDC(dc);
+        HDC color_dc = CreateCompatibleDC(nullptr);
+        HDC mask_dc = CreateCompatibleDC(nullptr);
+        if (!color_dc || !mask_dc) {
+            if (color_dc) DeleteDC(color_dc);
+            if (mask_dc) DeleteDC(mask_dc);
             return false;
         }
-        HGDIOBJ old_bitmap = SelectObject(dc, bitmap);
+
+        void* color_bits = nullptr;
+        void* mask_bits = nullptr;
+        HBITMAP color_bitmap = CreateDIBSection(color_dc, &bitmap_info,
+            DIB_RGB_COLORS, &color_bits, nullptr, 0);
+        HBITMAP mask_bitmap = CreateDIBSection(mask_dc, &bitmap_info,
+            DIB_RGB_COLORS, &mask_bits, nullptr, 0);
+        if (!color_bitmap || !mask_bitmap || !color_bits || !mask_bits) {
+            if (color_bitmap) DeleteObject(color_bitmap);
+            if (mask_bitmap) DeleteObject(mask_bitmap);
+            DeleteDC(color_dc);
+            DeleteDC(mask_dc);
+            return false;
+        }
+
+        HGDIOBJ old_color_bitmap = SelectObject(color_dc, color_bitmap);
+        HGDIOBJ old_mask_bitmap = SelectObject(mask_dc, mask_bitmap);
+        if (!old_color_bitmap || old_color_bitmap == HGDI_ERROR ||
+            !old_mask_bitmap || old_mask_bitmap == HGDI_ERROR) {
+            if (old_color_bitmap && old_color_bitmap != HGDI_ERROR)
+                SelectObject(color_dc, old_color_bitmap);
+            if (old_mask_bitmap && old_mask_bitmap != HGDI_ERROR)
+                SelectObject(mask_dc, old_mask_bitmap);
+            DeleteObject(color_bitmap);
+            DeleteObject(mask_bitmap);
+            DeleteDC(color_dc);
+            DeleteDC(mask_dc);
+            return false;
+        }
+
         const std::size_t byte_count =
             static_cast<std::size_t>(pixel_count) * sizeof(std::uint32_t);
-        std::memset(bitmap_bits, 0, byte_count);
-        SetBkMode(dc, TRANSPARENT);
+        std::memset(color_bits, 0, byte_count);
+        std::memset(mask_bits, 0, byte_count);
+        SetBkMode(color_dc, TRANSPARENT);
+        SetBkMode(mask_dc, TRANSPARENT);
 
         vcsml_bridge::overlay::DrawListHeader list{};
         std::memcpy(&list, data, sizeof(list));
@@ -279,44 +314,69 @@ private:
                     const int red = static_cast<int>((text.color >> 16) & 0xFFu);
                     const int green = static_cast<int>((text.color >> 8) & 0xFFu);
                     const int blue = static_cast<int>(text.color & 0xFFu);
-                    const COLORREF color = RGB(
+                    SetTextColor(color_dc, RGB(
                         (red * alpha + 127) / 255,
                         (green * alpha + 127) / 255,
-                        (blue * alpha + 127) / 255);
-                    SetTextColor(dc, color);
-                    HFONT font = CreateFontW(-static_cast<int>(text.font_size),
+                        (blue * alpha + 127) / 255));
+                    SetTextColor(mask_dc, RGB(alpha, alpha, alpha));
+
+                    HFONT color_font = CreateFontW(-static_cast<int>(text.font_size),
                         0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                         ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
                         L"Segoe UI");
-                    if (font) {
-                        HGDIOBJ old_font = SelectObject(dc, font);
-                        TextOutW(dc, static_cast<int>(text.x),
-                            static_cast<int>(text.y), wide, wide_length);
-                        SelectObject(dc, old_font);
-                        DeleteObject(font);
+                    HFONT mask_font = CreateFontW(-static_cast<int>(text.font_size),
+                        0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                        L"Segoe UI");
+                    if (color_font && mask_font) {
+                        HGDIOBJ old_color_font = SelectObject(color_dc, color_font);
+                        HGDIOBJ old_mask_font = SelectObject(mask_dc, mask_font);
+                        if (old_color_font && old_color_font != HGDI_ERROR &&
+                            old_mask_font && old_mask_font != HGDI_ERROR) {
+                            const int x = static_cast<int>(text.x);
+                            const int y = static_cast<int>(text.y);
+                            TextOutW(color_dc, x, y, wide, wide_length);
+                            TextOutW(mask_dc, x, y, wide, wide_length);
+                        }
+                        if (old_color_font && old_color_font != HGDI_ERROR)
+                            SelectObject(color_dc, old_color_font);
+                        if (old_mask_font && old_mask_font != HGDI_ERROR)
+                            SelectObject(mask_dc, old_mask_font);
                     }
+                    if (color_font) DeleteObject(color_font);
+                    if (mask_font) DeleteObject(mask_font);
                 }
             }
             offset += command.payload_size;
         }
         GdiFlush();
 
-        auto* pixels = static_cast<std::uint32_t*>(bitmap_bits);
+        auto* color_pixels = static_cast<std::uint32_t*>(color_bits);
+        const auto* mask_pixels = static_cast<const std::uint32_t*>(mask_bits);
         for (std::uint64_t i = 0; i < pixel_count; ++i) {
-            const std::uint32_t pixel = pixels[i];
-            const std::uint32_t blue = pixel & 0xFFu;
-            const std::uint32_t green = (pixel >> 8) & 0xFFu;
-            const std::uint32_t red = (pixel >> 16) & 0xFFu;
-            const std::uint32_t alpha = (std::max)(red, (std::max)(green, blue));
+            const std::uint32_t color_pixel = color_pixels[i];
+            const std::uint32_t mask_pixel = mask_pixels[i];
+            const std::uint32_t blue = color_pixel & 0xFFu;
+            const std::uint32_t green = (color_pixel >> 8) & 0xFFu;
+            const std::uint32_t red = (color_pixel >> 16) & 0xFFu;
+            const std::uint32_t mask_blue = mask_pixel & 0xFFu;
+            const std::uint32_t mask_green = (mask_pixel >> 8) & 0xFFu;
+            const std::uint32_t mask_red = (mask_pixel >> 16) & 0xFFu;
+            const std::uint32_t alpha =
+                (std::max)(mask_red, (std::max)(mask_green, mask_blue));
             if (alpha == 0) {
-                pixels[i] = 0;
+                color_pixels[i] = 0;
                 continue;
             }
-            const std::uint32_t out_red = (std::min)(255u, (red * 255u + alpha / 2u) / alpha);
-            const std::uint32_t out_green = (std::min)(255u, (green * 255u + alpha / 2u) / alpha);
-            const std::uint32_t out_blue = (std::min)(255u, (blue * 255u + alpha / 2u) / alpha);
-            pixels[i] = (alpha << 24) | (out_red << 16) |
+            const std::uint32_t out_red =
+                (std::min)(255u, (red * 255u + alpha / 2u) / alpha);
+            const std::uint32_t out_green =
+                (std::min)(255u, (green * 255u + alpha / 2u) / alpha);
+            const std::uint32_t out_blue =
+                (std::min)(255u, (blue * 255u + alpha / 2u) / alpha);
+            color_pixels[i] = (alpha << 24) | (out_red << 16) |
                 (out_green << 8) | out_blue;
         }
 
@@ -327,53 +387,64 @@ private:
         if (SUCCEEDED(result) && texture) {
             D3DLOCKED_RECT locked{};
             result = texture->LockRect(0, &locked, nullptr, D3DLOCK_DISCARD);
-            if (SUCCEEDED(result) && locked.pBits && locked.Pitch >=
-                static_cast<INT>(viewport.Width * sizeof(std::uint32_t))) {
-                const auto* source = reinterpret_cast<const std::uint8_t*>(pixels);
-                auto* destination = static_cast<std::uint8_t*>(locked.pBits);
-                const std::size_t row_bytes =
-                    static_cast<std::size_t>(viewport.Width) * sizeof(std::uint32_t);
-                for (UINT y = 0; y < viewport.Height; ++y)
-                    std::memcpy(destination + static_cast<std::size_t>(y) * locked.Pitch,
-                        source + static_cast<std::size_t>(y) * row_bytes, row_bytes);
-                texture->UnlockRect(0);
-
-                device->SetTexture(0, texture);
-                device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-                device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
-                device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-                device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-                device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-                device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-                device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-                device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-                device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-                const float left = static_cast<float>(viewport.X) - 0.5f;
-                const float top = static_cast<float>(viewport.Y) - 0.5f;
-                const float right = left + static_cast<float>(viewport.Width);
-                const float bottom = top + static_cast<float>(viewport.Height);
-                const TexturedVertex vertices[4] = {
-                    {left, top, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 0.0f},
-                    {right, top, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 0.0f},
-                    {left, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 1.0f},
-                    {right, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 1.0f}
-                };
-                device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2,
-                    vertices, sizeof(TexturedVertex));
-                device->SetTexture(0, nullptr);
-            } else if (SUCCEEDED(result)) {
-                texture->UnlockRect(0);
+            if (SUCCEEDED(result)) {
+                const INT minimum_pitch =
+                    static_cast<INT>(viewport.Width * sizeof(std::uint32_t));
+                if (!locked.pBits || locked.Pitch < minimum_pitch) {
+                    texture->UnlockRect(0);
+                    result = D3DERR_INVALIDCALL;
+                } else {
+                    const auto* source =
+                        reinterpret_cast<const std::uint8_t*>(color_pixels);
+                    auto* destination = static_cast<std::uint8_t*>(locked.pBits);
+                    const std::size_t row_bytes =
+                        static_cast<std::size_t>(viewport.Width) * sizeof(std::uint32_t);
+                    for (UINT y = 0; y < viewport.Height; ++y) {
+                        std::memcpy(destination +
+                            static_cast<std::size_t>(y) * locked.Pitch,
+                            source + static_cast<std::size_t>(y) * row_bytes,
+                            row_bytes);
+                    }
+                    result = texture->UnlockRect(0);
+                    if (SUCCEEDED(result)) {
+                        device->SetTexture(0, texture);
+                        device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+                        device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+                        device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+                        device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+                        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+                        device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+                        device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                        device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+                        device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+                        device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                        const float left = static_cast<float>(viewport.X) - 0.5f;
+                        const float top = static_cast<float>(viewport.Y) - 0.5f;
+                        const float right = left + static_cast<float>(viewport.Width);
+                        const float bottom = top + static_cast<float>(viewport.Height);
+                        const TexturedVertex vertices[4] = {
+                            {left, top, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 0.0f},
+                            {right, top, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 0.0f},
+                            {left, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 0.0f, 1.0f},
+                            {right, bottom, 0.0f, 1.0f, 0xFFFFFFFFu, 1.0f, 1.0f}
+                        };
+                        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2,
+                            vertices, sizeof(TexturedVertex));
+                        device->SetTexture(0, nullptr);
+                    }
+                }
             }
             texture->Release();
         }
 
-        SelectObject(dc, old_bitmap);
-        DeleteObject(bitmap);
-        DeleteDC(dc);
+        SelectObject(color_dc, old_color_bitmap);
+        SelectObject(mask_dc, old_mask_bitmap);
+        DeleteObject(color_bitmap);
+        DeleteObject(mask_bitmap);
+        DeleteDC(color_dc);
+        DeleteDC(mask_dc);
         return SUCCEEDED(result);
     }
-
     static void RenderDrawList(IDirect3DDevice9* device,
                                const std::uint8_t* data, std::uint32_t size,
                                const D3DVIEWPORT9& viewport) {

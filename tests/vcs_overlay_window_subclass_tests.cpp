@@ -90,23 +90,32 @@ int main() {
 
     // Focus loss releases capture; subsequent input is forwarded unchanged.
     SendMessageW(window, WM_ACTIVATEAPP, FALSE, 0);
+    assert(router.TryPop(event));
+    assert(event.type == InputEventType::FocusLost);
     OverlaySnapshot after_focus_loss{};
     assert(registry.GetSnapshot(overlay, after_focus_loss));
     assert(after_focus_loss.input_capture == CaptureNone);
     SendMessageW(window, WM_KEYDOWN, 'B', 1);
     assert(g_forwarded_key_down == 1);
+    SendMessageW(window, WM_ACTIVATEAPP, TRUE, 0);
+    assert(router.TryPop(event));
+    assert(event.type == InputEventType::FocusGained);
 
     // Capture cancellation must also release overlay ownership.
     assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
     SendMessageW(window, WM_CANCELMODE, 0, 0);
+    assert(router.TryPop(event));
+    assert(event.type == InputEventType::FocusLost);
     OverlaySnapshot after_cancel{};
     assert(registry.GetSnapshot(overlay, after_cancel));
     assert(after_cancel.input_capture == CaptureNone);
-    assert(registry.SetInputCapture(overlay, CaptureKeyboard));
+    assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
     SendMessageW(window, WM_CAPTURECHANGED, 0, 0);
     OverlaySnapshot after_capture_change{};
     assert(registry.GetSnapshot(overlay, after_capture_change));
-    assert(after_capture_change.input_capture == CaptureNone);
+    assert(after_capture_change.input_capture == CaptureKeyboard);
+    assert(router.TryPop(event));
+    assert(event.type == InputEventType::MouseLeave);
 
     // Explicit detach restores the next procedure in the subclass chain
     // and releases any capture that would otherwise outlive the window hook.

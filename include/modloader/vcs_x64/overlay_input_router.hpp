@@ -19,7 +19,10 @@ enum class InputEventType : std::uint16_t {
     MouseMove = 4,
     MouseButtonDown = 5,
     MouseButtonUp = 6,
-    MouseWheel = 7
+    MouseWheel = 7,
+    FocusGained = 8,
+    FocusLost = 9,
+    MouseLeave = 10
 };
 
 // Pointer-free event payload. Coordinates are client-area pixels; code is a
@@ -63,6 +66,15 @@ public:
         ++count_;
         ReleaseSRWLockExclusive(&lock_);
         return true;
+    }
+
+    void Clear() {
+        AcquireSRWLockExclusive(&lock_);
+        for (InputEvent& event : events_) event = {};
+        head_ = 0;
+        tail_ = 0;
+        count_ = 0;
+        ReleaseSRWLockExclusive(&lock_);
     }
 
     bool TryPop(InputEvent& output) {
@@ -140,6 +152,9 @@ private:
         case InputEventType::MouseButtonDown:
         case InputEventType::MouseButtonUp:
         case InputEventType::MouseWheel:
+        case InputEventType::FocusGained:
+        case InputEventType::FocusLost:
+        case InputEventType::MouseLeave:
             return true;
         default:
             return false;
@@ -164,6 +179,8 @@ public:
         : registry_(registry), queue_(queue) {}
 
     bool Route(InputEvent event) {
+        if (IsFocusEvent(event.type))
+            return RouteFocusEvent(event.type);
         const std::uint32_t capture = CaptureForEvent(event.type);
         if (capture == CaptureNone) return false;
         OverlaySnapshot target{};
@@ -172,16 +189,40 @@ public:
         return queue_.TryPush(event);
     }
 
+    bool RouteFocusEvent(InputEventType type) {
+        if (!IsFocusEvent(type)) return false;
+        // A focus transition invalidates queued key/button state. Reset the
+        // queue first so every visible overlay receives the lifecycle event.
+        queue_.Clear();
+        std::vector<OverlaySnapshot> visible;
+        if (!registry_.SnapshotVisible(visible)) return false;
+        bool queued_all = true;
+        for (const OverlaySnapshot& overlay : visible) {
+            InputEvent event{};
+            event.target = overlay.handle;
+            event.type = type;
+            if (!queue_.TryPush(event)) queued_all = false;
+        }
+        return queued_all;
+    }
+
     bool TryPop(InputEvent& output) {
         output = {};
         InputEvent candidate{};
         while (queue_.TryPop(candidate)) {
             OverlaySnapshot current{};
+            if (!registry_.GetSnapshot(candidate.target, current) ||
+                !current.visible)
+                continue;
+            if (IsFocusEvent(candidate.type) ||
+                candidate.type == InputEventType::MouseLeave) {
+                output = candidate;
+                return true;
+            }
             const std::uint32_t capture = CaptureForEvent(candidate.type);
             OverlaySnapshot current_target{};
             if (capture != CaptureNone &&
-                registry_.GetSnapshot(candidate.target, current) &&
-                current.visible && (current.input_capture & capture) != 0 &&
+                (current.input_capture & capture) != 0 &&
                 registry_.FindInputTargetSnapshot(capture, current_target) &&
                 current_target.handle.token == candidate.target.token &&
                 current_target.handle.generation == candidate.target.generation) {
@@ -199,16 +240,23 @@ public:
         if (owner_id == 0 || owner_generation == 0) return false;
         return queue_.TryPopSelected(output,
             [this, owner_id, owner_generation](const InputEvent& candidate) {
-                const std::uint32_t capture = CaptureForEvent(candidate.type);
                 OverlaySnapshot current{};
-                OverlaySnapshot target{};
-                if (capture == CaptureNone ||
-                    !registry_.GetSnapshot(candidate.target, current) ||
-                    !current.visible || (current.input_capture & capture) == 0 ||
-                    !registry_.FindInputTargetSnapshot(capture, target) ||
-                    target.handle.token != candidate.target.token ||
-                    target.handle.generation != candidate.target.generation)
+                if (!registry_.GetSnapshot(candidate.target, current) ||
+                    !current.visible)
                     return InputEventQueue::Selection::Discard;
+
+                const bool lifecycle_event = IsFocusEvent(candidate.type) ||
+                    candidate.type == InputEventType::MouseLeave;
+                if (!lifecycle_event) {
+                    const std::uint32_t capture = CaptureForEvent(candidate.type);
+                    OverlaySnapshot target{};
+                    if (capture == CaptureNone ||
+                        (current.input_capture & capture) == 0 ||
+                        !registry_.FindInputTargetSnapshot(capture, target) ||
+                        target.handle.token != candidate.target.token ||
+                        target.handle.generation != candidate.target.generation)
+                        return InputEventQueue::Selection::Discard;
+                }
                 if (current.owner_id == owner_id &&
                     current.owner_generation == owner_generation)
                     return InputEventQueue::Selection::Deliver;
@@ -217,6 +265,11 @@ public:
     }
 
 private:
+    static bool IsFocusEvent(InputEventType type) {
+        return type == InputEventType::FocusGained ||
+            type == InputEventType::FocusLost;
+    }
+
     static std::uint32_t CaptureForEvent(InputEventType type) {
         switch (type) {
         case InputEventType::KeyDown:
@@ -228,6 +281,7 @@ private:
         case InputEventType::MouseButtonDown:
         case InputEventType::MouseButtonUp:
         case InputEventType::MouseWheel:
+        case InputEventType::MouseLeave:
             return CaptureMouse;
         default:
             return CaptureNone;

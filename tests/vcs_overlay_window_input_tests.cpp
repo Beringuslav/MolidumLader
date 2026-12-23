@@ -27,6 +27,8 @@ int main() {
     assert(event.type == InputEventType::MouseWheel && event.value == 120 && event.flags == 0);
     assert(TranslateWindowInputMessage(nullptr, WM_MOUSEHWHEEL, MAKEWPARAM(0, static_cast<WORD>(-120)), pos, event));
     assert(event.flags == 1 && event.value == -120);
+    assert(TranslateWindowInputMessage(nullptr, WM_MOUSELEAVE, 0, 0, event));
+    assert(event.type == InputEventType::MouseLeave && event.x == -1 && event.y == -1);
     assert(!TranslateWindowInputMessage(nullptr, WM_PAINT, 0, 0, event));
     return 0;
 }

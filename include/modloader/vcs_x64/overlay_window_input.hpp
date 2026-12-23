@@ -50,6 +50,11 @@ inline bool TranslateWindowInputMessage(
         output.y = GetSignedHighWord(lparam);
         output.modifiers |= static_cast<std::uint32_t>(wparam & 0xFFFFu) << 16;
         return true;
+    case WM_MOUSELEAVE:
+        output.type = InputEventType::MouseLeave;
+        output.x = -1;
+        output.y = -1;
+        return true;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
         output.type = InputEventType::MouseButtonDown; output.code = 1; break;
     case WM_LBUTTONUP:
@@ -80,7 +85,7 @@ inline bool TranslateWindowInputMessage(
     default: return false;
     }
     if (message != WM_MOUSEMOVE && message != WM_MOUSEWHEEL &&
-        message != WM_MOUSEHWHEEL) {
+        message != WM_MOUSEHWHEEL && message != WM_MOUSELEAVE) {
         output.x = GetSignedLowWord(lparam);
         output.y = GetSignedHighWord(lparam);
     }

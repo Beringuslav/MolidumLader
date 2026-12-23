@@ -204,6 +204,7 @@ private:
             return DefSubclassProc(window, message, wparam, lparam);
 
         if (message == WM_NCDESTROY) {
+            self->router_.RouteFocusEvent(InputEventType::FocusLost);
             self->registry_.ClearAllInputCapture();
             if (self->dispatcher_) self->dispatcher_->ClearWindow(window);
             RemoveWindowSubclass(window, &WindowInputSubclass::SubclassProc,
@@ -213,10 +214,31 @@ private:
         }
 
         if (self->dispatcher_) self->dispatcher_->Pump();
+
+        if (message == WM_MOUSEMOVE && window) {
+            TRACKMOUSEEVENT tracking{};
+            tracking.cbSize = sizeof(tracking);
+            tracking.dwFlags = TME_LEAVE;
+            tracking.hwndTrack = window;
+            tracking.dwHoverTime = HOVER_DEFAULT;
+            TrackMouseEvent(&tracking);
+        }
+
         if (message == WM_KILLFOCUS || message == WM_CANCELMODE ||
-            message == WM_CAPTURECHANGED ||
-            (message == WM_ACTIVATEAPP && wparam == FALSE))
+            (message == WM_ACTIVATEAPP && wparam == FALSE)) {
+            self->router_.RouteFocusEvent(InputEventType::FocusLost);
             self->registry_.ClearAllInputCapture();
+        } else if (message == WM_SETFOCUS ||
+            (message == WM_ACTIVATEAPP && wparam != FALSE)) {
+            self->router_.RouteFocusEvent(InputEventType::FocusGained);
+        }
+
+        if (message == WM_CAPTURECHANGED) {
+            InputEvent mouse_leave{};
+            mouse_leave.type = InputEventType::MouseLeave;
+            self->router_.Route(mouse_leave);
+            self->registry_.ClearInputCaptureFlags(CaptureMouse);
+        }
 
         InputEvent event{};
         if (!TranslateWindowInputMessage(window, message, wparam, lparam, event) ||

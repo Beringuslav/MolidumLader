@@ -104,6 +104,41 @@ int main() {
     assert(registry.SetInputCapture(low, CaptureNone));
     assert(!router.Route(key));
 
+    // Focus transitions are broadcast to every visible overlay, even after
+    // capture is cleared, so each UI can release stale key/button state.
+    assert(registry.SetVisible(high, true));
+    assert(registry.SetInputCapture(low, CaptureKeyboard));
+    assert(router.Route(key));
+    assert(router.RouteFocusEvent(InputEventType::FocusLost));
+    assert(queue.Size() == 2);
+    registry.ClearAllInputCapture();
+    assert(router.TryPopForOwner(2, 1, output));
+    assert(output.target.token == high.token &&
+        output.type == InputEventType::FocusLost);
+    assert(router.TryPopForOwner(1, 1, output));
+    assert(output.target.token == low.token &&
+        output.type == InputEventType::FocusLost);
+    assert(queue.Size() == 0);
+
+    assert(router.RouteFocusEvent(InputEventType::FocusGained));
+    assert(router.TryPopForOwner(1, 1, output));
+    assert(output.type == InputEventType::FocusGained);
+    assert(router.TryPopForOwner(2, 1, output));
+    assert(output.type == InputEventType::FocusGained);
+
+    // Losing OS mouse capture releases only mouse capture, not keyboard.
+    assert(registry.SetInputCapture(low, CaptureKeyboard | CaptureMouse));
+    InputEvent mouse_leave{};
+    mouse_leave.type = InputEventType::MouseLeave;
+    assert(router.Route(mouse_leave));
+    assert(registry.ClearInputCaptureFlags(CaptureMouse) == 1);
+    OverlaySnapshot after_mouse_capture{};
+    assert(registry.GetSnapshot(low, after_mouse_capture));
+    assert(after_mouse_capture.input_capture == CaptureKeyboard);
+    assert(router.TryPopForOwner(1, 1, output));
+    assert(output.type == InputEventType::MouseLeave);
+    assert(output.x == 0 && output.y == 0);
+
     // An event type outside the contract is never swallowed.
     InputEvent unknown{};
     unknown.type = static_cast<InputEventType>(0xFFFF);

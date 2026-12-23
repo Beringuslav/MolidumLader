@@ -119,18 +119,27 @@ public:
         return true;
     }
 
-    // Called on host-side focus loss/deactivation. A background window
-    // must never keep swallowing game input through stale overlay capture.
-    std::size_t ClearAllInputCapture() {
+    // Clear only selected capture classes when the OS changes mouse capture;
+    // keyboard/text capture remains independent.
+    std::size_t ClearInputCaptureFlags(std::uint32_t capture_mask) {
+        if (capture_mask == CaptureNone ||
+            (capture_mask & ~kKnownInputCapture) != 0)
+            return 0;
         AcquireSRWLockExclusive(&lock_);
         std::size_t cleared = 0;
         for (Entry& entry : entries_) {
-            if (entry.input_capture == CaptureNone) continue;
-            entry.input_capture = CaptureNone;
-            ++cleared;
+            const std::uint32_t previous = entry.input_capture;
+            entry.input_capture &= ~capture_mask;
+            if (entry.input_capture != previous) ++cleared;
         }
         ReleaseSRWLockExclusive(&lock_);
         return cleared;
+    }
+
+    // Called on host-side focus loss/deactivation. A background window
+    // must never keep swallowing game input through stale overlay capture.
+    std::size_t ClearAllInputCapture() {
+        return ClearInputCaptureFlags(kKnownInputCapture);
     }
 
     bool SetInputCapture(const OverlayHandle& handle,

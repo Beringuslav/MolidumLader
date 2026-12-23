@@ -1,5 +1,4 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
+#include <stdinc.hpp>
 #include "legacy_plugin_worker.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -294,18 +293,21 @@ bool LegacyPluginWorker::SimpleRequest(uint32_t operation, CallbackResult& resul
 bool LegacyPluginWorker::BuildFileRecord(const modloader_file_t* file,
     FileRecord& record, std::string& path) const {
     if (!file || !file->buffer) return false;
-    const uint32_t length = modloader_file_path_length(file);
+    // The original x86 plugin ABI has only 8-bit path offsets. VCS x64 marks
+    // longer paths in the reserved field; do not truncate them for a legacy plugin.
+    if ((file->_rsv1 & 0x80000000u) != 0) return false;
+    const uint32_t length = file->pos_eos;
     if (length == 0 || length > 255) return false;
-    const uint32_t relative = modloader_file_mod_relative_offset(file);
-    const uint32_t filename = modloader_file_filename_offset(file);
-    const uint32_t extension = modloader_file_extension_offset(file);
+    const uint32_t relative = file->pos_filedir;
+    const uint32_t filename = file->pos_filename;
+    const uint32_t extension = file->pos_filext;
     if (relative > 255 || filename > 255 || extension > 255 ||
         relative > filename || filename > extension || extension > length)
         return false;
     path.assign(file->buffer, length);
     if (path.find('\0') != std::string::npos) return false;
     record = {};
-    record.flags = file->flags;
+    record.flags = file->flags & MODLOADER_FF_IS_DIRECTORY;
     record.path_size = length;
     record.mod_relative_offset = relative;
     record.filename_offset = filename;

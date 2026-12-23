@@ -125,6 +125,7 @@ def main() -> None:
     plugin_path = modloader_root / ".data" / "plugins" / "vcs" / "std.vcsfs.dll"
     module_plugin_path = modloader_root / ".data" / "plugins" / "vcs" / "std.vcsasi.dll"
     bridge_worker_path = modloader_root / ".data" / "plugins" / "vcs" / "vcs-x86-worker.exe"
+    legacy_plugin_worker_path = modloader_root / ".data" / "plugins" / "vcs" / "vcs-legacy-plugin-worker.exe"
     config_templates = {
         "modloader.ini.0": modloader_root / ".data" / "modloader.ini.0",
         "config.ini.0": modloader_root / ".data" / "config.ini.0",
@@ -138,10 +139,13 @@ def main() -> None:
     readme_text = readme_path.read_text(encoding="utf-8")
     require("game-root" in readme_text and "CONTENTS" in readme_text,
             "README.txt must explain copying the contents of game-root into the game directory")
+    require("vcs-legacy-plugin-worker.exe" in readme_text,
+            "README.txt must list the original x86 Mod Loader plugin worker")
     require(core_path.is_file(), f"missing {core_path}")
     require(plugin_path.is_file(), f"missing {plugin_path}")
     require(module_plugin_path.is_file(), f"missing {module_plugin_path}")
     require(bridge_worker_path.is_file(), f"missing {bridge_worker_path}")
+    require(legacy_plugin_worker_path.is_file(), f"missing {legacy_plugin_worker_path}")
     for name, path in config_templates.items():
         require(path.is_file() and path.stat().st_size > 0,
                 f"missing or empty original Mod Loader config template: {path}")
@@ -150,6 +154,7 @@ def main() -> None:
     plugin = parse_pe(plugin_path)
     module_plugin = parse_pe(module_plugin_path)
     bridge_worker = parse_pe(bridge_worker_path)
+    legacy_plugin_worker = parse_pe(legacy_plugin_worker_path)
 
     for name, pe in (
         ("modloader.asi", core),
@@ -170,6 +175,17 @@ def main() -> None:
     forbidden_worker = FORBIDDEN_RUNTIME_DLLS.intersection(bridge_worker["imports"])
     require(not forbidden_worker,
             f"vcs-x86-worker.exe depends on an external C/C++ runtime: {sorted(forbidden_worker)}")
+
+    require(legacy_plugin_worker["machine"] == MACHINE_I386,
+            "vcs-legacy-plugin-worker.exe is not a 32-bit x86 executable")
+    require(legacy_plugin_worker["optional_magic"] == PE32,
+            "vcs-legacy-plugin-worker.exe is not PE32")
+    require(not (legacy_plugin_worker["characteristics"] & IMAGE_FILE_DLL),
+            "vcs-legacy-plugin-worker.exe is incorrectly marked as a DLL")
+    forbidden_legacy_worker = FORBIDDEN_RUNTIME_DLLS.intersection(legacy_plugin_worker["imports"])
+    require(not forbidden_legacy_worker,
+            "vcs-legacy-plugin-worker.exe depends on an external C/C++ runtime: "
+            f"{sorted(forbidden_legacy_worker)}")
 
     required_exports = {"GetLoaderVersion", "GetPluginData"}
     require(required_exports.issubset(set(plugin["exports"])),
@@ -192,6 +208,12 @@ def main() -> None:
             "machine": bridge_worker["machine"],
             "optional_magic": bridge_worker["optional_magic"],
             "imports": bridge_worker["imports"],
+        },
+        "legacy_x86_plugin_worker": {
+            "file": "modloader/.data/plugins/vcs/vcs-legacy-plugin-worker.exe",
+            "machine": legacy_plugin_worker["machine"],
+            "optional_magic": legacy_plugin_worker["optional_magic"],
+            "imports": legacy_plugin_worker["imports"],
         },
         "plugins": [
             {

@@ -45,6 +45,15 @@ $vcsMenuDirectory = Join-Path $UpstreamPath "src\core\extras\vcs"
 New-Item -ItemType Directory -Force -Path $vcsMenuDirectory | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot "patches\vcs-x64\vcs_menu.cpp") -Destination (Join-Path $vcsMenuDirectory "menu.cpp") -Force
 
+# Add the x64-side proxy for the original x86 Mod Loader plugin ABI.
+$legacyWorkerHeader = Join-Path $repoRoot "patches\vcs-x64\legacy_plugin_worker.hpp"
+$legacyWorkerSource = Join-Path $repoRoot "patches\vcs-x64\legacy_plugin_worker.cpp"
+Copy-Item -LiteralPath $legacyWorkerHeader -Destination (Join-Path $UpstreamPath "src\core\legacy_plugin_worker.hpp") -Force
+Copy-Item -LiteralPath $legacyWorkerSource -Destination (Join-Path $UpstreamPath "src\core\legacy_plugin_worker.cpp") -Force
+$legacyProtocolDirectory = Join-Path $UpstreamPath "include\modloader\vcs_bridge"
+New-Item -ItemType Directory -Force -Path $legacyProtocolDirectory | Out-Null
+Copy-Item -LiteralPath (Join-Path $repoRoot "include\modloader\vcs_bridge\legacy_plugin_protocol.hpp") -Destination (Join-Path $legacyProtocolDirectory "legacy_plugin_protocol.hpp") -Force
+
 # Build the VCS x64 core with the branch watcher implementation, including its
 # VCS-specific AutoRefresh notification filtering.
 $watcherSource = Join-Path $repoRoot "src\core\watcher.cpp"
@@ -56,6 +65,78 @@ if ([System.IO.Path]::GetFullPath($watcherSource) -ne [System.IO.Path]::GetFullP
 # Expose the original per-frame Tick to the VCS D3D9 Present callback.
 $loaderHppPath = Join-Path $UpstreamPath "src\core\loader.hpp"
 $loaderHpp = [System.IO.File]::ReadAllText($loaderHppPath)
+$loaderHpp = Replace-Once $loaderHpp @'
+#include <modloader/modloader.h>
+'@ @'
+#include <modloader/modloader.h>
+#ifdef MODLOADER_VCS_X64
+#include "legacy_plugin_worker.hpp"
+#endif
+'@ "legacy x86 plugin worker header include"
+$loaderHpp = Replace-Once $loaderHpp @'
+            protected:
+                // Methods to install and uninstall files into this plugin
+                friend class FileInformation;
+'@ @'
+#ifdef MODLOADER_VCS_X64
+                PluginInformation(
+                    const std::shared_ptr<modloader::vcs_legacy_plugin::LegacyPluginWorker>& worker,
+                    const char* modulename)
+                {
+                    using namespace modloader;
+                    using modloader::vcs_legacy_plugin::LegacyPluginWorker;
+
+                    std::memset(this, 0, sizeof(modloader::plugin));
+                    this->pThis = this;
+                    this->pModule = nullptr;
+                    this->loader = &::loader;
+
+                    const auto& info = worker->GetInfo();
+                    this->major = info.major;
+                    this->minor = info.minor;
+                    this->revision = info.revision;
+                    this->priority = info.priority;
+
+                    const uint32_t callbacks = info.callback_flags;
+                    this->GetAuthor = (callbacks & vcs_legacy_plugin::CallbackGetAuthor)
+                        ? &LegacyPluginWorker::ProxyGetAuthor : nullptr;
+                    this->GetVersion = (callbacks & vcs_legacy_plugin::CallbackGetVersion)
+                        ? &LegacyPluginWorker::ProxyGetVersion : nullptr;
+                    this->OnStartup = (callbacks & vcs_legacy_plugin::CallbackStartup)
+                        ? &LegacyPluginWorker::ProxyStartup : nullptr;
+                    this->OnShutdown = (callbacks & vcs_legacy_plugin::CallbackShutdown)
+                        ? &LegacyPluginWorker::ProxyShutdown : nullptr;
+                    this->GetBehaviour = (callbacks & vcs_legacy_plugin::CallbackGetBehaviour)
+                        ? &LegacyPluginWorker::ProxyGetBehaviour : nullptr;
+                    this->InstallFile = (callbacks & vcs_legacy_plugin::CallbackInstallFile)
+                        ? &LegacyPluginWorker::ProxyInstallFile : nullptr;
+                    this->ReinstallFile = (callbacks & vcs_legacy_plugin::CallbackReinstallFile)
+                        ? &LegacyPluginWorker::ProxyReinstallFile : nullptr;
+                    this->UninstallFile = (callbacks & vcs_legacy_plugin::CallbackUninstallFile)
+                        ? &LegacyPluginWorker::ProxyUninstallFile : nullptr;
+                    this->Update = (callbacks & vcs_legacy_plugin::CallbackUpdate)
+                        ? &LegacyPluginWorker::ProxyUpdate : nullptr;
+                    this->extable = worker->ExtensionTable();
+                    this->extable_len = static_cast<uint32_t>(worker->ExtensionCount());
+                    LegacyPluginWorker::Bind(this, worker);
+
+                    this->identifier = NormalizePath(modulename);
+                    std::replace(identifier.begin(), identifier.end(), cNormalizedSlash, '.');
+                    this->identifier.erase(identifier.length() - 4);
+                    this->name = identifier.c_str();
+
+                    auto it = ::loader.plugins_priority.find(identifier);
+                    if (it != ::loader.plugins_priority.end()) {
+                        Log("\tOverriding priority, from %d to %d", priority, it->second);
+                        this->priority = it->second;
+                    }
+                }
+#endif
+
+            protected:
+                // Methods to install and uninstall files into this plugin
+                friend class FileInformation;
+'@ "legacy x86 PluginInformation constructor"
 $oldPublic = @'
     public:
         
@@ -73,6 +154,83 @@ $newPublic = @'
 '@
 $loaderHpp = Replace-Once $loaderHpp $oldPublic $newPublic "VCS public Tick wrapper"
 Write-Utf8NoBom $loaderHppPath $loaderHpp
+
+# Route original x86 Mod Loader plugins through the isolated 32-bit worker.
+$pluginsCppPath = Join-Path $UpstreamPath "src\core\plugins.cpp"
+$pluginsCpp = [System.IO.File]::ReadAllText($pluginsCppPath)
+$oldLegacyLoadAnchor = @'
+    // Load the plugin module, use full path because we don't want to conflict with any other plugin with same name but different directory
+'@
+$newLegacyLoadAnchor = @'
+#ifdef MODLOADER_VCS_X64
+    const std::string fullPluginPath = this->modloaderPath + this->pluginPath + modulename;
+    DWORD pluginBinaryType = 0;
+    if (GetBinaryTypeA(fullPluginPath.c_str(), &pluginBinaryType) &&
+        pluginBinaryType == SCS_32BIT_BINARY)
+    {
+        const std::string workerPath = this->modloaderPath + this->pluginPath +
+            "vcs\\vcs-legacy-plugin-worker.exe";
+        const std::string pluginDirectory = this->modloaderPath + this->pluginPath;
+        std::string workerError;
+        auto legacyWorker = modloader::vcs_legacy_plugin::LegacyPluginWorker::Start(
+            workerPath, fullPluginPath, this->gamePath, pluginDirectory,
+            this->commonAppDataPath, this->localAppDataPath, workerError);
+        if (!legacyWorker) {
+            Log("Warning: Could not host original x86 plugin \"%s\": %s",
+                modulename, workerError.c_str());
+            return false;
+        }
+
+        const auto& info = legacyWorker->GetInfo();
+        if (info.minor < 2) {
+            Log("Warning: Failed to load module \"%s\", plugin was compiled for an older version of Mod Loader.",
+                modulename);
+            return false;
+        }
+        if (info.major > MODLOADER_VERSION_MAJOR ||
+            (info.major == MODLOADER_VERSION_MAJOR && info.minor > MODLOADER_VERSION_MINOR)) {
+            Log("Warning: Failed to load module \"%s\", it requires a newer version of Mod Loader!",
+                modulename);
+            return false;
+        }
+
+        this->plugins.emplace_back(legacyWorker, modulename);
+        PluginInformation& data = this->plugins.back();
+        if (ValidatePlugin(data)) {
+            data.version = data.GetVersion ? data.GetVersion(&data) : "";
+            data.author = data.GetAuthor ? data.GetAuthor(&data) : "";
+            Log("Plugin module \"%s\" loaded through the original x86 plugin API as %s %s %s %s",
+                modulename, data.name, data.version,
+                (data.author && *data.author) ? "by" : "", data.author);
+            if (this->StartupPlugin(this->plugins.back())) {
+                plugins.sort(PriorityPred<PluginInformation>());
+                this->RebuildExtensionMap();
+            }
+            return true;
+        }
+
+        modloader::vcs_legacy_plugin::LegacyPluginWorker::Unbind(&data);
+        this->plugins.pop_back();
+        return false;
+    }
+#endif
+
+    // Load the plugin module, use full path because we don't want to conflict with any other plugin with same name but different directory
+'@
+$pluginsCpp = Replace-Once $pluginsCpp $oldLegacyLoadAnchor $newLegacyLoadAnchor "original x86 Mod Loader plugin worker dispatch"
+$pluginsCpp = Replace-Once $pluginsCpp @'
+    plugin.Shutdown();
+    FreeLibrary( (HMODULE)(plugin.pModule) );
+'@ @'
+    plugin.Shutdown();
+#ifdef MODLOADER_VCS_X64
+    if (modloader::vcs_legacy_plugin::LegacyPluginWorker::IsBound(&plugin))
+        modloader::vcs_legacy_plugin::LegacyPluginWorker::Unbind(&plugin);
+    else
+#endif
+        FreeLibrary( (HMODULE)(plugin.pModule) );
+'@ "original x86 Mod Loader plugin worker unload"
+Write-Utf8NoBom $pluginsCppPath $pluginsCpp
 
 # Add the VCS-only bootstrap branch to the original Loader::Patch implementation.
 $loaderCppPath = Join-Path $UpstreamPath "src\core\loader.cpp"
@@ -503,6 +661,17 @@ if (-not (Test-Path $packagedX86BridgeWorker)) {
 }
 Write-Host "Packaged x86 bridge worker at: $packagedX86BridgeWorker"
 
+$legacyX86WorkerOutput = Join-Path $repoRoot "build\vcs-legacy-plugin-worker.exe"
+if (-not (Test-Path $legacyX86WorkerOutput)) {
+    throw "The original Mod Loader x86 plugin worker was not found: $legacyX86WorkerOutput"
+}
+$packagedLegacyX86Worker = Join-Path $pluginDirectory "vcs-legacy-plugin-worker.exe"
+Copy-Item -LiteralPath $legacyX86WorkerOutput -Destination $packagedLegacyX86Worker -Force
+if (-not (Test-Path $packagedLegacyX86Worker)) {
+    throw "The original Mod Loader x86 plugin worker was not copied into the package: $packagedLegacyX86Worker"
+}
+Write-Host "Packaged original Mod Loader x86 plugin worker at: $packagedLegacyX86Worker"
+
 $dataDirectory = Join-Path $gameModloaderDirectory ".data"
 $profilesDirectory = Join-Path $gameModloaderDirectory ".profiles"
 New-Item -ItemType Directory -Force -Path $dataDirectory, $profilesDirectory | Out-Null
@@ -534,11 +703,13 @@ Package contents:
 - game-root/modloader/.data/plugins/vcs/std.vcsfs.dll — VCS resource and overlay support;
 - game-root/modloader/.data/plugins/vcs/std.vcsasi.dll — native VCS x64 module support;
 - game-root/modloader/.data/plugins/vcs/vcs-x86-worker.exe — worker process for the explicit x86 bridge;
+- game-root/modloader/.data/plugins/vcs/vcs-legacy-plugin-worker.exe — worker for original x86 Mod Loader plugin callbacks;
 - game-root/modloader/.data — configuration templates;
 - game-root/modloader/.profiles — profiles directory.
 
 Important:
-- The x86 bridge supports modules built for the explicit MolidumLader bridge ABI. It does not provide automatic compatibility with arbitrary legacy 32-bit ASI/DLL files.
+- Original x86 Mod Loader plugins that use the original plugin callbacks are hosted in a separate worker process. Plugins that require direct game-memory access or in-process engine hooks still need a VCS x64 adapter.
+- The explicit MolidumLader x86 bridge is separate and supports only modules built for its bridge ABI; it does not make arbitrary x86 ASI/DLL engine hooks compatible.
 - A successful build and CI tests do not guarantee that every third-party mod will work in-game.
 '@
 Write-Utf8NoBom (Join-Path $OutputPath "README.txt") $packageReadme

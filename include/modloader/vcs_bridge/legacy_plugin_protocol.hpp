@@ -91,7 +91,7 @@ struct RequestPayload {
     uint32_t trailing_data_size;
 };
 
-// All path offsets address the UTF-8 bytes appended after FileRecord.
+// All path offsets address the original narrow path bytes appended after FileRecord.
 // Mod/modloader pointers from the original ABI are represented by stable IDs.
 struct FileRecord {
     uint32_t flags;

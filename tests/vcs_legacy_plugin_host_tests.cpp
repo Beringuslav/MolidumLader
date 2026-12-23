@@ -31,9 +31,9 @@ int main(int argc, char** argv) {
 
     // Exercise the same PE-machine detector used by the patched original loader:
     // the plugin fixture must be recognized as x86, while this host test is x64.
-    if (!Check(ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
+    if (!Check(modloader::vcs_bridge::ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
             "original x86 plugin DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
-        !Check(ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
 

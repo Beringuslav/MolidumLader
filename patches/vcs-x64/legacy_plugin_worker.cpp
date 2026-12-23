@@ -293,14 +293,15 @@ bool LegacyPluginWorker::SimpleRequest(uint32_t operation, CallbackResult& resul
 bool LegacyPluginWorker::BuildFileRecord(const modloader_file_t* file,
     FileRecord& record, std::string& path) const {
     if (!file || !file->buffer) return false;
-    // The original x86 plugin ABI has only 8-bit path offsets. VCS x64 marks
-    // longer paths in the reserved field; do not truncate them for a legacy plugin.
-    if ((file->_rsv1 & 0x80000000u) != 0) return false;
-    const uint32_t length = file->pos_eos;
+    // VCS x64 stores full path offsets behind the extended-path flag while
+    // preserving the original 8-bit ABI fields. Reconstruct the real offsets
+    // through the public Mod Loader helpers, then pass the path only when the
+    // complete original x86 representation can express it without truncation.
+    const uint32_t length = modloader_file_path_length(file);
     if (length == 0 || length > 255) return false;
-    const uint32_t relative = file->pos_filedir;
-    const uint32_t filename = file->pos_filename;
-    const uint32_t extension = file->pos_filext;
+    const uint32_t relative = modloader_file_mod_relative_offset(file);
+    const uint32_t filename = modloader_file_filename_offset(file);
+    const uint32_t extension = modloader_file_extension_offset(file);
     if (relative > 255 || filename > 255 || extension > 255 ||
         relative > filename || filename > extension || extension > length)
         return false;

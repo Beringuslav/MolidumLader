@@ -71,10 +71,13 @@ int main(int argc, char** argv) {
     parent.priority = 50;
     modloader_file_t file{};
     file.buffer = path.c_str();
-    file.pos_eos = static_cast<uint8_t>(path.size());
-    file.pos_filedir = 16;
-    file.pos_filename = static_cast<uint8_t>(path.find_last_of("\\/") + 1);
-    file.pos_filext = static_cast<uint8_t>(path.find_last_of('.') + 1);
+    // Exercise the real VCS x64 extended-path representation. The legacy
+    // 8-bit fields are saturated, so the host must use the public path helpers.
+    file.pos_eos = 0xFFu;
+    file.pos_filedir = 0xFFu;
+    file.pos_filename = 0xFFu;
+    file.pos_filext = 0xFFu;
+    file._rsv1 = MODLOADER_FILE_EXTENDED_PATH_FLAG | 16u;
     file.hash = 0x12345678u;
     file.parent = &parent;
     file.size = 512;
@@ -84,7 +87,16 @@ int main(int argc, char** argv) {
         const int behaviour = proxy.GetBehaviour(&proxy, &file);
         okay = Check(behaviour == MODLOADER_BEHAVIOUR_YES &&
             file.behaviour == 0x1122334455667788ull,
-            "GetBehaviour proxy did not preserve its result and behaviour id");
+            "GetBehaviour proxy did not preserve an extended-path result and behaviour id");
+    }
+    if (okay) {
+        const std::string tooLongPath = "modloader\\mods\\legacy-fixture\\" +
+            std::string(240, 'x') + ".dat";
+        modloader_file_t tooLongFile = file;
+        tooLongFile.buffer = tooLongPath.c_str();
+        tooLongFile.behaviour = 0;
+        okay = Check(proxy.GetBehaviour(&proxy, &tooLongFile) == MODLOADER_BEHAVIOUR_NO,
+            "legacy x86 callback accepted a path that cannot fit its 8-bit path ABI");
     }
     if (okay) okay = Check(proxy.InstallFile(&proxy, &file) == 0,
         "InstallFile proxy failed");

@@ -64,6 +64,9 @@ int main() {
     draw_list->AddTriangleFilled(
         ImVec2(20.0f, 25.0f), ImVec2(120.0f, 25.0f),
         ImVec2(20.0f, 125.0f), IM_COL32(255, 64, 32, 255));
+    draw_list->AddText(
+        ImVec2(30.0f, 140.0f), IM_COL32(240, 240, 240, 255),
+        "MolidumLader ImGui bridge");
     draw_list->PopClipRect();
     ImGui::Render();
 

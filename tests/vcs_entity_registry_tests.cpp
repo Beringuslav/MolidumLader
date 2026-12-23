@@ -16,6 +16,8 @@ int main() {
     profile.base = reinterpret_cast<std::uintptr_t>(profile.module);
     profile.image_size = 0x10000000u;
     profile.entity_vtable = reinterpret_cast<std::uintptr_t>(g_entity_vtable);
+    static std::uintptr_t g_vehicle_vtable[42]{};
+    profile.vehicle_vtable = reinterpret_cast<std::uintptr_t>(g_vehicle_vtable);
 
     alignas(std::uintptr_t) std::uint8_t object[0x80]{};
     const std::uintptr_t vtable = profile.entity_vtable;
@@ -38,7 +40,7 @@ int main() {
     EntityHandle first_handle = 0;
     assert(registry.TryGetHandle(object, first_handle));
     ProfiledEntityKind kind = ProfiledEntityKind::Unknown;
-    assert(registry.TryGetKind(first_handle, kind));
+    assert(registry.TryGetKind(profile, first_handle, kind));
     assert(kind == ProfiledEntityKind::Entity);
 
     std::int16_t model_index = -1;
@@ -53,7 +55,7 @@ int main() {
     assert(basic_model_index == expected_model_index);
 
     EntityHandleSnapshot snapshot[2]{};
-    assert(registry.CopySnapshot(snapshot, 2) == 1);
+    assert(registry.CopySnapshot(profile, snapshot, 2) == 1);
     assert(snapshot[0].handle == first_handle);
     assert(snapshot[0].kind == ProfiledEntityKind::Entity);
 
@@ -104,26 +106,51 @@ int main() {
     EntityHandleSnapshot first_page[1]{};
     EntityHandleSnapshot second_page[1]{};
     std::size_t next_cursor = 0;
-    assert(registry.CopySnapshotPage(first_page, 1, 0, next_cursor) == 1);
+    assert(registry.CopySnapshotPage(profile, first_page, 1, 0, next_cursor) == 1);
     assert(next_cursor > 0);
     std::size_t final_cursor = 0;
     assert(registry.CopySnapshotPage(
-        second_page, 1, next_cursor, final_cursor) == 1);
+        profile, second_page, 1, next_cursor, final_cursor) == 1);
     assert(final_cursor == 0);
     assert(first_page[0].handle != second_page[0].handle);
     assert(registry.Unregister(collision_objects[1]));
     assert(registry.Unregister(collision_objects[2]));
     assert(registry.ActiveCount() == 0);
 
-    // A completed constructor on a worker thread is finalized on the
-    // confirmed render/game thread; creator-thread affinity must not discard
-    // a still-live, profiled entity.
-    std::memcpy(object, &vtable, sizeof(vtable));
+    // Worker-created entities can be observed while the constructor is
+    // still transitioning its vtable. Keep unknown entries pending, then
+    // refresh the stable handle's kind when the derived vtable appears.
+    const std::uintptr_t transitional_vtable = 0x1;
+    std::memcpy(object, &transitional_vtable, sizeof(transitional_vtable));
     assert(registry.RegisterPending(object, owner_thread + 1));
     assert(registry.PendingCount() == 1);
+    assert(registry.FinalizePending(profile, owner_thread) == 0);
+    assert(registry.PendingCount() == 1);
+    std::memcpy(object, &vtable, sizeof(vtable));
     assert(registry.FinalizePending(profile, owner_thread) == 1);
     assert(registry.PendingCount() == 0);
     assert(registry.ActiveCount() == 1);
+
+    EntityHandle worker_handle = 0;
+    assert(registry.TryGetHandle(object, worker_handle));
+    assert(registry.TryGetBasicInfo(
+        profile, worker_handle, basic_kind, basic_model_index));
+    assert(basic_kind == ProfiledEntityKind::Entity);
+    const std::uintptr_t vehicle_vtable = profile.vehicle_vtable;
+    std::memcpy(object, &vehicle_vtable, sizeof(vehicle_vtable));
+    assert(registry.TryGetBasicInfo(
+        profile, worker_handle, basic_kind, basic_model_index));
+    assert(basic_kind == ProfiledEntityKind::Vehicle);
+    assert(registry.TryGetKind(profile, worker_handle, kind));
+    assert(kind == ProfiledEntityKind::Vehicle);
+    EntityHandleSnapshot worker_snapshot[1]{};
+    assert(registry.CopySnapshot(profile, worker_snapshot, 1) == 1);
+    assert(worker_snapshot[0].kind == ProfiledEntityKind::Vehicle);
+    EntityHandleSnapshot worker_page[1]{};
+    std::size_t worker_next_cursor = 0;
+    assert(registry.CopySnapshotPage(
+        profile, worker_page, 1, 0, worker_next_cursor) == 1);
+    assert(worker_page[0].kind == ProfiledEntityKind::Vehicle);
     assert(registry.Unregister(object));
     assert(registry.ActiveCount() == 0);
     return 0;

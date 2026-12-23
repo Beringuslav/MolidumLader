@@ -5024,7 +5024,7 @@ bool BridgeRpcServiceEntitySnapshot(
         vcsml_bridge::rpc::kMaxEntitySnapshotEntries]{};
     std::size_t next_cursor = 0;
     const std::size_t count = g_entity_registry.CopySnapshotPage(
-        snapshots, max_entries, cursor, next_cursor);
+        g_vcs_target_profile, snapshots, max_entries, cursor, next_cursor);
     for (std::size_t i = 0; i < count; ++i) {
         wire_entries[i].handle = snapshots[i].handle;
         wire_entries[i].kind = static_cast<uint32_t>(snapshots[i].kind);

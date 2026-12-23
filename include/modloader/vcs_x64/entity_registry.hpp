@@ -96,10 +96,9 @@ public:
         if (pending_count_ != 0) {
             for (PendingEntry& pending : pending_) {
                 if (pending.state != kPendingActive) continue;
-                // Constructors may run on streaming/worker threads. The
-                // object is only inspected here after its constructor returned;
-                // destruction removes the pending entry through the destructor
-                // hook before the next render-thread finalization if it died.
+                // The constructor hook may run on a worker thread. A base
+                // vtable can still be transitional while a derived constructor
+                // completes, so unknown worker entries remain pending briefly.
                 if (!IsReadableRange(pending.object,
                         sizeof(std::uintptr_t))) {
                     ClearPendingEntry(pending);
@@ -108,6 +107,9 @@ public:
                 const ProfiledEntityKind kind =
                     ClassifyProfiledEntity(profile, pending.object);
                 if (kind == ProfiledEntityKind::Unknown) {
+                    if (pending.thread_id != owner_thread &&
+                        ++pending.frames_waited <= kMaxPendingFrames)
+                        continue;
                     ClearPendingEntry(pending);
                     continue;
                 }
@@ -169,32 +171,44 @@ public:
         std::size_t index = 0;
         std::uint32_t generation = 0;
         if (!DecodeHandle(handle, index, generation)) return false;
-        AcquireSRWLockShared(&lock_);
-        const Entry& entry = entries_[index];
+        AcquireSRWLockExclusive(&lock_);
+        Entry& entry = entries_[index];
         bool valid = entry.state == kActive &&
             entry.generation == generation && entry.object;
         if (valid) {
-            valid = ClassifyProfiledEntity(profile, entry.object) == entry.kind &&
-                TryGetProfiledEntityModelIndex(
+            const ProfiledEntityKind current_kind =
+                ClassifyProfiledEntity(profile, entry.object);
+            valid = current_kind != ProfiledEntityKind::Unknown;
+            if (valid) {
+                entry.kind = current_kind;
+                valid = TryGetProfiledEntityModelIndex(
                     profile, entry.object, model_index);
-            if (valid) kind = entry.kind;
+            }
+            if (valid) kind = current_kind;
             else model_index = -1;
         }
-        ReleaseSRWLockShared(&lock_);
+        ReleaseSRWLockExclusive(&lock_);
         return valid;
     }
 
-    bool TryGetKind(EntityHandle handle, ProfiledEntityKind& output) const {
+    bool TryGetKind(
+        const TargetProfile& profile, EntityHandle handle,
+        ProfiledEntityKind& output) const {
         output = ProfiledEntityKind::Unknown;
         std::size_t index = 0;
         std::uint32_t generation = 0;
         if (!DecodeHandle(handle, index, generation)) return false;
-        AcquireSRWLockShared(&lock_);
-        const Entry& entry = entries_[index];
-        const bool valid = entry.state == kActive &&
+        AcquireSRWLockExclusive(&lock_);
+        Entry& entry = entries_[index];
+        bool valid = entry.state == kActive &&
             entry.generation == generation && entry.object;
-        if (valid) output = entry.kind;
-        ReleaseSRWLockShared(&lock_);
+        if (valid) {
+            output = ClassifyProfiledEntity(profile, entry.object);
+            valid = output != ProfiledEntityKind::Unknown;
+            if (valid) entry.kind = output;
+            else output = ProfiledEntityKind::Unknown;
+        }
+        ReleaseSRWLockExclusive(&lock_);
         return valid;
     }
 
@@ -210,35 +224,53 @@ public:
     }
 
     std::size_t CopySnapshot(
+        const TargetProfile& profile,
         EntityHandleSnapshot* output, std::size_t capacity) const {
-        AcquireSRWLockShared(&lock_);
+        AcquireSRWLockExclusive(&lock_);
         std::size_t total = 0;
         for (std::size_t i = 0; i < kSlotCapacity; ++i) {
-            const Entry& entry = entries_[i];
+            Entry& entry = entries_[i];
             if (entry.state != kActive || !entry.object) continue;
-            if (output && total < capacity) {
+            if (!output) {
+                ++total;
+                continue;
+            }
+            ProfiledEntityKind current_kind = entry.kind;
+            if (current_kind == ProfiledEntityKind::Entity) {
+                current_kind = ClassifyProfiledEntity(profile, entry.object);
+                if (current_kind == ProfiledEntityKind::Unknown) continue;
+                entry.kind = current_kind;
+            }
+            if (total < capacity) {
                 output[total].handle = MakeHandle(i, entry.generation);
-                output[total].kind = entry.kind;
+                output[total].kind = current_kind;
             }
             ++total;
         }
-        ReleaseSRWLockShared(&lock_);
+        ReleaseSRWLockExclusive(&lock_);
         return total;
     }
 
     std::size_t CopySnapshotPage(
+        const TargetProfile& profile,
         EntityHandleSnapshot* output, std::size_t capacity,
         std::size_t cursor, std::size_t& next_cursor) const {
         next_cursor = 0;
         if (!output || capacity == 0 || cursor >= kSlotCapacity) return 0;
-        AcquireSRWLockShared(&lock_);
+        AcquireSRWLockExclusive(&lock_);
         std::size_t copied = 0;
         std::size_t index = cursor;
         for (; index < kSlotCapacity && copied < capacity; ++index) {
-            const Entry& entry = entries_[index];
+            Entry& entry = entries_[index];
             if (entry.state != kActive || !entry.object) continue;
+            ProfiledEntityKind current_kind = entry.kind;
+            if (current_kind == ProfiledEntityKind::Entity) {
+                current_kind = ClassifyProfiledEntity(profile, entry.object);
+                if (current_kind == ProfiledEntityKind::Unknown) continue;
+                entry.kind = current_kind;
+            }
             output[copied].handle = MakeHandle(index, entry.generation);
-            output[copied].kind = entry.kind;
+            output[copied].kind = current_kind;
             ++copied;
         }
         if (copied == capacity) {
@@ -250,11 +282,19 @@ public:
                 }
             }
         }
-        ReleaseSRWLockShared(&lock_);
+        ReleaseSRWLockExclusive(&lock_);
         return copied;
     }
 
-    std::size_t ActiveCount() const { return CopySnapshot(nullptr, 0); }
+    std::size_t ActiveCount() const {
+        AcquireSRWLockShared(&lock_);
+        std::size_t count = 0;
+        for (const Entry& entry : entries_) {
+            if (entry.state == kActive && entry.object) ++count;
+        }
+        ReleaseSRWLockShared(&lock_);
+        return count;
+    }
 
     std::size_t PendingCount() const {
         AcquireSRWLockShared(&lock_);
@@ -396,7 +436,7 @@ private:
         "Pending entity registry capacity must be a power of two.");
 
     mutable SRWLOCK lock_ = SRWLOCK_INIT;
-    Entry entries_[kSlotCapacity]{};
+    mutable Entry entries_[kSlotCapacity]{};
     PendingEntry pending_[kPendingCapacity]{};
     std::size_t pending_count_ = 0;
     volatile LONG capture_enabled_ = 1;

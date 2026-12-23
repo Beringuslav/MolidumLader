@@ -43,7 +43,7 @@ const std::uint8_t kDeletingDestructorBody[23] = {
 
 void RequireImpl(bool condition, const char* expression, int line) {
     if (!condition) {
-        std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\\n",
+        std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\n",
             line, expression);
         std::abort();
     }

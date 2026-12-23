@@ -86,7 +86,6 @@ public:
         bool success = true;
         for (std::size_t index = patch_count_; index > 0; --index) {
             VtablePatch& patch = patches_[index - 1];
-            if (!patch.installed) continue;
             if (!patch.installed && patch.protection_restored) continue;
             DWORD current_protection = 0;
             if (!virtual_protect_(patch.slot, sizeof(void*),
@@ -271,12 +270,6 @@ private:
         if (!detour) return false;
 
         VtablePatch& patch = patches_[index];
-        patch.vtable = vtable;
-        patch.slot = slot;
-        patch.original = original;
-        patch.detour = detour;
-        patch.installed = false;
-
         patch.vtable = vtable;
         patch.slot = slot;
         patch.original = original;

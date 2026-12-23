@@ -57,6 +57,11 @@ $legacyProtocolDestination = Join-Path $legacyProtocolDirectory "legacy_plugin_p
 if ([System.IO.Path]::GetFullPath($legacyProtocolSource) -ne [System.IO.Path]::GetFullPath($legacyProtocolDestination)) {
     Copy-Item -LiteralPath $legacyProtocolSource -Destination $legacyProtocolDestination -Force
 }
+$peImageHelperSource = Join-Path $repoRoot "include\modloader\vcs_bridge\pe_image.hpp"
+$peImageHelperDestination = Join-Path $legacyProtocolDirectory "pe_image.hpp"
+if ([System.IO.Path]::GetFullPath($peImageHelperSource) -ne [System.IO.Path]::GetFullPath($peImageHelperDestination)) {
+    Copy-Item -LiteralPath $peImageHelperSource -Destination $peImageHelperDestination -Force
+}
 
 # Build the VCS x64 core with the branch watcher implementation, including its
 # VCS-specific AutoRefresh notification filtering.
@@ -163,15 +168,22 @@ Write-Utf8NoBom $loaderHppPath $loaderHpp
 # Route original x86 Mod Loader plugins through the isolated 32-bit worker.
 $pluginsCppPath = Join-Path $UpstreamPath "src\core\plugins.cpp"
 $pluginsCpp = [System.IO.File]::ReadAllText($pluginsCppPath)
+$pluginsCpp = Replace-Once $pluginsCpp @'
+#include <stdinc.hpp>
+#include "loader.hpp"
+'@ @'
+#include <stdinc.hpp>
+#include "loader.hpp"
+#include <modloader/vcs_bridge/pe_image.hpp>
+'@ "PE machine reader include for original plugin loader"
 $oldLegacyLoadAnchor = @'
     // Load the plugin module, use full path because we don't want to conflict with any other plugin with same name but different directory
 '@
 $newLegacyLoadAnchor = @'
 #ifdef MODLOADER_VCS_X64
     const std::string fullPluginPath = this->modloaderPath + this->pluginPath + modulename;
-    DWORD pluginBinaryType = 0;
-    if (GetBinaryTypeA(fullPluginPath.c_str(), &pluginBinaryType) &&
-        pluginBinaryType == SCS_32BIT_BINARY)
+    const WORD pluginMachine = modloader::vcs_bridge::ReadPeMachineType(fullPluginPath.c_str());
+    if (pluginMachine == IMAGE_FILE_MACHINE_I386)
     {
         const std::string workerPath = this->modloaderPath + this->pluginPath +
             "vcs\\vcs-legacy-plugin-worker.exe";

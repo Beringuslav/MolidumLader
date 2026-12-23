@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <Windows.h>
 #include "legacy_plugin_worker.hpp"
+#include <modloader/vcs_bridge/pe_image.hpp>
 #pragma warning(push)
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
@@ -26,6 +27,14 @@ int main(int argc, char** argv) {
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
+        return 1;
+
+    // Exercise the same PE-machine detector used by the patched original loader:
+    // the plugin fixture must be recognized as x86, while this host test is x64.
+    if (!Check(ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
+            "original x86 plugin DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
+            "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";

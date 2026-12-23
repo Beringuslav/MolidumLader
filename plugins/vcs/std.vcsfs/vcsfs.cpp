@@ -5401,6 +5401,101 @@ HANDLE WINAPI HookFindFirstFileExW(
                     search_op, search_filter, additional_flags);
 }
 
+// std.vcsasi installs inline hooks into the entity constructor/destructor before
+// std.vcsfs starts. The full engine profile validator intentionally checks those
+// function prologues, so rerunning it here would reject the already-hooked image.
+// File overlay only needs the executable identity and stable file-API IAT slots.
+bool ValidateFileOverlayTarget(HMODULE module, TargetProfile& output) {
+    output = TargetProfile{};
+    if (!module || module != GetModuleHandleW(nullptr)) return false;
+
+    auto* base = reinterpret_cast<std::uint8_t*>(module);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE ||
+        dos->e_lfanew <= 0 || dos->e_lfanew > 0x100000)
+        return false;
+
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+        nt->FileHeader.TimeDateStamp != 0x6B2233C4u ||
+        nt->OptionalHeader.SizeOfImage != 0x2609000u ||
+        nt->OptionalHeader.AddressOfEntryPoint != 0x3AC78Bu)
+        return false;
+
+    const std::uint32_t image_size = nt->OptionalHeader.SizeOfImage;
+    const std::uint32_t entry_rva = nt->OptionalHeader.AddressOfEntryPoint;
+    if (!detail::RvaRangeValid(entry_rva, 5, image_size))
+        return false;
+    const std::uint8_t expected_entry_jump[5] = {0xE9, 0x30, 0x11, 0x63, 0x00};
+    if (std::memcmp(base + entry_rva, expected_entry_jump,
+            sizeof(expected_entry_jump)) != 0)
+        return false;
+
+    TargetProfile candidate{};
+    candidate.module = module;
+    candidate.base = reinterpret_cast<std::uintptr_t>(base);
+    candidate.image_size = image_size;
+
+    struct ImportCheck {
+        const char* name;
+        std::uint32_t expected_rva;
+        PVOID* TargetProfile::*member;
+    };
+    const ImportCheck imports[] = {
+        {"CreateFileA", 0x2597358, &TargetProfile::create_file_a_iat},
+        {"CreateFileW", 0x2597588, &TargetProfile::create_file_w_iat},
+        {"FindFirstFileA", 0x25973A0, &TargetProfile::find_first_file_a_iat},
+        {"FindFirstFileExW", 0x25973F0, &TargetProfile::find_first_file_ex_w_iat},
+        {"ReadFile", 0x2597140, &TargetProfile::read_file_iat},
+    };
+    for (const ImportCheck& check : imports) {
+        PVOID* slot = detail::FindImportSlot(base, nt, "KERNEL32.dll", check.name);
+        if (!slot || !*slot ||
+            reinterpret_cast<std::uintptr_t>(slot) - candidate.base != check.expected_rva)
+            return false;
+        candidate.*(check.member) = slot;
+    }
+
+    // These imports are optional; populate only the slots the overlay can hook.
+    candidate.get_file_attributes_a_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesA");
+    candidate.get_file_attributes_w_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesW");
+    candidate.get_file_attributes_ex_a_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExA");
+    candidate.get_file_attributes_ex_w_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExW");
+    candidate.find_first_file_ex_a_iat =
+        detail::FindImportSlot(base, nt, "KERNEL32.dll", "FindFirstFileExA");
+    candidate.bink_open_iat =
+        detail::FindImportSlot(base, nt, "binkw64.dll", "BinkOpen");
+    if (!candidate.bink_open_iat)
+        candidate.bink_open_iat =
+            detail::FindImportSlot(base, nt, "bink2w64.dll", "BinkOpen");
+    if (candidate.bink_open_iat && !*candidate.bink_open_iat)
+        candidate.bink_open_iat = nullptr;
+    candidate.bass_stream_create_file_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_StreamCreateFile");
+    candidate.bass_music_load_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_MusicLoad");
+    candidate.bass_sample_load_iat =
+        detail::FindImportSlot(base, nt, "bass.dll", "BASS_SampleLoad");
+    if (candidate.bass_stream_create_file_iat &&
+        !*candidate.bass_stream_create_file_iat)
+        candidate.bass_stream_create_file_iat = nullptr;
+    if (candidate.bass_music_load_iat &&
+        !*candidate.bass_music_load_iat)
+        candidate.bass_music_load_iat = nullptr;
+    if (candidate.bass_sample_load_iat &&
+        !*candidate.bass_sample_load_iat)
+        candidate.bass_sample_load_iat = nullptr;
+
+    output = candidate;
+    return true;
+}
+
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath) return 1;
     g_plugin = data;
@@ -5423,7 +5518,7 @@ int OnStartup(modloader_plugin_t* data) {
         DiscoverStockArchivesFromDataFile(default_data_path);
     RefreshDirectorylessImageOverlayIndex();
 
-    if (!ValidateTarget(GetModuleHandleW(nullptr), g_target)) {
+    if (!ValidateFileOverlayTarget(GetModuleHandleW(nullptr), g_target)) {
         if (data->loader->Log)
             data->loader->Log("std.vcsfs: unsupported or unverified VCS executable; file overlay disabled.");
         return 1;

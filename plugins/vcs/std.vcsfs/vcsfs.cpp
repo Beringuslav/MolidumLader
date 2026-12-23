@@ -5426,7 +5426,7 @@ bool ValidateFileOverlayTarget(HMODULE module, TargetProfile& output) {
 
     const std::uint32_t image_size = nt->OptionalHeader.SizeOfImage;
     const std::uint32_t entry_rva = nt->OptionalHeader.AddressOfEntryPoint;
-    if (!detail::RvaRangeValid(entry_rva, 5, image_size))
+    if (!modloader::vcs_x64::detail::RvaRangeValid(entry_rva, 5, image_size))
         return false;
     const std::uint8_t expected_entry_jump[5] = {0xE9, 0x30, 0x11, 0x63, 0x00};
     if (std::memcmp(base + entry_rva, expected_entry_jump,
@@ -5451,7 +5451,7 @@ bool ValidateFileOverlayTarget(HMODULE module, TargetProfile& output) {
         {"ReadFile", 0x2597140, &TargetProfile::read_file_iat},
     };
     for (const ImportCheck& check : imports) {
-        PVOID* slot = detail::FindImportSlot(base, nt, "KERNEL32.dll", check.name);
+        PVOID* slot = modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", check.name);
         if (!slot || !*slot ||
             reinterpret_cast<std::uintptr_t>(slot) - candidate.base != check.expected_rva)
             return false;
@@ -5460,28 +5460,28 @@ bool ValidateFileOverlayTarget(HMODULE module, TargetProfile& output) {
 
     // These imports are optional; populate only the slots the overlay can hook.
     candidate.get_file_attributes_a_iat =
-        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesA");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesA");
     candidate.get_file_attributes_w_iat =
-        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesW");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesW");
     candidate.get_file_attributes_ex_a_iat =
-        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExA");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExA");
     candidate.get_file_attributes_ex_w_iat =
-        detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExW");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", "GetFileAttributesExW");
     candidate.find_first_file_ex_a_iat =
-        detail::FindImportSlot(base, nt, "KERNEL32.dll", "FindFirstFileExA");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "KERNEL32.dll", "FindFirstFileExA");
     candidate.bink_open_iat =
-        detail::FindImportSlot(base, nt, "binkw64.dll", "BinkOpen");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "binkw64.dll", "BinkOpen");
     if (!candidate.bink_open_iat)
         candidate.bink_open_iat =
-            detail::FindImportSlot(base, nt, "bink2w64.dll", "BinkOpen");
+            modloader::vcs_x64::detail::FindImportSlot(base, nt, "bink2w64.dll", "BinkOpen");
     if (candidate.bink_open_iat && !*candidate.bink_open_iat)
         candidate.bink_open_iat = nullptr;
     candidate.bass_stream_create_file_iat =
-        detail::FindImportSlot(base, nt, "bass.dll", "BASS_StreamCreateFile");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "bass.dll", "BASS_StreamCreateFile");
     candidate.bass_music_load_iat =
-        detail::FindImportSlot(base, nt, "bass.dll", "BASS_MusicLoad");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "bass.dll", "BASS_MusicLoad");
     candidate.bass_sample_load_iat =
-        detail::FindImportSlot(base, nt, "bass.dll", "BASS_SampleLoad");
+        modloader::vcs_x64::detail::FindImportSlot(base, nt, "bass.dll", "BASS_SampleLoad");
     if (candidate.bass_stream_create_file_iat &&
         !*candidate.bass_stream_create_file_iat)
         candidate.bass_stream_create_file_iat = nullptr;

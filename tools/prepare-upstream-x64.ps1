@@ -517,30 +517,29 @@ foreach ($configName in @("modloader.ini.0", "config.ini.0", "plugins.ini.0")) {
 $packageReadme = @'
 MolidumLader — GTA Vice City Stories 20th Anniversary Edition x64
 
-To jest eksperymentalny pakiet deweloperski MolidumLader dla VCS 20th AE x64.
+This is an experimental MolidumLader package for VCS 20th Anniversary Edition x64.
 
-Instalacja:
-1. Zamknij grę.
-2. Upewnij się, że masz ASI Loader zgodny z używanym plikiem wykonywalnym VCS 20th AE x64. ASI Loader nie jest częścią tego pakietu.
-3. Otwórz folder "game-root" z tego pakietu.
-4. Skopiuj ZAWARTOŚĆ folderu "game-root" bezpośrednio do katalogu gry — tego, w którym znajduje się plik wykonywalny GTA VCS. Nie kopiuj samego folderu "game-root" jako dodatkowego podfolderu.
-5. Jeśli katalog "modloader" już istnieje, scal jego zawartość. Nie usuwaj istniejących modów ani własnych plików konfiguracyjnych.
-6. Plik "modloader.asi" pozostaw obok pliku wykonywalnego gry.
-7. Każdy mod umieszczaj we własnym podfolderze katalogu "modloader". Nie wrzucaj luźnych plików bezpośrednio do katalogu "modloader" ani do "modloader/.data".
-8. Uruchom grę. Log Mod Loadera znajduje się w "modloader/modloader.log".
+Installation:
+1. Close the game.
+2. Make sure a compatible ASI Loader is installed for the VCS 20th Anniversary Edition x64 executable. The ASI Loader is not included in this package.
+3. Open the "game-root" folder from this package.
+4. Copy the CONTENTS of "game-root" directly into the game directory containing the GTA VCS executable. Do not copy "game-root" itself as an additional nested folder.
+5. If a "modloader" directory already exists, merge its contents. Do not delete existing mods or custom configuration files.
+6. Keep "modloader.asi" next to the game executable.
+7. Put each mod in its own subfolder inside "modloader". Do not place loose files directly in "modloader" or inside "modloader/.data".
+8. Start the game. The Mod Loader log is located at "modloader/modloader.log".
 
-Zawartość pakietu:
-- game-root/modloader.asi — rdzeń oryginalnego Mod Loadera z integracją VCS x64;
-- game-root/modloader/.data/plugins/vcs/std.vcsfs.dll — obsługa zasobów i nakładek VCS;
-- game-root/modloader/.data/plugins/vcs/std.vcsasi.dll — obsługa natywnych modułów VCS x64;
-- game-root/modloader/.data/plugins/vcs/vcs-x86-worker.exe — proces roboczy jawnego bridge x86;
-- game-root/modloader/.data — szablony konfiguracji;
-- game-root/modloader/.profiles — katalog profili.
+Package contents:
+- game-root/modloader.asi — original Mod Loader core with VCS x64 integration;
+- game-root/modloader/.data/plugins/vcs/std.vcsfs.dll — VCS resource and overlay support;
+- game-root/modloader/.data/plugins/vcs/std.vcsasi.dll — native VCS x64 module support;
+- game-root/modloader/.data/plugins/vcs/vcs-x86-worker.exe — worker process for the explicit x86 bridge;
+- game-root/modloader/.data — configuration templates;
+- game-root/modloader/.profiles — profiles directory.
 
-Ważne:
-- Bridge x86 obsługuje moduły przygotowane dla jawnego ABI MolidumLader. Nie oznacza automatycznej zgodności z dowolnym starym 32-bitowym ASI/DLL.
-- Sam pomyślny build i testy CI nie gwarantują działania każdego zewnętrznego moda w grze.
+Important:
+- The x86 bridge supports modules built for the explicit MolidumLader bridge ABI. It does not provide automatic compatibility with arbitrary legacy 32-bit ASI/DLL files.
+- A successful build and CI tests do not guarantee that every third-party mod will work in-game.
 '@
-Write-Utf8NoBom (Join-Path $OutputPath "README-PL.txt") $packageReadme
-
+Write-Utf8NoBom (Join-Path $OutputPath "README.txt") $packageReadme
 Write-Host "VCS x64 core build package created at: $OutputPath"

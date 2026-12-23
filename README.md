@@ -48,7 +48,7 @@ The VCS work is separated into target-specific components:
 
 ## Installing the VCS x64 package
 
-The `vcs-modloader-x64-package` CI artifact contains a `game-root/` directory and a Polish `README-PL.txt` installation guide.
+The `vcs-modloader-x64-package` CI artifact contains a `game-root/` directory and an English `README.txt` installation guide.
 
 1. Close GTA VCS.
 2. Make sure a compatible ASI Loader is installed for the VCS 20th Anniversary Edition x64 executable. The ASI Loader is not included in the MolidumLader package.

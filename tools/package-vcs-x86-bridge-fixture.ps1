@@ -95,9 +95,12 @@ x86 worker executable.
 
 The sample exercises production host services, callbacks, remote IAT hook
 notifications, VCSFS path resolution, module-local path translation, CRT and
-Win32 APIs, D3DX/D3DCompiler/BASS path stubs, module metadata, and bounded
-process/main-image memory access. It loads bridge_dependency_x86.dll beside
-itself by default; no environment variable is required for that test.
+Win32 APIs, D3DX/D3DCompiler/BASS path stubs, module metadata, bounded
+process/main-image memory access, and a persistent bridge-owned overlay. The
+visible overlay contains text, a solid panel, and a textured triangle uploaded
+as RGBA8 through the x86/x64 bridge. It does not capture game input. It is
+removed when the worker shuts down. The sample loads bridge_dependency_x86.dll
+beside itself by default; no environment variable is required for that test.
 
 The sample writes additional bridge_* probe files while running. After saving
 the log, remove the dedicated game-root\modloader\mods\bridge_test directory and

@@ -2,7 +2,7 @@
 
 ## Purpose and status
 
-B7 validates a bridge-aware 32-bit module inside the actual GTA Vice City
+B7 validates a bridge-aware 32-bit module and its persistent overlay inside the actual GTA Vice City
 Stories 20th Anniversary Edition x64 process. It uses the production original
 Mod Loader core, std.vcsfs.dll, std.vcsasi.dll, and the packaged
 vcs-x86-worker.exe.
@@ -62,6 +62,13 @@ The sample now locates bridge_dependency_x86.dll beside itself by default, so
 the in-game dependency path checks do not require environment variables. CI
 may still override that path to test a separate dependency directory.
 
+While the worker is active, the sample also keeps a visible x86-owned overlay
+registered through the production RPC services. It draws a dark panel, a
+"Bridge x86 - live overlay" label, and a textured triangle whose 2x2 RGBA8
+texture is uploaded in the worker-to-host path. The fixture requests no input
+capture, so the game's keyboard and mouse controls must remain available. The
+overlay and texture are removed during normal worker shutdown.
+
 ## Acceptance criteria
 
 B7 is not complete merely because the game starts or the worker process is
@@ -69,6 +76,9 @@ created. The log must show all of the following:
 
 - started x86 bridge module: with the path ending in bridge_sample_x86.dll;
 - bridge ABI sample read game files and accessed the x64 main image;
+- bridge sample registered a persistent x86 overlay and uploaded an RGBA texture;
+- the visible panel, label and textured triangle are rendered over the game without capturing input;
+- bridge sample removed its persistent overlay and released its texture during shutdown;
 - no bridge initialization, RPC, callback, or hook failure for the sample;
 - a normal x86 bridge shutdown: complete. when the game exits.
 

@@ -60,6 +60,9 @@ static volatile LONG g_callback_unregister_result = -1;
 static volatile LONG g_remote_hook_callback_completed = 0;
 static HANDLE g_remote_hook_callback_event = nullptr;
 static uint32_t g_remote_hook_callback_result = 0;
+static VCSML_OverlayHandle g_persistent_overlay{};
+static VCSML_OverlayTextureHandle g_persistent_overlay_texture{};
+static bool g_persistent_overlay_active = false;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -1659,30 +1662,64 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (!VCSML_OverlayRegister(g_host, 17, &overlay) ||
             !overlay.token || !overlay.generation)
             return 160;
+        g_persistent_overlay = overlay;
+        g_persistent_overlay_active = true;
+
         if (!VCSML_OverlaySetVisible(g_host, overlay, 1))
             return 161;
+        // The fixture intentionally does not capture input. The game's own
+        // controls must remain usable while the bridge-owned overlay is visible.
         if (!VCSML_OverlaySetInputCapture(g_host, overlay,
-                VCSML_OVERLAY_CAPTURE_KEYBOARD |
-                VCSML_OVERLAY_CAPTURE_MOUSE))
+                VCSML_OVERLAY_CAPTURE_NONE))
             return 162;
 
-        static const char label[] = "Bridge x86";
-        const uint32_t draw_list_size = static_cast<uint32_t>(
+        VCSML_OverlayTextureHandle texture{};
+        if (!VCSML_OverlayCreateTexture(g_host, overlay, 2, 2, &texture))
+            return 163;
+        g_persistent_overlay_texture = texture;
+        static const std::uint8_t rgba_texture[16] = {
+            0xFF, 0x40, 0x20, 0xFF,  0x20, 0xE0, 0x40, 0xFF,
+            0x20, 0x60, 0xFF, 0xFF,  0xF0, 0xD0, 0x20, 0xFF
+        };
+        if (!VCSML_OverlayWriteTexture(g_host, overlay, texture, 0,
+                rgba_texture, sizeof(rgba_texture)))
+            return 164;
+
+        static const char label[] = "Bridge x86 - live overlay";
+        vcsml_bridge::overlay::DrawVertex mesh_vertices[3] = {
+            {216.0f, 30.0f, 0.0f, 0.0f, 0xFFFFFFFFu},
+            {264.0f, 30.0f, 1.0f, 0.0f, 0xFFFFFFFFu},
+            {240.0f, 78.0f, 0.5f, 1.0f, 0xFFFFFFFFu}
+        };
+        const std::uint16_t mesh_indices[3] = {0, 1, 2};
+        vcsml_bridge::overlay::DrawMeshPayload mesh{};
+        mesh.clip_left = 208.0f;
+        mesh.clip_top = 24.0f;
+        mesh.clip_right = 272.0f;
+        mesh.clip_bottom = 84.0f;
+        mesh.texture.token = texture.token;
+        mesh.texture.generation = texture.generation;
+        mesh.vertex_count = 3;
+        mesh.index_count = 3;
+        const uint32_t mesh_payload_size = static_cast<uint32_t>(
+            sizeof(mesh) + sizeof(mesh_vertices) + sizeof(mesh_indices));
+
+        static const uint32_t draw_list_size = static_cast<uint32_t>(
             sizeof(vcsml_bridge::overlay::DrawListHeader) +
             sizeof(vcsml_bridge::overlay::DrawCommandHeader) +
             sizeof(vcsml_bridge::overlay::DrawRectPayload) +
             sizeof(vcsml_bridge::overlay::DrawCommandHeader) +
-            sizeof(vcsml_bridge::overlay::DrawTextPayload) +
-            sizeof(label) - 1);
+            sizeof(vcsml_bridge::overlay::DrawTextPayload) + sizeof(label) - 1 +
+            sizeof(vcsml_bridge::overlay::DrawCommandHeader) + mesh_payload_size);
         unsigned char draw_list[draw_list_size] = {};
         vcsml_bridge::overlay::DrawListHeader draw_header{};
         draw_header.magic = vcsml_bridge::overlay::kDrawListMagic;
         draw_header.version = vcsml_bridge::overlay::kDrawListVersion;
-        draw_header.command_count = 2;
+        draw_header.command_count = 3;
         draw_header.total_size = draw_list_size;
         uint32_t draw_offset = 0;
         std::memcpy(draw_list + draw_offset, &draw_header, sizeof(draw_header));
-        draw_offset += sizeof(draw_header);
+        draw_offset += static_cast<uint32_t>(sizeof(draw_header));
 
         vcsml_bridge::overlay::DrawCommandHeader rectangle_command{};
         rectangle_command.type = vcsml_bridge::overlay::DrawFillRect;
@@ -1690,22 +1727,22 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             sizeof(vcsml_bridge::overlay::DrawRectPayload);
         std::memcpy(draw_list + draw_offset, &rectangle_command,
             sizeof(rectangle_command));
-        draw_offset += sizeof(rectangle_command);
+        draw_offset += static_cast<uint32_t>(sizeof(rectangle_command));
         vcsml_bridge::overlay::DrawRectPayload rectangle{};
         rectangle.x = 24.0f;
-        rectangle.y = 32.0f;
-        rectangle.width = 180.0f;
-        rectangle.height = 36.0f;
+        rectangle.y = 24.0f;
+        rectangle.width = 252.0f;
+        rectangle.height = 72.0f;
         rectangle.color = 0xD0203040u;
         std::memcpy(draw_list + draw_offset, &rectangle, sizeof(rectangle));
-        draw_offset += sizeof(rectangle);
+        draw_offset += static_cast<uint32_t>(sizeof(rectangle));
 
         vcsml_bridge::overlay::DrawCommandHeader text_command{};
         text_command.type = vcsml_bridge::overlay::DrawText;
         text_command.payload_size = static_cast<uint32_t>(
             sizeof(vcsml_bridge::overlay::DrawTextPayload) + sizeof(label) - 1);
         std::memcpy(draw_list + draw_offset, &text_command, sizeof(text_command));
-        draw_offset += sizeof(text_command);
+        draw_offset += static_cast<uint32_t>(sizeof(text_command));
         vcsml_bridge::overlay::DrawTextPayload text{};
         text.x = 34.0f;
         text.y = 40.0f;
@@ -1713,16 +1750,27 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         text.font_size = 16;
         text.text_size = static_cast<uint32_t>(sizeof(label) - 1);
         std::memcpy(draw_list + draw_offset, &text, sizeof(text));
-        draw_offset += sizeof(text);
+        draw_offset += static_cast<uint32_t>(sizeof(text));
         std::memcpy(draw_list + draw_offset, label, sizeof(label) - 1);
         draw_offset += static_cast<uint32_t>(sizeof(label) - 1);
+
+        vcsml_bridge::overlay::DrawCommandHeader mesh_command{};
+        mesh_command.type = vcsml_bridge::overlay::DrawMesh;
+        mesh_command.payload_size = mesh_payload_size;
+        std::memcpy(draw_list + draw_offset, &mesh_command, sizeof(mesh_command));
+        draw_offset += static_cast<uint32_t>(sizeof(mesh_command));
+        std::memcpy(draw_list + draw_offset, &mesh, sizeof(mesh));
+        draw_offset += static_cast<uint32_t>(sizeof(mesh));
+        std::memcpy(draw_list + draw_offset, mesh_vertices, sizeof(mesh_vertices));
+        draw_offset += static_cast<uint32_t>(sizeof(mesh_vertices));
+        std::memcpy(draw_list + draw_offset, mesh_indices, sizeof(mesh_indices));
+        draw_offset += static_cast<uint32_t>(sizeof(mesh_indices));
+
         if (draw_offset != draw_list_size ||
             !VCSML_OverlaySubmitDrawList(g_host, overlay,
                 draw_list, draw_list_size))
-            return 163;
-        if (!VCSML_OverlayUnregister(g_host, overlay))
-            return 164;
-        g_host->log("bridge sample completed x86 overlay register/input/draw/unregister RPC cycle");
+            return 165;
+        g_host->log("bridge sample registered a persistent x86 overlay and uploaded an RGBA texture; it remains visible until worker shutdown");
     }
 
     if (invoke_service_present) {
@@ -1770,6 +1818,18 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
+    if (g_persistent_overlay_active && g_host) {
+        VCSML_OverlaySetVisible(g_host, g_persistent_overlay, 0);
+        if (g_persistent_overlay_texture.token)
+            VCSML_OverlayDestroyTexture(g_host, g_persistent_overlay,
+                g_persistent_overlay_texture);
+        if (VCSML_OverlayUnregister(g_host, g_persistent_overlay))
+            g_host->log("bridge sample removed its persistent x86 overlay and released its texture during shutdown");
+        g_persistent_overlay_active = false;
+        g_persistent_overlay = {};
+        g_persistent_overlay_texture = {};
+    }
+
     const bool translated_directory_active =
         g_init_translation_directory_active &&
         IsCurrentDirectoryTranslationDirectory(g_module_path);

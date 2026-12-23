@@ -25,6 +25,35 @@ extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
     return 0;
 }
 
+extern "C" __declspec(dllexport) void __cdecl
+VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
+    if (!g_host_api || !g_host_api->invoke_service || !plugin_id ||
+        !module_path || !module_path[0])
+        return;
+    char payload[sizeof(uint32_t) + MAX_PATH] = {};
+    const uint32_t event = 0xAABBCCDDu;
+    const size_t path_size = std::strlen(module_path) + 1;
+    if (path_size > MAX_PATH) return;
+    std::memcpy(payload, &event, sizeof(event));
+    std::memcpy(payload + sizeof(event), module_path, path_size);
+    uint32_t output = 0;
+    uint32_t output_size = sizeof(output);
+    g_host_api->invoke_service(0x4D4C0003u, payload,
+        static_cast<uint32_t>(sizeof(event) + path_size),
+        &output, &output_size);
+}
+
+extern "C" __declspec(dllexport) void __cdecl
+VCSML_LegacyAdapterPluginUnload(uint64_t plugin_id) {
+    if (!g_host_api || !g_host_api->invoke_service || !plugin_id)
+        return;
+    const uint32_t event = 0xDDCCBBAAu;
+    uint32_t output = 0;
+    uint32_t output_size = sizeof(output);
+    g_host_api->invoke_service(0x4D4C0003u, &event, sizeof(event),
+        &output, &output_size);
+}
+
 extern "C" __declspec(dllexport) uint32_t __cdecl VcsLegacyAdapterValue() {
     if (!g_host_api || !g_host_api->invoke_service) return 0;
     const uint32_t input = 0x11223344u;

@@ -12,7 +12,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <vector>
 
 using namespace modloader;
 using namespace modloader::vcs_legacy_plugin;
@@ -20,11 +22,68 @@ using namespace modloader::vcs_legacy_plugin;
 namespace {
 constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
 constexpr uint32_t kLegacyHostAdapterServiceId = 0x4D4C0002u;
+constexpr uint32_t kLegacyHostAdapterLifecycleServiceId = 0x4D4C0003u;
+constexpr uint32_t kAdapterPluginLoadEvent = 0xAABBCCDDu;
+constexpr uint32_t kAdapterPluginUnloadEvent = 0xDDCCBBAAu;
 
-uint32_t __cdecl LegacyHostServiceProbe(uint64_t, uint32_t service_id,
+struct LegacyAdapterLifecycleProbe {
+    std::mutex mutex;
+    std::vector<uint64_t> loaded_plugin_ids;
+    std::vector<uint64_t> unloaded_plugin_ids;
+    std::vector<std::string> loaded_module_paths;
+};
+LegacyAdapterLifecycleProbe g_adapter_lifecycle_probe;
+
+uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
     const void* input, uint32_t input_size, void* output,
-    uint32_t* inout_output_size, void*) {
-    if (!input || input_size != sizeof(uint32_t) || !inout_output_size)
+    uint32_t* inout_output_size, void* context) {
+    if (!inout_output_size || !input)
+        return HostServiceStatusInvalidArgument;
+
+    if (service_id == kLegacyHostAdapterLifecycleServiceId) {
+        if (!plugin_id || input_size < sizeof(uint32_t))
+            return HostServiceStatusInvalidArgument;
+        uint32_t event = 0;
+        std::memcpy(&event, input, sizeof(event));
+        uint32_t result = 0;
+        if (event == kAdapterPluginLoadEvent) {
+            if (input_size <= sizeof(event) ||
+                static_cast<const char*>(input)[input_size - 1] != '\0')
+                return HostServiceStatusInvalidArgument;
+            const char* module_path =
+                reinterpret_cast<const char*>(input) + sizeof(event);
+            if (!module_path[0] ||
+                std::memchr(module_path, '\0',
+                    input_size - sizeof(event) - 1) != nullptr)
+                return HostServiceStatusInvalidArgument;
+            result = 0x0F0E0D0Cu;
+            auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
+            if (!probe) return HostServiceStatusInvalidArgument;
+            std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->loaded_plugin_ids.push_back(plugin_id);
+            probe->loaded_module_paths.emplace_back(module_path);
+        } else if (event == kAdapterPluginUnloadEvent) {
+            if (input_size != sizeof(event))
+                return HostServiceStatusInvalidArgument;
+            result = 0x0C0D0E0Fu;
+            auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
+            if (!probe) return HostServiceStatusInvalidArgument;
+            std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->unloaded_plugin_ids.push_back(plugin_id);
+        } else {
+            return HostServiceStatusInvalidArgument;
+        }
+        if (*inout_output_size < sizeof(result)) {
+            *inout_output_size = sizeof(result);
+            return HostServiceStatusBufferTooSmall;
+        }
+        if (!output) return HostServiceStatusInvalidArgument;
+        std::memcpy(output, &result, sizeof(result));
+        *inout_output_size = sizeof(result);
+        return HostServiceStatusSuccess;
+    }
+
+    if (input_size != sizeof(uint32_t))
         return HostServiceStatusInvalidArgument;
     uint32_t value = 0;
     std::memcpy(&value, input, sizeof(value));
@@ -128,7 +187,11 @@ int main(int argc, char** argv) {
             "could not register legacy host-service test handler") ||
         !Check(registry_api->register_service(
             kLegacyHostAdapterServiceId, &LegacyHostServiceProbe, nullptr),
-            "could not register legacy adapter host-service test handler"))
+            "could not register legacy adapter host-service test handler") ||
+        !Check(registry_api->register_service(
+            kLegacyHostAdapterLifecycleServiceId, &LegacyHostServiceProbe,
+            &g_adapter_lifecycle_probe),
+            "could not register legacy adapter lifecycle host-service test handler"))
         return 1;
     std::string error;
     std::shared_ptr<LegacyPluginWorker> worker = LegacyPluginWorker::Start(
@@ -302,6 +365,27 @@ int main(int argc, char** argv) {
     LegacyPluginWorker::Unbind(&proxy);
     worker.reset();
 
+    {
+        std::lock_guard<std::mutex> guard(g_adapter_lifecycle_probe.mutex);
+        bool lifecycle_ids_match = true;
+        for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
+            bool found_unload = false;
+            for (uint64_t unloaded_id : g_adapter_lifecycle_probe.unloaded_plugin_ids)
+                if (unloaded_id == loaded_id) found_unload = true;
+            if (!found_unload) lifecycle_ids_match = false;
+        }
+        okay = Check(g_adapter_lifecycle_probe.loaded_plugin_ids.size() == 3 &&
+                g_adapter_lifecycle_probe.unloaded_plugin_ids.size() == 3 &&
+                lifecycle_ids_match,
+            "legacy adapter plugin load/unload callbacks were not paired by plugin ID") && okay;
+        okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 3,
+            "legacy adapter load callback did not receive every plugin module path") && okay;
+        for (const std::string& module_path :
+                g_adapter_lifecycle_probe.loaded_module_paths)
+            okay = Check(!module_path.empty(),
+                "legacy adapter load callback received an empty module path") && okay;
+    }
+
     std::ifstream logFile(logPath.c_str(), std::ios::binary);
     const std::string logContents((std::istreambuf_iterator<char>(logFile)),
         std::istreambuf_iterator<char>());
@@ -313,6 +397,7 @@ int main(int argc, char** argv) {
     RemoveDirectoryA(adapter_directory.c_str());
     RemoveDirectoryA(adapter_root.c_str());
 
+    registry_api->unregister_service(kLegacyHostAdapterLifecycleServiceId);
     registry_api->unregister_service(kLegacyHostAdapterServiceId);
     registry_api->unregister_service(kLegacyHostServiceId);
     if (!okay) {

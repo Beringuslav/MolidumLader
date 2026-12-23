@@ -441,6 +441,16 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         status = StatusPluginRejected;
         return false;
     }
+
+    // Notify optional compatibility adapters after the original plugin
+    // metadata is complete and before the loader can call OnStartup.
+    for (HMODULE adapter : g_legacy_adapter_modules) {
+        const auto on_plugin_load =
+            reinterpret_cast<VCSML_LegacyAdapterPluginLoadFn>(
+                GetProcAddress(adapter, VCSML_LEGACY_ADAPTER_PLUGIN_LOAD_EXPORT));
+        if (on_plugin_load)
+            on_plugin_load(plugin_id, module_path.c_str());
+    }
     status = StatusSuccess;
     return true;
 }
@@ -456,6 +466,17 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
     if (plugin.has_started && plugin.OnShutdown)
         result.callback_result = plugin.OnShutdown(&plugin);
     plugin.has_started = 0;
+
+    // Give adapters a matching cleanup point while the plugin ID is still
+    // active, so host-service calls remain correctly scoped to this plugin.
+    for (HMODULE adapter : g_legacy_adapter_modules) {
+        const auto on_plugin_unload =
+            reinterpret_cast<VCSML_LegacyAdapterPluginUnloadFn>(
+                GetProcAddress(adapter, VCSML_LEGACY_ADAPTER_PLUGIN_UNLOAD_EXPORT));
+        if (on_plugin_unload)
+            on_plugin_unload(plugin_id);
+    }
+
     if (it->second.module) FreeLibrary(it->second.module);
     g_plugins.erase(it);
     return result;

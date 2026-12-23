@@ -40,8 +40,14 @@ typedef struct VCSML_LegacyHostRegistryAPI {
 
 typedef int (__cdecl *VCSML_LegacyAdapterInitializeFn)(
     const VCSML_LegacyHostAPI* host_api);
+typedef void (__cdecl *VCSML_LegacyAdapterPluginLoadFn)(
+    uint64_t plugin_id, const char* module_path);
+typedef void (__cdecl *VCSML_LegacyAdapterPluginUnloadFn)(
+    uint64_t plugin_id);
 
 #define VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT "VCSML_LegacyAdapterInitialize"
+#define VCSML_LEGACY_ADAPTER_PLUGIN_LOAD_EXPORT "VCSML_LegacyAdapterPluginLoad"
+#define VCSML_LEGACY_ADAPTER_PLUGIN_UNLOAD_EXPORT "VCSML_LegacyAdapterPluginUnload"
 
 static_assert(offsetof(VCSML_LegacyHostAPI, invoke_service) + sizeof(void*) ==
     sizeof(VCSML_LegacyHostAPI), "VCSML legacy host API layout mismatch");

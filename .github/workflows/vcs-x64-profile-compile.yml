@@ -332,6 +332,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Dependency fixture compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /LD tests\vcsasi_parent_fixture.cpp build\vcsasi_dependency_fixture.lib /link /OUT:build\vcsasi_parent_fixture.dll
           if ($LASTEXITCODE -ne 0) { throw "Parent fixture compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD tests\vcsasi_native_x64_dependency_fixture.cpp /link /OUT:build\vcsasi_native_x64_dependency_fixture.dll /IMPLIB:build\vcsasi_native_x64_dependency_fixture.lib
+          if ($LASTEXITCODE -ne 0) { throw "Native x64 dependency fixture compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /LD tests\vcsasi_native_x64_fixture.cpp build\vcsasi_native_x64_dependency_fixture.lib /link /OUT:build\vcsasi_native_x64_fixture.asi
+          if ($LASTEXITCODE -ne 0) { throw "Native x64 ASI integration fixture compilation failed." }
       - name: Build and run VCS plugin API v2/v3 ABI tests
         shell: pwsh
         run: |
@@ -542,6 +546,17 @@ jobs:
           path: build/vcs-x64/**
           if-no-files-found: error
           include-hidden-files: true
+
+      - name: Package native x64 ASI in-game integration fixture
+        shell: pwsh
+        run: |
+          ./tools/package-vcsasi-native-x64-fixture.ps1
+      - name: Upload native x64 ASI in-game integration fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcs-native-x64-asi-integration-fixture
+          path: build/vcs-native-x64-asi-integration/**
+          if-no-files-found: error
 
       - name: Package bridge-aware x86 in-game integration fixture
         shell: pwsh

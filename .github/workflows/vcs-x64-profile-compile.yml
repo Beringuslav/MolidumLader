@@ -118,6 +118,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x64 overlay draw-list builder test compilation failed." }
           build\vcs_overlay_draw_list_builder_tests_x64.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 overlay draw-list builder tests failed." }
+      - name: Build and run VCS ImGui draw-data adapter tests (x64)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_imgui_draw_data_adapter_tests.cpp /I include /link /OUT:build\vcs_imgui_draw_data_adapter_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 ImGui draw-data adapter test compilation failed." }
+          build\vcs_imgui_draw_data_adapter_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 ImGui draw-data adapter tests failed." }
       - name: Test read-only VCS archive directory inspector
         shell: pwsh
         run: |
@@ -162,6 +169,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x86 overlay draw-list builder test compilation failed." }
           build\vcs_overlay_draw_list_builder_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 overlay draw-list builder tests failed." }
+      - name: Build and run VCS ImGui draw-data adapter tests (x86)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_imgui_draw_data_adapter_tests.cpp /I include /link /OUT:build\vcs_imgui_draw_data_adapter_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 ImGui draw-data adapter test compilation failed." }
+          build\vcs_imgui_draw_data_adapter_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 ImGui draw-data adapter tests failed." }
       - name: Build and run file-path ABI regression tests with x86 compiler
         shell: pwsh
         run: |

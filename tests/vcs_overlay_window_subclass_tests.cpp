@@ -55,20 +55,21 @@ int main() {
     HANDLE attach_thread = CreateThread(nullptr, 0, &AttachFromOtherThread,
         &attach_request, 0, nullptr);
     assert(attach_thread != nullptr);
-    assert(WaitForSingleObject(attach_completed, 5000) == WAIT_OBJECT_0);
-    assert(attach_request.result == TRUE);
-    assert(input.IsPending() || input.IsAttached());
-
-    // The owner thread pumps its queue. The WH_GETMESSAGE callback installs
-    // the subclass here, not on the thread that requested attachment.
+    // The worker sends a private synchronous message. Pumping the owner
+    // thread dispatches it through WH_CALLWNDPROC, where the subclass is
+    // installed on the correct thread before the game's WndProc runs.
     for (unsigned attempt = 0; attempt < 5000 && !input.IsAttached(); ++attempt) {
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        if (WaitForSingleObject(attach_completed, 0) == WAIT_OBJECT_0)
+            break;
         Sleep(1);
     }
+    assert(WaitForSingleObject(attach_completed, 5000) == WAIT_OBJECT_0);
+    assert(attach_request.result == TRUE);
     assert(input.IsAttached() && input.Window() == window);
     WaitForSingleObject(attach_thread, 5000);
     CloseHandle(attach_thread);

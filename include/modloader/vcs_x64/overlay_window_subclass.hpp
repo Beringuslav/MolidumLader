@@ -73,11 +73,13 @@ public:
         // WH_CALLWNDPROC executes on the window thread when this private,
         // benign message is dispatched; subclass installation therefore
         // occurs on the only thread allowed to modify the chain.
-        if (!PostMessageW(window, kAttachMessage, 0, 0)) {
+        DWORD_PTR message_result = 0;
+        if (!SendMessageTimeoutW(window, kAttachMessage, 0, 0,
+                SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &message_result)) {
             CancelPendingAttach();
             return false;
         }
-        return true;
+        return IsAttached();
     }
 
     bool Detach() {

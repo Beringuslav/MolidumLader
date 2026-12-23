@@ -96,6 +96,8 @@ inline bool IsReadableRange(const void* address, std::size_t size) {
 }
 
 constexpr std::size_t kCEntityModelIndexOffset = 0x6C;
+inline bool IsProfiledEntityObject(const TargetProfile& profile, const void* object);
+
 
 // CEntity's constructor initializes the signed 16-bit field at +0x6C to -1;
 // its teardown path reads the same field and sends it through model-info lookup.

@@ -102,8 +102,8 @@ int main() {
 
     VcsVector3 position{};
     assert(registry.TryGetPosition(profile, first_handle, position));
-    assert(position.x == expected_position.x);
-    assert(position.y == expected_position.y);
+    assert(position.x == expected_transform.position.x);
+    assert(position.y == expected_transform.position.y);
     assert(position.z == expected_transform.position.z);
     VcsEntityTransform transform{};
     assert(registry.TryGetTransform(profile, first_handle, transform));

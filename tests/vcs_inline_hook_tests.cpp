@@ -110,6 +110,39 @@ int main() {
                 "Hook installation did not restore the target's read/execute protection.");
             Require(trampoline_function() == 42,
                 "Executable trampoline did not preserve original function behavior.");
+
+            // Simulate another patcher changing the target while leaving its
+            // page writable. Removal must not overwrite that change and must
+            // still restore the protection captured before our installation.
+            DWORD collision_protection = 0;
+            Require(VirtualProtect(executable, 0x1000,
+                PAGE_EXECUTE_READWRITE, &collision_protection) != FALSE,
+                "Could not prepare the hook-collision test.");
+            executable[0] = 0xCC;
+            Require(!RemoveInlineHook(executable_hook),
+                "Hook removal overwrote a target changed by another patcher.");
+            Require(executable[0] == 0xCC,
+                "Hook collision handling modified the competing patch.");
+            MEMORY_BASIC_INFORMATION collision_memory{};
+            Require(VirtualQuery(executable, &collision_memory,
+                sizeof(collision_memory)) == sizeof(collision_memory) &&
+                (collision_memory.Protect & 0xFFu) == PAGE_EXECUTE_READ,
+                "Hook collision handling left the target page writable.");
+
+            std::uint8_t expected_detour[kAbsoluteJumpSize]{};
+            std::memset(expected_detour, 0x90, sizeof(expected_detour));
+            WriteAbsoluteJump(expected_detour,
+                reinterpret_cast<void*>(&DummyDetour));
+            DWORD patch_protection = 0;
+            Require(VirtualProtect(executable, 0x1000,
+                PAGE_EXECUTE_READWRITE, &patch_protection) != FALSE,
+                "Could not restore the synthetic detour for cleanup.");
+            std::memcpy(executable, expected_detour, sizeof(expected_detour));
+            DWORD restored_test_protection = 0;
+            Require(VirtualProtect(executable, 0x1000,
+                PAGE_EXECUTE_READ, &restored_test_protection) != FALSE,
+                "Could not restore read/execute protection for cleanup.");
+
             Require(RemoveInlineHook(executable_hook),
                 "Could not remove executable trampoline test hook.");
             MEMORY_BASIC_INFORMATION removed_memory{};

@@ -145,7 +145,8 @@ inline bool RemoveInlineHook(InlineHook& hook) {
         if (std::memcmp(hook.target, expected_patch, hook.patch_size) != 0) {
             DWORD ignored = 0;
             hook.page_protection_restored = VirtualProtect(
-                hook.target, hook.patch_size, current_protection, &ignored) != FALSE;
+                hook.target, hook.patch_size,
+                hook.original_page_protection, &ignored) != FALSE;
             return false;
         }
 

@@ -16,6 +16,7 @@
 #include <modloader/vcs_x64/vcs_plugin_api.hpp>
 #include <modloader/vcs_x64/remote_hook_manager.hpp>
 #include <modloader/vcs_x64/engine_dispatcher.hpp>
+#include <modloader/vcs_x64/entity_lifecycle_hooks.hpp>
 #include <modloader/vcs_x64/overlay_runtime.hpp>
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
@@ -174,6 +175,10 @@ modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
 modloader::vcs_x64::EngineDispatcher g_engine_dispatcher;
+modloader::vcs_x64::TargetProfile g_vcs_target_profile{};
+modloader::vcs_x64::EntityRegistry g_entity_registry;
+modloader::vcs_x64::EntityLifecycleHooks g_entity_lifecycle_hooks(g_entity_registry);
+volatile LONG g_vcs_target_profile_valid = 0;
 SRWLOCK g_overlay_service_lock = SRWLOCK_INIT;
 class OverlayServiceLock {
 public:
@@ -6897,6 +6902,12 @@ int OnStartup(modloader_plugin_t* data) {
         return 0;
     }
 
+    const bool target_profile_valid =
+        modloader::vcs_x64::ValidateTarget(main_module, g_vcs_target_profile);
+    if (!target_profile_valid) {
+        Log("VCS target profile validation failed; engine entity adapters are disabled.");
+    }
+
     auto* main_context = new ModulePathContext();
     main_context->module = main_module;
     main_context->main_executable = true;
@@ -6925,6 +6936,23 @@ int OnStartup(modloader_plugin_t* data) {
     }
     main_context->imports_patched = true;
     g_main_exe_context = main_context;
+
+    if (target_profile_valid) {
+        if (!PinStdVcsasiUntilProcessExit()) {
+            Log("could not pin std.vcsasi; VCS entity lifecycle hooks were not installed.");
+        } else if (!g_entity_lifecycle_hooks.Install(g_vcs_target_profile)) {
+            g_entity_registry.SetCaptureEnabled(false);
+            g_entity_registry.ClearPending();
+            if (g_entity_lifecycle_hooks.IsInstalled()) {
+                Log("VCS entity lifecycle hook rollback was incomplete; std.vcsasi remains pinned and engine entity adapters are disabled.");
+            } else {
+                Log("VCS entity lifecycle hook installation failed; engine entity adapters are disabled.");
+            }
+        } else {
+            InterlockedExchange(&g_vcs_target_profile_valid, 1);
+            Log("verified VCS entity lifecycle hooks installed for 22 profiled entity types; handles are published only after the confirmed game-thread vtable is visible.");
+        }
+    }
 
     Log("native x64 ASI/DLL handler initialized; main executable path translation installed; "
         "x86 bridge worker %s (VCSML ABI v1 modules only).",
@@ -7531,7 +7559,18 @@ void LogEngineDispatchThreadMismatch() {
 
 extern "C" __declspec(dllexport)
 void WINAPI VCSML_OverlayRender(IDirect3DDevice9* device) {
-    if (!g_engine_dispatcher.ConfirmRenderThread(GetCurrentThreadId()) &&
+    const bool engine_thread_confirmed =
+        g_engine_dispatcher.ConfirmRenderThread(GetCurrentThreadId());
+    if (engine_thread_confirmed &&
+        InterlockedCompareExchange(&g_vcs_target_profile_valid, 0, 0) != 0) {
+        g_entity_registry.SetCaptureEnabled(true);
+        g_entity_registry.FinalizePending(
+            g_vcs_target_profile, GetCurrentThreadId());
+    } else if (g_engine_dispatcher.WindowThreadId() != 0) {
+        g_entity_registry.SetCaptureEnabled(false);
+        g_entity_registry.ClearPending();
+    }
+    if (!engine_thread_confirmed &&
         g_engine_dispatcher.MarkThreadMismatchLogged()) {
         LogEngineDispatchThreadMismatch();
     }

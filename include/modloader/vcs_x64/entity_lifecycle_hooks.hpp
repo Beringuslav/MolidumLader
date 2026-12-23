@@ -1,0 +1,307 @@
+#pragma once
+
+#if !defined(_WIN64)
+#error VCS entity lifecycle hooks require a 64-bit Windows process.
+#endif
+
+#include <modloader/vcs_x64/entity_registry.hpp>
+#include <modloader/vcs_x64/inline_hook.hpp>
+
+#include <cstring>
+
+namespace modloader { namespace vcs_x64 {
+
+class EntityLifecycleHooks {
+public:
+    explicit EntityLifecycleHooks(EntityRegistry& registry)
+        : registry_(registry) {}
+
+    EntityLifecycleHooks(const EntityLifecycleHooks&) = delete;
+    EntityLifecycleHooks& operator=(const EntityLifecycleHooks&) = delete;
+
+    bool Install(const TargetProfile& profile) {
+        if (IsInstalled() || ActiveHooks() ||
+            !profile.module || !profile.base || !profile.image_size ||
+            !profile.entity_constructor || !profile.entity_destructor)
+            return false;
+
+        profile_ = profile;
+        ActiveHooks() = this;
+        static const std::uint8_t expected_prologue[14] = {
+            0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x57,
+            0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00
+        };
+
+        if (!InstallInlineHook(
+                reinterpret_cast<void*>(profile_.entity_constructor),
+                reinterpret_cast<void*>(&EntityConstructorDetour),
+                expected_prologue, sizeof(expected_prologue),
+                constructor_hook_)) {
+            ActiveHooks() = nullptr;
+            return false;
+        }
+        if (!InstallInlineHook(
+                reinterpret_cast<void*>(profile_.entity_destructor),
+                reinterpret_cast<void*>(&EntityDestructorBodyDetour),
+                expected_prologue, sizeof(expected_prologue),
+                destructor_body_hook_)) {
+            RemoveInlineHook(constructor_hook_);
+            if (!constructor_hook_.installed) ActiveHooks() = nullptr;
+            return false;
+        }
+
+        const ProfiledEntityKind kinds[kVtableCount] = {
+            ProfiledEntityKind::Entity, ProfiledEntityKind::Building,
+            ProfiledEntityKind::Treadable, ProfiledEntityKind::Dummy,
+            ProfiledEntityKind::DummyObject, ProfiledEntityKind::Physical,
+            ProfiledEntityKind::CutsceneObject, ProfiledEntityKind::Object,
+            ProfiledEntityKind::Projectile, ProfiledEntityKind::StingerSegment,
+            ProfiledEntityKind::CivilianPed, ProfiledEntityKind::Ped,
+            ProfiledEntityKind::CopPed, ProfiledEntityKind::EmergencyPed,
+            ProfiledEntityKind::PlayerPed, ProfiledEntityKind::Vehicle,
+            ProfiledEntityKind::Automobile, ProfiledEntityKind::Bike,
+            ProfiledEntityKind::Boat, ProfiledEntityKind::Helicopter,
+            ProfiledEntityKind::Plane, ProfiledEntityKind::Train
+        };
+
+        for (std::size_t i = 0; i < kVtableCount; ++i) {
+            if (!PatchDeletingDestructor(
+                    i, GetProfiledEntityVtable(profile_, kinds[i]))) {
+                Uninstall();
+                return false;
+            }
+        }
+        installed_ = true;
+        return true;
+    }
+
+    bool Uninstall() {
+        bool success = true;
+        for (std::size_t index = patch_count_; index > 0; --index) {
+            VtablePatch& patch = patches_[index - 1];
+            if (!patch.installed) continue;
+            DWORD old_protection = 0;
+            if (!VirtualProtect(patch.slot, sizeof(void*),
+                    PAGE_READWRITE, &old_protection)) {
+                success = false;
+                continue;
+            }
+            void* current = InterlockedCompareExchangePointer(
+                reinterpret_cast<PVOID volatile*>(patch.slot),
+                patch.original, patch.detour);
+            if (current != patch.detour && current != patch.original) {
+                success = false;
+            } else {
+                patch.installed = false;
+            }
+            DWORD ignored = 0;
+            if (!VirtualProtect(patch.slot, sizeof(void*),
+                    old_protection, &ignored))
+                success = false;
+        }
+
+        for (const VtablePatch& patch : patches_)
+            if (patch.installed) return false;
+
+        if (destructor_body_hook_.installed &&
+            !RemoveInlineHook(destructor_body_hook_))
+            success = false;
+        if (constructor_hook_.installed &&
+            !RemoveInlineHook(constructor_hook_))
+            success = false;
+
+        const bool any_hook_remains = destructor_body_hook_.installed ||
+            constructor_hook_.installed;
+        if (!any_hook_remains) {
+            installed_ = false;
+            if (ActiveHooks() == this) ActiveHooks() = nullptr;
+            patch_count_ = 0;
+        }
+        return success && !any_hook_remains;
+    }
+
+    bool IsInstalled() const {
+        if (installed_ || constructor_hook_.installed ||
+            destructor_body_hook_.installed)
+            return true;
+        for (const VtablePatch& patch : patches_)
+            if (patch.installed) return true;
+        return false;
+    }
+
+private:
+    using EntityConstructor = void*(*)(void*);
+    using EntityDestructor = void*(*)(void*);
+    using DeletingDestructor = void*(*)(void*, unsigned int);
+    static constexpr std::size_t kVtableCount = 22;
+
+    struct VtablePatch {
+        std::uintptr_t vtable = 0;
+        void** slot = nullptr;
+        void* original = nullptr;
+        void* detour = nullptr;
+        bool installed = false;
+    };
+
+    static EntityLifecycleHooks*& ActiveHooks() {
+        static EntityLifecycleHooks* hooks = nullptr;
+        return hooks;
+    }
+
+    bool IsExecutableTarget(void* address) const {
+        if (!address) return false;
+        const std::uintptr_t function =
+            reinterpret_cast<std::uintptr_t>(address);
+        if (function < profile_.base ||
+            function - profile_.base >= profile_.image_size)
+            return false;
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(address, &info, sizeof(info)) != sizeof(info) ||
+            info.State != MEM_COMMIT ||
+            info.AllocationBase != profile_.module ||
+            (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0)
+            return false;
+        const DWORD protection = info.Protect & 0xFFu;
+        return protection == PAGE_EXECUTE ||
+            protection == PAGE_EXECUTE_READ ||
+            protection == PAGE_EXECUTE_READWRITE ||
+            protection == PAGE_EXECUTE_WRITECOPY;
+    }
+
+    bool IsScalarDeletingDestructorThunk(void* address) const {
+        if (!IsExecutableTarget(address)) return false;
+        std::uint8_t opcode = 0;
+        std::memcpy(&opcode, address, sizeof(opcode));
+        if (opcode != 0xE9) return false;
+        std::int32_t displacement = 0;
+        std::memcpy(&displacement,
+            static_cast<const std::uint8_t*>(address) + 1,
+            sizeof(displacement));
+        const std::int64_t target64 =
+            static_cast<std::int64_t>(
+                reinterpret_cast<std::uintptr_t>(address)) +
+            5 + displacement;
+        if (target64 < static_cast<std::int64_t>(profile_.base) ||
+            target64 - static_cast<std::int64_t>(profile_.base) >=
+                profile_.image_size)
+            return false;
+        void* target = reinterpret_cast<void*>(
+            static_cast<std::uintptr_t>(target64));
+        if (!IsExecutableTarget(target)) return false;
+        static const std::uint8_t expected_prologue[23] = {
+            0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24,
+            0x08, 0x55, 0x57, 0x48, 0x81, 0xEC, 0xE8, 0x00,
+            0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
+        };
+        return std::memcmp(target, expected_prologue,
+            sizeof(expected_prologue)) == 0;
+    }
+
+    template <std::size_t Index>
+    static void* DeletingDestructorDetour(
+        void* object, unsigned int flags) {
+        EntityLifecycleHooks* self = ActiveHooks();
+        if (!self || !object) return object;
+        self->registry_.Unregister(object);
+        const auto original = reinterpret_cast<DeletingDestructor>(
+            self->patches_[Index].original);
+        return original ? original(object, flags) : object;
+    }
+
+    static void* GetDeletingDestructorDetour(std::size_t index) {
+        switch (index) {
+        case 0: return reinterpret_cast<void*>(&DeletingDestructorDetour<0>);
+        case 1: return reinterpret_cast<void*>(&DeletingDestructorDetour<1>);
+        case 2: return reinterpret_cast<void*>(&DeletingDestructorDetour<2>);
+        case 3: return reinterpret_cast<void*>(&DeletingDestructorDetour<3>);
+        case 4: return reinterpret_cast<void*>(&DeletingDestructorDetour<4>);
+        case 5: return reinterpret_cast<void*>(&DeletingDestructorDetour<5>);
+        case 6: return reinterpret_cast<void*>(&DeletingDestructorDetour<6>);
+        case 7: return reinterpret_cast<void*>(&DeletingDestructorDetour<7>);
+        case 8: return reinterpret_cast<void*>(&DeletingDestructorDetour<8>);
+        case 9: return reinterpret_cast<void*>(&DeletingDestructorDetour<9>);
+        case 10: return reinterpret_cast<void*>(&DeletingDestructorDetour<10>);
+        case 11: return reinterpret_cast<void*>(&DeletingDestructorDetour<11>);
+        case 12: return reinterpret_cast<void*>(&DeletingDestructorDetour<12>);
+        case 13: return reinterpret_cast<void*>(&DeletingDestructorDetour<13>);
+        case 14: return reinterpret_cast<void*>(&DeletingDestructorDetour<14>);
+        case 15: return reinterpret_cast<void*>(&DeletingDestructorDetour<15>);
+        case 16: return reinterpret_cast<void*>(&DeletingDestructorDetour<16>);
+        case 17: return reinterpret_cast<void*>(&DeletingDestructorDetour<17>);
+        case 18: return reinterpret_cast<void*>(&DeletingDestructorDetour<18>);
+        case 19: return reinterpret_cast<void*>(&DeletingDestructorDetour<19>);
+        case 20: return reinterpret_cast<void*>(&DeletingDestructorDetour<20>);
+        case 21: return reinterpret_cast<void*>(&DeletingDestructorDetour<21>);
+        default: return nullptr;
+        }
+    }
+
+    bool PatchDeletingDestructor(std::size_t index, std::uintptr_t vtable) {
+        if (index >= kVtableCount || !vtable) return false;
+        void** slot = reinterpret_cast<void**>(
+            vtable + sizeof(std::uintptr_t));
+        if (!IsReadableRange(slot, sizeof(void*))) return false;
+
+        void* original = nullptr;
+        std::memcpy(&original, slot, sizeof(original));
+        if (!IsScalarDeletingDestructorThunk(original)) return false;
+        void* detour = GetDeletingDestructorDetour(index);
+        if (!detour) return false;
+
+        VtablePatch& patch = patches_[index];
+        patch.vtable = vtable;
+        patch.slot = slot;
+        patch.original = original;
+        patch.detour = detour;
+        patch.installed = false;
+
+        DWORD old_protection = 0;
+        if (!VirtualProtect(slot, sizeof(void*),
+                PAGE_READWRITE, &old_protection))
+            return false;
+        void* observed = InterlockedCompareExchangePointer(
+            reinterpret_cast<PVOID volatile*>(slot), detour, original);
+        if (observed != original) {
+            DWORD ignored = 0;
+            VirtualProtect(slot, sizeof(void*), old_protection, &ignored);
+            patch = VtablePatch{};
+            return false;
+        }
+        patch.installed = true;
+        if (patch_count_ <= index) patch_count_ = index + 1;
+
+        DWORD ignored = 0;
+        return VirtualProtect(slot, sizeof(void*),
+            old_protection, &ignored) != FALSE;
+    }
+
+    static void* EntityConstructorDetour(void* object) {
+        EntityLifecycleHooks* self = ActiveHooks();
+        if (!self) return object;
+        const auto original = reinterpret_cast<EntityConstructor>(
+            self->constructor_hook_.trampoline);
+        void* result = original ? original(object) : object;
+        if (result)
+            self->registry_.RegisterPending(result, GetCurrentThreadId());
+        return result;
+    }
+
+    static void* EntityDestructorBodyDetour(void* object) {
+        EntityLifecycleHooks* self = ActiveHooks();
+        if (!self) return object;
+        self->registry_.Unregister(object);
+        const auto original = reinterpret_cast<EntityDestructor>(
+            self->destructor_body_hook_.trampoline);
+        return original ? original(object) : object;
+    }
+
+    EntityRegistry& registry_;
+    TargetProfile profile_{};
+    InlineHook constructor_hook_{};
+    InlineHook destructor_body_hook_{};
+    VtablePatch patches_[kVtableCount]{};
+    std::size_t patch_count_ = 0;
+    bool installed_ = false;
+};
+
+}} // namespace modloader::vcs_x64

@@ -34,6 +34,8 @@ struct TargetProfile {
     std::uintptr_t gta3_img_pair_loader = 0;
     std::uintptr_t txd_img_directory_loader = 0;
     std::uintptr_t txd_img_archive_loader = 0;
+    std::uintptr_t entity_constructor = 0;
+    std::uintptr_t entity_destructor = 0;
     std::uintptr_t entity_vtable = 0;
     std::uintptr_t building_vtable = 0;
     std::uintptr_t treadable_vtable = 0;
@@ -174,6 +176,110 @@ inline bool HasRuntimeFunction(
         if (function.BeginAddress <= target_rva && target_rva < function.EndAddress) {
             return function.BeginAddress == expected_begin && function.EndAddress == expected_end;
         }
+    }
+    return false;
+}
+
+inline bool HasRuntimeFunctionMetadata(
+    const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt,
+    std::uint32_t expected_begin, std::uint32_t expected_end,
+    std::uint8_t expected_flags, std::uint8_t expected_prolog,
+    std::uint8_t expected_code_count) {
+    if (!HasRuntimeFunction(base, nt, expected_begin,
+            expected_begin, expected_end))
+        return false;
+    const IMAGE_DATA_DIRECTORY& directory =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    const auto* functions = reinterpret_cast<const RUNTIME_FUNCTION*>(
+        base + directory.VirtualAddress);
+    const std::size_t count = directory.Size / sizeof(RUNTIME_FUNCTION);
+    for (std::size_t i = 0; i < count; ++i) {
+        const RUNTIME_FUNCTION& function = functions[i];
+        if (function.BeginAddress != expected_begin ||
+            function.EndAddress != expected_end)
+            continue;
+        if (!RvaRangeValid(function.UnwindData, 4,
+                nt->OptionalHeader.SizeOfImage))
+            return false;
+        const std::uint8_t* unwind = base + function.UnwindData;
+        return (unwind[0] & 0x07u) == 1u &&
+            (unwind[0] >> 3) == expected_flags &&
+            unwind[1] == expected_prolog &&
+            unwind[2] == expected_code_count;
+    }
+    return false;
+}
+
+inline bool HasRuntimeFunctionPrologueMetadata(
+    const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt,
+    std::uint32_t expected_begin, std::uint8_t expected_flags,
+    std::uint8_t expected_prolog, std::uint8_t expected_code_count) {
+    const IMAGE_DATA_DIRECTORY& directory =
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    if (!directory.VirtualAddress ||
+        directory.Size < sizeof(RUNTIME_FUNCTION) ||
+        directory.VirtualAddress >= nt->OptionalHeader.SizeOfImage ||
+        directory.Size > nt->OptionalHeader.SizeOfImage -
+            directory.VirtualAddress)
+        return false;
+    const auto* functions = reinterpret_cast<const RUNTIME_FUNCTION*>(
+        base + directory.VirtualAddress);
+    const std::size_t count = directory.Size / sizeof(RUNTIME_FUNCTION);
+    for (std::size_t i = 0; i < count; ++i) {
+        const RUNTIME_FUNCTION& function = functions[i];
+        if (function.BeginAddress != expected_begin ||
+            function.EndAddress <= expected_begin + expected_prolog ||
+            !RvaRangeValid(function.UnwindData, 4,
+                nt->OptionalHeader.SizeOfImage))
+            continue;
+        const std::uint8_t* unwind = base + function.UnwindData;
+        return (unwind[0] & 0x07u) == 1u &&
+            (unwind[0] >> 3) == expected_flags &&
+            unwind[1] == expected_prolog &&
+            unwind[2] == expected_code_count;
+    }
+    return false;
+}
+
+inline bool HasBaseTypeInHierarchy(
+    const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt,
+    std::uint32_t col_rva, std::uint32_t base_type_descriptor_rva) {
+    if (!RvaRangeValid(col_rva, 24, nt->OptionalHeader.SizeOfImage))
+        return false;
+    std::uint32_t hierarchy_rva = 0;
+    std::memcpy(&hierarchy_rva, base + col_rva + 16,
+        sizeof(hierarchy_rva));
+    if (!RvaRangeValid(hierarchy_rva, 16,
+            nt->OptionalHeader.SizeOfImage))
+        return false;
+    std::uint32_t hierarchy_signature = 0;
+    std::memcpy(&hierarchy_signature, base + hierarchy_rva,
+        sizeof(hierarchy_signature));
+    if (hierarchy_signature != 0) return false;
+    std::uint32_t base_count = 0;
+    std::uint32_t base_array_rva = 0;
+    std::memcpy(&base_count, base + hierarchy_rva + 8,
+        sizeof(base_count));
+    std::memcpy(&base_array_rva, base + hierarchy_rva + 12,
+        sizeof(base_array_rva));
+    if (!base_count || base_count > 64 ||
+        !RvaRangeValid(base_array_rva,
+            static_cast<std::size_t>(base_count) * sizeof(std::uint32_t),
+            nt->OptionalHeader.SizeOfImage))
+        return false;
+    for (std::uint32_t i = 0; i < base_count; ++i) {
+        std::uint32_t descriptor_rva = 0;
+        std::memcpy(&descriptor_rva,
+            base + base_array_rva + i * sizeof(std::uint32_t),
+            sizeof(descriptor_rva));
+        if (!RvaRangeValid(descriptor_rva, sizeof(std::uint32_t),
+                nt->OptionalHeader.SizeOfImage))
+            return false;
+        std::uint32_t type_descriptor_rva = 0;
+        std::memcpy(&type_descriptor_rva, base + descriptor_rva,
+            sizeof(type_descriptor_rva));
+        if (type_descriptor_rva == base_type_descriptor_rva)
+            return true;
     }
     return false;
 }
@@ -498,6 +604,8 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         {"48 89 54 24 10 48 89 4C 24 08 55 57 48 81 EC 48 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 1A 00 00 00 B8 CC CC CC CC F3 AB 48 8B 8C 24 68 01 00 00 48 8B 05 90 51 4A 00 48 33 C5 48 89 85 18 01 00 00 48 8D 0D BE 88 D8 01 E8 26 80 B9 FF 48 8D", 0x819320, 0x819320, 0x8193F2, &TargetProfile::gta3_img_pair_loader},
         {"40 55 57 48 81 EC B8 01 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 36 00 00 00 B8 CC CC CC CC F3 AB 48 8D 0D 40 85 D8 01 E8 A8 7C B9 FF C6 85 B4 00", 0x8196C0, 0x8196C0, 0x8197E8, &TargetProfile::txd_img_directory_loader},
         {"40 55 57 48 81 EC B8 04 00 00 48 8D 6C 24 20 48 8D 7C 24 20 B9 C6 00 00 00 B8 CC CC CC CC F3 AB 48 8B 05 31 47 44 00 48 33 C5 48 89 85 80 04 00", 0x879D90, 0x879D90, 0x87A2D0, &TargetProfile::txd_img_archive_loader},
+        {"48 89 4C 24 08 55 57 48 81 EC E8 00 00 00 48 8D 6C 24 20 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 85 E0 00 00 00 48 83 C0 08 48 8B C8 E8 ?? ?? ?? ?? 90 48 8B 85 E0 00 00 00 48 8D 0D ?? ?? ?? ?? 48 89 08", 0x69F950, 0x69F950, 0x69FDFF, &TargetProfile::entity_constructor},
+        {"48 89 4C 24 08 55 57 48 81 EC E8 00 00 00 48 8D 6C 24 20 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 85 E0 00 00 00 48 8D 0D ?? ?? ?? ?? 48 89 08 48 8B 8D E0 00 00 00 E8 ?? ?? ?? ?? 48 8B 8D E0 00 00 00 E8 ?? ?? ?? ?? 48 8B 85 E0 00 00 00 48 83 C0 08 48 8B C8 E8 ?? ?? ?? ?? 90 48 8D A5 C8 00 00 00 5F 5D C3", 0x69FF30, 0x69FF30, 0x69FF96, &TargetProfile::entity_destructor},
     };
 
     TargetProfile candidate{};
@@ -514,6 +622,12 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
             !detail::HasRuntimeFunction(base, nt, hit, check.function_begin, check.function_end)) return false;
         candidate.*(check.member) = candidate.base + hit;
     }
+
+    if (!detail::HasRuntimeFunctionMetadata(
+            base, nt, 0x69F950, 0x69FDFF, 2, 19, 5) ||
+        !detail::HasRuntimeFunctionMetadata(
+            base, nt, 0x69FF30, 0x69FF96, 3, 19, 5))
+        return false;
 
     const std::uint32_t scm_hit_rva = 0x52328F;
     const std::uint32_t rip_instruction_rva = scm_hit_rva + 9;
@@ -655,6 +769,47 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
                 base, nt, check.vtable_rva, check.col_rva, check.type_descriptor_rva,
                 check.type_name, check.slot_count, check.prefix, 4, check.last_function_rva)) return false;
         candidate.*(check.member) = candidate.base + check.vtable_rva;
+    }
+
+    // All profiled concrete entity types must inherit the validated CEntity
+    // base. This makes the common constructor/destructor lifecycle hooks applicable.
+    const std::uint32_t entity_type_descriptor_rva =
+        vtables[0].type_descriptor_rva;
+    for (const VtableCheck& check : vtables) {
+        if (!detail::HasBaseTypeInHierarchy(
+                base, nt, check.col_rva, entity_type_descriptor_rva))
+            return false;
+    }
+
+    // Every profiled slot 1 is a scalar-deleting-destructor thunk. Resolve
+    // its E9 target and verify the shared x64 ABI prologue and .pdata unwind data.
+    const std::uint8_t deleting_destructor_prologue[] = {
+        0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24,
+        0x08, 0x55, 0x57, 0x48, 0x81, 0xEC, 0xE8, 0x00,
+        0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
+    };
+    for (const VtableCheck& check : vtables) {
+        const std::uint32_t thunk_rva = check.prefix[1];
+        if (!detail::RvaRangeValid(thunk_rva, 5, image_size) ||
+            base[thunk_rva] != 0xE9)
+            return false;
+        std::int32_t displacement = 0;
+        std::memcpy(&displacement, base + thunk_rva + 1,
+            sizeof(displacement));
+        const std::int64_t target_rva64 =
+            static_cast<std::int64_t>(thunk_rva) + 5 + displacement;
+        if (target_rva64 < 0 ||
+            target_rva64 > static_cast<std::int64_t>(image_size))
+            return false;
+        const std::uint32_t target_rva =
+            static_cast<std::uint32_t>(target_rva64);
+        if (!detail::RvaRangeValid(target_rva,
+                sizeof(deleting_destructor_prologue), image_size) ||
+            std::memcmp(base + target_rva, deleting_destructor_prologue,
+                sizeof(deleting_destructor_prologue)) != 0 ||
+            !detail::HasRuntimeFunctionPrologueMetadata(
+                base, nt, target_rva, 0, 23, 5))
+            return false;
     }
 
     output = candidate;

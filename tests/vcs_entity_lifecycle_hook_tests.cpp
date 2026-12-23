@@ -3,7 +3,6 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <limits>
 
 #include <modloader/vcs_x64/entity_lifecycle_hooks.hpp>
 
@@ -59,7 +58,8 @@ void RequireImpl(bool condition, const char* expression, int line) {
     if (!condition) {
         std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\n",
             line, expression);
-        std::abort();
+        std::fflush(stderr);
+        ExitProcess(static_cast<UINT>(line));
     }
 }
 #define Require(expression) RequireImpl((expression), #expression, __LINE__)
@@ -158,7 +158,9 @@ int main() {
         0x48, 0x81, 0xC4, 0xE8, 0x00, 0x00, 0x00, // add rsp, 0E8h
         0x5F,                                     // pop rdi
         0x5D,                                     // pop rbp
-        0xE9, 0x00, 0x00, 0x00, 0x00              // jmp rel32
+        0x48, 0xB8,                               // mov rax, imm64
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0xFF, 0xE0                                // jmp rax
     };
     std::memcpy(destructor_body + sizeof(kDeletingDestructorBody),
         epilogue, sizeof(epilogue));
@@ -166,16 +168,8 @@ int main() {
         destructor_body + sizeof(kDeletingDestructorBody) + 9;
     const std::uintptr_t callback_address =
         reinterpret_cast<std::uintptr_t>(&TestOriginalDeletingDestructor);
-    const std::uintptr_t next_instruction =
-        reinterpret_cast<std::uintptr_t>(callback_jump) + 5;
-    const std::int64_t callback_displacement =
-        static_cast<std::int64_t>(callback_address) -
-        static_cast<std::int64_t>(next_instruction);
-    Require(callback_displacement >= (std::numeric_limits<std::int32_t>::min)() &&
-        callback_displacement <= (std::numeric_limits<std::int32_t>::max)());
-    const std::int32_t callback_rel32 =
-        static_cast<std::int32_t>(callback_displacement);
-    std::memcpy(callback_jump + 1, &callback_rel32, sizeof(callback_rel32));
+    std::memcpy(callback_jump + 2, &callback_address,
+        sizeof(callback_address));
 
     FlushInstructionCache(GetCurrentProcess(), g_test_code,
         sizeof(g_test_code));

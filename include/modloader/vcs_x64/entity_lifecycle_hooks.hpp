@@ -36,17 +36,18 @@ public:
                 reinterpret_cast<void*>(profile_.entity_constructor),
                 reinterpret_cast<void*>(&EntityConstructorDetour),
                 expected_prologue, sizeof(expected_prologue),
-                constructor_hook_)) {
-            ActiveHooks() = nullptr;
+                constructor_hook_) || !constructor_hook_.page_protection_restored) {
+            if (constructor_hook_.installed)
+                RemoveInlineHook(constructor_hook_);
+            if (!constructor_hook_.installed) ActiveHooks() = nullptr;
             return false;
         }
         if (!InstallInlineHook(
                 reinterpret_cast<void*>(profile_.entity_destructor),
                 reinterpret_cast<void*>(&EntityDestructorBodyDetour),
                 expected_prologue, sizeof(expected_prologue),
-                destructor_body_hook_)) {
-            RemoveInlineHook(constructor_hook_);
-            if (!constructor_hook_.installed) ActiveHooks() = nullptr;
+                destructor_body_hook_) || !destructor_body_hook_.page_protection_restored) {
+            Uninstall();
             return false;
         }
 

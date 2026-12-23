@@ -27,6 +27,8 @@ struct InlineHook {
     std::size_t patch_size = 0;
     bool installed = false;
     bool page_protection_restored = false;
+    bool target_restored = false;
+    DWORD original_page_protection = 0;
 };
 
 inline void WriteAbsoluteJump(std::uint8_t* destination, const void* target) {
@@ -118,6 +120,8 @@ inline bool InstallInlineHook(
     hook.trampoline = trampoline;
     std::memcpy(hook.original, expected, patch_size);
     hook.patch_size = patch_size;
+    hook.original_page_protection = old_protection;
+    hook.target_restored = false;
     hook.installed = true;
     hook.page_protection_restored = protection_restored;
     return true;
@@ -125,39 +129,57 @@ inline bool InstallInlineHook(
 
 inline bool RemoveInlineHook(InlineHook& hook) {
     if (!hook.installed || !hook.target || !hook.detour || !hook.trampoline ||
-        hook.patch_size < kAbsoluteJumpSize || hook.patch_size > kMaxInlinePatchSize)
+        hook.patch_size < kAbsoluteJumpSize || hook.patch_size > kMaxInlinePatchSize ||
+        hook.original_page_protection == 0)
         return false;
 
-    DWORD old_protection = 0;
+    DWORD current_protection = 0;
     if (!VirtualProtect(hook.target, hook.patch_size,
-            PAGE_EXECUTE_READWRITE, &old_protection))
+            PAGE_EXECUTE_READWRITE, &current_protection))
         return false;
 
-    std::uint8_t expected_patch[kMaxInlinePatchSize]{};
-    std::memset(expected_patch, 0x90, hook.patch_size);
-    WriteAbsoluteJump(expected_patch, hook.detour);
-    if (std::memcmp(hook.target, expected_patch, hook.patch_size) != 0) {
-        DWORD ignored = 0;
-        hook.page_protection_restored = VirtualProtect(
-            hook.target, hook.patch_size, old_protection, &ignored) != FALSE;
-        return false;
+    if (!hook.target_restored) {
+        std::uint8_t expected_patch[kMaxInlinePatchSize]{};
+        std::memset(expected_patch, 0x90, hook.patch_size);
+        WriteAbsoluteJump(expected_patch, hook.detour);
+        if (std::memcmp(hook.target, expected_patch, hook.patch_size) != 0) {
+            DWORD ignored = 0;
+            hook.page_protection_restored = VirtualProtect(
+                hook.target, hook.patch_size, current_protection, &ignored) != FALSE;
+            return false;
+        }
+
+        std::memcpy(hook.target, hook.original, hook.patch_size);
+        FlushInstructionCache(GetCurrentProcess(), hook.target, hook.patch_size);
+        hook.target_restored = true;
     }
 
-    std::memcpy(hook.target, hook.original, hook.patch_size);
-    FlushInstructionCache(GetCurrentProcess(), hook.target, hook.patch_size);
-
+    // Restore the protection captured before the first patch, not the
+    // temporary protection observed during removal. The latter may already
+    // be PAGE_EXECUTE_READWRITE after a failed restore during installation.
     DWORD ignored = 0;
-    hook.page_protection_restored = VirtualProtect(
-        hook.target, hook.patch_size, old_protection, &ignored) != FALSE;
+    if (!VirtualProtect(hook.target, hook.patch_size,
+            hook.original_page_protection, &ignored)) {
+        hook.page_protection_restored = false;
+        // Keep the hook record and trampoline alive so Uninstall can retry.
+        // The target bytes are already original, so the retry skips patch
+        // comparison and only completes protection/resource cleanup.
+        return false;
+    }
+    hook.page_protection_restored = true;
+
+    if (!VirtualFree(hook.trampoline, 0, MEM_RELEASE))
+        return false;
 
     hook.installed = false;
-    const bool trampoline_freed =
-        VirtualFree(hook.trampoline, 0, MEM_RELEASE) != FALSE;
     hook.target = nullptr;
     hook.detour = nullptr;
     hook.trampoline = nullptr;
     hook.patch_size = 0;
-    return hook.page_protection_restored && trampoline_freed;
+    hook.original_page_protection = 0;
+    hook.target_restored = false;
+    std::memset(hook.original, 0, sizeof(hook.original));
+    return true;
 }
 
 } // namespace vcs_x64

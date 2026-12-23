@@ -86,6 +86,10 @@ int main() {
         executable[kAbsoluteJumpSize] = 0xC3; // ret
         FlushInstructionCache(GetCurrentProcess(), executable,
             kAbsoluteJumpSize + 1);
+        DWORD executable_old_protection = 0;
+        Require(VirtualProtect(executable, 0x1000, PAGE_EXECUTE_READ,
+            &executable_old_protection) != FALSE,
+            "Could not make trampoline test target read/execute.");
 
         InlineHook executable_hook;
         const bool executable_installed = InstallInlineHook(
@@ -97,10 +101,22 @@ int main() {
             using TestFunction = int(*)();
             const auto trampoline_function =
                 reinterpret_cast<TestFunction>(executable_hook.trampoline);
+            Require(executable_hook.original_page_protection == PAGE_EXECUTE_READ,
+                "Hook did not remember the target's original page protection.");
+            MEMORY_BASIC_INFORMATION installed_memory{};
+            Require(VirtualQuery(executable, &installed_memory,
+                sizeof(installed_memory)) == sizeof(installed_memory) &&
+                (installed_memory.Protect & 0xFFu) == PAGE_EXECUTE_READ,
+                "Hook installation did not restore the target's read/execute protection.");
             Require(trampoline_function() == 42,
                 "Executable trampoline did not preserve original function behavior.");
             Require(RemoveInlineHook(executable_hook),
                 "Could not remove executable trampoline test hook.");
+            MEMORY_BASIC_INFORMATION removed_memory{};
+            Require(VirtualQuery(executable, &removed_memory,
+                sizeof(removed_memory)) == sizeof(removed_memory) &&
+                (removed_memory.Protect & 0xFFu) == PAGE_EXECUTE_READ,
+                "Hook removal did not preserve the target's original page protection.");
             const auto original_function =
                 reinterpret_cast<TestFunction>(executable);
             Require(original_function() == 42,

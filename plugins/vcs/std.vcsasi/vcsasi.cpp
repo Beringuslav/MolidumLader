@@ -10,6 +10,7 @@
 #pragma warning(pop)
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/overlay_draw_list.hpp>
 #include <modloader/vcs_bridge/entity_api.hpp>
 
 #include <modloader/vcsfs_shared_api.hpp>
@@ -5257,7 +5258,7 @@ bool BridgeRpcServiceOverlayCreateTexture(
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
-    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    vcsml_bridge::overlay::DrawTextureHandle texture{};
     if (!g_overlay_texture_store.Create(overlay, worker->overlay_owner_id,
             worker->overlay_owner_generation, width, height, texture)) {
         status = vcsml_bridge::rpc::StatusBusy;
@@ -5300,7 +5301,7 @@ bool BridgeRpcServiceOverlayWriteTexture(
     modloader::vcs_x64::overlay::OverlayHandle overlay{};
     overlay.token = overlay_token;
     overlay.generation = overlay_generation;
-    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    vcsml_bridge::overlay::DrawTextureHandle texture{};
     texture.token = texture_token;
     texture.generation = texture_generation;
     OverlayServiceLock service_lock;
@@ -5333,7 +5334,7 @@ bool BridgeRpcServiceOverlayDestroyTexture(
     modloader::vcs_x64::overlay::OverlayHandle overlay{};
     overlay.token = overlay_token;
     overlay.generation = overlay_generation;
-    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    vcsml_bridge::overlay::DrawTextureHandle texture{};
     texture.token = texture_token;
     texture.generation = texture_generation;
     OverlayServiceLock service_lock;

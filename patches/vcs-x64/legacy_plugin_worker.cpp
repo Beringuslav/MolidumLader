@@ -15,6 +15,7 @@ SRWLOCK g_shared_session_lock = SRWLOCK_INIT;
 std::weak_ptr<LegacyPluginWorkerSession> g_shared_session;
 std::string g_shared_session_key;
 volatile LONG g_worker_sequence = 0;
+bool WriteExactHandle(HANDLE handle, const void* data, DWORD size);
 struct HostServiceEntry {
     LegacyHostServiceHandler handler = nullptr;
     void* context = nullptr;

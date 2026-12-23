@@ -223,8 +223,17 @@ uint32_t __cdecl WorkerInvokeHostService(
         return HostServiceStatusTransportFailure;
     HostServiceResponse result{};
     std::memcpy(&result, response.data(), sizeof(result));
-    if (result.output_size != response.size() - sizeof(result))
+    const uint32_t received_output_size = static_cast<uint32_t>(
+        response.size() - sizeof(result));
+    if (result.status == HostServiceStatusSuccess) {
+        if (result.output_size != received_output_size)
+            return HostServiceStatusTransportFailure;
+    } else if (result.status == HostServiceStatusBufferTooSmall) {
+        if (received_output_size != 0 || result.output_size <= output_capacity)
+            return HostServiceStatusTransportFailure;
+    } else if (received_output_size != 0 || result.output_size != 0) {
         return HostServiceStatusTransportFailure;
+    }
     *inout_output_size = result.output_size;
     if (result.status != HostServiceStatusSuccess) return result.status;
     if (result.output_size > output_capacity ||

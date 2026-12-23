@@ -20,11 +20,18 @@ int OnStartup(modloader_plugin_t* data) {
         data->loader->_rsvc);
     const uint32_t service_input = 0x13572468u;
     uint32_t service_output = 0;
-    uint32_t service_output_size = sizeof(service_output);
+    uint32_t service_output_size = 1;
     if (!host_api || host_api->struct_size < sizeof(VCSML_LegacyHostAPI) ||
         host_api->abi_version != VCSML_LEGACY_HOST_API_VERSION ||
         !host_api->invoke_service ||
         host_api->invoke_service(0x4D4C0001u, &service_input,
+            sizeof(service_input), &service_output, &service_output_size) !=
+            VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL ||
+        service_output_size != sizeof(service_output))
+        return 1;
+
+    service_output_size = sizeof(service_output);
+    if (host_api->invoke_service(0x4D4C0001u, &service_input,
             sizeof(service_input), &service_output, &service_output_size) !=
             VCSML_LEGACY_HOST_SERVICE_SUCCESS ||
         service_output_size != sizeof(service_output) ||

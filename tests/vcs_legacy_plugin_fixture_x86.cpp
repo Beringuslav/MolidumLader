@@ -10,7 +10,8 @@ const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath ||
-        !data->loader->CreateSharedData) return 1;
+        !data->loader->CreateSharedData ||
+        !data->loader->has_game_started || !data->loader->has_game_loaded) return 1;
     modloader_shdata_t* shared =
         data->loader->CreateSharedData("MolidumLader.LegacyWorker.SharedData");
     if (!shared) return 1;

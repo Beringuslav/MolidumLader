@@ -388,6 +388,21 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
         if (plugin.Update) plugin.Update(&plugin);
         return result;
     }
+    if (request.operation == OperationSetGameState) {
+        if (!trailing) {
+            result.status = StatusInvalidMessage;
+            return result;
+        }
+        GameStateRecord state{};
+        std::memcpy(&state, trailing, sizeof(state));
+        if (state.has_game_started > 1 || state.has_game_loaded > 1) {
+            result.status = StatusInvalidMessage;
+            return result;
+        }
+        g_loader.has_game_started = state.has_game_started;
+        g_loader.has_game_loaded = state.has_game_loaded;
+        return result;
+    }
 
     modloader::file file{};
     modloader::mod parent{};
@@ -493,7 +508,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         // Execute/BuildFile receives the complete file-record-plus-path block.
         // Passing only the path suffix makes the worker decode path bytes as a FileRecord.
         CallbackResult result = Execute(request,
-            request.file_record_size ? trailing : nullptr);
+            request.trailing_data_size ? trailing : nullptr);
         if (!SendResponse(header, &result, sizeof(result))) break;
     }
 

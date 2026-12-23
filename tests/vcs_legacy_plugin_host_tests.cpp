@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     modloader_plugin_t proxy{};
     proxy.pThis = &proxy;
     LegacyPluginWorker::Bind(&proxy, worker);
+    LegacyPluginWorker::BroadcastGameState(true, true);
     proxy.GetAuthor = &LegacyPluginWorker::ProxyGetAuthor;
     proxy.GetVersion = &LegacyPluginWorker::ProxyGetVersion;
     proxy.OnStartup = &LegacyPluginWorker::ProxyStartup;

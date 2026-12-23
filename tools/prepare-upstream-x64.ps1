@@ -380,8 +380,11 @@ $newTickMarker = @'
 #ifdef MODLOADER_VCS_X64
 void Loader::TickVcs()
 {
-    if (this->bRunning)
+    if (this->bRunning) {
         this->Tick();
+        modloader::vcs_legacy_plugin::LegacyPluginWorker::BroadcastGameState(
+            this->has_game_started != 0, this->has_game_loaded != 0);
+    }
 }
 #endif
 

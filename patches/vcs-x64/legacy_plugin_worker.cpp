@@ -209,6 +209,30 @@ public:
         return Request(plugin_id, OperationUnloadPlugin, nullptr, nullptr, result);
     }
 
+    bool SetGameState(uint64_t plugin_id, bool has_game_started, bool has_game_loaded) {
+        if (!plugin_id) return false;
+        std::lock_guard<std::mutex> guard(io_mutex_);
+        const uint8_t started = has_game_started ? 1u : 0u;
+        const uint8_t loaded = has_game_loaded ? 1u : 0u;
+        if (game_state_initialized_ && last_game_started_ == started &&
+            last_game_loaded_ == loaded)
+            return true;
+
+        const GameStateRecord state{started, loaded};
+        const std::string payload(reinterpret_cast<const char*>(&state), sizeof(state));
+        std::vector<unsigned char> response;
+        if (!ExchangeLocked(OperationSetGameState, plugin_id, nullptr, &payload,
+                response, nullptr) || response.size() != sizeof(CallbackResult))
+            return false;
+        CallbackResult result{};
+        std::memcpy(&result, response.data(), sizeof(result));
+        if (result.status != StatusSuccess) return false;
+        last_game_started_ = started;
+        last_game_loaded_ = loaded;
+        game_state_initialized_ = true;
+        return true;
+    }
+
 private:
     LegacyPluginWorkerSession() = default;
 
@@ -357,6 +381,9 @@ private:
     HANDLE process_ = nullptr;
     uint64_t request_id_ = 1;
     std::mutex io_mutex_;
+    bool game_state_initialized_ = false;
+    uint8_t last_game_started_ = 0;
+    uint8_t last_game_loaded_ = 0;
 };
 
 namespace {
@@ -482,6 +509,31 @@ int LegacyPluginWorker::UninstallFile(const modloader_file_t* file) {
 void LegacyPluginWorker::Update() {
     CallbackResult result{};
     Request(OperationUpdate, nullptr, nullptr, result);
+}
+
+void LegacyPluginWorker::SetGameState(bool has_game_started, bool has_game_loaded) {
+    if (session_)
+        session_->SetGameState(plugin_id_, has_game_started, has_game_loaded);
+}
+
+void LegacyPluginWorker::BroadcastGameState(bool has_game_started, bool has_game_loaded) {
+    std::vector<std::shared_ptr<LegacyPluginWorker>> workers;
+    AcquireSRWLockShared(&g_bound_workers_lock);
+    workers.reserve(g_bound_workers.size());
+    for (const auto& entry : g_bound_workers)
+        if (entry.second) workers.push_back(entry.second);
+    ReleaseSRWLockShared(&g_bound_workers_lock);
+
+    std::vector<LegacyPluginWorkerSession*> notified_sessions;
+    for (const auto& worker : workers) {
+        if (!worker || !worker->session_) continue;
+        LegacyPluginWorkerSession* session = worker->session_.get();
+        if (std::find(notified_sessions.begin(), notified_sessions.end(), session) !=
+            notified_sessions.end())
+            continue;
+        notified_sessions.push_back(session);
+        worker->SetGameState(has_game_started, has_game_loaded);
+    }
 }
 
 void LegacyPluginWorker::Bind(modloader_plugin_t* plugin,

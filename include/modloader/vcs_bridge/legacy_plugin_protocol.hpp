@@ -28,7 +28,8 @@ enum Operation : uint32_t {
     OperationInstallFile = 6,
     OperationReinstallFile = 7,
     OperationUninstallFile = 8,
-    OperationUpdate = 9
+    OperationUpdate = 9,
+    OperationSetGameState = 10
 };
 
 enum Status : uint32_t {
@@ -100,6 +101,11 @@ struct CallbackResult {
     uint64_t behaviour;
 };
 
+struct GameStateRecord {
+    uint8_t has_game_started;
+    uint8_t has_game_loaded;
+};
+
 struct PluginInfoPrefix {
     uint8_t major;
     uint8_t minor;
@@ -120,6 +126,7 @@ static_assert(sizeof(HelloPayload) == 8, "legacy plugin hello ABI mismatch");
 static_assert(sizeof(RequestPayload) == 24, "legacy plugin request ABI mismatch");
 static_assert(sizeof(FileRecord) == 64, "legacy plugin file record ABI mismatch");
 static_assert(sizeof(CallbackResult) == 16, "legacy plugin callback result ABI mismatch");
+static_assert(sizeof(GameStateRecord) == 2, "legacy plugin game-state ABI mismatch");
 static_assert(sizeof(PluginInfoPrefix) == 32, "legacy plugin info prefix ABI mismatch");
 
 inline bool IsKnownKind(uint16_t kind) {
@@ -148,7 +155,7 @@ inline bool ValidateFileRecord(const FileRecord& file, uint32_t trailing_bytes) 
     return true;
 }
 inline bool ValidateRequest(const RequestPayload& request, uint32_t payload_size) {
-    if (request.operation < OperationLoadPlugin || request.operation > OperationUpdate ||
+    if (request.operation < OperationLoadPlugin || request.operation > OperationSetGameState ||
         request.flags != 0) return false;
     if (request.operation == OperationLoadPlugin) {
         return request.plugin_id == 0 && request.file_record_size == 0 &&
@@ -156,6 +163,11 @@ inline bool ValidateRequest(const RequestPayload& request, uint32_t payload_size
             sizeof(RequestPayload) + request.trailing_data_size == payload_size;
     }
     if (request.plugin_id == 0) return false;
+    if (request.operation == OperationSetGameState) {
+        return request.plugin_id != 0 && request.file_record_size == 0 &&
+            request.trailing_data_size == sizeof(GameStateRecord) &&
+            sizeof(RequestPayload) + request.trailing_data_size == payload_size;
+    }
     if (request.operation >= OperationGetBehaviour &&
         request.operation <= OperationUninstallFile) {
         return request.file_record_size == sizeof(FileRecord) &&

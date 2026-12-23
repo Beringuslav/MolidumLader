@@ -244,3 +244,12 @@ Third-party plugins are external copyrighted works. Static inspection may be use
 ## 9. Current conclusion
 
 The bridge foundation is real and useful, but it is not yet a transparent compatibility runtime for legacy x86 engine plugins. The project goal remains support for representative engine-dependent mods, including vehicle/physics and graphics/rendering plugins. The next milestone is to audit the VCS renderer, window/input ownership and engine profiles before implementing read-only semantic APIs, renderer/resource translation, shared in-game overlays and safe host-owned hooks. Mutating physics and rendering paths follow only after their target semantics and execution contexts are verified.
+
+
+## Verified target binary and entity layout notes
+
+The supplied `gta_vcs.exe` was inspected directly. Its PE32+ image matches the target profile's machine, timestamp, image size and entry point checks. The SHA-256 observed during this audit is `e8805d4fbb57817c6f020e9368e079344eae70d9c0323878696f123d7b4f88b7`.
+
+The `CEntity` constructor at RVA `0x69F950` writes the profiled `CEntity` vtable and initializes the 32-bit flag words at `+0x60` and `+0x64`, the signed 16-bit field at `+0x6C` to `-1`, and pointer-sized fields at `+0x58` and `+0x70` to null. The virtual teardown path reads the signed field at `+0x6C` and sends it through the model-info lookup/release path, independently corroborating that it is the model index. Other fields and flag bits remain unnamed until their use sites are identified. These observations are not a complete `CEntity` layout and must not be used to write into game objects.
+
+The entity helper layer now checks readable memory before inspecting an object vptr and provides a read-only model-index accessor for exact profiled entity vtables. This is only a defensive read primitive: `VirtualQuery` does not provide an engine-owned reference or prevent the game from destroying an object concurrently. Callers must still use a stable object on a safe game thread. No unverified flag meanings, field names, or virtual method signatures are exposed.

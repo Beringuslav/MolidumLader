@@ -66,6 +66,8 @@ volatile LONG g_menu_state_text_calls = 0;
 volatile LONG g_menu_input_diagnostic_count = 0;
 modloader::vcs_x64::VcsGameLifecycleProfile g_game_lifecycle{};
 volatile LONG g_game_lifecycle_resolution_state = 0;
+volatile LONG g_last_logged_game_started = -1;
+volatile LONG g_last_logged_game_loaded = -1;
 
 void WriteVcsMenuDiagnostic(const char* message) {
     FILE* file = nullptr;
@@ -266,11 +268,17 @@ void UpdateVcsGameLifecycle() {
             GetModuleHandleW(nullptr), g_game_lifecycle);
         InterlockedExchange(&g_game_lifecycle_resolution_state, resolved ? 2 : -1);
         if (resolved) {
-            OutputDebugStringA(g_game_lifecycle.get_player_ped
-                ? "VCS-ModLoader: game lifecycle state and player readiness resolved.\\n"
-                : "VCS-ModLoader: game lifecycle state resolved; player readiness unavailable.\\n");
+            const char* message = g_game_lifecycle.get_player_ped
+                ? "VCS game lifecycle adapter resolved; player readiness is available."
+                : "VCS game lifecycle adapter resolved; player readiness is unavailable.";
+            OutputDebugStringA(message);
+            OutputDebugStringA("\n");
+            if (loader.Log) loader.Log("%s", message);
         } else {
-            OutputDebugStringA("VCS-ModLoader: game lifecycle signatures did not resolve; original plugin state flags remain false.\\n");
+            const char* message = "VCS game lifecycle signatures did not resolve; original plugin state flags remain false.";
+            OutputDebugStringA(message);
+            OutputDebugStringA("\n");
+            if (loader.Log) loader.Log("Warning: %s", message);
         }
         resolution = resolved ? 2 : -1;
     }
@@ -289,6 +297,17 @@ void UpdateVcsGameLifecycle() {
     }
     loader.has_game_started = flags.has_game_started ? 1 : 0;
     loader.has_game_loaded = flags.has_game_loaded ? 1 : 0;
+
+    const LONG started = flags.has_game_started ? 1 : 0;
+    const LONG loaded = flags.has_game_loaded ? 1 : 0;
+    const LONG previous_started = InterlockedExchange(
+        &g_last_logged_game_started, started);
+    const LONG previous_loaded = InterlockedExchange(
+        &g_last_logged_game_loaded, loaded);
+    if (loader.Log && (previous_started != started || previous_loaded != loaded)) {
+        loader.Log("VCS game lifecycle: has_game_started=%ld, has_game_loaded=%ld",
+            started, loaded);
+    }
 }
 
 template <typename Fn>

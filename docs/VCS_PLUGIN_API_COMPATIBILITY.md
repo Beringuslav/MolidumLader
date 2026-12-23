@@ -45,6 +45,14 @@ The public VCS plugin API does not define a standard shutdown callback. A plugin
 
 Ordinary native ASI modules retain the existing Mod Loader unload/reinstall path. DLLs loaded as dependencies of a plugin remain associated with the owning module's path context and are tracked by the dependency notification mechanism. If the parent ASI is removed while another loaded module still references one of its dependencies, the path context is retained until that dependency unloads; this prevents the still-loaded dependency's IAT redirects from outliving their context.
 
+## Original Mod Loader plugin API on x86
+
+The original Mod Loader plugin callback contract remains in use for legacy x86 plugin DLLs. The x86 worker supplies the original `modloader_t` interface, including `Log`, `vLog`, `Error`, shared-data functions, game paths, and the original plugin lifecycle callbacks. All legacy plugin DLLs attached to one game session share the same x86 worker process; therefore they retain shared-data visibility and ordinary in-process `LoadLibrary` / `GetModuleHandle` / `GetProcAddress` relationships with one another.
+
+The original `has_game_started` and `has_game_loaded` fields are synchronized from the VCS x64 game-state profile. The adapter reports the game as started from the frontend state onward and as loaded only after the playing-game state, the game's not-loaded flag, and player-ped availability agree. State transitions are written to the main `modloader.log` so live-game validation can distinguish menu, loading, and active gameplay.
+
+This preserves the original plugin API within the legacy x86 plugin group. It does not make an x86 plugin able to inspect arbitrary modules or pointers in the separate x64 game process; those dependencies still require a declared host adapter or a native x64 implementation.
+
 ## x86 boundary
 
 This API integration is native x64 only. It does not make an arbitrary x86 ASI/DLL executable inside the VCS process. The separate x86 bridge still requires its explicit bridge ABI; legacy x86 modules that directly call GTA III/VC/SA engine addresses need a matching x86 runtime adapter or a native x64 port. The bridge worker is a separate 32-bit process and exposes game operations through VCSML bridge ABI v1; it is not a transparent 32-bit loader or an automatic thunk for arbitrary 32-bit pointers, hard-coded engine addresses, or inline hooks. A module must be built for that bridge ABI (or have a plugin-specific adapter) before it can be accepted.

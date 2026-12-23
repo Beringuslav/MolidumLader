@@ -51,6 +51,18 @@ enum Status : uint32_t {
 enum FileFlags : uint32_t {
     FileFlagDirectory = 1u << 0
 };
+
+enum PluginCallbackFlags : uint32_t {
+    CallbackGetAuthor = 1u << 0,
+    CallbackGetVersion = 1u << 1,
+    CallbackStartup = 1u << 2,
+    CallbackShutdown = 1u << 3,
+    CallbackGetBehaviour = 1u << 4,
+    CallbackInstallFile = 1u << 5,
+    CallbackReinstallFile = 1u << 6,
+    CallbackUninstallFile = 1u << 7,
+    CallbackUpdate = 1u << 8
+};
 static const uint32_t kKnownFileFlags = FileFlagDirectory;
 
 #pragma pack(push, 1)
@@ -87,7 +99,7 @@ struct FileRecord {
     uint32_t mod_relative_offset;
     uint32_t filename_offset;
     uint32_t extension_offset;
-    uint32_t reserved;
+    uint32_t hash;
     uint64_t mod_id;
     uint32_t mod_priority;
     uint32_t reserved2;
@@ -108,6 +120,7 @@ struct PluginInfoPrefix {
     uint8_t revision;
     uint8_t reserved;
     int32_t priority;
+    uint32_t callback_flags;
     uint32_t name_size;
     uint32_t author_size;
     uint32_t version_size;
@@ -121,7 +134,7 @@ static_assert(sizeof(HelloPayload) == 8, "legacy plugin hello ABI mismatch");
 static_assert(sizeof(RequestPayload) == 16, "legacy plugin request ABI mismatch");
 static_assert(sizeof(FileRecord) == 64, "legacy plugin file record ABI mismatch");
 static_assert(sizeof(CallbackResult) == 16, "legacy plugin callback result ABI mismatch");
-static_assert(sizeof(PluginInfoPrefix) == 28, "legacy plugin info prefix ABI mismatch");
+static_assert(sizeof(PluginInfoPrefix) == 32, "legacy plugin info prefix ABI mismatch");
 
 inline bool IsKnownKind(uint16_t kind) {
     return kind >= MessageHello && kind <= MessageError;
@@ -142,7 +155,7 @@ inline bool ValidateHeader(const MessageHeader& header) {
 }
 
 inline bool ValidateFileRecord(const FileRecord& file, uint32_t trailing_bytes) {
-    if ((file.flags & ~kKnownFileFlags) != 0 || file.reserved != 0 ||
+    if ((file.flags & ~kKnownFileFlags) != 0 ||
         file.reserved2 != 0 || file.path_size == 0 ||
         file.path_size > kMaxPathBytes || file.path_size != trailing_bytes)
         return false;

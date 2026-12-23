@@ -39,6 +39,7 @@ int main() {
 
     FileRecord file{};
     file.path_size = 12;
+    file.hash = 0x12345678u;
     file.mod_relative_offset = 4;
     file.filename_offset = 8;
     file.extension_offset = 11;
@@ -54,8 +55,12 @@ int main() {
     info.version_size = 4;
     info.extension_count = 2;
     info.extension_bytes = 16;
+    info.callback_flags = CallbackStartup | CallbackShutdown |
+        CallbackGetBehaviour | CallbackInstallFile | CallbackUpdate;
     if (!ValidatePluginInfo(info))
         return Fail("valid plugin metadata rejected");
+    if ((info.callback_flags & CallbackGetBehaviour) == 0)
+        return Fail("plugin callback flags were not retained");
     info.extension_count = kMaxExtensionCount + 1;
     if (ValidatePluginInfo(info))
         return Fail("excessive extension count accepted");

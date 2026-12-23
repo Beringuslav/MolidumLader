@@ -12,15 +12,6 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_bridge/entity_api.hpp>
 
-static_assert(VCSML_ENTITY_KIND_ENTITY ==
-    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Entity),
-    "x86 entity API kind values must match the VCS target profile");
-static_assert(VCSML_ENTITY_KIND_VEHICLE ==
-    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Vehicle),
-    "x86 vehicle kind value must match the VCS target profile");
-static_assert(VCSML_ENTITY_KIND_TRAIN ==
-    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Train),
-    "x86 train kind value must match the VCS target profile");
 #include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
@@ -35,6 +26,16 @@ static_assert(VCSML_ENTITY_KIND_TRAIN ==
 #include <modloader/vcs_x64/overlay_draw_list_store.hpp>
 #include <modloader/vcs_x64/overlay_d3d9_renderer.hpp>
 #include <d3d9.h>
+
+static_assert(VCSML_ENTITY_KIND_ENTITY ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Entity),
+    "x86 entity API kind values must match the VCS target profile");
+static_assert(VCSML_ENTITY_KIND_VEHICLE ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Vehicle),
+    "x86 vehicle kind value must match the VCS target profile");
+static_assert(VCSML_ENTITY_KIND_TRAIN ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Train),
+    "x86 train kind value must match the VCS target profile");
 
 #include <intrin.h>
 

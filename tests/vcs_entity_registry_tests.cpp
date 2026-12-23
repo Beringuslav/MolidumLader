@@ -45,6 +45,13 @@ int main() {
     assert(registry.TryGetModelIndex(profile, first_handle, model_index));
     assert(model_index == expected_model_index);
 
+    ProfiledEntityKind basic_kind = ProfiledEntityKind::Unknown;
+    std::int16_t basic_model_index = -1;
+    assert(registry.TryGetBasicInfo(
+        profile, first_handle, basic_kind, basic_model_index));
+    assert(basic_kind == ProfiledEntityKind::Entity);
+    assert(basic_model_index == expected_model_index);
+
     EntityHandleSnapshot snapshot[2]{};
     assert(registry.CopySnapshot(snapshot, 2) == 1);
     assert(snapshot[0].handle == first_handle);
@@ -94,6 +101,16 @@ int main() {
     EntityHandle collision_handle_c = 0;
     assert(registry.TryGetHandle(collision_objects[1], collision_handle_b));
     assert(registry.TryGetHandle(collision_objects[2], collision_handle_c));
+    EntityHandleSnapshot first_page[1]{};
+    EntityHandleSnapshot second_page[1]{};
+    std::size_t next_cursor = 0;
+    assert(registry.CopySnapshotPage(first_page, 1, 0, next_cursor) == 1);
+    assert(next_cursor > 0);
+    std::size_t final_cursor = 0;
+    assert(registry.CopySnapshotPage(
+        second_page, 1, next_cursor, final_cursor) == 1);
+    assert(final_cursor == 0);
+    assert(first_page[0].handle != second_page[0].handle);
     assert(registry.Unregister(collision_objects[1]));
     assert(registry.Unregister(collision_objects[2]));
     assert(registry.ActiveCount() == 0);

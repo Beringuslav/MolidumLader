@@ -1,4 +1,5 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/entity_api.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -558,7 +559,11 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceOverlayRegister) &&
             IsServiceMethod(ServiceOverlayPollInput) &&
             IsServiceMethod(ServiceOverlaySubmitDrawList) &&
-            !IsServiceMethod(ServiceOverlaySubmitDrawList + 1),
+            IsServiceMethod(ServiceEntitySnapshot) &&
+            IsServiceMethod(ServiceEntityGetBasicInfo) &&
+            !IsServiceMethod(ServiceEntityGetBasicInfo + 1) &&
+            IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
+            !IsOverlayServiceMethod(ServiceEntitySnapshot),
             "service method range must match the declared service registry"))
         return false;
     if (!Check(FindServiceSchema(ServiceOverlayRegister) != nullptr &&
@@ -566,8 +571,61 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceOverlaySetInputCapture) != nullptr &&
             FindServiceSchema(ServiceOverlayUnregister) != nullptr &&
             FindServiceSchema(ServiceOverlayPollInput) != nullptr &&
-            FindServiceSchema(ServiceOverlaySubmitDrawList) != nullptr,
-            "overlay lifecycle services must expose typed schemas"))
+            FindServiceSchema(ServiceOverlaySubmitDrawList) != nullptr &&
+            FindServiceSchema(ServiceEntitySnapshot) != nullptr &&
+            FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr,
+            "overlay and entity services must expose typed schemas"))
+        return false;
+
+    unsigned char entity_arguments[128] = {};
+    uint32_t entity_argument_size = 0;
+    const uint32_t entity_cursor = 0;
+    const uint32_t entity_page_size = 32;
+    AppendSchemaTestValue(entity_arguments, entity_argument_size, 1,
+        ValueUInt32, &entity_cursor, sizeof(entity_cursor));
+    AppendSchemaTestValue(entity_arguments, entity_argument_size, 2,
+        ValueUInt32, &entity_page_size, sizeof(entity_page_size));
+    if (!Check(ValidateServiceArguments(ServiceEntitySnapshot,
+            entity_arguments, entity_argument_size),
+            "entity snapshot schema should accept cursor and page size"))
+        return false;
+
+    unsigned char entity_results[128] = {};
+    uint32_t entity_result_size = 0;
+    const uint32_t entity_next_cursor = 0;
+    const uint32_t entity_count = 1;
+    unsigned char entity_entry[kEntitySnapshotWireEntrySize] = {};
+    AppendSchemaTestValue(entity_results, entity_result_size, 1,
+        ValueUInt32, &entity_next_cursor, sizeof(entity_next_cursor));
+    AppendSchemaTestValue(entity_results, entity_result_size, 2,
+        ValueUInt32, &entity_count, sizeof(entity_count));
+    AppendSchemaTestValue(entity_results, entity_result_size, 3,
+        ValueBytes, entity_entry, sizeof(entity_entry));
+    if (!Check(ValidateServiceResults(ServiceEntitySnapshot,
+            entity_results, entity_result_size),
+            "entity snapshot result schema should accept a packed handle page"))
+        return false;
+
+    const uint64_t entity_handle = 0x1122334455667788ull;
+    unsigned char entity_info_arguments[64] = {};
+    uint32_t entity_info_argument_size = 0;
+    AppendSchemaTestValue(entity_info_arguments, entity_info_argument_size, 1,
+        ValueUInt64, &entity_handle, sizeof(entity_handle));
+    if (!Check(ValidateServiceArguments(ServiceEntityGetBasicInfo,
+            entity_info_arguments, entity_info_argument_size),
+            "entity basic-info schema should accept an opaque 64-bit handle"))
+        return false;
+    unsigned char entity_info_results[64] = {};
+    uint32_t entity_info_result_size = 0;
+    const uint32_t entity_kind = VCSML_ENTITY_KIND_ENTITY;
+    const int32_t entity_model = 321;
+    AppendSchemaTestValue(entity_info_results, entity_info_result_size, 1,
+        ValueUInt32, &entity_kind, sizeof(entity_kind));
+    AppendSchemaTestValue(entity_info_results, entity_info_result_size, 2,
+        ValueInt32, &entity_model, sizeof(entity_model));
+    if (!Check(ValidateServiceResults(ServiceEntityGetBasicInfo,
+            entity_info_results, entity_info_result_size),
+            "entity basic-info schema should accept kind and model index"))
         return false;
 
     const uint64_t address = 0x123456789ABCDEF0ull;

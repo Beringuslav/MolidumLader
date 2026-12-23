@@ -4,6 +4,7 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_bridge/overlay_draw_list.hpp>
 #include <modloader/vcs_bridge/overlay_api.hpp>
+#include <modloader/vcs_bridge/entity_api.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <cstddef>
 #include <cstdio>
@@ -1722,6 +1723,31 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (!VCSML_OverlayUnregister(g_host, overlay))
             return 164;
         g_host->log("bridge sample completed x86 overlay register/input/draw/unregister RPC cycle");
+    }
+
+    if (invoke_service_present) {
+        VCSML_EntitySnapshotEntry entities[4]{};
+        uint32_t entities_written = 0;
+        uint32_t next_cursor = 0;
+        if (!VCSML_EntityEnumerate(g_host, 0, 4, entities, 4,
+                &entities_written, &next_cursor) ||
+            entities_written != 2 || next_cursor != 0 ||
+            entities[0].handle == 0 || entities[1].handle == 0)
+            return 165;
+
+        VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
+        int32_t entity_model_index = -1;
+        if (!VCSML_EntityGetBasicInfo(g_host, entities[0].handle,
+                &entity_kind, &entity_model_index) ||
+            entity_kind != VCSML_ENTITY_KIND_ENTITY ||
+            entity_model_index != 321)
+            return 166;
+        if (!VCSML_EntityGetBasicInfo(g_host, entities[1].handle,
+                &entity_kind, &entity_model_index) ||
+            entity_kind != VCSML_ENTITY_KIND_VEHICLE ||
+            entity_model_index != 654)
+            return 167;
+        g_host->log("bridge sample completed x86 entity enumeration and generation-handle query RPC cycle");
     }
 
     g_host->log("bridge ABI sample read game files and accessed the x64 main image");

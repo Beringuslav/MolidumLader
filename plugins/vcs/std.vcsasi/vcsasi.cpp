@@ -10,6 +10,17 @@
 #pragma warning(pop)
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/entity_api.hpp>
+
+static_assert(VCSML_ENTITY_KIND_ENTITY ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Entity),
+    "x86 entity API kind values must match the VCS target profile");
+static_assert(VCSML_ENTITY_KIND_VEHICLE ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Vehicle),
+    "x86 vehicle kind value must match the VCS target profile");
+static_assert(VCSML_ENTITY_KIND_TRAIN ==
+    static_cast<uint32_t>(modloader::vcs_x64::ProfiledEntityKind::Train),
+    "x86 train kind value must match the VCS target profile");
 #include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
@@ -4982,6 +4993,91 @@ bool IsBridgeOverlayOwnedBy(
         snapshot.owner_generation == worker->overlay_owner_generation;
 }
 
+bool BridgeRpcServiceEntitySnapshot(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint32_t cursor = 0;
+    uint32_t max_entries = 0;
+    if (!ReadBridgeTypedUInt32(arguments, argument_size, 2, 1, cursor) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 2, 2, max_entries)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (InterlockedCompareExchange(&g_vcs_target_profile_valid, 0, 0) == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return true;
+    }
+    if (max_entries == 0 ||
+        max_entries > vcsml_bridge::rpc::kMaxEntitySnapshotEntries ||
+        cursor > modloader::vcs_x64::EntityRegistry::kSlotCapacity) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+
+    modloader::vcs_x64::EntityHandleSnapshot snapshots[
+        vcsml_bridge::rpc::kMaxEntitySnapshotEntries]{};
+    VCSML_EntitySnapshotEntry wire_entries[
+        vcsml_bridge::rpc::kMaxEntitySnapshotEntries]{};
+    std::size_t next_cursor = 0;
+    const std::size_t count = g_entity_registry.CopySnapshotPage(
+        snapshots, max_entries, cursor, next_cursor);
+    for (std::size_t i = 0; i < count; ++i) {
+        wire_entries[i].handle = snapshots[i].handle;
+        wire_entries[i].kind = static_cast<uint32_t>(snapshots[i].kind);
+    }
+
+    const uint32_t next_cursor_value = static_cast<uint32_t>(next_cursor);
+    const uint32_t count_value = static_cast<uint32_t>(count);
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &next_cursor_value, sizeof(next_cursor_value), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt32,
+            &count_value, sizeof(count_value), result) ||
+        !AppendBridgeTypedValue(3, vcsml_bridge::rpc::ValueBytes,
+            wire_entries, static_cast<uint32_t>(
+                count * sizeof(VCSML_EntitySnapshotEntry)), result)) {
+        result.clear();
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceEntityGetBasicInfo(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t handle = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 1, 1, handle)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (InterlockedCompareExchange(&g_vcs_target_profile_valid, 0, 0) == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return true;
+    }
+
+    modloader::vcs_x64::ProfiledEntityKind kind =
+        modloader::vcs_x64::ProfiledEntityKind::Unknown;
+    std::int16_t model_index = -1;
+    if (!g_entity_registry.TryGetBasicInfo(
+            g_vcs_target_profile, handle, kind, model_index)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    const uint32_t kind_value = static_cast<uint32_t>(kind);
+    const int32_t model_index_value = static_cast<int32_t>(model_index);
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+            &kind_value, sizeof(kind_value), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueInt32,
+            &model_index_value, sizeof(model_index_value), result)) {
+        result.clear();
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 bool BridgeRpcServiceOverlayRegister(
     BridgeWorker* worker, const void* arguments, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -5685,7 +5781,19 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 3, 0,
         3 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
             sizeof(uint32_t) + vcsml_bridge::overlay::kMaxDrawListBytes,
-        0, &BridgeRpcServiceOverlaySubmitDrawList}
+        0, &BridgeRpcServiceOverlaySubmitDrawList},
+    {vcsml_bridge::rpc::ServiceEntitySnapshot,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 3,
+        2 * sizeof(vcsml_bridge::rpc::ValueHeader) + 2 * sizeof(uint32_t),
+        3 * sizeof(vcsml_bridge::rpc::ValueHeader) + 2 * sizeof(uint32_t) +
+            vcsml_bridge::rpc::kMaxEntitySnapshotBytes,
+        &BridgeRpcServiceEntitySnapshot},
+    {vcsml_bridge::rpc::ServiceEntityGetBasicInfo,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 2,
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t),
+        2 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+            sizeof(uint32_t) + sizeof(int32_t),
+        &BridgeRpcServiceEntityGetBasicInfo}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
@@ -5714,7 +5822,7 @@ bool DispatchBridgeRpcService(
     }
     if (!worker || (worker->rpc_features &
             vcsml_bridge::rpc::FeatureSemanticAdapters) == 0 ||
-        (service_id >= vcsml_bridge::rpc::ServiceOverlayRegister &&
+        (vcsml_bridge::rpc::IsOverlayServiceMethod(service_id) &&
          (worker->rpc_features &
             vcsml_bridge::rpc::FeatureOverlayRuntime) == 0)) {
         status = vcsml_bridge::rpc::StatusUnsupportedFeature;

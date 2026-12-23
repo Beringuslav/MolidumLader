@@ -118,11 +118,18 @@ enum ServiceMethod : uint32_t {
     ServiceOverlaySetInputCapture = 0x2012u,
     ServiceOverlayUnregister = 0x2013u,
     ServiceOverlayPollInput = 0x2014u,
-    ServiceOverlaySubmitDrawList = 0x2015u
+    ServiceOverlaySubmitDrawList = 0x2015u,
+    ServiceEntitySnapshot = 0x2016u,
+    ServiceEntityGetBasicInfo = 0x2017u
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
+        method_id <= ServiceEntityGetBasicInfo;
+}
+
+inline bool IsOverlayServiceMethod(uint32_t method_id) {
+    return method_id >= ServiceOverlayRegister &&
         method_id <= ServiceOverlaySubmitDrawList;
 }
 
@@ -176,6 +183,10 @@ static const uint16_t kHookDescriptorVersion = 1u;
 static const uint32_t kMaxHookModuleName = 260u;
 static const uint32_t kMaxHookSymbolName = 512u;
 static const uint16_t kServiceDescriptorVersion = 1u;
+static const uint32_t kMaxEntitySnapshotEntries = 128u;
+static const uint32_t kEntitySnapshotWireEntrySize = 12u;
+static const uint32_t kMaxEntitySnapshotBytes =
+    kMaxEntitySnapshotEntries * kEntitySnapshotWireEntrySize;
 
 enum CallbackFlags : uint16_t {
     CallbackFlagNone = 0,
@@ -703,6 +714,23 @@ static const ValueFieldSchema kServiceOverlayPollInputResults[] = {
     {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
 };
 
+static const ValueFieldSchema kServiceEntitySnapshotArguments[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceEntitySnapshotResults[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueBytes, 0, kMaxEntitySnapshotBytes}
+};
+static const ValueFieldSchema kServiceEntityGetBasicInfoArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
+static const ValueFieldSchema kServiceEntityGetBasicInfoResults[] = {
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueInt32, sizeof(int32_t), sizeof(int32_t)}
+};
+
 static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceGetGameRoot, kServiceDescriptorVersion, 0, 1,
         nullptr, kServiceGetGameRootResults},
@@ -745,7 +773,11 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceOverlayPollInput, kServiceDescriptorVersion, 0, 7,
         nullptr, kServiceOverlayPollInputResults},
     {ServiceOverlaySubmitDrawList, kServiceDescriptorVersion, 3, 0,
-        kServiceOverlaySubmitDrawListArguments, nullptr}
+        kServiceOverlaySubmitDrawListArguments, nullptr},
+    {ServiceEntitySnapshot, kServiceDescriptorVersion, 2, 3,
+        kServiceEntitySnapshotArguments, kServiceEntitySnapshotResults},
+    {ServiceEntityGetBasicInfo, kServiceDescriptorVersion, 1, 2,
+        kServiceEntityGetBasicInfoArguments, kServiceEntityGetBasicInfoResults}
 };
 
 inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {

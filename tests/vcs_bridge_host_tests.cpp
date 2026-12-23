@@ -4,6 +4,7 @@
 #include <Windows.h>
 #include <modloader/vcs_bridge/bridge_protocol.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
+#include <modloader/vcs_bridge/entity_api.hpp>
 #include <modloader/vcs_bridge/overlay_draw_list.hpp>
 #include <modloader/vcs_bridge/overlay_api.hpp>
 
@@ -543,6 +544,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     bool overlay_visible = false;
     bool overlay_capture_verified = false;
     bool overlay_draw_submitted = false;
+    bool entity_snapshot_requested = false;
+    uint32_t entity_basic_info_requests = 0;
     const uint64_t overlay_test_token = 0x0A11CE5500000001ull;
     const uint32_t overlay_test_generation = 3;
 
@@ -888,6 +891,69 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
         }
 
         switch (request.type) {
+        case vcsml_bridge::rpc::ServiceEntitySnapshot: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint32_t cursor = 0;
+            uint32_t max_entries = 0;
+            if (!using_rpc_v2 ||
+                !GetTypedServiceArguments(request.type, payload, 2,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 2, 1, cursor) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 2, 2, max_entries) ||
+                cursor != 0 || max_entries < 2)
+                return false;
+            const uint32_t next_cursor = 0;
+            const uint32_t count = 2;
+            const VCSML_EntitySnapshotEntry entries[2] = {
+                {0x1122334455667788ull, VCSML_ENTITY_KIND_ENTITY},
+                {0x8877665544332211ull, VCSML_ENTITY_KIND_VEHICLE}
+            };
+            if (!AppendTypedServiceValue(1,
+                    vcsml_bridge::rpc::ValueUInt32,
+                    &next_cursor, sizeof(next_cursor), response) ||
+                !AppendTypedServiceValue(2,
+                    vcsml_bridge::rpc::ValueUInt32,
+                    &count, sizeof(count), response) ||
+                !AppendTypedServiceValue(3,
+                    vcsml_bridge::rpc::ValueBytes,
+                    entries, sizeof(entries), response))
+                return false;
+            entity_snapshot_requested = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceEntityGetBasicInfo: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint64_t handle = 0;
+            if (!using_rpc_v2 ||
+                !GetTypedServiceArguments(request.type, payload, 1,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 1, 1, handle))
+                return false;
+            VCSML_EntityKind kind = VCSML_ENTITY_KIND_UNKNOWN;
+            int32_t model_index = -1;
+            if (handle == 0x1122334455667788ull) {
+                kind = VCSML_ENTITY_KIND_ENTITY;
+                model_index = 321;
+            } else if (handle == 0x8877665544332211ull) {
+                kind = VCSML_ENTITY_KIND_VEHICLE;
+                model_index = 654;
+            } else {
+                return false;
+            }
+            if (!AppendTypedServiceValue(1,
+                    vcsml_bridge::rpc::ValueUInt32,
+                    &kind, sizeof(kind), response) ||
+                !AppendTypedServiceValue(2,
+                    vcsml_bridge::rpc::ValueInt32,
+                    &model_index, sizeof(model_index), response))
+                return false;
+            ++entity_basic_info_requests;
+            break;
+        }
+
         case vcsml_bridge::rpc::ServiceOverlayRegister: {
             const unsigned char* arguments = nullptr;
             uint32_t argument_size = 0;
@@ -1558,7 +1624,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 }
                 if (using_rpc_v2 && (!overlay_draw_submitted ||
                         overlay_registered || !overlay_visible ||
-                        !overlay_capture_verified)) {
+                        !overlay_capture_verified || !entity_snapshot_requested ||
+                        entity_basic_info_requests != 2)) {
                     std::fprintf(stderr,
                         "Bridge sample reached Ready with an incomplete overlay RPC lifecycle.\\n");
                     return false;

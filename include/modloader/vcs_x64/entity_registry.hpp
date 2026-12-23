@@ -162,6 +162,29 @@ public:
         return valid;
     }
 
+    bool TryGetBasicInfo(
+        const TargetProfile& profile, EntityHandle handle,
+        ProfiledEntityKind& kind, std::int16_t& model_index) const {
+        kind = ProfiledEntityKind::Unknown;
+        model_index = -1;
+        std::size_t index = 0;
+        std::uint32_t generation = 0;
+        if (!DecodeHandle(handle, index, generation)) return false;
+        AcquireSRWLockShared(&lock_);
+        const Entry& entry = entries_[index];
+        bool valid = entry.state == kActive &&
+            entry.generation == generation && entry.object;
+        if (valid) {
+            valid = ClassifyProfiledEntity(profile, entry.object) == entry.kind &&
+                TryGetProfiledEntityModelIndex(
+                    profile, entry.object, model_index);
+            if (valid) kind = entry.kind;
+            else model_index = -1;
+        }
+        ReleaseSRWLockShared(&lock_);
+        return valid;
+    }
+
     bool TryGetKind(EntityHandle handle, ProfiledEntityKind& output) const {
         output = ProfiledEntityKind::Unknown;
         std::size_t index = 0;
@@ -202,6 +225,34 @@ public:
         }
         ReleaseSRWLockShared(&lock_);
         return total;
+    }
+
+    std::size_t CopySnapshotPage(
+        EntityHandleSnapshot* output, std::size_t capacity,
+        std::size_t cursor, std::size_t& next_cursor) const {
+        next_cursor = 0;
+        if (!output || capacity == 0 || cursor >= kSlotCapacity) return 0;
+        AcquireSRWLockShared(&lock_);
+        std::size_t copied = 0;
+        std::size_t index = cursor;
+        for (; index < kSlotCapacity && copied < capacity; ++index) {
+            const Entry& entry = entries_[index];
+            if (entry.state != kActive || !entry.object) continue;
+            output[copied].handle = MakeHandle(index, entry.generation);
+            output[copied].kind = entry.kind;
+            ++copied;
+        }
+        if (copied == capacity) {
+            for (std::size_t probe = index; probe < kSlotCapacity; ++probe) {
+                const Entry& entry = entries_[probe];
+                if (entry.state == kActive && entry.object) {
+                    next_cursor = probe;
+                    break;
+                }
+            }
+        }
+        ReleaseSRWLockShared(&lock_);
+        return copied;
     }
 
     std::size_t ActiveCount() const { return CopySnapshot(nullptr, 0); }

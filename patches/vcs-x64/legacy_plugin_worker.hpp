@@ -9,6 +9,8 @@
 namespace modloader {
 namespace vcs_legacy_plugin {
 
+class LegacyPluginWorkerSession;
+
 class LegacyPluginWorker {
 public:
     struct PluginInfo {
@@ -67,26 +69,14 @@ public:
 
 private:
     LegacyPluginWorker() = default;
-    bool Launch(const std::string& worker_executable,
-        const std::string& module_path, const std::string& game_path,
-        const std::string& plugin_directory, const std::string& common_app_data,
-        const std::string& local_app_data, const std::string& log_file,
-        bool log_enabled, std::string& error);
     bool Request(uint32_t operation, const FileRecord* file,
         const std::string* path, CallbackResult& result);
-    bool SimpleRequest(uint32_t operation, CallbackResult& result);
-    bool FileRequest(uint32_t operation, const modloader_file_t* file,
-        CallbackResult& result);
     bool BuildFileRecord(const modloader_file_t* file, FileRecord& record,
         std::string& path) const;
-    bool WriteExact(const void* data, DWORD size);
-    bool ReadExact(void* data, DWORD size);
 
     PluginInfo info_;
-    HANDLE pipe_ = INVALID_HANDLE_VALUE;
-    HANDLE process_ = nullptr;
-    uint64_t request_id_ = 1;
-    bool started_ = false;
+    std::shared_ptr<LegacyPluginWorkerSession> session_;
+    uint64_t plugin_id_ = 0;
 };
 
 } // namespace vcs_legacy_plugin

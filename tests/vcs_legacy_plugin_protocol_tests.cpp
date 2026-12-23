@@ -1,6 +1,5 @@
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
 #include <cstdio>
-#include <cstring>
 
 using namespace modloader::vcs_legacy_plugin;
 
@@ -8,7 +7,6 @@ static int Fail(const char* message) {
     std::fprintf(stderr, "legacy plugin protocol test failed: %s\n", message);
     return 1;
 }
-
 int main() {
     MessageHeader header{};
     header.magic = kMagic;
@@ -25,14 +23,29 @@ int main() {
     header.payload_size = kMaxPayloadBytes + 1;
     if (ValidateHeader(header)) return Fail("oversized payload accepted");
 
+    RequestPayload load{};
+    load.operation = OperationLoadPlugin;
+    load.trailing_data_size = 12;
+    if (!ValidateRequest(load, sizeof(RequestPayload) + 12))
+        return Fail("valid plugin-load request rejected");
+    load.plugin_id = 1;
+    if (ValidateRequest(load, sizeof(RequestPayload) + 12))
+        return Fail("plugin-load request with a nonzero plugin ID accepted");
+
     RequestPayload request{};
     request.operation = OperationGetBehaviour;
+    request.plugin_id = 1;
     request.file_record_size = sizeof(FileRecord);
     request.trailing_data_size = 12;
     if (!ValidateRequest(request,
             sizeof(RequestPayload) + sizeof(FileRecord) + 12))
         return Fail("valid file callback request rejected");
+    request.plugin_id = 0;
+    if (ValidateRequest(request,
+            sizeof(RequestPayload) + sizeof(FileRecord) + 12))
+        return Fail("file callback without a plugin ID accepted");
     request.operation = 0xFFFFFFFFu;
+    request.plugin_id = 1;
     if (ValidateRequest(request,
             sizeof(RequestPayload) + sizeof(FileRecord) + 12))
         return Fail("unknown operation accepted");

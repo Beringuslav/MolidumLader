@@ -1,15 +1,11 @@
 #pragma once
-
-// Wire contract for hosting original 32-bit Mod Loader plugins from the
-// 64-bit VCS process. This header deliberately contains no native pointers,
-// size_t, handles, STL types, or compiler-dependent bitfields.
 #include <stdint.h>
 #include <stddef.h>
 
 namespace modloader {
 namespace vcs_legacy_plugin {
 
-static const uint32_t kMagic = 0x31504C4Du; // "MLP1" in little-endian
+static const uint32_t kMagic = 0x31504C4Du;
 static const uint16_t kMajorVersion = 1u;
 static const uint16_t kMinorVersion = 0u;
 static const uint32_t kMaxPayloadBytes = 1024u * 1024u;
@@ -19,22 +15,20 @@ static const uint32_t kMaxExtensionCount = 256u;
 static const uint32_t kMaxExtensionBytes = 64u * 1024u;
 
 enum MessageKind : uint16_t {
-    MessageHello = 1,
-    MessageRequest = 2,
-    MessageResponse = 3,
-    MessageEvent = 4,
-    MessageError = 5
+    MessageHello = 1, MessageRequest = 2, MessageResponse = 3,
+    MessageEvent = 4, MessageError = 5
 };
 
 enum Operation : uint32_t {
-    OperationGetPluginInfo = 1,
-    OperationStartup = 2,
-    OperationShutdown = 3,
-    OperationGetBehaviour = 4,
-    OperationInstallFile = 5,
-    OperationReinstallFile = 6,
-    OperationUninstallFile = 7,
-    OperationUpdate = 8
+    OperationLoadPlugin = 1,
+    OperationUnloadPlugin = 2,
+    OperationStartup = 3,
+    OperationShutdown = 4,
+    OperationGetBehaviour = 5,
+    OperationInstallFile = 6,
+    OperationReinstallFile = 7,
+    OperationUninstallFile = 8,
+    OperationUpdate = 9
 };
 
 enum Status : uint32_t {
@@ -48,19 +42,12 @@ enum Status : uint32_t {
     StatusOutOfMemory = 7
 };
 
-enum FileFlags : uint32_t {
-    FileFlagDirectory = 1u << 0
-};
-
+enum FileFlags : uint32_t { FileFlagDirectory = 1u << 0 };
 enum PluginCallbackFlags : uint32_t {
-    CallbackGetAuthor = 1u << 0,
-    CallbackGetVersion = 1u << 1,
-    CallbackStartup = 1u << 2,
-    CallbackShutdown = 1u << 3,
-    CallbackGetBehaviour = 1u << 4,
-    CallbackInstallFile = 1u << 5,
-    CallbackReinstallFile = 1u << 6,
-    CallbackUninstallFile = 1u << 7,
+    CallbackGetAuthor = 1u << 0, CallbackGetVersion = 1u << 1,
+    CallbackStartup = 1u << 2, CallbackShutdown = 1u << 3,
+    CallbackGetBehaviour = 1u << 4, CallbackInstallFile = 1u << 5,
+    CallbackReinstallFile = 1u << 6, CallbackUninstallFile = 1u << 7,
     CallbackUpdate = 1u << 8
 };
 static const uint32_t kKnownFileFlags = FileFlagDirectory;
@@ -80,19 +67,18 @@ struct HelloPayload {
     uint8_t loader_major;
     uint8_t loader_minor;
     uint8_t loader_revision;
-    uint8_t process_architecture; // 1 = x86 worker; no native pointer crosses IPC
+    uint8_t process_architecture;
     uint32_t capabilities;
 };
 
 struct RequestPayload {
     uint32_t operation;
     uint32_t flags;
+    uint64_t plugin_id;
     uint32_t file_record_size;
     uint32_t trailing_data_size;
 };
 
-// All path offsets address the original narrow path bytes appended after FileRecord.
-// Mod/modloader pointers from the original ABI are represented by stable IDs.
 struct FileRecord {
     uint32_t flags;
     uint32_t path_size;
@@ -131,7 +117,7 @@ struct PluginInfoPrefix {
 
 static_assert(sizeof(MessageHeader) == 24, "legacy plugin message header ABI mismatch");
 static_assert(sizeof(HelloPayload) == 8, "legacy plugin hello ABI mismatch");
-static_assert(sizeof(RequestPayload) == 16, "legacy plugin request ABI mismatch");
+static_assert(sizeof(RequestPayload) == 24, "legacy plugin request ABI mismatch");
 static_assert(sizeof(FileRecord) == 64, "legacy plugin file record ABI mismatch");
 static_assert(sizeof(CallbackResult) == 16, "legacy plugin callback result ABI mismatch");
 static_assert(sizeof(PluginInfoPrefix) == 32, "legacy plugin info prefix ABI mismatch");
@@ -139,58 +125,52 @@ static_assert(sizeof(PluginInfoPrefix) == 32, "legacy plugin info prefix ABI mis
 inline bool IsKnownKind(uint16_t kind) {
     return kind >= MessageHello && kind <= MessageError;
 }
-
 inline bool ValidateHeader(const MessageHeader& header) {
     if (header.magic != kMagic || header.major != kMajorVersion ||
         header.minor > kMinorVersion || header.header_size != sizeof(MessageHeader) ||
         header.payload_size > kMaxPayloadBytes || !IsKnownKind(header.kind))
         return false;
     if ((header.kind == MessageRequest || header.kind == MessageResponse) &&
-        header.request_id == 0)
-        return false;
+        header.request_id == 0) return false;
     if ((header.kind == MessageHello || header.kind == MessageEvent ||
-         header.kind == MessageError) && header.request_id != 0)
-        return false;
+         header.kind == MessageError) && header.request_id != 0) return false;
     return true;
 }
-
 inline bool ValidateFileRecord(const FileRecord& file, uint32_t trailing_bytes) {
-    if ((file.flags & ~kKnownFileFlags) != 0 ||
-        file.reserved2 != 0 || file.path_size == 0 ||
-        file.path_size > kMaxPathBytes || file.path_size != trailing_bytes)
-        return false;
+    if ((file.flags & ~kKnownFileFlags) != 0 || file.reserved2 != 0 ||
+        file.path_size == 0 || file.path_size > kMaxPathBytes ||
+        file.path_size != trailing_bytes) return false;
     if (file.mod_relative_offset > file.path_size ||
         file.filename_offset > file.path_size ||
-        file.extension_offset > file.path_size)
-        return false;
+        file.extension_offset > file.path_size) return false;
     if (file.filename_offset < file.mod_relative_offset ||
-        file.extension_offset < file.filename_offset)
-        return false;
+        file.extension_offset < file.filename_offset) return false;
     return true;
 }
-
 inline bool ValidateRequest(const RequestPayload& request, uint32_t payload_size) {
-    if (request.operation < OperationGetPluginInfo ||
-        request.operation > OperationUpdate || request.flags != 0)
-        return false;
-    if (request.file_record_size != 0 &&
-        request.file_record_size != sizeof(FileRecord))
-        return false;
-    if (request.file_record_size == 0 && request.trailing_data_size != 0)
-        return false;
-    if (request.file_record_size != 0 &&
-        request.trailing_data_size > kMaxPathBytes)
-        return false;
-    return sizeof(RequestPayload) + request.file_record_size +
-        request.trailing_data_size == payload_size;
+    if (request.operation < OperationLoadPlugin || request.operation > OperationUpdate ||
+        request.flags != 0) return false;
+    if (request.operation == OperationLoadPlugin) {
+        return request.plugin_id == 0 && request.file_record_size == 0 &&
+            request.trailing_data_size > 0 && request.trailing_data_size <= kMaxPathBytes &&
+            sizeof(RequestPayload) + request.trailing_data_size == payload_size;
+    }
+    if (request.plugin_id == 0) return false;
+    if (request.operation >= OperationGetBehaviour &&
+        request.operation <= OperationUninstallFile) {
+        return request.file_record_size == sizeof(FileRecord) &&
+            request.trailing_data_size > 0 && request.trailing_data_size <= kMaxPathBytes &&
+            sizeof(RequestPayload) + request.file_record_size +
+                request.trailing_data_size == payload_size;
+    }
+    return request.file_record_size == 0 && request.trailing_data_size == 0 &&
+        sizeof(RequestPayload) == payload_size;
 }
-
 inline bool ValidatePluginInfo(const PluginInfoPrefix& info) {
     if (info.reserved != 0 || info.name_size > kMaxTextBytes ||
         info.author_size > kMaxTextBytes || info.version_size > kMaxTextBytes ||
         info.extension_count > kMaxExtensionCount ||
-        info.extension_bytes > kMaxExtensionBytes)
-        return false;
+        info.extension_bytes > kMaxExtensionBytes) return false;
     return true;
 }
 

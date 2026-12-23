@@ -18,9 +18,12 @@ namespace {
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 bool g_log_enabled = false;
-HMODULE g_module = nullptr;
 modloader_t g_loader{};
-modloader_plugin_t g_plugin{};
+struct PluginInstance {
+    HMODULE module = nullptr;
+    modloader_plugin_t plugin{};
+};
+std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
 
 using GetLoaderVersionFn = modloader_fGetLoaderVersion;
@@ -50,13 +53,9 @@ bool WriteExact(const void* data, DWORD size) {
 }
 void AppendWorkerLogLine(const char* message) {
     if (!g_log_enabled || g_log_file == INVALID_HANDLE_VALUE || !message) return;
-
-    // Lock one shared byte so multiple x86 plugin workers append whole lines
-    // without interleaving. LockFileEx requires GENERIC_READ or GENERIC_WRITE.
     OVERLAPPED lock{};
     if (!LockFileEx(g_log_file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock))
         return;
-
     LARGE_INTEGER end{};
     bool okay = SetFilePointerEx(g_log_file, end, nullptr, FILE_END) != FALSE;
     auto write_all = [&](const char* data, DWORD size) {
@@ -148,40 +147,40 @@ std::string CopyPluginString(const char* value, uint32_t maximum) {
     if (length == maximum) return {};
     return std::string(value, length);
 }
-bool BuildPluginInfo(std::vector<unsigned char>& output) {
-    const std::string name = CopyPluginString(g_plugin.name, kMaxTextBytes);
-    const std::string author = g_plugin.GetAuthor
-        ? CopyPluginString(g_plugin.GetAuthor(&g_plugin), kMaxTextBytes) : std::string();
-    const std::string version = g_plugin.GetVersion
-        ? CopyPluginString(g_plugin.GetVersion(&g_plugin), kMaxTextBytes) : std::string();
+bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& output) {
+    const std::string name = CopyPluginString(plugin.name, kMaxTextBytes);
+    const std::string author = plugin.GetAuthor
+        ? CopyPluginString(plugin.GetAuthor(&plugin), kMaxTextBytes) : std::string();
+    const std::string version = plugin.GetVersion
+        ? CopyPluginString(plugin.GetVersion(&plugin), kMaxTextBytes) : std::string();
 
     PluginInfoPrefix info{};
-    info.major = g_plugin.major;
-    info.minor = g_plugin.minor;
-    info.revision = g_plugin.revision;
-    info.priority = g_plugin.priority;
-    if (g_plugin.GetAuthor) info.callback_flags |= CallbackGetAuthor;
-    if (g_plugin.GetVersion) info.callback_flags |= CallbackGetVersion;
-    if (g_plugin.OnStartup) info.callback_flags |= CallbackStartup;
-    if (g_plugin.OnShutdown) info.callback_flags |= CallbackShutdown;
-    if (g_plugin.GetBehaviour) info.callback_flags |= CallbackGetBehaviour;
-    if (g_plugin.InstallFile) info.callback_flags |= CallbackInstallFile;
-    if (g_plugin.ReinstallFile) info.callback_flags |= CallbackReinstallFile;
-    if (g_plugin.UninstallFile) info.callback_flags |= CallbackUninstallFile;
-    if (g_plugin.Update) info.callback_flags |= CallbackUpdate;
+    info.major = plugin.major;
+    info.minor = plugin.minor;
+    info.revision = plugin.revision;
+    info.priority = plugin.priority;
+    if (plugin.GetAuthor) info.callback_flags |= CallbackGetAuthor;
+    if (plugin.GetVersion) info.callback_flags |= CallbackGetVersion;
+    if (plugin.OnStartup) info.callback_flags |= CallbackStartup;
+    if (plugin.OnShutdown) info.callback_flags |= CallbackShutdown;
+    if (plugin.GetBehaviour) info.callback_flags |= CallbackGetBehaviour;
+    if (plugin.InstallFile) info.callback_flags |= CallbackInstallFile;
+    if (plugin.ReinstallFile) info.callback_flags |= CallbackReinstallFile;
+    if (plugin.UninstallFile) info.callback_flags |= CallbackUninstallFile;
+    if (plugin.Update) info.callback_flags |= CallbackUpdate;
+
     info.name_size = static_cast<uint32_t>(name.size());
     info.author_size = static_cast<uint32_t>(author.size());
     info.version_size = static_cast<uint32_t>(version.size());
-
     std::vector<std::string> extensions;
     uint32_t extension_bytes = 0;
-    if (g_plugin.extable_len > kMaxExtensionCount ||
-        (g_plugin.extable_len != 0 && !g_plugin.extable)) return false;
-    if (g_plugin.extable) {
-        for (size_t i = 0; i < g_plugin.extable_len; ++i) {
-            if (!g_plugin.extable[i] || extensions.size() >= kMaxExtensionCount)
+    if (plugin.extable_len > kMaxExtensionCount ||
+        (plugin.extable_len != 0 && !plugin.extable)) return false;
+    if (plugin.extable) {
+        for (size_t i = 0; i < plugin.extable_len; ++i) {
+            if (!plugin.extable[i] || extensions.size() >= kMaxExtensionCount)
                 return false;
-            std::string extension = CopyPluginString(g_plugin.extable[i], 128);
+            std::string extension = CopyPluginString(plugin.extable[i], 128);
             if (extension.empty() || extension.size() + 1 > kMaxExtensionBytes - extension_bytes)
                 return false;
             extension_bytes += static_cast<uint32_t>(extension.size() + 1);
@@ -208,7 +207,7 @@ bool BuildPluginInfo(std::vector<unsigned char>& output) {
     return true;
 }
 bool BuildFile(const RequestPayload& request, const unsigned char* payload,
-               modloader_file_t& file, modloader_mod_t& parent, std::string& path) {
+    modloader_file_t& file, modloader_mod_t& parent, std::string& path) {
     if (request.file_record_size != sizeof(FileRecord) || !payload) return false;
     FileRecord record{};
     std::memcpy(&record, payload, sizeof(record));
@@ -237,25 +236,100 @@ bool BuildFile(const RequestPayload& request, const unsigned char* payload,
     file.behaviour = record.behaviour;
     return true;
 }
+bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
+    std::vector<unsigned char>& info, uint32_t& status) {
+    if (!plugin_id || g_plugins.find(plugin_id) != g_plugins.end()) {
+        status = StatusInvalidMessage;
+        return false;
+    }
+    HMODULE module = LoadLibraryExA(module_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!module) {
+        status = StatusPluginLoadFailed;
+        return false;
+    }
+    auto get_version = reinterpret_cast<GetLoaderVersionFn>(
+        GetProcAddress(module, "GetLoaderVersion"));
+    auto get_data = reinterpret_cast<GetPluginDataFn>(
+        GetProcAddress(module, "GetPluginData"));
+    if (!get_version || !get_data) {
+        FreeLibrary(module);
+        status = StatusMissingExport;
+        return false;
+    }
+    uint8_t major = 0, minor = 0, revision = 0;
+    get_version(&major, &minor, &revision);
+    if (minor < 2 || major > MODLOADER_VERSION_MAJOR ||
+        (major == MODLOADER_VERSION_MAJOR && minor > MODLOADER_VERSION_MINOR)) {
+        FreeLibrary(module);
+        status = StatusUnsupportedVersion;
+        return false;
+    }
+
+    PluginInstance instance{};
+    instance.module = module;
+    instance.plugin = {};
+    instance.plugin.major = major;
+    instance.plugin.minor = minor;
+    instance.plugin.revision = revision;
+    instance.plugin.pModule = module;
+    instance.plugin.loader = &g_loader;
+    instance.plugin.priority = 50;
+    get_data(&instance.plugin);
+
+    auto inserted = g_plugins.emplace(plugin_id, std::move(instance));
+    if (!inserted.second) {
+        FreeLibrary(module);
+        status = StatusPluginRejected;
+        return false;
+    }
+    if (!BuildPluginInfo(inserted.first->second.plugin, info)) {
+        FreeLibrary(inserted.first->second.module);
+        g_plugins.erase(inserted.first);
+        status = StatusPluginRejected;
+        return false;
+    }
+    status = StatusSuccess;
+    return true;
+}
+CallbackResult UnloadPlugin(uint64_t plugin_id) {
+    CallbackResult result{};
+    result.status = StatusSuccess;
+    auto it = g_plugins.find(plugin_id);
+    if (it == g_plugins.end()) {
+        result.status = StatusPluginLoadFailed;
+        return result;
+    }
+    modloader_plugin_t& plugin = it->second.plugin;
+    if (plugin.has_started && plugin.OnShutdown)
+        result.callback_result = plugin.OnShutdown(&plugin);
+    plugin.has_started = 0;
+    if (it->second.module) FreeLibrary(it->second.module);
+    g_plugins.erase(it);
+    return result;
+}
 CallbackResult Execute(const RequestPayload& request, const unsigned char* trailing) {
     CallbackResult result{};
     result.status = StatusSuccess;
-    if (request.operation == OperationGetPluginInfo ||
-        request.operation == OperationStartup ||
-        request.operation == OperationShutdown ||
-        request.operation == OperationUpdate) {
-        if (request.operation == OperationGetPluginInfo) {
-            result.status = StatusInvalidMessage;
-        } else if (request.operation == OperationStartup) {
-            result.callback_result = g_plugin.OnStartup ? g_plugin.OnStartup(&g_plugin) : 0;
-            if (result.callback_result == 0) g_plugin.has_started = 1;
-        } else if (request.operation == OperationShutdown) {
-            result.callback_result = (g_plugin.has_started && g_plugin.OnShutdown)
-                ? g_plugin.OnShutdown(&g_plugin) : 0;
-            g_plugin.has_started = 0;
-        } else if (g_plugin.Update) {
-            g_plugin.Update(&g_plugin);
-        }
+    auto it = g_plugins.find(request.plugin_id);
+    if (it == g_plugins.end()) {
+        result.status = StatusPluginLoadFailed;
+        return result;
+    }
+    modloader_plugin_t& plugin = it->second.plugin;
+    if (request.operation == OperationUnloadPlugin) return UnloadPlugin(request.plugin_id);
+    if (request.operation == OperationStartup) {
+        result.callback_result = plugin.OnStartup ? plugin.OnStartup(&plugin) : 0;
+        if (result.callback_result == 0) plugin.has_started = 1;
+        return result;
+    }
+    if (request.operation == OperationShutdown) {
+        result.callback_result = (plugin.has_started && plugin.OnShutdown)
+            ? plugin.OnShutdown(&plugin) : 0;
+        plugin.has_started = 0;
+        return result;
+    }
+    if (request.operation == OperationUpdate) {
+        if (plugin.Update) plugin.Update(&plugin);
         return result;
     }
 
@@ -268,21 +342,21 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     }
     switch (request.operation) {
         case OperationGetBehaviour:
-            result.callback_result = g_plugin.GetBehaviour
-                ? g_plugin.GetBehaviour(&g_plugin, &file) : MODLOADER_BEHAVIOUR_NO;
+            result.callback_result = plugin.GetBehaviour
+                ? plugin.GetBehaviour(&plugin, &file) : MODLOADER_BEHAVIOUR_NO;
             result.behaviour = file.behaviour;
             break;
         case OperationInstallFile:
-            result.callback_result = g_plugin.InstallFile
-                ? g_plugin.InstallFile(&g_plugin, &file) : 1;
+            result.callback_result = plugin.InstallFile
+                ? plugin.InstallFile(&plugin, &file) : 1;
             break;
         case OperationReinstallFile:
-            result.callback_result = g_plugin.ReinstallFile
-                ? g_plugin.ReinstallFile(&g_plugin, &file) : 1;
+            result.callback_result = plugin.ReinstallFile
+                ? plugin.ReinstallFile(&plugin, &file) : 1;
             break;
         case OperationUninstallFile:
-            result.callback_result = g_plugin.UninstallFile
-                ? g_plugin.UninstallFile(&g_plugin, &file) : 1;
+            result.callback_result = plugin.UninstallFile
+                ? plugin.UninstallFile(&plugin, &file) : 1;
             break;
         default:
             result.status = StatusInvalidMessage;
@@ -290,12 +364,16 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     }
     return result;
 }
-int Run(const std::string& pipe_name, const std::string& module_path,
-        const std::string& game_root, const std::string& plugin_directory,
-        const std::string& common_app_data, const std::string& local_app_data,
-        const std::string& log_file, bool log_enabled) {
-    if (pipe_name.empty() || module_path.empty() || game_root.empty() ||
-        plugin_directory.empty()) return 2;
+void UnloadAllPlugins() {
+    while (!g_plugins.empty()) {
+        const uint64_t id = g_plugins.begin()->first;
+        UnloadPlugin(id);
+    }
+}
+int Run(const std::string& pipe_name, const std::string& game_root,
+    const std::string& plugin_directory, const std::string& common_app_data,
+    const std::string& local_app_data, const std::string& log_file, bool log_enabled) {
+    if (pipe_name.empty() || game_root.empty() || plugin_directory.empty()) return 2;
     if (!SetCurrentDirectoryA(plugin_directory.c_str())) return 3;
     for (int attempt = 0; attempt < 200; ++attempt) {
         g_pipe = CreateFileA(pipe_name.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
@@ -305,20 +383,6 @@ int Run(const std::string& pipe_name, const std::string& module_path,
         else WaitNamedPipeA(pipe_name.c_str(), 100);
     }
     if (g_pipe == INVALID_HANDLE_VALUE) return 4;
-
-    g_module = LoadLibraryExA(module_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!g_module) return 5;
-    auto get_version = reinterpret_cast<GetLoaderVersionFn>(
-        GetProcAddress(g_module, "GetLoaderVersion"));
-    auto get_data = reinterpret_cast<GetPluginDataFn>(
-        GetProcAddress(g_module, "GetPluginData"));
-    if (!get_version || !get_data) return 6;
-
-    uint8_t major = 0, minor = 0, revision = 0;
-    get_version(&major, &minor, &revision);
-    if (minor < 2 || major > MODLOADER_VERSION_MAJOR ||
-        (major == MODLOADER_VERSION_MAJOR && minor > MODLOADER_VERSION_MINOR))
-        return 7;
 
     g_log_enabled = log_enabled && !log_file.empty();
     if (g_log_enabled) {
@@ -330,7 +394,7 @@ int Run(const std::string& pipe_name, const std::string& module_path,
             g_log_enabled = false;
         }
     }
-
+    g_loader = {};
     g_loader.gamepath = game_root.c_str();
     g_loader.commonappdata = common_app_data.c_str();
     g_loader.localappdata = local_app_data.c_str();
@@ -340,14 +404,6 @@ int Run(const std::string& pipe_name, const std::string& module_path,
     g_loader.CreateSharedData = &WorkerCreateSharedData;
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
-    g_plugin = {};
-    g_plugin.major = major;
-    g_plugin.minor = minor;
-    g_plugin.revision = revision;
-    g_plugin.pModule = g_module;
-    g_plugin.loader = &g_loader;
-    g_plugin.priority = 50;
-    get_data(&g_plugin);
 
     for (;;) {
         MessageHeader header{};
@@ -360,29 +416,35 @@ int Run(const std::string& pipe_name, const std::string& module_path,
         std::memcpy(&request, payload.data(), sizeof(request));
         if (!ValidateRequest(request, header.payload_size)) break;
         const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
-        if (request.operation == OperationGetPluginInfo) {
+
+        if (request.operation == OperationLoadPlugin) {
+            const std::string module_path(
+                reinterpret_cast<const char*>(trailing), request.trailing_data_size);
+            uint32_t status = StatusSuccess;
             std::vector<unsigned char> info;
-            if (!BuildPluginInfo(info)) {
-                CallbackResult error{}; error.status = StatusPluginRejected;
-                if (!SendResponse(header, &error, sizeof(error))) break;
+            if (module_path.find('\0') != std::string::npos ||
+                !LoadPlugin(header.request_id, module_path, info, status)) {
+                CallbackResult failure{};
+                failure.status = module_path.find('\0') != std::string::npos
+                    ? StatusInvalidMessage : status;
+                if (!SendResponse(header, &failure, sizeof(failure))) break;
             } else if (!SendResponse(header, info.data(), static_cast<uint32_t>(info.size()))) {
                 break;
             }
             continue;
         }
-        CallbackResult result = Execute(request, trailing);
+
+        CallbackResult result = Execute(request,
+            request.file_record_size ? trailing + sizeof(FileRecord) : nullptr);
         if (!SendResponse(header, &result, sizeof(result))) break;
-        if (request.operation == OperationShutdown) break;
     }
 
-    if (g_plugin.has_started && g_plugin.OnShutdown)
-        g_plugin.OnShutdown(&g_plugin);
-    if (g_module) FreeLibrary(g_module);
+    UnloadAllPlugins();
+    g_shared_data.clear();
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
-    if (g_log_file != INVALID_HANDLE_VALUE) {
-        CloseHandle(g_log_file);
-        g_log_file = INVALID_HANDLE_VALUE;
-    }
+    if (g_log_file != INVALID_HANDLE_VALUE) CloseHandle(g_log_file);
+    g_pipe = INVALID_HANDLE_VALUE;
+    g_log_file = INVALID_HANDLE_VALUE;
     return 0;
 }
 } // namespace
@@ -391,13 +453,12 @@ int main() {
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 1;
-    std::string pipe_name, module_path, game_root, plugin_directory;
+    std::string pipe_name, game_root, plugin_directory;
     std::string common_app_data, local_app_data, log_file;
     bool log_enabled = false;
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring key = argv[i];
         if (key == L"--pipe") pipe_name = WideToAnsi(argv[++i]);
-        else if (key == L"--module") module_path = WideToAnsi(argv[++i]);
         else if (key == L"--game-root") game_root = WideToAnsi(argv[++i]);
         else if (key == L"--plugin-dir") plugin_directory = WideToAnsi(argv[++i]);
         else if (key == L"--common-app-data") common_app_data = WideToAnsi(argv[++i]);
@@ -406,6 +467,6 @@ int main() {
         else if (key == L"--log-enabled") log_enabled = (argv[++i] == std::wstring(L"1"));
     }
     LocalFree(argv);
-    return Run(pipe_name, module_path, game_root, plugin_directory,
+    return Run(pipe_name, game_root, plugin_directory,
         common_app_data, local_app_data, log_file, log_enabled);
 }

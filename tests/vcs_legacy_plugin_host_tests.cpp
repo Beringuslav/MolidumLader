@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 using namespace modloader;
@@ -17,7 +18,7 @@ bool Check(bool value, const char* message) {
 }
 }
 int main(int argc, char** argv) {
-    if (!Check(argc == 3, "expected worker executable and x86 plugin fixture paths"))
+    if (!Check(argc == 4, "expected worker executable and two x86 plugin fixture paths"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -67,6 +68,29 @@ int main(int argc, char** argv) {
         Check(std::strcmp(proxy.GetVersion(&proxy), info.version.c_str()) == 0,
             "version proxy failed") &&
         Check(proxy.OnStartup(&proxy) == 0, "OnStartup proxy failed");
+
+
+    std::shared_ptr<LegacyPluginWorker> peerWorker;
+    modloader_plugin_t peerProxy{};
+    if (okay) {
+        peerWorker = LegacyPluginWorker::Start(
+            argv[1], argv[3], cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(peerWorker),
+            error.empty() ? "shared-data peer plugin failed to load" : error.c_str()) && okay;
+    }
+    if (okay) {
+        peerProxy.pThis = &peerProxy;
+        LegacyPluginWorker::Bind(&peerProxy, peerWorker);
+        peerProxy.OnStartup = &LegacyPluginWorker::ProxyStartup;
+        peerProxy.OnShutdown = &LegacyPluginWorker::ProxyShutdown;
+        okay = Check(peerProxy.OnStartup(&peerProxy) == 0,
+            "second x86 plugin could not find shared data created by the first plugin") && okay;
+        if (peerProxy.OnShutdown)
+            okay = Check(peerProxy.OnShutdown(&peerProxy) == 0,
+                "shared-data peer OnShutdown failed") && okay;
+        LegacyPluginWorker::Unbind(&peerProxy);
+        peerWorker.reset();
+    }
 
     const std::string path = "modloader\\mods\\legacy-fixture\\handled.dat";
     modloader_mod_t parent{};

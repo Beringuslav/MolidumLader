@@ -9,11 +9,25 @@ const uint64_t kExpectedBehaviour = 0x1122334455667788ull;
 const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
 int OnStartup(modloader_plugin_t* data) {
-    if (!data || !data->loader || !data->loader->gamepath) return 1;
+    if (!data || !data->loader || !data->loader->gamepath ||
+        !data->loader->CreateSharedData) return 1;
+    modloader_shdata_t* shared =
+        data->loader->CreateSharedData("MolidumLader.LegacyWorker.SharedData");
+    if (!shared) return 1;
+    shared->type = MODLOADER_SHDATA_INT;
+    shared->i = 0x13572468;
     if (data->loader->Log) data->loader->Log("legacy x86 fixture startup log marker");
     return 0;
 }
-int OnShutdown(modloader_plugin_t*) { return 0; }
+int OnShutdown(modloader_plugin_t* data) {
+    if (data && data->loader && data->loader->FindSharedData &&
+        data->loader->DeleteSharedData) {
+        modloader_shdata_t* shared =
+            data->loader->FindSharedData("MolidumLader.LegacyWorker.SharedData");
+        if (shared) data->loader->DeleteSharedData(shared);
+    }
+    return 0;
+}
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     if (!file || !file->buffer) return MODLOADER_BEHAVIOUR_NO;
     const uint32_t offset = modloader_file_extension_offset(file);

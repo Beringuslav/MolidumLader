@@ -38,6 +38,33 @@ uint32_t __cdecl FakeInvoke(
         *result_size = offset;
         return 1;
     }
+    if (service_id == vcsml_bridge::rpc::ServiceOverlayCreateTexture) {
+        if (argument_count != 4 || result_count != 2 ||
+            !vcsml_bridge::rpc::ValidateServiceArguments(
+                service_id, arguments, arguments_size) ||
+            result_capacity < 2 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+                sizeof(uint64_t) + sizeof(uint32_t))
+            return 0;
+        const uint64_t token = 0xABCDEF123ull;
+        const uint32_t generation = 9;
+        uint32_t offset = 0;
+        auto* bytes = static_cast<uint8_t*>(result);
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 1,
+            vcsml_bridge::rpc::ValueUInt64, &token, sizeof(token)));
+        assert(VCSML_OverlayAppendValue(bytes, result_capacity, &offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &generation, sizeof(generation)));
+        *result_size = offset;
+        return 1;
+    }
+    if (service_id == vcsml_bridge::rpc::ServiceOverlayWriteTexture ||
+        service_id == vcsml_bridge::rpc::ServiceOverlayDestroyTexture) {
+        if (result_count != 0 || result_capacity != 0 || result != nullptr ||
+            !vcsml_bridge::rpc::ValidateServiceArguments(
+                service_id, arguments, arguments_size))
+            return 0;
+        *result_size = 0;
+        return 1;
+    }
     if (service_id == vcsml_bridge::rpc::ServiceOverlaySubmitDrawList) {
         if (argument_count != 3 || result_count != 0 || result_capacity != 0 ||
             result != nullptr || !vcsml_bridge::rpc::ValidateServiceArguments(
@@ -124,6 +151,20 @@ int main() {
     assert(vcsml_bridge::overlay::ValidateDrawList(draw_list, sizeof(draw_list)));
     assert(VCSML_OverlaySubmitDrawList(&host, handle, draw_list, sizeof(draw_list)));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlaySubmitDrawList);
+
+    VCSML_OverlayTextureHandle texture{};
+    assert(VCSML_OverlayCreateTexture(&host, handle, 2, 2, &texture));
+    assert(texture.token == 0xABCDEF123ull && texture.generation == 9);
+    assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayCreateTexture);
+    const uint8_t rgba[16] = {
+        255, 0, 0, 255, 0, 255, 0, 255,
+        0, 0, 255, 255, 255, 255, 255, 255
+    };
+    assert(VCSML_OverlayWriteTexture(&host, handle, texture, 0, rgba, sizeof(rgba)));
+    assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayWriteTexture);
+    assert(VCSML_OverlayDestroyTexture(&host, handle, texture));
+    assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayDestroyTexture);
+    assert(!VCSML_OverlayCreateTexture(&host, handle, 2049, 2, &texture));
 
     assert(VCSML_OverlayUnregister(&host, handle));
     assert(g_last_service == vcsml_bridge::rpc::ServiceOverlayUnregister);

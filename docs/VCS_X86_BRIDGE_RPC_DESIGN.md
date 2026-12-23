@@ -9,7 +9,7 @@ Status: design specification plus implementation record. The original target des
 | RPC v2 framing and negotiation | Implemented: version/feature negotiation, bounded payloads, typed values, request IDs, response schemas, and validation. |
 | Multiplexing and timeout handling | Implemented: one reader, pending-request correlation, serialized frame writes, per-request deadlines, and best-effort CANCEL delivery. |
 | Bidirectional callbacks | Implemented: registration tokens, bounded callback queue, dedicated dispatcher, callback responses, nested host RPC, and unregister/drain handling. |
-| x64 host services | Implemented baseline: game-root/path resolution, VCSFS-aware file access, module metadata and module-local files, plus validated main/module/process memory services. |
+| x64 host services | Implemented baseline: game-root/path resolution, VCSFS-aware file access, module metadata and module-local files, validated main-image/process-memory services, read-only entity paging/basic info, and overlay registration/input/draw-list/texture resources. |
 | Remote hooks | Implemented baseline: x64 IAT hooks with before/after notification for the explicitly supported Win64 no-argument `uint32_t` signature. |
 | Inline hooks and arbitrary signatures | Not implemented by the RPC host. Inline descriptors are recognized by the wire validator but rejected by the host; generic machine-code relocation and arbitrary function signatures are not available. |
 | Semantic GTA III/VC/SA engine adapters | Deferred to Etap C. The bridge does not translate arbitrary legacy engine structures, vtables, hard-coded addresses, or x86 function pointers. |
@@ -350,3 +350,16 @@ B6 is complete. Workflow #992 (https://github.com/Beringuslav/MolidumLader/actio
 The cancellation test builds a dedicated x86 worker with a 1000 ms RPC deadline (the production worker retains its 30000 ms default). The test host deliberately holds ServiceGetGameRoot beyond that deadline, then validates the received CANCEL frame against the pending request: valid RPC header, matching 64-bit request ID, method_id=0, and payload_size=0. The #992 log records "verified RPC CANCEL for request=67"; the same run also records "VCS x86 bridge IPC smoke test passed." The worker's expected cancellation failure is asserted by the sample rather than treated as a successful service response. This closes the B6 end-to-end cancellation gap.
 
 B7 and the overall stage remain incomplete until the bridge-aware x86 sample runs inside the actual GTA Vice City Stories 20th Anniversary Edition x64 process with the production Mod Loader core, std.vcsasi, std.vcsfs, and packaged worker. The in-game fixture artifact and its test procedure are documented in docs/VCS_X86_BRIDGE_B7_IN_GAME_TEST.md. A green isolated IPC test is not a substitute for that game-process validation.
+
+
+## Overlay draw-list v2 and texture-resource services
+
+The overlay service extension is additive to RPC v2. Existing draw-list version 1 (rectangles, lines and text) remains accepted. Version 2 adds indexed triangle meshes with 16-bit indices, per-vertex color/UV data, a per-command clip rectangle and an opaque generation-scoped texture handle.
+
+Texture lifecycle is host-owned:
+- `ServiceOverlayCreateTexture` reserves an RGBA8 texture for one registered overlay.
+- `ServiceOverlayWriteTexture` accepts ordered chunks of at most 32 KiB. A texture is not renderable until its full byte range has been written.
+- `ServiceOverlayDestroyTexture` releases the resource. Unregistering an overlay or stopping its worker also releases its textures.
+- The host limits each texture to 2048x2048 and 4 MiB, with a 16 MiB aggregate CPU-data budget and 256 resource slots. D3D9 resources are created lazily on the render path; no COM pointer crosses RPC.
+
+A draw-list v2 adapter must serialize its own vertices, 16-bit triangle indices, clip rectangles and texture handles. It must not pass native ImGui structures, callback pointers or D3D9 interfaces. This representation is sufficient for a bounded subset of ImGui-style triangle rendering, but does not itself provide a Dear ImGui adapter or guarantee compatibility with arbitrary third-party UI backends.

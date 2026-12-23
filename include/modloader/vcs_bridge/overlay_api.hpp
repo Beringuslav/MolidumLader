@@ -17,6 +17,13 @@ typedef struct VCSML_OverlayHandle {
     uint32_t reserved;
 } VCSML_OverlayHandle;
 
+/* Opaque, generation-checked texture handle scoped to one registered overlay. */
+typedef struct VCSML_OverlayTextureHandle {
+    uint64_t token;
+    uint32_t generation;
+    uint32_t reserved;
+} VCSML_OverlayTextureHandle;
+
 enum VCSML_OverlayInputCapture {
     VCSML_OVERLAY_CAPTURE_NONE = 0,
     VCSML_OVERLAY_CAPTURE_KEYBOARD = 1u << 0,
@@ -228,6 +235,105 @@ static inline uint32_t VCSML_OverlaySubmitDrawList(
     return VCSML_OverlayInvoke(host,
         vcsml_bridge::rpc::ServiceOverlaySubmitDrawList,
         3, arguments, offset, 0, NULL, 0, &result_size) && result_size == 0;
+}
+
+/* Creates a row-major RGBA8 texture. Upload it in ordered chunks with
+   VCSML_OverlayWriteTexture; it becomes drawable after the final byte. */
+static inline uint32_t VCSML_OverlayCreateTexture(
+    const VCSML_BridgeHostAPI* host, VCSML_OverlayHandle overlay,
+    uint32_t width, uint32_t height, VCSML_OverlayTextureHandle* output) {
+    if (output) memset(output, 0, sizeof(*output));
+    if (!output || !overlay.token || !overlay.generation ||
+        overlay.reserved != 0 || width == 0 || height == 0 ||
+        width > 2048u || height > 2048u ||
+        (uint64_t)width * height * 4u > 4u * 1024u * 1024u)
+        return 0;
+    uint8_t arguments[4 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(uint64_t) + 3 * sizeof(uint32_t)] = {};
+    uint32_t offset = 0;
+    if (!VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 1,
+            vcsml_bridge::rpc::ValueUInt64, &overlay.token, sizeof(overlay.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &overlay.generation, sizeof(overlay.generation)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 3,
+            vcsml_bridge::rpc::ValueUInt32, &width, sizeof(width)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 4,
+            vcsml_bridge::rpc::ValueUInt32, &height, sizeof(height)))
+        return 0;
+    uint8_t result[2 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(uint64_t) + sizeof(uint32_t)] = {};
+    uint32_t result_size = 0;
+    if (!VCSML_OverlayInvoke(host,
+            vcsml_bridge::rpc::ServiceOverlayCreateTexture,
+            4, arguments, offset, 2, result, sizeof(result), &result_size) ||
+        result_size != sizeof(result) ||
+        !VCSML_OverlayReadValue(result, result_size, 2, 1,
+            vcsml_bridge::rpc::ValueUInt64, &output->token,
+            sizeof(output->token)) ||
+        !VCSML_OverlayReadValue(result, result_size, 2, 2,
+            vcsml_bridge::rpc::ValueUInt32, &output->generation,
+            sizeof(output->generation)) ||
+        output->token == 0 || output->generation == 0) {
+        memset(output, 0, sizeof(*output));
+        return 0;
+    }
+    return 1;
+}
+
+static inline uint32_t VCSML_OverlayWriteTexture(
+    const VCSML_BridgeHostAPI* host, VCSML_OverlayHandle overlay,
+    VCSML_OverlayTextureHandle texture, uint32_t offset,
+    const void* rgba_bytes, uint32_t byte_count) {
+    if (!overlay.token || !overlay.generation || overlay.reserved != 0 ||
+        !texture.token || !texture.generation || texture.reserved != 0 ||
+        !rgba_bytes || byte_count == 0 ||
+        byte_count > vcsml_bridge::overlay::kMaxTextureChunkBytes)
+        return 0;
+    uint8_t arguments[6 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        2 * sizeof(uint64_t) + 3 * sizeof(uint32_t) +
+        vcsml_bridge::overlay::kMaxTextureChunkBytes] = {};
+    uint32_t write_offset = 0;
+    if (!VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 1,
+            vcsml_bridge::rpc::ValueUInt64, &overlay.token, sizeof(overlay.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &overlay.generation, sizeof(overlay.generation)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 3,
+            vcsml_bridge::rpc::ValueUInt64, &texture.token, sizeof(texture.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 4,
+            vcsml_bridge::rpc::ValueUInt32, &texture.generation, sizeof(texture.generation)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 5,
+            vcsml_bridge::rpc::ValueUInt32, &offset, sizeof(offset)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &write_offset, 6,
+            vcsml_bridge::rpc::ValueBytes, rgba_bytes, byte_count))
+        return 0;
+    uint32_t result_size = 0;
+    return VCSML_OverlayInvoke(host,
+        vcsml_bridge::rpc::ServiceOverlayWriteTexture,
+        6, arguments, write_offset, 0, NULL, 0, &result_size) && result_size == 0;
+}
+
+static inline uint32_t VCSML_OverlayDestroyTexture(
+    const VCSML_BridgeHostAPI* host, VCSML_OverlayHandle overlay,
+    VCSML_OverlayTextureHandle texture) {
+    if (!overlay.token || !overlay.generation || overlay.reserved != 0 ||
+        !texture.token || !texture.generation || texture.reserved != 0)
+        return 0;
+    uint8_t arguments[4 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        2 * sizeof(uint64_t) + 2 * sizeof(uint32_t)] = {};
+    uint32_t offset = 0;
+    if (!VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 1,
+            vcsml_bridge::rpc::ValueUInt64, &overlay.token, sizeof(overlay.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 2,
+            vcsml_bridge::rpc::ValueUInt32, &overlay.generation, sizeof(overlay.generation)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 3,
+            vcsml_bridge::rpc::ValueUInt64, &texture.token, sizeof(texture.token)) ||
+        !VCSML_OverlayAppendValue(arguments, sizeof(arguments), &offset, 4,
+            vcsml_bridge::rpc::ValueUInt32, &texture.generation, sizeof(texture.generation)))
+        return 0;
+    uint32_t result_size = 0;
+    return VCSML_OverlayInvoke(host,
+        vcsml_bridge::rpc::ServiceOverlayDestroyTexture,
+        4, arguments, offset, 0, NULL, 0, &result_size) && result_size == 0;
 }
 
 static inline uint32_t VCSML_OverlayUnregister(

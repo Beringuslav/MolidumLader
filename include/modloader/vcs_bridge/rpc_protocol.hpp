@@ -120,17 +120,22 @@ enum ServiceMethod : uint32_t {
     ServiceOverlayPollInput = 0x2014u,
     ServiceOverlaySubmitDrawList = 0x2015u,
     ServiceEntitySnapshot = 0x2016u,
-    ServiceEntityGetBasicInfo = 0x2017u
+    ServiceEntityGetBasicInfo = 0x2017u,
+    ServiceOverlayCreateTexture = 0x2018u,
+    ServiceOverlayWriteTexture = 0x2019u,
+    ServiceOverlayDestroyTexture = 0x201Au
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceEntityGetBasicInfo;
+        method_id <= ServiceOverlayDestroyTexture;
 }
 
 inline bool IsOverlayServiceMethod(uint32_t method_id) {
-    return method_id >= ServiceOverlayRegister &&
-        method_id <= ServiceOverlaySubmitDrawList;
+    return (method_id >= ServiceOverlayRegister &&
+            method_id <= ServiceOverlaySubmitDrawList) ||
+        (method_id >= ServiceOverlayCreateTexture &&
+            method_id <= ServiceOverlayDestroyTexture);
 }
 
 enum HookMethod : uint32_t {
@@ -704,6 +709,30 @@ static const ValueFieldSchema kServiceOverlaySubmitDrawListArguments[] = {
     {ValueBytes, sizeof(vcsml_bridge::overlay::DrawListHeader),
         vcsml_bridge::overlay::kMaxDrawListBytes}
 };
+static const ValueFieldSchema kServiceOverlayCreateTextureArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceOverlayCreateTextureResults[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
+static const ValueFieldSchema kServiceOverlayWriteTextureArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueBytes, 1, vcsml_bridge::overlay::kMaxTextureChunkBytes}
+};
+static const ValueFieldSchema kServiceOverlayDestroyTextureArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)}
+};
 static const ValueFieldSchema kServiceOverlayPollInputResults[] = {
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
@@ -777,7 +806,13 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceEntitySnapshot, kServiceDescriptorVersion, 2, 3,
         kServiceEntitySnapshotArguments, kServiceEntitySnapshotResults},
     {ServiceEntityGetBasicInfo, kServiceDescriptorVersion, 1, 2,
-        kServiceEntityGetBasicInfoArguments, kServiceEntityGetBasicInfoResults}
+        kServiceEntityGetBasicInfoArguments, kServiceEntityGetBasicInfoResults},
+    {ServiceOverlayCreateTexture, kServiceDescriptorVersion, 4, 2,
+        kServiceOverlayCreateTextureArguments, kServiceOverlayCreateTextureResults},
+    {ServiceOverlayWriteTexture, kServiceDescriptorVersion, 6, 0,
+        kServiceOverlayWriteTextureArguments, nullptr},
+    {ServiceOverlayDestroyTexture, kServiceDescriptorVersion, 4, 0,
+        kServiceOverlayDestroyTextureArguments, nullptr}
 };
 
 inline const ServiceSchemaDescriptor* FindServiceSchema(uint32_t service_id) {

@@ -24,6 +24,7 @@
 #include <modloader/vcs_x64/overlay_window_input.hpp>
 #include <modloader/vcs_x64/overlay_window_subclass.hpp>
 #include <modloader/vcs_x64/overlay_draw_list_store.hpp>
+#include <modloader/vcs_x64/overlay_texture_store.hpp>
 #include <modloader/vcs_x64/overlay_d3d9_renderer.hpp>
 #include <d3d9.h>
 
@@ -200,6 +201,7 @@ public:
     OverlayServiceLock& operator=(const OverlayServiceLock&) = delete;
 };
 modloader::vcs_x64::overlay::DrawListStore g_overlay_draw_list_store;
+modloader::vcs_x64::overlay::OverlayTextureStore g_overlay_texture_store;
 modloader::vcs_x64::overlay::D3D9OverlayRenderer g_overlay_renderer;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
@@ -5183,6 +5185,7 @@ bool BridgeRpcServiceOverlayUnregister(
         return true;
     }
     g_overlay_draw_list_store.Clear(handle);
+    g_overlay_texture_store.RemoveOverlay(handle);
     if (!g_overlay_registry.Unregister(handle)) {
         status = vcsml_bridge::rpc::StatusHostFailure;
         return true;
@@ -5223,6 +5226,124 @@ bool BridgeRpcServiceOverlaySubmitDrawList(
         draw_list, draw_list_size)
         ? vcsml_bridge::rpc::StatusSuccess
         : vcsml_bridge::rpc::StatusBusy;
+    return true;
+}
+
+bool BridgeRpcServiceOverlayCreateTexture(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t overlay_token = 0;
+    uint32_t overlay_generation = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (!worker || !worker->overlay_owner_id ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 4, 1, overlay_token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 4, 2, overlay_generation) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 4, 3, width) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 4, 4, height)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (width == 0 || height == 0 || width > 2048u || height > 2048u ||
+        static_cast<uint64_t>(width) * height * 4u > 4u * 1024u * 1024u) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle overlay{};
+    overlay.token = overlay_token;
+    overlay.generation = overlay_generation;
+    OverlayServiceLock service_lock;
+    if (!IsBridgeOverlayOwnedBy(worker, overlay)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    if (!g_overlay_texture_store.Create(overlay, worker->overlay_owner_id,
+            worker->overlay_owner_generation, width, height, texture)) {
+        status = vcsml_bridge::rpc::StatusBusy;
+        return true;
+    }
+    if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt64,
+            &texture.token, sizeof(texture.token), result) ||
+        !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt32,
+            &texture.generation, sizeof(texture.generation), result)) {
+        g_overlay_texture_store.Destroy(overlay, texture);
+        result.clear();
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool BridgeRpcServiceOverlayWriteTexture(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t overlay_token = 0;
+    uint32_t overlay_generation = 0;
+    uint64_t texture_token = 0;
+    uint32_t texture_generation = 0;
+    uint32_t offset = 0;
+    const unsigned char* rgba_bytes = nullptr;
+    uint32_t byte_count = 0;
+    if (!worker || !worker->overlay_owner_id ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 6, 1, overlay_token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 6, 2, overlay_generation) ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 6, 3, texture_token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 6, 4, texture_generation) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 6, 5, offset) ||
+        !ReadBridgeTypedField(arguments, argument_size, 6, 6,
+            vcsml_bridge::rpc::ValueBytes, rgba_bytes, byte_count)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle overlay{};
+    overlay.token = overlay_token;
+    overlay.generation = overlay_generation;
+    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    texture.token = texture_token;
+    texture.generation = texture_generation;
+    OverlayServiceLock service_lock;
+    if (!IsBridgeOverlayOwnedBy(worker, overlay)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_texture_store.Write(overlay, texture, offset,
+        rgba_bytes, byte_count)
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusOutOfRange;
+    return true;
+}
+
+bool BridgeRpcServiceOverlayDestroyTexture(
+    BridgeWorker* worker, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t overlay_token = 0;
+    uint32_t overlay_generation = 0;
+    uint64_t texture_token = 0;
+    uint32_t texture_generation = 0;
+    if (!worker || !worker->overlay_owner_id ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 4, 1, overlay_token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 4, 2, overlay_generation) ||
+        !ReadBridgeTypedUInt64(arguments, argument_size, 4, 3, texture_token) ||
+        !ReadBridgeTypedUInt32(arguments, argument_size, 4, 4, texture_generation)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    modloader::vcs_x64::overlay::OverlayHandle overlay{};
+    overlay.token = overlay_token;
+    overlay.generation = overlay_generation;
+    modloader::vcs_bridge::overlay::DrawTextureHandle texture{};
+    texture.token = texture_token;
+    texture.generation = texture_generation;
+    OverlayServiceLock service_lock;
+    if (!IsBridgeOverlayOwnedBy(worker, overlay)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    status = g_overlay_texture_store.Destroy(overlay, texture)
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusNotFound;
     return true;
 }
 
@@ -5783,6 +5904,24 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         3 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
             sizeof(uint32_t) + vcsml_bridge::overlay::kMaxDrawListBytes,
         0, &BridgeRpcServiceOverlaySubmitDrawList},
+    {vcsml_bridge::rpc::ServiceOverlayCreateTexture,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 4, 2,
+        4 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
+            3 * sizeof(uint32_t),
+        2 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
+            sizeof(uint32_t),
+        &BridgeRpcServiceOverlayCreateTexture},
+    {vcsml_bridge::rpc::ServiceOverlayWriteTexture,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 6, 0,
+        6 * sizeof(vcsml_bridge::rpc::ValueHeader) + 2 * sizeof(uint64_t) +
+            3 * sizeof(uint32_t) +
+            vcsml_bridge::overlay::kMaxTextureChunkBytes,
+        0, &BridgeRpcServiceOverlayWriteTexture},
+    {vcsml_bridge::rpc::ServiceOverlayDestroyTexture,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 4, 0,
+        4 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+            2 * sizeof(uint64_t) + 2 * sizeof(uint32_t),
+        0, &BridgeRpcServiceOverlayDestroyTexture},
     {vcsml_bridge::rpc::ServiceEntitySnapshot,
         vcsml_bridge::rpc::kServiceDescriptorVersion, 2, 3,
         2 * sizeof(vcsml_bridge::rpc::ValueHeader) + 2 * sizeof(uint32_t),
@@ -6712,9 +6851,12 @@ bool StopBridgeWorker(BridgeWorker* worker) {
     if (worker->process) CloseHandle(worker->process);
     std::size_t removed_overlays = 0;
     std::size_t removed_draw_lists = 0;
+    std::size_t removed_textures = 0;
     {
         OverlayServiceLock service_lock;
         removed_draw_lists = g_overlay_draw_list_store.ClearOwner(
+            worker->overlay_owner_id, worker->overlay_owner_generation);
+        removed_textures = g_overlay_texture_store.RemoveOwner(
             worker->overlay_owner_id, worker->overlay_owner_generation);
         removed_overlays = g_overlay_registry.UnregisterOwner(
             worker->overlay_owner_id, worker->overlay_owner_generation);
@@ -6722,6 +6864,9 @@ bool StopBridgeWorker(BridgeWorker* worker) {
     if (removed_draw_lists != 0)
         Log("x86 bridge shutdown: cleared %llu overlay draw list(s).",
             static_cast<unsigned long long>(removed_draw_lists));
+    if (removed_textures != 0)
+        Log("x86 bridge shutdown: released %llu overlay texture(s).",
+            static_cast<unsigned long long>(removed_textures));
     if (removed_overlays != 0)
         Log("x86 bridge shutdown: removed %llu owned overlay(s).",
             static_cast<unsigned long long>(removed_overlays));
@@ -7684,7 +7829,8 @@ void WINAPI VCSML_OverlayRender(IDirect3DDevice9* device) {
         LogEngineDispatchThreadMismatch();
     }
     g_engine_dispatcher.Pump();
-    g_overlay_renderer.Render(device, g_overlay_registry, g_overlay_draw_list_store);
+    g_overlay_renderer.Render(device, g_overlay_registry,
+        g_overlay_draw_list_store, g_overlay_texture_store);
 }
 
 extern "C" __declspec(dllexport)

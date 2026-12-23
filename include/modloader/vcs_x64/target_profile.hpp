@@ -784,9 +784,9 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
             return false;
     }
 
-    // CEntity's slot 1 is a distinct, non-deleting virtual destructor.
-    // Its thunk targets a 44-byte prologue with no deleting-flags argument;
-    // it must not be validated or patched as a scalar deleting destructor.
+    // CEntity's slot 1 has a distinct ABI and does not match the scalar
+    // deleting-destructor signature. Validate it separately and never route
+    // it through the deleting-destructor detour.
     const std::uint32_t entity_destructor_thunk_rva = vtables[0].prefix[1];
     if (!detail::RvaRangeValid(entity_destructor_thunk_rva, 5, image_size) ||
         base[entity_destructor_thunk_rva] != 0xE9)

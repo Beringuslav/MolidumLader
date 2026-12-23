@@ -296,6 +296,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "VCS overlay draw-list store test compilation failed." }
           build\vcs_overlay_draw_list_store_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "VCS overlay draw-list store tests failed." }
+      - name: Build and run VCS overlay texture store tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_overlay_texture_store_tests.cpp /I include /link d3d9.lib /OUT:build\vcs_overlay_texture_store_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS overlay texture store test compilation failed." }
+          build\vcs_overlay_texture_store_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "VCS overlay texture store tests failed." }
       - name: Build and run VCS overlay window input translation tests
         shell: pwsh
         run: |

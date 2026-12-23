@@ -71,10 +71,10 @@ public:
             ProfiledEntityKind::Plane, ProfiledEntityKind::Train
         };
 
-        // CEntity slot 1 is its ordinary virtual destructor, not a
-        // scalar deleting destructor. The base destructor body is already
-        // covered by EntityDestructorBodyDetour; patch derived deleting
-        // destructors only.
+        // CEntity slot 1 has a different ABI from the scalar deleting
+        // destructors. Leave it untouched; the base destructor body hook
+        // handles base destruction, while derived deleting destructors are
+        // patched below.
         for (std::size_t i = 1; i < kVtableCount; ++i) {
             if (!PatchDeletingDestructor(
                     i, GetProfiledEntityVtable(profile_, kinds[i]))) {

@@ -1,5 +1,6 @@
 #include <modloader/vcs_x64/overlay_draw_list_store.hpp>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -28,6 +29,45 @@ std::uint32_t BuildList(std::uint8_t* output, std::uint32_t capacity,
     std::memcpy(output, &list, sizeof(list));
     std::memcpy(output + sizeof(list), &command, sizeof(command));
     std::memcpy(output + sizeof(list) + sizeof(command), &rect, sizeof(rect));
+    return size;
+}
+
+std::uint32_t BuildMeshList(std::uint8_t* output, std::uint32_t capacity) {
+    namespace draw = vcsml_bridge::overlay;
+    const std::uint32_t payload_size = static_cast<std::uint32_t>(
+        sizeof(draw::DrawMeshPayload) + 3 * sizeof(draw::DrawVertex) +
+        3 * sizeof(std::uint16_t));
+    const std::uint32_t size = static_cast<std::uint32_t>(
+        sizeof(draw::DrawListHeader) + sizeof(draw::DrawCommandHeader) +
+        payload_size);
+    if (!output || capacity < size) return 0;
+    draw::DrawListHeader list{};
+    list.magic = draw::kDrawListMagic;
+    list.version = draw::kDrawListVersion;
+    list.command_count = 1;
+    list.total_size = size;
+    draw::DrawCommandHeader command{};
+    command.type = draw::DrawMesh;
+    command.payload_size = payload_size;
+    draw::DrawMeshPayload mesh{};
+    mesh.clip_left = 0.0f; mesh.clip_top = 0.0f;
+    mesh.clip_right = 320.0f; mesh.clip_bottom = 200.0f;
+    mesh.texture.token = 0x1234;
+    mesh.texture.generation = 1;
+    mesh.vertex_count = 3;
+    mesh.index_count = 3;
+    const draw::DrawVertex vertices[3] = {
+        {10.0f, 10.0f, 0.0f, 0.0f, 0xFFFFFFFFu},
+        {100.0f, 10.0f, 1.0f, 0.0f, 0xFFFFFFFFu},
+        {10.0f, 100.0f, 0.0f, 1.0f, 0xFFFFFFFFu}
+    };
+    const std::uint16_t indices[3] = {0, 1, 2};
+    std::uint32_t offset = 0;
+    std::memcpy(output + offset, &list, sizeof(list)); offset += sizeof(list);
+    std::memcpy(output + offset, &command, sizeof(command)); offset += sizeof(command);
+    std::memcpy(output + offset, &mesh, sizeof(mesh)); offset += sizeof(mesh);
+    std::memcpy(output + offset, vertices, sizeof(vertices)); offset += sizeof(vertices);
+    std::memcpy(output + offset, indices, sizeof(indices));
     return size;
 }
 }
@@ -76,6 +116,39 @@ int main() {
     assert(!store.Submit(handle, 200, 1, second, second_size));
     assert(store.ClearOwner(100, 1) == 1);
     assert(store.Size() == 0);
+
+    // Version 2 indexed geometry validates clipping, UVs and texture handles.
+    std::uint8_t mesh_list[vcsml_bridge::overlay::kMaxDrawListBytes]{};
+    const std::uint32_t mesh_size =
+        BuildMeshList(mesh_list, sizeof(mesh_list));
+    assert(mesh_size != 0);
+    assert(vcsml_bridge::overlay::ValidateDrawList(mesh_list, mesh_size));
+    assert(store.Submit(handle, 100, 1, mesh_list, mesh_size));
+    DrawListLease mesh_lease{};
+    assert(store.Acquire(handle, mesh_lease));
+    assert(vcsml_bridge::overlay::ValidateDrawList(
+        mesh_lease.data, mesh_lease.size));
+    assert(store.Release(mesh_lease));
+    assert(store.Clear(handle));
+
+    std::uint16_t invalid_index = 3;
+    std::memcpy(mesh_list + mesh_size - sizeof(invalid_index),
+        &invalid_index, sizeof(invalid_index));
+    assert(!vcsml_bridge::overlay::ValidateDrawList(mesh_list, mesh_size));
+    const std::uint16_t valid_index = 2;
+    std::memcpy(mesh_list + mesh_size - sizeof(valid_index),
+        &valid_index, sizeof(valid_index));
+    vcsml_bridge::overlay::DrawTextureHandle invalid_texture{};
+    invalid_texture.token = 0x1234;
+    invalid_texture.generation = 1;
+    invalid_texture.reserved = 1;
+    const std::uint32_t mesh_payload_offset =
+        sizeof(vcsml_bridge::overlay::DrawListHeader) +
+        sizeof(vcsml_bridge::overlay::DrawCommandHeader);
+    std::memcpy(mesh_list + mesh_payload_offset +
+        offsetof(vcsml_bridge::overlay::DrawMeshPayload, texture),
+        &invalid_texture, sizeof(invalid_texture));
+    assert(!vcsml_bridge::overlay::ValidateDrawList(mesh_list, mesh_size));
 
     // Invalid wire data is rejected before it can enter the render queue.
     first[0] ^= 0xFFu;

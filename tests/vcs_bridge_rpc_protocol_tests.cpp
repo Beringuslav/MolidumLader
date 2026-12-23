@@ -561,8 +561,14 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceOverlaySubmitDrawList) &&
             IsServiceMethod(ServiceEntitySnapshot) &&
             IsServiceMethod(ServiceEntityGetBasicInfo) &&
-            !IsServiceMethod(ServiceEntityGetBasicInfo + 1) &&
+            IsServiceMethod(ServiceOverlayCreateTexture) &&
+            IsServiceMethod(ServiceOverlayWriteTexture) &&
+            IsServiceMethod(ServiceOverlayDestroyTexture) &&
+            !IsServiceMethod(ServiceOverlayDestroyTexture + 1) &&
             IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
+            IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
+            IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
+            IsOverlayServiceMethod(ServiceOverlayDestroyTexture) &&
             !IsOverlayServiceMethod(ServiceEntitySnapshot),
             "service method range must match the declared service registry"))
         return false;
@@ -572,6 +578,9 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceOverlayUnregister) != nullptr &&
             FindServiceSchema(ServiceOverlayPollInput) != nullptr &&
             FindServiceSchema(ServiceOverlaySubmitDrawList) != nullptr &&
+            FindServiceSchema(ServiceOverlayCreateTexture) != nullptr &&
+            FindServiceSchema(ServiceOverlayWriteTexture) != nullptr &&
+            FindServiceSchema(ServiceOverlayDestroyTexture) != nullptr &&
             FindServiceSchema(ServiceEntitySnapshot) != nullptr &&
             FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr,
             "overlay and entity services must expose typed schemas"))

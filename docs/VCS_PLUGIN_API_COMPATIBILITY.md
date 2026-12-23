@@ -53,6 +53,26 @@ The original `has_game_started` and `has_game_loaded` fields are synchronized fr
 
 This preserves the original plugin API within the legacy x86 plugin group. It does not make an x86 plugin able to inspect arbitrary modules or pointers in the separate x64 game process; those dependencies still require a declared host adapter or a native x64 implementation.
 
+## Legacy x86 module adapters
+
+The original plugin API worker can load explicit adapter modules from
+`.data/plugins/vcs/legacy-adapters` (or the test-only
+`VCSML_LEGACY_ADAPTER_DIR` override). Adapter files may use the `.asi` or
+`.dll` extension; their file name is the module name visible to legacy
+plugins through the normal `GetModuleHandleA/W` and `GetProcAddress` APIs.
+
+An adapter must export `VCSML_LegacyAdapterInitialize`. The worker calls it
+after loading the adapter and passes the worker's `VCSML_LegacyHostAPI`.
+Adapter exports can then invoke registered x64 host services using bounded,
+explicitly marshalled input and output buffers. Native x64 plugins register
+those services through the host registry exposed in `modloader_t::_rsvc`.
+
+This is a compatibility mechanism, not automatic x86-to-x64 binary execution.
+An adapter must implement the target module's actual exported semantics; it
+must not fabricate success or forward raw process pointers across the
+architecture boundary. Adapters are loaded before legacy plugin DLLs and are
+unloaded after those plugins shut down.
+
 ## x86 boundary
 
 This API integration is native x64 only. It does not make an arbitrary x86 ASI/DLL executable inside the VCS process. The separate x86 bridge still requires its explicit bridge ABI; legacy x86 modules that directly call GTA III/VC/SA engine addresses need a matching x86 runtime adapter or a native x64 port. The bridge worker is a separate 32-bit process and exposes game operations through VCSML bridge ABI v1; it is not a transparent 32-bit loader or an automatic thunk for arbitrary 32-bit pointers, hard-coded engine addresses, or inline hooks. A module must be built for that bridge ABI (or have a plugin-specific adapter) before it can be accepted.

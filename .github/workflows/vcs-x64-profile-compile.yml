@@ -269,6 +269,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader C++ basic_plugin fixture compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_legacy_plugin_dependency_x86.cpp /link /OUT:build\vcs_legacy_plugin_dependency_x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 dependency fixture compilation failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_legacy_plugin_adapter_fixture_x86.cpp /I include /link /OUT:build\vcs_legacy_plugin_adapter_fixture.dll
+          if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 module adapter fixture compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_bridge_path_stubs_x86.cpp /link /OUT:build\vcs-bridge-path-stubs-x86.dll /IMPLIB:build\vcs-bridge-path-stubs-x86.lib
           if ($LASTEXITCODE -ne 0) { throw "x86 path translator stub library compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /MD /LD tests\vcs_bridge_sample_x86.cpp /I include /link build\vcs-bridge-path-stubs-x86.lib /OUT:build\vcs-bridge-sample-x86.dll
@@ -290,7 +292,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x64 original plugin wire ABI tests failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT tests\vcs_legacy_plugin_host_tests.cpp patches\vcs-x64\legacy_plugin_worker.cpp /I tests\legacy_plugin_worker_stubs /I include /I patches\vcs-x64 /link /OUT:build\vcs_legacy_plugin_host_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 worker host test compilation failed." }
-          build\vcs_legacy_plugin_host_tests.exe build\vcs-legacy-plugin-worker.exe build\vcs_legacy_plugin_fixture_x86.dll build\vcs_legacy_plugin_fixture_peer_x86.dll build\vcs_legacy_plugin_cpp_fixture_x86.dll build\vcs_legacy_plugin_dependency_x86.dll
+          build\vcs_legacy_plugin_host_tests.exe build\vcs-legacy-plugin-worker.exe build\vcs_legacy_plugin_fixture_x86.dll build\vcs_legacy_plugin_fixture_peer_x86.dll build\vcs_legacy_plugin_cpp_fixture_x86.dll build\vcs_legacy_plugin_dependency_x86.dll build\vcs_legacy_plugin_adapter_fixture.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 worker integration tests failed." }
       - name: Build and run x86 bridge IPC smoke test
         shell: pwsh

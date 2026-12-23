@@ -22,17 +22,26 @@ constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
 uint32_t __cdecl LegacyHostServiceProbe(uint64_t, uint32_t service_id,
     const void* input, uint32_t input_size, void* output,
     uint32_t* inout_output_size, void*) {
-    if (service_id != kLegacyHostServiceId || !input ||
-        input_size != sizeof(uint32_t) || !inout_output_size)
+    if (!input || input_size != sizeof(uint32_t) || !inout_output_size)
         return HostServiceStatusInvalidArgument;
     uint32_t value = 0;
     std::memcpy(&value, input, sizeof(value));
-    if (value != 0x13572468u) return HostServiceStatusFailed;
+    uint32_t expected_input = 0;
+    uint32_t result = 0;
+    if (service_id == kLegacyHostServiceId) {
+        expected_input = 0x13572468u;
+        result = 0x24681357u;
+    } else if (service_id == 0x4D4C0002u) {
+        expected_input = 0x11223344u;
+        result = 0x55667788u;
+    } else {
+        return HostServiceStatusUnavailable;
+    }
+    if (value != expected_input) return HostServiceStatusFailed;
     if (*inout_output_size < sizeof(uint32_t)) {
         *inout_output_size = sizeof(uint32_t);
         return HostServiceStatusBufferTooSmall;
     }
-    const uint32_t result = 0x24681357u;
     if (!output) return HostServiceStatusInvalidArgument;
     std::memcpy(output, &result, sizeof(result));
     *inout_output_size = sizeof(result);
@@ -45,7 +54,7 @@ bool Check(bool value, const char* message) {
 }
 }
 int main(int argc, char** argv) {
-    if (!Check(argc == 6, "expected worker executable, three x86 plugin fixtures and dependency DLL"))
+    if (!Check(argc == 7, "expected worker executable, three x86 plugin fixtures, dependency DLL and adapter DLL"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -57,6 +66,10 @@ int main(int argc, char** argv) {
             "original x86 plugin DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[5]) == IMAGE_FILE_MACHINE_I386,
             "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[5]) == IMAGE_FILE_MACHINE_I386,
+            "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[6]) == IMAGE_FILE_MACHINE_I386,
+            "x86 adapter DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
@@ -73,6 +86,24 @@ int main(int argc, char** argv) {
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";
     DeleteFileA(logPath.c_str());
+    const std::string adapter_root = std::string(cwd) + "\\vcs";
+    const std::string adapter_directory = adapter_root + "\\legacy-adapters";
+    CreateDirectoryA(adapter_root.c_str(), nullptr);
+    CreateDirectoryA(adapter_directory.c_str(), nullptr);
+    char adapter_source[MAX_PATH]{};
+    const DWORD adapter_source_length = GetFullPathNameA(
+        argv[6], MAX_PATH, adapter_source, nullptr);
+    if (!Check(adapter_source_length != 0 && adapter_source_length < MAX_PATH,
+            "could not resolve legacy adapter fixture path"))
+        return 1;
+    const std::string adapter_destination =
+        adapter_directory + "\\vcs_legacy_plugin_adapter_fixture.asi";
+    if (!Check(CopyFileA(adapter_source, adapter_destination.c_str(), FALSE) != FALSE,
+            "could not install x86 adapter fixture into the worker adapter directory") ||
+        !Check(SetEnvironmentVariableA(
+            "VCSML_LEGACY_ADAPTER_DIR", adapter_directory.c_str()) != FALSE,
+            "could not publish legacy adapter directory to x86 worker"))
+        return 1;
     const auto* registry_api = LegacyPluginWorker::GetHostRegistryAPI();
     if (!Check(registry_api &&
             registry_api->magic == VCSML_LEGACY_HOST_REGISTRY_MAGIC &&
@@ -262,6 +293,9 @@ int main(int argc, char** argv) {
     okay = Check(logContents.find("legacy x86 fixture startup log marker") != std::string::npos,
         "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
     DeleteFileA(logPath.c_str());
+    DeleteFileA(adapter_destination.c_str());
+    RemoveDirectoryA(adapter_directory.c_str());
+    RemoveDirectoryA(adapter_root.c_str());
 
     registry_api->unregister_service(kLegacyHostServiceId);
     if (okay) std::puts("original Mod Loader x86 plugin worker integration tests passed");

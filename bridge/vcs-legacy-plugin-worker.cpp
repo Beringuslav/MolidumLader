@@ -52,6 +52,7 @@ VCSML_LegacyHostAPI g_legacy_host_api = {
     VCSML_LEGACY_HOST_API_VERSION,
     &WorkerInvokeHostService
 };
+std::vector<HMODULE> g_legacy_adapter_modules;
 
 using GetLoaderVersionFn = modloader_fGetLoaderVersion;
 using GetPluginDataFn = modloader_fGetPluginData;
@@ -536,6 +537,64 @@ void UnloadAllPlugins() {
         UnloadPlugin(id);
     }
 }
+
+void LoadLegacyAdapters() {
+    std::string adapter_directory = "vcs\\legacy-adapters";
+    char configured_directory[MAX_PATH]{};
+    const DWORD configured_length = GetEnvironmentVariableA(
+        "VCSML_LEGACY_ADAPTER_DIR", configured_directory, MAX_PATH);
+    if (configured_length > 0 && configured_length < MAX_PATH)
+        adapter_directory.assign(configured_directory, configured_length);
+    else if (configured_length >= MAX_PATH) {
+        WorkerLog("Warning: legacy adapter directory path exceeds MAX_PATH; adapters were not loaded.");
+        return;
+    }
+
+    const char* patterns[] = {"*.asi", "*.dll"};
+    for (const char* pattern : patterns) {
+        const std::string search = adapter_directory + "\\" + pattern;
+        WIN32_FIND_DATAA find_data{};
+        HANDLE find = FindFirstFileA(search.c_str(), &find_data);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                continue;
+            const std::string module_path =
+                adapter_directory + "\\" + find_data.cFileName;
+            HMODULE module = LoadLibraryA(module_path.c_str());
+            if (!module) {
+                WorkerLog("Warning: could not load legacy module adapter %s (error %lu).",
+                    module_path.c_str(), GetLastError());
+                continue;
+            }
+            const auto initialize = reinterpret_cast<VCSML_LegacyAdapterInitializeFn>(
+                GetProcAddress(module, VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT));
+            if (!initialize) {
+                WorkerLog("Warning: legacy module adapter %s has no %s export.",
+                    module_path.c_str(), VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT);
+                FreeLibrary(module);
+                continue;
+            }
+            if (initialize(&g_legacy_host_api) != 0) {
+                WorkerLog("Warning: legacy module adapter %s rejected the host API.",
+                    module_path.c_str());
+                FreeLibrary(module);
+                continue;
+            }
+            g_legacy_adapter_modules.push_back(module);
+            WorkerLog("Loaded legacy x86 module adapter %s.", module_path.c_str());
+        } while (FindNextFileA(find, &find_data));
+        FindClose(find);
+    }
+}
+
+void UnloadLegacyAdapters() {
+    for (auto it = g_legacy_adapter_modules.rbegin();
+        it != g_legacy_adapter_modules.rend(); ++it)
+        FreeLibrary(*it);
+    g_legacy_adapter_modules.clear();
+}
+
 int Run(const std::string& pipe_name, const std::string& game_root,
     const std::string& plugin_directory, const std::string& common_app_data,
     const std::string& local_app_data, const std::string& log_file, bool log_enabled) {
@@ -571,6 +630,10 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     g_loader.CreateSharedData = &WorkerCreateSharedData;
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
+
+    // Load explicit adapter modules before legacy plugins so normal module
+    // lookup APIs can resolve their exported compatibility surface.
+    LoadLegacyAdapters();
 
     for (;;) {
         MessageHeader header{};
@@ -616,6 +679,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     }
 
     UnloadAllPlugins();
+    UnloadLegacyAdapters();
     g_shared_data.clear();
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
     if (g_log_file != INVALID_HANDLE_VALUE) CloseHandle(g_log_file);

@@ -38,6 +38,11 @@ typedef struct VCSML_LegacyHostRegistryAPI {
     VCSML_LegacyUnregisterHostServiceFn unregister_service;
 } VCSML_LegacyHostRegistryAPI;
 
+typedef int (__cdecl *VCSML_LegacyAdapterInitializeFn)(
+    const VCSML_LegacyHostAPI* host_api);
+
+#define VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT "VCSML_LegacyAdapterInitialize"
+
 static_assert(offsetof(VCSML_LegacyHostAPI, invoke_service) + sizeof(void*) ==
     sizeof(VCSML_LegacyHostAPI), "VCSML legacy host API layout mismatch");
 static_assert(offsetof(VCSML_LegacyHostRegistryAPI, unregister_service) +

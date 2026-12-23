@@ -38,6 +38,16 @@ int OnStartup(modloader_plugin_t* data) {
         service_output_size != sizeof(service_output) ||
         service_output != 0x24681357u)
         return 1;
+
+    HMODULE adapter_module = GetModuleHandleA(
+        "vcs_legacy_plugin_adapter_fixture.asi");
+    using AdapterValueFn = uint32_t (__cdecl*)();
+    const auto adapter_value = adapter_module
+        ? reinterpret_cast<AdapterValueFn>(
+            GetProcAddress(adapter_module, "VcsLegacyAdapterValue"))
+        : nullptr;
+    if (!adapter_value || adapter_value() != 0x55667788u)
+        return 1;
     char dependency_path[MAX_PATH]{};
     const DWORD dependency_path_length = GetEnvironmentVariableA(
         "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path, MAX_PATH);

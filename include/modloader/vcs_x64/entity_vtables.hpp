@@ -17,6 +17,14 @@ namespace vcs_x64 {
 
 // VCS vtable counts and addresses are verified, but most method names are not.
 // Keep raw indices until each target function has been identified from its body.
+enum class ProfiledEntityKind : std::uint32_t {
+    Unknown = 0,
+    Entity, Building, Treadable, Dummy, DummyObject, Physical,
+    CutsceneObject, Object, Projectile, StingerSegment, CivilianPed,
+    Ped, CopPed, EmergencyPed, PlayerPed, Vehicle, Automobile, Bike,
+    Boat, Helicopter, Plane, Train
+};
+
 enum class VtableIndex : std::size_t {
     Slot00 = 0,
     Slot01 = 1, // CEntity slot 1 is confirmed as a scalar-deleting destructor.
@@ -121,73 +129,194 @@ inline bool TryGetProfiledEntityModelIndex(
 // The object pointer must already be known-valid. This recognizes only the
 // currently profiled vtables; other concrete game subclasses need their own RTTI
 // entries before they can be accepted by this helper.
-inline bool IsProfiledEntityObject(const TargetProfile& profile, const void* object) {
-    if (!IsReadableRange(object, sizeof(std::uintptr_t))) return false;
-    const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return vtable == reinterpret_cast<const std::uintptr_t*>(profile.entity_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.building_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.treadable_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.dummy_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.dummy_object_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.physical_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.cutscene_object_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.object_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.projectile_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.stinger_segment_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.civilian_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.cop_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.emergency_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.player_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.vehicle_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.automobile_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.bike_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.boat_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.heli_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.plane_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.train_vtable);
+inline bool TryReadProfiledObjectVtable(
+    const void* object, std::uintptr_t& output) {
+    output = 0;
+    if (!IsReadableRange(object, sizeof(output))) return false;
+    std::memcpy(&output, object, sizeof(output));
+    return output != 0;
 }
 
-inline bool IsProfiledPedObject(const TargetProfile& profile, const void* object) {
-    if (!IsReadableRange(object, sizeof(std::uintptr_t))) return false;
-    const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return vtable == reinterpret_cast<const std::uintptr_t*>(profile.civilian_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.cop_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.emergency_ped_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.player_ped_vtable);
+inline std::uintptr_t GetProfiledEntityVtable(
+    const TargetProfile& profile, ProfiledEntityKind kind) {
+    switch (kind) {
+    case ProfiledEntityKind::Entity: return profile.entity_vtable;
+    case ProfiledEntityKind::Building: return profile.building_vtable;
+    case ProfiledEntityKind::Treadable: return profile.treadable_vtable;
+    case ProfiledEntityKind::Dummy: return profile.dummy_vtable;
+    case ProfiledEntityKind::DummyObject: return profile.dummy_object_vtable;
+    case ProfiledEntityKind::Physical: return profile.physical_vtable;
+    case ProfiledEntityKind::CutsceneObject: return profile.cutscene_object_vtable;
+    case ProfiledEntityKind::Object: return profile.object_vtable;
+    case ProfiledEntityKind::Projectile: return profile.projectile_vtable;
+    case ProfiledEntityKind::StingerSegment: return profile.stinger_segment_vtable;
+    case ProfiledEntityKind::CivilianPed: return profile.civilian_ped_vtable;
+    case ProfiledEntityKind::Ped: return profile.ped_vtable;
+    case ProfiledEntityKind::CopPed: return profile.cop_ped_vtable;
+    case ProfiledEntityKind::EmergencyPed: return profile.emergency_ped_vtable;
+    case ProfiledEntityKind::PlayerPed: return profile.player_ped_vtable;
+    case ProfiledEntityKind::Vehicle: return profile.vehicle_vtable;
+    case ProfiledEntityKind::Automobile: return profile.automobile_vtable;
+    case ProfiledEntityKind::Bike: return profile.bike_vtable;
+    case ProfiledEntityKind::Boat: return profile.boat_vtable;
+    case ProfiledEntityKind::Helicopter: return profile.heli_vtable;
+    case ProfiledEntityKind::Plane: return profile.plane_vtable;
+    case ProfiledEntityKind::Train: return profile.train_vtable;
+    default: return 0;
+    }
 }
 
-inline bool IsProfiledVehicleObject(const TargetProfile& profile, const void* object) {
-    if (!IsReadableRange(object, sizeof(std::uintptr_t))) return false;
-    const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return vtable == reinterpret_cast<const std::uintptr_t*>(profile.vehicle_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.automobile_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.bike_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.boat_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.heli_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.plane_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.train_vtable);
+inline ProfiledEntityKind ClassifyProfiledEntity(
+    const TargetProfile& profile, const void* object) {
+    std::uintptr_t actual_vtable = 0;
+    if (!TryReadProfiledObjectVtable(object, actual_vtable))
+        return ProfiledEntityKind::Unknown;
+
+    const ProfiledEntityKind kinds[] = {
+        ProfiledEntityKind::Entity, ProfiledEntityKind::Building,
+        ProfiledEntityKind::Treadable, ProfiledEntityKind::Dummy,
+        ProfiledEntityKind::DummyObject, ProfiledEntityKind::Physical,
+        ProfiledEntityKind::CutsceneObject, ProfiledEntityKind::Object,
+        ProfiledEntityKind::Projectile, ProfiledEntityKind::StingerSegment,
+        ProfiledEntityKind::CivilianPed, ProfiledEntityKind::Ped,
+        ProfiledEntityKind::CopPed, ProfiledEntityKind::EmergencyPed,
+        ProfiledEntityKind::PlayerPed, ProfiledEntityKind::Vehicle,
+        ProfiledEntityKind::Automobile, ProfiledEntityKind::Bike,
+        ProfiledEntityKind::Boat, ProfiledEntityKind::Helicopter,
+        ProfiledEntityKind::Plane, ProfiledEntityKind::Train
+    };
+    for (ProfiledEntityKind kind : kinds) {
+        const std::uintptr_t expected =
+            GetProfiledEntityVtable(profile, kind);
+        if (expected && actual_vtable == expected) return kind;
+    }
+    return ProfiledEntityKind::Unknown;
 }
 
-inline bool IsProfiledBuildingObject(const TargetProfile& profile, const void* object) {
-    if (!IsReadableRange(object, sizeof(std::uintptr_t))) return false;
-    const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return vtable == reinterpret_cast<const std::uintptr_t*>(profile.building_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.treadable_vtable);
+inline bool IsProfiledEntityObject(
+    const TargetProfile& profile, const void* object) {
+    return ClassifyProfiledEntity(profile, object) !=
+        ProfiledEntityKind::Unknown;
 }
 
-inline bool IsProfiledDummyObject(const TargetProfile& profile, const void* object) {
-    if (!IsReadableRange(object, sizeof(std::uintptr_t))) return false;
-    const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);
-    return vtable == reinterpret_cast<const std::uintptr_t*>(profile.dummy_vtable) ||
-        vtable == reinterpret_cast<const std::uintptr_t*>(profile.dummy_object_vtable);
+inline bool IsProfiledPedObject(
+    const TargetProfile& profile, const void* object) {
+    const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);
+    return kind == ProfiledEntityKind::CivilianPed ||
+        kind == ProfiledEntityKind::Ped ||
+        kind == ProfiledEntityKind::CopPed ||
+        kind == ProfiledEntityKind::EmergencyPed ||
+        kind == ProfiledEntityKind::PlayerPed;
 }
 
-// Calls a validated object's virtual method. On Windows x64, MSVC uses the
-// unified x64 calling convention; the first explicit parameter is the object.
-// The caller must select the correct return/argument types and validate the
-// object class before calling a slot.
+inline bool IsProfiledVehicleObject(
+    const TargetProfile& profile, const void* object) {
+    const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);
+    return kind == ProfiledEntityKind::Vehicle ||
+        kind == ProfiledEntityKind::Automobile ||
+        kind == ProfiledEntityKind::Bike ||
+        kind == ProfiledEntityKind::Boat ||
+        kind == ProfiledEntityKind::Helicopter ||
+        kind == ProfiledEntityKind::Plane ||
+        kind == ProfiledEntityKind::Train;
+}
+
+inline bool IsProfiledBuildingObject(
+    const TargetProfile& profile, const void* object) {
+    const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);
+    return kind == ProfiledEntityKind::Building ||
+        kind == ProfiledEntityKind::Treadable;
+}
+
+inline bool IsProfiledDummyObject(
+    const TargetProfile& profile, const void* object) {
+    const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);
+    return kind == ProfiledEntityKind::Dummy ||
+        kind == ProfiledEntityKind::DummyObject;
+}
+
+inline std::size_t GetProfiledEntityVtableSlotCount(
+    ProfiledEntityKind kind) {
+    switch (kind) {
+    case ProfiledEntityKind::Entity:
+    case ProfiledEntityKind::Dummy:
+    case ProfiledEntityKind::DummyObject:
+        return 18;
+    case ProfiledEntityKind::Building:
+    case ProfiledEntityKind::Treadable:
+    case ProfiledEntityKind::Physical:
+    case ProfiledEntityKind::CutsceneObject:
+    case ProfiledEntityKind::Object:
+    case ProfiledEntityKind::Projectile:
+    case ProfiledEntityKind::StingerSegment:
+        return 19;
+    case ProfiledEntityKind::CivilianPed:
+    case ProfiledEntityKind::Ped:
+    case ProfiledEntityKind::CopPed:
+    case ProfiledEntityKind::EmergencyPed:
+    case ProfiledEntityKind::PlayerPed:
+        return 22;
+    case ProfiledEntityKind::Vehicle:
+    case ProfiledEntityKind::Automobile:
+    case ProfiledEntityKind::Bike:
+    case ProfiledEntityKind::Boat:
+    case ProfiledEntityKind::Helicopter:
+    case ProfiledEntityKind::Plane:
+    case ProfiledEntityKind::Train:
+        return 42;
+    default:
+        return 0;
+    }
+}
+
+inline bool TryGetProfiledVirtualFunction(
+    const TargetProfile& profile, const void* object, std::size_t slot,
+    std::uintptr_t& output) {
+    output = 0;
+    const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);
+    const std::size_t slot_count = GetProfiledEntityVtableSlotCount(kind);
+    const std::uintptr_t vtable = GetProfiledEntityVtable(profile, kind);
+    if (!slot_count || slot >= slot_count || !vtable ||
+        !profile.module || !profile.base || !profile.image_size)
+        return false;
+
+    const std::uintptr_t max_value =
+        static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (slot > (max_value - vtable) / sizeof(std::uintptr_t))
+        return false;
+    const std::uintptr_t slot_address =
+        vtable + slot * sizeof(std::uintptr_t);
+    if (!IsReadableRange(reinterpret_cast<const void*>(slot_address),
+            sizeof(std::uintptr_t)))
+        return false;
+
+    std::uintptr_t function = 0;
+    std::memcpy(&function, reinterpret_cast<const void*>(slot_address),
+        sizeof(function));
+    if (!function || function < profile.base ||
+        function - profile.base >= profile.image_size)
+        return false;
+
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(reinterpret_cast<const void*>(function), &info,
+            sizeof(info)) != sizeof(info) ||
+        info.State != MEM_COMMIT || info.AllocationBase != profile.module ||
+        (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0)
+        return false;
+    const DWORD protection = info.Protect & 0xFFu;
+    if (protection != PAGE_EXECUTE && protection != PAGE_EXECUTE_READ &&
+        protection != PAGE_EXECUTE_READWRITE &&
+        protection != PAGE_EXECUTE_WRITECOPY)
+        return false;
+
+    output = function;
+    return true;
+}
+
+// Low-level virtual call helper. This function does not validate the object,
+// slot, function address, signature, lifetime or thread. Callers must first
+// resolve the slot with TryGetProfiledVirtualFunction and independently
+// establish the exact ABI, object lifetime and safe engine-thread context.
 template <std::size_t Slot, typename Return, typename... Args>
 inline Return CallVirtual(void* object, Args... args) {
     const auto* vtable = *reinterpret_cast<const std::uintptr_t* const*>(object);

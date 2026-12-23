@@ -1,3 +1,4 @@
+#include "stdinc.hpp"
 #include "legacy_plugin_worker.hpp"
 #include <algorithm>
 #include <cstring>

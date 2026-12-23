@@ -39,7 +39,9 @@ struct PluginInstance {
 std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
 std::mutex g_pipe_io_mutex;
-volatile LONG64 g_active_plugin_id = 0;
+// Host-service identity is callback-thread scoped. A process-wide ID could
+// misattribute an adapter call from a plugin-created thread to another plugin.
+thread_local uint64_t g_active_plugin_id = 0;
 volatile LONG64 g_worker_service_request_sequence = 1;
 
 uint32_t __cdecl WorkerInvokeHostService(
@@ -178,8 +180,7 @@ uint32_t __cdecl WorkerInvokeHostService(
             sizeof(HostServiceRequest))
         return HostServiceStatusInvalidArgument;
 
-    const uint64_t plugin_id = static_cast<uint64_t>(
-        InterlockedCompareExchange64(&g_active_plugin_id, 0, 0));
+    const uint64_t plugin_id = g_active_plugin_id;
     if (plugin_id == 0) return HostServiceStatusUnavailable;
 
     const uint32_t output_capacity = *inout_output_size;
@@ -648,15 +649,15 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
 
         if (request.operation == OperationLoadPlugin) {
-            InterlockedExchange64(&g_active_plugin_id,
-                static_cast<LONG64>(header.request_id));
+            const uint64_t previous_plugin_id = g_active_plugin_id;
+            g_active_plugin_id = header.request_id;
             const std::string module_path(
                 reinterpret_cast<const char*>(trailing), request.trailing_data_size);
             uint32_t status = StatusSuccess;
             std::vector<unsigned char> info;
             const bool load_succeeded = module_path.find('\0') == std::string::npos &&
                 LoadPlugin(header.request_id, module_path, info, status);
-            InterlockedExchange64(&g_active_plugin_id, 0);
+            g_active_plugin_id = previous_plugin_id;
             if (!load_succeeded) {
                 CallbackResult failure{};
                 failure.status = module_path.find('\0') != std::string::npos
@@ -670,11 +671,11 @@ int Run(const std::string& pipe_name, const std::string& game_root,
 
         // Execute/BuildFile receives the complete file-record-plus-path block.
         // Passing only the path suffix makes the worker decode path bytes as a FileRecord.
-        InterlockedExchange64(&g_active_plugin_id,
-            static_cast<LONG64>(request.plugin_id));
+        const uint64_t previous_plugin_id = g_active_plugin_id;
+        g_active_plugin_id = request.plugin_id;
         CallbackResult result = Execute(request,
             request.trailing_data_size ? trailing : nullptr);
-        InterlockedExchange64(&g_active_plugin_id, 0);
+        g_active_plugin_id = previous_plugin_id;
         if (!SendResponse(header, &result, sizeof(result))) break;
     }
 

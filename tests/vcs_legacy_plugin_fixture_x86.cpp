@@ -9,6 +9,23 @@ HMODULE g_dependency_module = nullptr;
 const char* g_extensions[] = {"dat", nullptr};
 const uint64_t kExpectedBehaviour = 0x1122334455667788ull;
 
+struct HostServiceThreadProbe {
+    const VCSML_LegacyHostAPI* host_api = nullptr;
+    uint32_t status = VCSML_LEGACY_HOST_SERVICE_FAILED;
+};
+
+DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
+    auto* probe = static_cast<HostServiceThreadProbe*>(context);
+    if (!probe || !probe->host_api || !probe->host_api->invoke_service)
+        return 1;
+    const uint32_t input = 0x13572468u;
+    uint32_t output = 0;
+    uint32_t output_size = sizeof(output);
+    probe->status = probe->host_api->invoke_service(
+        0x4D4C0001u, &input, sizeof(input), &output, &output_size);
+    return 0;
+}
+
 const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
 int OnStartup(modloader_plugin_t* data) {
@@ -48,6 +65,20 @@ int OnStartup(modloader_plugin_t* data) {
         : nullptr;
     if (!adapter_value || adapter_value() != 0x55667788u)
         return 1;
+
+    // A plugin-created thread must not inherit the callback thread's active
+    // plugin identity. Otherwise a late adapter call could be charged to a
+    // different plugin whose callback happens to be running at the same time.
+    HostServiceThreadProbe thread_probe{host_api};
+    HANDLE service_thread = CreateThread(nullptr, 0,
+        &InvokeHostServiceFromPluginThread, &thread_probe, 0, nullptr);
+    if (!service_thread) return 1;
+    const DWORD thread_wait = WaitForSingleObject(service_thread, 5000);
+    CloseHandle(service_thread);
+    if (thread_wait != WAIT_OBJECT_0 ||
+        thread_probe.status != VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE)
+        return 1;
+
     char dependency_path[MAX_PATH]{};
     const DWORD dependency_path_length = GetEnvironmentVariableA(
         "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path, MAX_PATH);

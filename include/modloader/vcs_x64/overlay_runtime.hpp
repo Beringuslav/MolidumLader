@@ -205,6 +205,22 @@ public:
         return true;
     }
 
+    // Bounded, allocation-free snapshot for window-procedure lifecycle events.
+    // The registry capacity guarantees that the full visible set fits in the
+    // caller's fixed-size array.
+    std::size_t CopyVisibleSnapshots(
+        OverlaySnapshot* output, std::size_t capacity) const {
+        AcquireSRWLockShared(&lock_);
+        std::size_t total = 0;
+        for (const Entry& entry : entries_) {
+            if (!entry.visible) continue;
+            if (output && total < capacity) FillSnapshot(entry, output[total]);
+            ++total;
+        }
+        ReleaseSRWLockShared(&lock_);
+        return total;
+    }
+
     bool SnapshotVisible(std::vector<OverlaySnapshot>& output) const {
         output.clear();
         AcquireSRWLockShared(&lock_);

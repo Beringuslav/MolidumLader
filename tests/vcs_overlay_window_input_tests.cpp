@@ -9,6 +9,8 @@ int main() {
     assert(event.type == InputEventType::KeyUp);
     assert(TranslateWindowInputMessage(nullptr, WM_CHAR, 0x20AC, 1, event));
     assert(event.type == InputEventType::Text && event.code == 0x20AC);
+    assert(TranslateWindowInputMessage(nullptr, WM_IME_CHAR, 0x3042, 1, event));
+    assert(event.type == InputEventType::Text && event.code == 0x3042);
     assert(!TranslateWindowInputMessage(nullptr, WM_UNICHAR, UNICODE_NOCHAR, 0, event));
     const LPARAM pos = MAKELPARAM(320, 240);
     assert(TranslateWindowInputMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, pos, event));

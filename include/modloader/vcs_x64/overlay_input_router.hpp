@@ -194,12 +194,15 @@ public:
         // A focus transition invalidates queued key/button state. Reset the
         // queue first so every visible overlay receives the lifecycle event.
         queue_.Clear();
-        std::vector<OverlaySnapshot> visible;
-        if (!registry_.SnapshotVisible(visible)) return false;
-        bool queued_all = true;
-        for (const OverlaySnapshot& overlay : visible) {
+        OverlaySnapshot visible[kMaxRegisteredOverlays]{};
+        const std::size_t visible_count = registry_.CopyVisibleSnapshots(
+            visible, kMaxRegisteredOverlays);
+        bool queued_all = visible_count <= kMaxRegisteredOverlays;
+        const std::size_t count = visible_count < kMaxRegisteredOverlays
+            ? visible_count : kMaxRegisteredOverlays;
+        for (std::size_t i = 0; i < count; ++i) {
             InputEvent event{};
-            event.target = overlay.handle;
+            event.target = visible[i].handle;
             event.type = type;
             if (!queue_.TryPush(event)) queued_all = false;
         }

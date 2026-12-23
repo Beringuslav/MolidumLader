@@ -35,7 +35,7 @@ inline bool TranslateWindowInputMessage(
         output.type = InputEventType::KeyUp;
         output.code = static_cast<std::uint32_t>(wparam);
         return true;
-    case WM_CHAR: case WM_SYSCHAR:
+    case WM_CHAR: case WM_SYSCHAR: case WM_IME_CHAR:
         output.type = InputEventType::Text;
         output.code = static_cast<std::uint32_t>(wparam);
         return true;

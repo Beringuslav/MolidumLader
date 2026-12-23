@@ -13,6 +13,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <unordered_set>
 #include <string>
 #include <vector>
 #include <utility>
@@ -42,17 +43,23 @@ std::mutex g_pipe_io_mutex;
 // Host-service identity is callback-thread scoped. A process-wide ID could
 // misattribute an adapter call from a plugin-created thread to another plugin.
 thread_local uint64_t g_active_plugin_id = 0;
+std::mutex g_plugin_host_service_mutex;
+std::unordered_set<uint64_t> g_unloading_plugin_ids;
 volatile LONG64 g_worker_service_request_sequence = 1;
 
 uint32_t __cdecl WorkerInvokeHostService(
     uint32_t service_id, const void* input, uint32_t input_size,
     void* output, uint32_t* inout_output_size);
+uint32_t __cdecl WorkerInvokeHostServiceForPlugin(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size);
 
 VCSML_LegacyHostAPI g_legacy_host_api = {
     VCSML_LEGACY_HOST_API_MAGIC,
     sizeof(VCSML_LegacyHostAPI),
     VCSML_LEGACY_HOST_API_VERSION,
-    &WorkerInvokeHostService
+    &WorkerInvokeHostService,
+    &WorkerInvokeHostServiceForPlugin
 };
 std::vector<HMODULE> g_legacy_adapter_modules;
 
@@ -246,6 +253,27 @@ uint32_t __cdecl WorkerInvokeHostService(
     if (result.output_size)
         std::memcpy(output, response.data() + sizeof(result), result.output_size);
     return HostServiceStatusSuccess;
+}
+
+uint32_t __cdecl WorkerInvokeHostServiceForPlugin(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size) {
+    if (!plugin_id) return HostServiceStatusUnavailable;
+    std::lock_guard<std::mutex> guard(g_plugin_host_service_mutex);
+    if (g_unloading_plugin_ids.find(plugin_id) != g_unloading_plugin_ids.end())
+        return HostServiceStatusUnavailable;
+
+    const uint64_t previous_plugin_id = g_active_plugin_id;
+    g_active_plugin_id = plugin_id;
+    uint32_t status = HostServiceStatusFailed;
+    try {
+        status = WorkerInvokeHostService(
+            service_id, input, input_size, output, inout_output_size);
+    } catch (...) {
+        status = HostServiceStatusFailed;
+    }
+    g_active_plugin_id = previous_plugin_id;
+    return status;
 }
 
 std::string CopyPluginString(const char* value, uint32_t maximum) {
@@ -467,8 +495,20 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
         result.callback_result = plugin.OnShutdown(&plugin);
     plugin.has_started = 0;
 
-    // Give adapters a matching cleanup point while the plugin ID is still
-    // active, so host-service calls remain correctly scoped to this plugin.
+    // Drain in-flight explicit plugin-scoped service calls and reject any new
+    // calls from plugin-created threads before adapter/resource cleanup.
+    {
+        std::lock_guard<std::mutex> guard(g_plugin_host_service_mutex);
+        try {
+            g_unloading_plugin_ids.insert(plugin_id);
+        } catch (...) {
+            WorkerLog("Warning: could not record unloading plugin identity %llu.",
+                static_cast<unsigned long long>(plugin_id));
+        }
+    }
+
+    // Give adapters a matching cleanup point while the callback-thread plugin
+    // identity is still active, so their legacy host-service calls remain valid.
     for (HMODULE adapter : g_legacy_adapter_modules) {
         const auto on_plugin_unload =
             reinterpret_cast<VCSML_LegacyAdapterPluginUnloadFn>(

@@ -32,9 +32,32 @@ extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
     return g_overlay_host_api ? 0 : 1;
 }
 
+namespace {
+struct AdapterHostServiceThreadCall {
+    const VCSML_LegacyHostAPI* host_api = nullptr;
+    uint64_t plugin_id = 0;
+    const void* input = nullptr;
+    uint32_t input_size = 0;
+    uint32_t output = 0;
+    uint32_t output_size = sizeof(uint32_t);
+    uint32_t status = VCSML_LEGACY_HOST_SERVICE_FAILED;
+};
+DWORD WINAPI InvokeAdapterHostServiceThread(void* context) {
+    auto* call = static_cast<AdapterHostServiceThreadCall*>(context);
+    if (!call || !call->host_api ||
+        !call->host_api->invoke_service_for_plugin)
+        return 1;
+    call->status = call->host_api->invoke_service_for_plugin(
+        call->plugin_id, 0x4D4C0003u, call->input, call->input_size,
+        &call->output, &call->output_size);
+    return 0;
+}
+}
+
 extern "C" __declspec(dllexport) void __cdecl
 VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
-    if (!g_host_api || !g_host_api->invoke_service || !g_overlay_host_api ||
+    if (!g_host_api || !g_host_api->invoke_service ||
+        !g_host_api->invoke_service_for_plugin || !g_overlay_host_api ||
         !plugin_id || !module_path || !module_path[0])
         return;
     VCSML_OverlayHandle overlay_handle{};
@@ -49,11 +72,21 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
     if (path_size > MAX_PATH) return;
     std::memcpy(payload, &event, sizeof(event));
     std::memcpy(payload + sizeof(event), module_path, path_size);
-    uint32_t output = 0;
-    uint32_t output_size = sizeof(output);
-    g_host_api->invoke_service(0x4D4C0003u, payload,
-        static_cast<uint32_t>(sizeof(event) + path_size),
-        &output, &output_size);
+    AdapterHostServiceThreadCall call{};
+    call.host_api = g_host_api;
+    call.plugin_id = plugin_id;
+    call.input = payload;
+    call.input_size = static_cast<uint32_t>(sizeof(event) + path_size);
+    HANDLE thread = CreateThread(nullptr, 0,
+        &InvokeAdapterHostServiceThread, &call, 0, nullptr);
+    if (!thread) return;
+    const DWORD wait = WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    if (wait != WAIT_OBJECT_0 ||
+        call.status != VCSML_LEGACY_HOST_SERVICE_SUCCESS ||
+        call.output_size != sizeof(call.output) ||
+        call.output != 0x0F0E0D0Cu)
+        return;
 }
 
 extern "C" __declspec(dllexport) void __cdecl

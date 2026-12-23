@@ -20,11 +20,17 @@
 typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceFn)(
     uint32_t service_id, const void* input, uint32_t input_size,
     void* output, uint32_t* inout_output_size);
+typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceForPluginFn)(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size);
 typedef struct VCSML_LegacyHostAPI {
     uint32_t magic;
     uint32_t struct_size;
     uint32_t abi_version;
     VCSML_LegacyInvokeHostServiceFn invoke_service;
+    // Optional append-only extension for calls made by plugin-created threads.
+    // The worker rejects requests after the owning plugin starts unloading.
+    VCSML_LegacyInvokeHostServiceForPluginFn invoke_service_for_plugin;
 } VCSML_LegacyHostAPI;
 
 typedef uint32_t (__cdecl *VCSML_LegacyHostServiceHandler)(
@@ -53,7 +59,7 @@ typedef void (__cdecl *VCSML_LegacyAdapterPluginUnloadFn)(
 #define VCSML_LEGACY_ADAPTER_PLUGIN_LOAD_EXPORT "VCSML_LegacyAdapterPluginLoad"
 #define VCSML_LEGACY_ADAPTER_PLUGIN_UNLOAD_EXPORT "VCSML_LegacyAdapterPluginUnload"
 
-static_assert(offsetof(VCSML_LegacyHostAPI, invoke_service) + sizeof(void*) ==
+static_assert(offsetof(VCSML_LegacyHostAPI, invoke_service_for_plugin) + sizeof(void*) ==
     sizeof(VCSML_LegacyHostAPI), "VCSML legacy host API layout mismatch");
 static_assert(offsetof(VCSML_LegacyHostRegistryAPI, unregister_service) +
     sizeof(void*) == sizeof(VCSML_LegacyHostRegistryAPI),

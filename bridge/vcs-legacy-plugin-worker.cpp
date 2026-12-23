@@ -2,7 +2,10 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <shellapi.h>
+#pragma warning(push)
+#pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
+#pragma warning(pop)
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
 #include <cstdarg>
 #include <cstdio>

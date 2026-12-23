@@ -2,6 +2,10 @@
 #define NOMINMAX
 #include <Windows.h>
 #include "legacy_plugin_worker.hpp"
+#pragma warning(push)
+#pragma warning(disable: 4201 4706 4996)
+#include <modloader/modloader.hpp>
+#pragma warning(pop)
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -18,7 +22,7 @@ bool Check(bool value, const char* message) {
 }
 }
 int main(int argc, char** argv) {
-    if (!Check(argc == 4, "expected worker executable and two x86 plugin fixture paths"))
+    if (!Check(argc == 5, "expected worker executable and three x86 plugin fixture paths"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -134,6 +138,64 @@ int main(int argc, char** argv) {
     if (okay) {
         proxy.Update(&proxy);
         okay = Check(proxy.OnShutdown(&proxy) == 0, "OnShutdown proxy failed");
+    }
+
+
+    std::shared_ptr<LegacyPluginWorker> cppWorker;
+    modloader::plugin cppProxy{};
+    if (okay) {
+        cppWorker = LegacyPluginWorker::Start(
+            argv[1], argv[4], cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(cppWorker),
+            error.empty() ? "original C++ basic_plugin fixture failed to load" : error.c_str()) && okay;
+    }
+    if (okay) {
+        cppProxy.pThis = &cppProxy;
+        LegacyPluginWorker::Bind(&cppProxy, cppWorker);
+        cppProxy.GetAuthor = &LegacyPluginWorker::ProxyGetAuthor;
+        cppProxy.GetVersion = &LegacyPluginWorker::ProxyGetVersion;
+        cppProxy.OnStartup = &LegacyPluginWorker::ProxyStartup;
+        cppProxy.OnShutdown = &LegacyPluginWorker::ProxyShutdown;
+        cppProxy.GetBehaviour = &LegacyPluginWorker::ProxyGetBehaviour;
+        cppProxy.InstallFile = &LegacyPluginWorker::ProxyInstallFile;
+        cppProxy.ReinstallFile = &LegacyPluginWorker::ProxyReinstallFile;
+        cppProxy.UninstallFile = &LegacyPluginWorker::ProxyUninstallFile;
+        cppProxy.Update = &LegacyPluginWorker::ProxyUpdate;
+        okay = Check(std::strcmp(cppProxy.GetAuthor(&cppProxy),
+                "MolidumLader C++ fixture") == 0,
+            "original C++ plugin GetAuthor wrapper lost its pThis object") && okay;
+        okay = Check(std::strcmp(cppProxy.GetVersion(&cppProxy), "2.0") == 0,
+            "original C++ plugin GetVersion wrapper lost its pThis object") && okay;
+        okay = Check(cppProxy.OnStartup(&cppProxy) == 0,
+            "original C++ basic_plugin OnStartup wrapper failed") && okay;
+
+        const std::string cppPath = "modloader\\mods\\legacy-cpp-fixture\\handled.dat";
+        modloader::mod cppParent{};
+        cppParent.id = 5678;
+        cppParent.priority = 50;
+        modloader::file cppFile{};
+        cppFile.buffer = cppPath.c_str();
+        cppFile.pos_eos = static_cast<uint8_t>(cppPath.size());
+        cppFile.pos_filedir = static_cast<uint8_t>(cppPath.find("legacy-cpp-fixture"));
+        cppFile.pos_filename = static_cast<uint8_t>(cppPath.find_last_of("\\/") + 1);
+        cppFile.pos_filext = static_cast<uint8_t>(cppPath.find_last_of('.') + 1);
+        cppFile.parent = &cppParent;
+        cppFile.size = 128;
+        cppFile.time = 123456789;
+        okay = Check(cppProxy.GetBehaviour(&cppProxy, &cppFile) == MODLOADER_BEHAVIOUR_YES &&
+                cppFile.behaviour == 0x8877665544332211ull,
+            "original C++ plugin did not receive a real modloader::file wrapper") && okay;
+        okay = Check(cppProxy.InstallFile(&cppProxy, &cppFile) == 0,
+            "original C++ plugin InstallFile wrapper failed") && okay;
+        okay = Check(cppProxy.ReinstallFile(&cppProxy, &cppFile) == 0,
+            "original C++ plugin ReinstallFile wrapper failed") && okay;
+        okay = Check(cppProxy.UninstallFile(&cppProxy, &cppFile) == 0,
+            "original C++ plugin UninstallFile wrapper failed") && okay;
+        cppProxy.Update(&cppProxy);
+        okay = Check(cppProxy.OnShutdown(&cppProxy) == 0,
+            "original C++ plugin OnShutdown wrapper failed") && okay;
+        LegacyPluginWorker::Unbind(&cppProxy);
+        cppWorker.reset();
     }
 
     LegacyPluginWorker::Unbind(&proxy);

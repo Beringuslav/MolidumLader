@@ -61,9 +61,23 @@ int main() {
     const std::int16_t expected_model_index = 321;
     std::memcpy(object + kCEntityModelIndexOffset,
         &expected_model_index, sizeof(expected_model_index));
-    const VcsVector3 expected_position{123.25f, -456.5f, 78.75f};
-    std::memcpy(object + kCEntityPlaceableOffset + kCMatrixPositionOffset,
-        &expected_position, sizeof(expected_position));
+    const VcsEntityTransform expected_transform{
+        VcsVector3{1.0f, 0.0f, 0.0f},
+        VcsVector3{0.0f, 1.0f, 0.0f},
+        VcsVector3{0.0f, 0.0f, 1.0f},
+        VcsVector3{123.25f, -456.5f, 78.75f}
+    };
+    const float matrix[16] = {
+        expected_transform.basis_right.x, expected_transform.basis_right.y,
+        expected_transform.basis_right.z, 0.0f,
+        expected_transform.basis_up.x, expected_transform.basis_up.y,
+        expected_transform.basis_up.z, 0.0f,
+        expected_transform.basis_at.x, expected_transform.basis_at.y,
+        expected_transform.basis_at.z, 0.0f,
+        expected_transform.position.x, expected_transform.position.y,
+        expected_transform.position.z, 0.0f
+    };
+    std::memcpy(object + kCEntityPlaceableOffset, matrix, sizeof(matrix));
 
     static EntityRegistry registry;
     const DWORD owner_thread = GetCurrentThreadId();
@@ -90,7 +104,15 @@ int main() {
     assert(registry.TryGetPosition(profile, first_handle, position));
     assert(position.x == expected_position.x);
     assert(position.y == expected_position.y);
-    assert(position.z == expected_position.z);
+    assert(position.z == expected_transform.position.z);
+    VcsEntityTransform transform{};
+    assert(registry.TryGetTransform(profile, first_handle, transform));
+    assert(transform.basis_right.x == expected_transform.basis_right.x);
+    assert(transform.basis_up.y == expected_transform.basis_up.y);
+    assert(transform.basis_at.z == expected_transform.basis_at.z);
+    assert(transform.position.x == expected_transform.position.x);
+    assert(transform.position.y == expected_transform.position.y);
+    assert(transform.position.z == expected_transform.position.z);
 
     ProfiledEntityKind basic_kind = ProfiledEntityKind::Unknown;
     std::int16_t basic_model_index = -1;
@@ -109,6 +131,8 @@ int main() {
     assert(!registry.TryGetModelIndex(profile, first_handle, model_index));
     assert(!registry.TryGetPosition(profile, first_handle, position));
     assert(position.x == 0.0f && position.y == 0.0f && position.z == 0.0f);
+    assert(!registry.TryGetTransform(profile, first_handle, transform));
+    assert(transform.position.x == 0.0f && transform.basis_right.x == 0.0f);
 
     assert(registry.RegisterPending(object, owner_thread));
     assert(registry.FinalizePending(profile, owner_thread) == 1);

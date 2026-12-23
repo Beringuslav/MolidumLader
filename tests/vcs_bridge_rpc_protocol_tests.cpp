@@ -643,6 +643,78 @@ bool TestLegacyOverlayHostAdapter() {
     return true;
 }
 
+struct EntityTransformInvokeProbe {
+    uint32_t calls = 0;
+    uint64_t handle = 0;
+};
+EntityTransformInvokeProbe g_entity_transform_probe{};
+
+uint32_t __cdecl FakeEntityTransformInvokeService(
+    uint32_t service_id, uint16_t descriptor_version,
+    uint16_t argument_count, const void* arguments, uint32_t arguments_size,
+    uint16_t result_count, void* result, uint32_t result_capacity,
+    uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (service_id != ServiceEntityGetTransform ||
+        descriptor_version != kServiceDescriptorVersion ||
+        argument_count != 1 || result_count != 12 ||
+        !arguments || !result || !result_size ||
+        !ValidateValueSequence(arguments, arguments_size, 1))
+        return 0;
+    ValueHeader header{};
+    std::memcpy(&header, arguments, sizeof(header));
+    if (header.field_id != 1 || header.value_type != ValueUInt64 ||
+        header.value_size != sizeof(uint64_t) ||
+        arguments_size != sizeof(ValueHeader) + sizeof(uint64_t))
+        return 0;
+    std::memcpy(&g_entity_transform_probe.handle,
+        static_cast<const unsigned char*>(arguments) + sizeof(ValueHeader),
+        sizeof(uint64_t));
+    if (!g_entity_transform_probe.handle) return 0;
+    const float values[12] = {
+        1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 12.5f, -34.25f, 56.75f
+    };
+    unsigned char encoded[12 * (sizeof(ValueHeader) + sizeof(float))] = {};
+    uint32_t encoded_size = 0;
+    for (uint32_t i = 0; i < 12; ++i)
+        AppendSchemaTestValue(encoded, encoded_size, i + 1,
+            ValueFloat32, &values[i], sizeof(values[i]));
+    if (encoded_size > result_capacity) return 0;
+    std::memcpy(result, encoded, encoded_size);
+    *result_size = encoded_size;
+    ++g_entity_transform_probe.calls;
+    return 1;
+}
+
+bool TestEntityGetTransformApi() {
+    VCSML_BridgeHostAPI host{};
+    host.size = sizeof(host);
+    host.abi_version = VCSML_BRIDGE_ABI_VERSION;
+    host.invoke_service = &FakeEntityTransformInvokeService;
+    const uint64_t handle = 0x1234567800000042ull;
+    VCSML_EntityTransform transform{};
+    g_entity_transform_probe = EntityTransformInvokeProbe{};
+    if (!Check(VCSML_EntityGetTransform(&host, handle, &transform) != 0,
+            "entity transform API should decode a valid host result") ||
+        !Check(g_entity_transform_probe.calls == 1 &&
+            g_entity_transform_probe.handle == handle,
+            "entity transform API should invoke the expected service and handle") ||
+        !Check(transform.basis_right.x == 1.0f &&
+            transform.basis_up.y == 1.0f && transform.basis_at.z == 1.0f &&
+            transform.position.x == 12.5f &&
+            transform.position.y == -34.25f &&
+            transform.position.z == 56.75f,
+            "entity transform API should decode all twelve matrix values"))
+        return false;
+    transform.position.x = 5.0f;
+    if (!Check(!VCSML_EntityGetTransform(&host, 0, &transform) &&
+            transform.position.x == 0.0f && transform.basis_right.x == 0.0f,
+            "failed entity transform reads must clear output"))
+        return false;
+    return true;
+}
+
 struct EntityPositionInvokeProbe {
     uint32_t calls = 0;
     uint64_t handle = 0;
@@ -728,7 +800,8 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceOverlayWriteTexture) &&
             IsServiceMethod(ServiceOverlayDestroyTexture) &&
             IsServiceMethod(ServiceEntityGetPosition) &&
-            !IsServiceMethod(ServiceEntityGetPosition + 1) &&
+            IsServiceMethod(ServiceEntityGetTransform) &&
+            !IsServiceMethod(ServiceEntityGetTransform + 1) &&
             IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
             IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
             IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
@@ -747,7 +820,8 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceOverlayDestroyTexture) != nullptr &&
             FindServiceSchema(ServiceEntitySnapshot) != nullptr &&
             FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr &&
-            FindServiceSchema(ServiceEntityGetPosition) != nullptr,
+            FindServiceSchema(ServiceEntityGetPosition) != nullptr &&
+            FindServiceSchema(ServiceEntityGetTransform) != nullptr,
             "overlay and entity services must expose typed schemas"))
         return false;
 
@@ -1048,7 +1122,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
         !TestTypedValues() || !TestEntityGetPositionApi() ||
-        !TestLegacyOverlayHostAdapter() || !TestServiceSchemas() ||
+        !TestEntityGetTransformApi() || !TestLegacyOverlayHostAdapter() ||
+        !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;

@@ -180,6 +180,23 @@ public:
         return valid;
     }
 
+    bool TryGetTransform(
+        const TargetProfile& profile, EntityHandle handle,
+        VcsEntityTransform& output) const {
+        output = VcsEntityTransform{};
+        std::size_t index = 0;
+        std::uint32_t generation = 0;
+        if (!DecodeHandle(handle, index, generation)) return false;
+        AcquireSRWLockShared(&lock_);
+        const Entry& entry = entries_[index];
+        const bool valid = entry.state == kActive &&
+            entry.generation == generation && entry.object &&
+            TryGetProfiledEntityTransform(profile, entry.object, output);
+        ReleaseSRWLockShared(&lock_);
+        if (!valid) output = VcsEntityTransform{};
+        return valid;
+    }
+
     bool TryGetBasicInfo(
         const TargetProfile& profile, EntityHandle handle,
         ProfiledEntityKind& kind, std::int16_t& model_index) const {

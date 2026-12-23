@@ -47,6 +47,13 @@ typedef struct VCSML_EntityVector3 {
     float y;
     float z;
 } VCSML_EntityVector3;
+
+typedef struct VCSML_EntityTransform {
+    VCSML_EntityVector3 basis_right;
+    VCSML_EntityVector3 basis_up;
+    VCSML_EntityVector3 basis_at;
+    VCSML_EntityVector3 position;
+} VCSML_EntityTransform;
 #pragma pack(pop)
 
 #ifdef __cplusplus
@@ -221,6 +228,44 @@ static inline uint32_t VCSML_EntityGetPosition(
             (uint32_t)sizeof(position->z))) {
         memset(position, 0, sizeof(*position));
         return 0;
+    }
+    return 1;
+}
+
+static inline uint32_t VCSML_EntityGetTransform(
+    const VCSML_BridgeHostAPI* host, uint64_t handle,
+    VCSML_EntityTransform* transform) {
+    if (transform) memset(transform, 0, sizeof(*transform));
+    if (!handle || !transform) return 0;
+    uint8_t arguments[
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(handle)] = {};
+    uint32_t argument_offset = 0;
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 1, vcsml_bridge::rpc::ValueUInt64,
+            &handle, (uint32_t)sizeof(handle)))
+        return 0;
+    uint8_t result[
+        12 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
+    uint32_t result_size = 0;
+    if (!VCSML_EntityInvoke(host,
+            vcsml_bridge::rpc::ServiceEntityGetTransform,
+            1, arguments, argument_offset, 12,
+            result, (uint32_t)sizeof(result), &result_size))
+        return 0;
+    float* fields[12] = {
+        &transform->basis_right.x, &transform->basis_right.y,
+        &transform->basis_right.z, &transform->basis_up.x,
+        &transform->basis_up.y, &transform->basis_up.z,
+        &transform->basis_at.x, &transform->basis_at.y,
+        &transform->basis_at.z, &transform->position.x,
+        &transform->position.y, &transform->position.z
+    };
+    for (uint32_t i = 0; i < 12; ++i) {
+        if (!VCSML_EntityReadValue(result, result_size, 12, i + 1,
+                vcsml_bridge::rpc::ValueFloat32, fields[i], sizeof(float))) {
+            memset(transform, 0, sizeof(*transform));
+            return 0;
+        }
     }
     return 1;
 }

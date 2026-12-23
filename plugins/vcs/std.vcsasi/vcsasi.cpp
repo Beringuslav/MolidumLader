@@ -5155,6 +5155,43 @@ bool BridgeRpcServiceEntityGetPosition(
     return true;
 }
 
+bool BridgeRpcServiceEntityGetTransform(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>& result, uint32_t& status) {
+    uint64_t handle = 0;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 1, 1, handle)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (InterlockedCompareExchange(&g_vcs_target_profile_valid, 0, 0) == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return true;
+    }
+    modloader::vcs_x64::VcsEntityTransform transform{};
+    if (!g_entity_registry.TryGetTransform(
+            g_vcs_target_profile, handle, transform)) {
+        status = vcsml_bridge::rpc::StatusNotFound;
+        return true;
+    }
+    const float fields[12] = {
+        transform.basis_right.x, transform.basis_right.y, transform.basis_right.z,
+        transform.basis_up.x, transform.basis_up.y, transform.basis_up.z,
+        transform.basis_at.x, transform.basis_at.y, transform.basis_at.z,
+        transform.position.x, transform.position.y, transform.position.z
+    };
+    for (uint32_t i = 0; i < 12; ++i) {
+        if (!AppendBridgeTypedValue(i + 1,
+                vcsml_bridge::rpc::ValueFloat32,
+                &fields[i], sizeof(fields[i]), result)) {
+            result.clear();
+            status = vcsml_bridge::rpc::StatusOutOfRange;
+            return true;
+        }
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
 bool BridgeRpcServiceOverlayRegister(
     BridgeWorker* worker, const void* arguments, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -6012,7 +6049,12 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 3,
         sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t),
         3 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float)),
-        &BridgeRpcServiceEntityGetPosition}
+        &BridgeRpcServiceEntityGetPosition},
+    {vcsml_bridge::rpc::ServiceEntityGetTransform,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 12,
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t),
+        12 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float)),
+        &BridgeRpcServiceEntityGetTransform}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(

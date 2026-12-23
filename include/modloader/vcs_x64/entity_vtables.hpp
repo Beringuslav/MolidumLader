@@ -32,6 +32,13 @@ struct VcsVector3 {
     float z = 0.0f;
 };
 
+struct VcsEntityTransform {
+    VcsVector3 basis_right{};
+    VcsVector3 basis_up{};
+    VcsVector3 basis_at{};
+    VcsVector3 position{};
+};
+
 enum class VtableIndex : std::size_t {
     Slot00 = 0,
     Slot01 = 1, // CEntity has a base-destructor thunk here; derived classes use scalar-deleting destructors.
@@ -213,6 +220,41 @@ inline bool IsProfiledEntityObject(
 constexpr std::size_t kCEntityPlaceableOffset = 0x08;
 constexpr std::size_t kCMatrixPositionOffset = 0x30;
 constexpr std::size_t kCMatrixSize = 0x40;
+
+inline bool TryGetProfiledEntityTransform(
+    const TargetProfile& profile, const void* object,
+    VcsEntityTransform& output) {
+    output = VcsEntityTransform{};
+    if (!IsReadableRange(object, sizeof(std::uintptr_t)) ||
+        !IsProfiledEntityObject(profile, object))
+        return false;
+    const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(object);
+    const std::uintptr_t max_value =
+        static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (kCEntityPlaceableOffset > max_value - address) return false;
+    const void* placeable = reinterpret_cast<const void*>(
+        address + kCEntityPlaceableOffset);
+    if (!IsReadableRange(placeable, kCMatrixSize)) return false;
+    const auto* bytes = static_cast<const unsigned char*>(placeable);
+    std::memcpy(&output.basis_right, bytes + 0x00, sizeof(VcsVector3));
+    std::memcpy(&output.basis_up, bytes + 0x10, sizeof(VcsVector3));
+    std::memcpy(&output.basis_at, bytes + 0x20, sizeof(VcsVector3));
+    std::memcpy(&output.position, bytes + kCMatrixPositionOffset,
+        sizeof(VcsVector3));
+    const float values[12] = {
+        output.basis_right.x, output.basis_right.y, output.basis_right.z,
+        output.basis_up.x, output.basis_up.y, output.basis_up.z,
+        output.basis_at.x, output.basis_at.y, output.basis_at.z,
+        output.position.x, output.position.y, output.position.z
+    };
+    for (float value : values) {
+        if (!std::isfinite(value)) {
+            output = VcsEntityTransform{};
+            return false;
+        }
+    }
+    return true;
+}
 
 inline bool TryGetProfiledEntityPosition(
     const TargetProfile& profile, const void* object, VcsVector3& output) {

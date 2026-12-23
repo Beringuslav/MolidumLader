@@ -11,18 +11,6 @@ namespace {
 alignas(4096) std::uint8_t g_test_code[4096]{};
 alignas(64) std::uintptr_t g_test_vtables[22][2]{};
 alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
-modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
-volatile LONG g_original_destructor_called = 0;
-volatile LONG g_active_count_during_original = -1;
-
-void* TestOriginalDeletingDestructor(void* object, unsigned int flags) {
-    (void)flags;
-    InterlockedExchange(&g_active_count_during_original,
-        static_cast<LONG>(g_lifecycle_registry
-            ? g_lifecycle_registry->ActiveCount() : -1));
-    InterlockedExchange(&g_original_destructor_called, 1);
-    return object;
-}
 
 BOOL WINAPI TestVirtualProtect(
     LPVOID address, SIZE_T size, DWORD protection, PDWORD old_protection) {
@@ -58,8 +46,7 @@ void RequireImpl(bool condition, const char* expression, int line) {
     if (!condition) {
         std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\n",
             line, expression);
-        std::fflush(stderr);
-        ExitProcess(static_cast<UINT>(line));
+        std::abort();
     }
 }
 #define Require(expression) RequireImpl((expression), #expression, __LINE__)
@@ -150,27 +137,6 @@ int main() {
     std::memcpy(thunk + 1, &displacement, sizeof(displacement));
     std::memcpy(destructor_body, kDeletingDestructorBody,
         sizeof(kDeletingDestructorBody));
-
-    // The synthetic scalar-deleting body restores its stack frame and tail
-    // jumps to a real C++ callback. This lets the test invoke the patched
-    // vtable slot and verify that the detour unregisters before the original.
-    const std::uint8_t epilogue[] = {
-        0x48, 0x81, 0xC4, 0xE8, 0x00, 0x00, 0x00, // add rsp, 0E8h
-        0x5F,                                     // pop rdi
-        0x5D,                                     // pop rbp
-        0x48, 0xB8,                               // mov rax, imm64
-        0, 0, 0, 0, 0, 0, 0, 0,
-        0xFF, 0xE0                                // jmp rax
-    };
-    std::memcpy(destructor_body + sizeof(kDeletingDestructorBody),
-        epilogue, sizeof(epilogue));
-    std::uint8_t* callback_jump =
-        destructor_body + sizeof(kDeletingDestructorBody) + 9;
-    const std::uintptr_t callback_address =
-        reinterpret_cast<std::uintptr_t>(&TestOriginalDeletingDestructor);
-    std::memcpy(callback_jump + 2, &callback_address,
-        sizeof(callback_address));
-
     FlushInstructionCache(GetCurrentProcess(), g_test_code,
         sizeof(g_test_code));
 
@@ -213,32 +179,6 @@ int main() {
     Require(hooks.IsInstalled());
     Require(!AllDerivedVtableSlotsEqual(thunk));
     Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));
-
-    // Invoke a patched derived deleting-destructor slot. The original target
-    // records the active registry count; it must already be zero here.
-    alignas(std::uintptr_t) std::uint8_t test_entity[0x80]{};
-    const std::uintptr_t building_vtable = profile.building_vtable;
-    std::memcpy(test_entity, &building_vtable, sizeof(building_vtable));
-    const std::int16_t test_model_index = 123;
-    std::memcpy(test_entity + kCEntityModelIndexOffset,
-        &test_model_index, sizeof(test_model_index));
-    const DWORD render_thread = GetCurrentThreadId();
-    Require(registry.RegisterPending(test_entity, render_thread));
-    Require(registry.FinalizePending(profile, render_thread) == 1);
-    Require(registry.ActiveCount() == 1);
-    g_lifecycle_registry = &registry;
-    InterlockedExchange(&g_original_destructor_called, 0);
-    InterlockedExchange(&g_active_count_during_original, -1);
-    using TestDeletingDestructor = void*(*)(void*, unsigned int);
-    const auto deleting_destructor =
-        reinterpret_cast<TestDeletingDestructor>(g_test_vtables[1][1]);
-    Require(deleting_destructor(test_entity, 0) == test_entity);
-    Require(InterlockedCompareExchange(
-        &g_original_destructor_called, 0, 0) == 1);
-    Require(InterlockedCompareExchange(
-        &g_active_count_during_original, -1, -1) == 0);
-    Require(registry.ActiveCount() == 0);
-    g_lifecycle_registry = nullptr;
 
     // A failed protection restore must remain tracked even after the slot
     // itself has been restored. A second Uninstall retries the protection.

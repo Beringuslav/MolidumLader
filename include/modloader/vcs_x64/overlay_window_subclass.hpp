@@ -57,7 +57,7 @@ public:
         subclass_id_ =
             static_cast<UINT_PTR>(reinterpret_cast<std::uintptr_t>(this));
         HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC,
-            &WindowInputSubclass::GetMessageHookProc, nullptr, thread_id);
+            &WindowInputSubclass::CallWndProcHookProc, nullptr, thread_id);
         if (!hook) {
             ClearAttachment();
             ReleaseSRWLockExclusive(&pending.lock);
@@ -161,8 +161,8 @@ private:
         return true;
     }
 
-    static LRESULT CALLBACK GetMessageHookProc(
-        int code, WPARAM, LPARAM lparam) {
+    static LRESULT CALLBACK CallWndProcHookProc(
+        int code, WPARAM wparam, LPARAM lparam) {
         if (code >= 0 && lparam) {
             const CWPSTRUCT* message = reinterpret_cast<const CWPSTRUCT*>(lparam);
             PendingAttachState& pending = GetPendingAttachState();

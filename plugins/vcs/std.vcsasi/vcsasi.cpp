@@ -3439,6 +3439,37 @@ bool RetainOrphanedModulePathContext(ModulePathContext* context) {
     return true;
 }
 
+void HandleFailedLoadedModuleRelease(
+    LoadedModule& entry, bool& keep_process_resident) {
+    ModulePathContext* context = entry.path_context;
+    if (!context) {
+        entry.handle = nullptr;
+        return;
+    }
+
+    if (HasLiveModulesInPathContext(context)) {
+        // FreeLibrary failed, but the module or one of its in-root
+        // dependencies is still live. Keep the registered path context
+        // and host callbacks alive until those images unload.
+        keep_process_resident = true;
+        if (!RetainOrphanedModulePathContext(context)) {
+            // Pinning can fail only in an exceptional loader state.
+            // Do not unregister or delete a context that live IATs
+            // may still reference; intentionally retain it to process exit.
+            Log("critical: could not pin std.vcsasi after a failed module release; retaining live path context: %s",
+                entry.identity.c_str());
+        }
+    } else {
+        RestoreModulePathImports(context);
+        UnregisterModulePathContext(context);
+        delete context;
+        UnregisterAsiSearchDirectory(entry.identity);
+    }
+
+    entry.path_context = nullptr;
+    entry.handle = nullptr;
+}
+
 void PruneOrphanedModulePathContexts() {
     std::vector<ModulePathContext*> contexts;
     AcquireSRWLockExclusive(&g_orphaned_module_path_contexts_lock);
@@ -7258,28 +7289,8 @@ int OnShutdown(modloader_plugin_t*) {
         }
         if (ReleaseLoadedModule(*it)) {
             UnregisterAsiSearchDirectory(it->identity);
-        } else if (it->path_context) {
-            ModulePathContext* context = it->path_context;
-            if (HasLiveModulesInPathContext(context)) {
-                // FreeLibrary failed, but the module or one of its in-root
-                // dependencies is still live. Keep the registered path
-                // context and host callbacks alive until those images unload.
-                keep_process_resident = true;
-                if (!RetainOrphanedModulePathContext(context)) {
-                    // Pinning can fail only in an exceptional loader state.
-                    // Do not unregister or delete a context that live IATs
-                    // may still reference; intentionally retain it to process exit.
-                    Log("critical: could not pin std.vcsasi after a failed module release; retaining live path context: %s",
-                        it->identity.c_str());
-                }
-            } else {
-                RestoreModulePathImports(context);
-                UnregisterModulePathContext(context);
-                delete context;
-                UnregisterAsiSearchDirectory(it->identity);
-            }
-            it->path_context = nullptr;
-            it->handle = nullptr;
+        } else {
+            HandleFailedLoadedModuleRelease(*it, keep_process_resident);
         }
     }
     g_loaded_modules.clear();

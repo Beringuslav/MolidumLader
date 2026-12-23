@@ -23,7 +23,7 @@ bool Check(bool value, const char* message) {
 }
 }
 int main(int argc, char** argv) {
-    if (!Check(argc == 5, "expected worker executable and three x86 plugin fixture paths"))
+    if (!Check(argc == 6, "expected worker executable, three x86 plugin fixtures and dependency DLL"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -33,8 +33,20 @@ int main(int argc, char** argv) {
     // the plugin fixture must be recognized as x86, while this host test is x64.
     if (!Check(modloader::vcs_bridge::ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
             "original x86 plugin DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[5]) == IMAGE_FILE_MACHINE_I386,
+            "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
+        return 1;
+
+    char dependency_path[MAX_PATH]{};
+    const DWORD dependency_length = GetFullPathNameA(
+        argv[5], MAX_PATH, dependency_path, nullptr);
+    if (!Check(dependency_length != 0 && dependency_length < MAX_PATH,
+            "could not resolve dependency fixture path") ||
+        !Check(SetEnvironmentVariableA(
+            "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path) != FALSE,
+            "could not publish dependency fixture path to x86 worker"))
         return 1;
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";

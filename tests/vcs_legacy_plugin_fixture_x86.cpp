@@ -1,8 +1,10 @@
+#include <Windows.h>
 #include <modloader/modloader.h>
 #include <cstring>
 #include <string.h>
 
 namespace {
+HMODULE g_dependency_module = nullptr;
 const char* g_extensions[] = {"dat", nullptr};
 const uint64_t kExpectedBehaviour = 0x1122334455667788ull;
 
@@ -12,6 +14,25 @@ int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath ||
         !data->loader->CreateSharedData ||
         !data->loader->has_game_started || !data->loader->has_game_loaded) return 1;
+    char dependency_path[MAX_PATH]{};
+    const DWORD dependency_path_length = GetEnvironmentVariableA(
+        "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path, MAX_PATH);
+    if (!dependency_path_length || dependency_path_length >= MAX_PATH) return 1;
+    g_dependency_module = LoadLibraryA(dependency_path);
+    if (!g_dependency_module || GetModuleHandleA(
+            "vcs_legacy_plugin_dependency_x86.dll") != g_dependency_module) {
+        if (g_dependency_module) FreeLibrary(g_dependency_module);
+        g_dependency_module = nullptr;
+        return 1;
+    }
+    using DependencyValueFn = int (__cdecl*)();
+    const auto dependency_value = reinterpret_cast<DependencyValueFn>(
+        GetProcAddress(g_dependency_module, "VcsLegacyDependencyValue"));
+    if (!dependency_value || dependency_value() != 0x24681357) {
+        FreeLibrary(g_dependency_module);
+        g_dependency_module = nullptr;
+        return 1;
+    }
     modloader_shdata_t* shared =
         data->loader->CreateSharedData("MolidumLader.LegacyWorker.SharedData");
     if (!shared) return 1;
@@ -21,6 +42,10 @@ int OnStartup(modloader_plugin_t* data) {
     return 0;
 }
 int OnShutdown(modloader_plugin_t* data) {
+    if (g_dependency_module) {
+        FreeLibrary(g_dependency_module);
+        g_dependency_module = nullptr;
+    }
     if (data && data->loader && data->loader->FindSharedData &&
         data->loader->DeleteSharedData) {
         modloader_shdata_t* shared =

@@ -1,3 +1,4 @@
+#include <Windows.h>
 #include <modloader/vcs_x64/entity_registry.hpp>
 #include <cassert>
 #include <cstdint>
@@ -8,6 +9,41 @@ using namespace modloader::vcs_x64;
 namespace {
 std::uintptr_t g_entity_vtable[18]{};
 alignas(std::uintptr_t) std::uint8_t g_pending_collision_objects[3][0x20000]{};
+
+constexpr std::size_t kConcurrentEntityCount = 256;
+alignas(std::uintptr_t) std::uint8_t
+    g_concurrent_entities[kConcurrentEntityCount][0x80]{};
+
+struct ConcurrentRegistrationContext {
+    EntityRegistry* registry = nullptr;
+    std::uintptr_t entity_vtable = 0;
+    volatile LONG registered = 0;
+    volatile LONG failed = 0;
+    volatile LONG worker_thread = 0;
+};
+
+DWORD WINAPI RegisterEntitiesOnWorker(void* parameter) {
+    auto* context =
+        static_cast<ConcurrentRegistrationContext*>(parameter);
+    const DWORD worker_thread = GetCurrentThreadId();
+    InterlockedExchange(&context->worker_thread,
+        static_cast<LONG>(worker_thread));
+
+    for (std::size_t i = 0; i < kConcurrentEntityCount; ++i) {
+        std::uint8_t* object = g_concurrent_entities[i];
+        std::memcpy(object, &context->entity_vtable,
+            sizeof(context->entity_vtable));
+        const std::int16_t model_index =
+            static_cast<std::int16_t>(100 + (i % 1000));
+        std::memcpy(object + kCEntityModelIndexOffset,
+            &model_index, sizeof(model_index));
+        if (context->registry->RegisterPending(object, worker_thread))
+            InterlockedIncrement(&context->registered);
+        else
+            InterlockedIncrement(&context->failed);
+    }
+    return 0;
+}
 }
 
 int main() {
@@ -153,5 +189,40 @@ int main() {
     assert(worker_page[0].kind == ProfiledEntityKind::Vehicle);
     assert(registry.Unregister(object));
     assert(registry.ActiveCount() == 0);
+
+    // Exercise real cross-thread registration while the render/owner thread
+    // finalizes entries. The old test only supplied a fabricated thread ID.
+    EntityRegistry concurrent_registry;
+    ConcurrentRegistrationContext context{};
+    context.registry = &concurrent_registry;
+    context.entity_vtable = vtable;
+    HANDLE worker = CreateThread(nullptr, 0,
+        &RegisterEntitiesOnWorker, &context, 0, nullptr);
+    assert(worker != nullptr);
+    if (!worker) return 1;
+
+    while (WaitForSingleObject(worker, 0) == WAIT_TIMEOUT) {
+        concurrent_registry.FinalizePending(profile, owner_thread);
+        SwitchToThread();
+    }
+    assert(WaitForSingleObject(worker, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(worker);
+
+    assert(static_cast<DWORD>(context.worker_thread) != owner_thread);
+    assert(context.registered == static_cast<LONG>(kConcurrentEntityCount));
+    assert(context.failed == 0);
+    assert(concurrent_registry.PendingCount() == 0);
+    concurrent_registry.FinalizePending(profile, owner_thread);
+    assert(concurrent_registry.PendingCount() == 0);
+    assert(concurrent_registry.ActiveCount() == kConcurrentEntityCount);
+
+    for (std::size_t i = 0; i < kConcurrentEntityCount; ++i) {
+        EntityHandle handle = 0;
+        assert(concurrent_registry.TryGetHandle(
+            g_concurrent_entities[i], handle));
+        assert(handle != 0);
+        assert(concurrent_registry.Unregister(g_concurrent_entities[i]));
+    }
+    assert(concurrent_registry.ActiveCount() == 0);
     return 0;
 }

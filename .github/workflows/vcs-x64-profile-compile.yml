@@ -111,6 +111,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x64 RPC v2 protocol test compilation failed." }
           build\vcs_bridge_rpc_protocol_tests_x64.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 RPC v2 protocol tests failed." }
+      - name: Build and run VCS overlay draw-list builder tests (x64)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_overlay_draw_list_builder_tests.cpp /I include /link /OUT:build\vcs_overlay_draw_list_builder_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 overlay draw-list builder test compilation failed." }
+          build\vcs_overlay_draw_list_builder_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 overlay draw-list builder tests failed." }
       - name: Test read-only VCS archive directory inspector
         shell: pwsh
         run: |
@@ -148,6 +155,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x86 RPC v2 protocol test compilation failed." }
           build\vcs_bridge_rpc_protocol_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 RPC v2 protocol tests failed." }
+      - name: Build and run VCS overlay draw-list builder tests (x86)
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT tests\vcs_overlay_draw_list_builder_tests.cpp /I include /link /OUT:build\vcs_overlay_draw_list_builder_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 overlay draw-list builder test compilation failed." }
+          build\vcs_overlay_draw_list_builder_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 overlay draw-list builder tests failed." }
       - name: Build and run file-path ABI regression tests with x86 compiler
         shell: pwsh
         run: |

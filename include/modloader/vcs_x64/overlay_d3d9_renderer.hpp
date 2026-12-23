@@ -17,7 +17,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <vector>
 
 #pragma comment(lib, "gdi32.lib")
 
@@ -34,8 +33,20 @@ public:
                 DrawListStore& draw_lists, OverlayTextureStore& textures) const {
         if (!device) return;
         textures.CollectDeferredReleases();
-        std::vector<OverlaySnapshot> overlays;
-        if (!registry.SnapshotVisible(overlays) || overlays.empty()) return;
+        // Overlay capacity is fixed and bounded. Snapshot into stack storage
+        // so the Present path performs no per-frame heap allocation and never
+        // allocates while the registry's shared lock is held.
+        OverlaySnapshot overlays[kMaxRegisteredOverlays]{};
+        const std::size_t overlay_count =
+            registry.CopyVisibleSnapshots(overlays, kMaxRegisteredOverlays);
+        if (overlay_count == 0 || overlay_count > kMaxRegisteredOverlays)
+            return;
+        std::sort(overlays, overlays + overlay_count,
+            [](const OverlaySnapshot& left, const OverlaySnapshot& right) {
+                if (left.z_order != right.z_order)
+                    return left.z_order < right.z_order;
+                return left.handle.token < right.handle.token;
+            });
 
         IDirect3DStateBlock9* state = nullptr;
         if (FAILED(device->CreateStateBlock(D3DSBT_ALL, &state)) || !state)
@@ -61,7 +72,8 @@ public:
         }
 
         ConfigureSolidPass(device);
-        for (const OverlaySnapshot& overlay : overlays) {
+        for (std::size_t overlay_index = 0; overlay_index < overlay_count; ++overlay_index) {
+            const OverlaySnapshot& overlay = overlays[overlay_index];
             DrawListLease lease{};
             if (!draw_lists.Acquire(overlay.handle, lease)) continue;
             RenderDrawList(device, lease.data, lease.size, viewport,

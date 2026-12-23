@@ -50,6 +50,12 @@ int main() {
     assert(snapshot.size() == 2);
     assert(snapshot[0].z_order == 5 && snapshot[0].handle.token == first.token);
     assert(snapshot[1].z_order == 5 && snapshot[1].handle.token == second.token);
+    OverlaySnapshot fixed_snapshot[kMaxRegisteredOverlays]{};
+    const std::size_t fixed_count =
+        registry.CopyVisibleSnapshots(fixed_snapshot, kMaxRegisteredOverlays);
+    assert(fixed_count == 2);
+    assert(fixed_snapshot[0].handle.token == first.token);
+    assert(fixed_snapshot[1].handle.token == second.token);
 
     assert(registry.Unregister(first));
     assert(!registry.SetVisible(first, false));
@@ -104,6 +110,12 @@ int main() {
         assert(bounded_registry.SetVisible(handle, true));
     assert(bounded_registry.SnapshotVisible(bounded_snapshot));
     assert(bounded_snapshot.size() == kMaxRegisteredOverlays);
+    OverlaySnapshot single_snapshot[1]{};
+    assert(bounded_registry.CopyVisibleSnapshots(single_snapshot, 1) ==
+        kMaxRegisteredOverlays);
+    assert(single_snapshot[0].handle.token == bounded[0].token);
+    assert(bounded_registry.CopyVisibleSnapshots(nullptr, 0) ==
+        kMaxRegisteredOverlays);
     for (const OverlayHandle& handle : bounded)
         assert(bounded_registry.Unregister(handle));
     assert(bounded_registry.Size() == 0);

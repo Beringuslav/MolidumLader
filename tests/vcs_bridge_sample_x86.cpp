@@ -1732,21 +1732,30 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (!VCSML_EntityEnumerate(g_host, 0, 4, entities, 4,
                 &entities_written, &next_cursor) ||
             entities_written != 2 || next_cursor != 0 ||
-            entities[0].handle == 0 || entities[1].handle == 0)
+            entities[0].handle == 0 || entities[1].handle == 0 ||
+            entities[0].handle == entities[1].handle)
             return 165;
 
-        VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
-        int32_t entity_model_index = -1;
-        if (!VCSML_EntityGetBasicInfo(g_host, entities[0].handle,
-                &entity_kind, &entity_model_index) ||
-            entity_kind != VCSML_ENTITY_KIND_ENTITY ||
-            entity_model_index != 321)
-            return 166;
-        if (!VCSML_EntityGetBasicInfo(g_host, entities[1].handle,
-                &entity_kind, &entity_model_index) ||
-            entity_kind != VCSML_ENTITY_KIND_VEHICLE ||
-            entity_model_index != 654)
-            return 167;
+        bool entity_seen = false;
+        bool vehicle_seen = false;
+        for (uint32_t i = 0; i < entities_written; ++i) {
+            VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
+            int32_t entity_model_index = -1;
+            if (!VCSML_EntityGetBasicInfo(g_host, entities[i].handle,
+                    &entity_kind, &entity_model_index) ||
+                entity_kind != entities[i].kind)
+                return 166;
+            if (entity_kind == VCSML_ENTITY_KIND_ENTITY &&
+                entity_model_index == 321 && !entity_seen) {
+                entity_seen = true;
+            } else if (entity_kind == VCSML_ENTITY_KIND_VEHICLE &&
+                entity_model_index == 654 && !vehicle_seen) {
+                vehicle_seen = true;
+            } else {
+                return 167;
+            }
+        }
+        if (!entity_seen || !vehicle_seen) return 167;
         g_host->log("bridge sample completed x86 entity enumeration and generation-handle query RPC cycle");
     }
 

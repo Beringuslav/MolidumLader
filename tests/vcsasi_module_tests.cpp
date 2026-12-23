@@ -20,6 +20,57 @@ void TestVLog(const char* format, va_list args) {
     std::vfprintf(stderr, format ? format : "(null)", args);
     std::fputc('\n', stderr);
 }
+ 
+alignas(16) std::uintptr_t g_bridge_test_entity_vtable[2]{};
+alignas(16) std::uintptr_t g_bridge_test_vehicle_vtable[2]{};
+alignas(16) std::uint8_t g_bridge_test_entity_object[0x70]{};
+alignas(16) std::uint8_t g_bridge_test_vehicle_object[0x70]{};
+
+void InitializeBridgeEntityTestFixtures() {
+    using namespace modloader::vcs_x64;
+    g_vcs_target_profile = TargetProfile{};
+    g_vcs_target_profile.entity_vtable =
+        reinterpret_cast<std::uintptr_t>(g_bridge_test_entity_vtable);
+    g_vcs_target_profile.vehicle_vtable =
+        reinterpret_cast<std::uintptr_t>(g_bridge_test_vehicle_vtable);
+
+    const std::uintptr_t entity_vtable =
+        reinterpret_cast<std::uintptr_t>(g_bridge_test_entity_vtable);
+    const std::uintptr_t vehicle_vtable =
+        reinterpret_cast<std::uintptr_t>(g_bridge_test_vehicle_vtable);
+    std::memcpy(g_bridge_test_entity_object, &entity_vtable, sizeof(entity_vtable));
+    std::memcpy(g_bridge_test_vehicle_object, &vehicle_vtable, sizeof(vehicle_vtable));
+    const std::int16_t entity_model_index = 321;
+    const std::int16_t vehicle_model_index = 654;
+    std::memcpy(g_bridge_test_entity_object + kCEntityModelIndexOffset,
+        &entity_model_index, sizeof(entity_model_index));
+    std::memcpy(g_bridge_test_vehicle_object + kCEntityModelIndexOffset,
+        &vehicle_model_index, sizeof(vehicle_model_index));
+
+    g_entity_registry.SetCaptureEnabled(true);
+    Require(g_entity_registry.RegisterPending(
+            g_bridge_test_entity_object, GetCurrentThreadId()),
+        "Could not register the mock entity for bridge RPC tests.");
+    Require(g_entity_registry.RegisterPending(
+            g_bridge_test_vehicle_object, GetCurrentThreadId()),
+        "Could not register the mock vehicle for bridge RPC tests.");
+    Require(g_entity_registry.FinalizePending(
+            g_vcs_target_profile, GetCurrentThreadId()) == 2,
+        "Could not finalize both mock entities for bridge RPC tests.");
+    InterlockedExchange(&g_vcs_target_profile_valid, 1);
+}
+
+void CleanupBridgeEntityTestFixtures() {
+    using namespace modloader::vcs_x64;
+    Require(g_entity_registry.Unregister(g_bridge_test_entity_object),
+        "Could not unregister the mock entity after bridge RPC tests.");
+    Require(g_entity_registry.Unregister(g_bridge_test_vehicle_object),
+        "Could not unregister the mock vehicle after bridge RPC tests.");
+    g_entity_registry.SetCaptureEnabled(false);
+    g_entity_registry.ClearPending();
+    InterlockedExchange(&g_vcs_target_profile_valid, 0);
+    g_vcs_target_profile = TargetProfile{};
+}
 
 std::string CreatePeFixture(WORD machine, WORD optional_size, WORD optional_magic) {
     char temp_path[MAX_PATH] = {};
@@ -2431,6 +2482,8 @@ void TestInstallAndUninstallX86BridgeModule(
 
     std::cout << "[x86 bridge integration] startup" << std::endl;
     const int startup_result = OnStartup(&plugin);
+    if (startup_result == 0)
+        InitializeBridgeEntityTestFixtures();
     bool install_ok = false;
     bool worker_created = true;
     bool write_probe_exists = true;
@@ -2699,6 +2752,8 @@ void TestInstallAndUninstallX86BridgeModule(
         "The standalone x86 bridge DLL did not receive its shutdown callback.");
     Require(shutdown_result == 0,
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
+    if (startup_result == 0)
+        CleanupBridgeEntityTestFixtures();
 }
 
 bool ReadBridgeBackpressureExact(HANDLE pipe, void* data, DWORD size) {

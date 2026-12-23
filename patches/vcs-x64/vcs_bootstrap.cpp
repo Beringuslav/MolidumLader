@@ -259,7 +259,7 @@ void EnsureLoaderStarted() {
     }
 }
 
-void PublishVcsGameLifecycleFlags(bool has_game_started, bool has_game_loaded) {
+void SetVcsGameLifecycleFlags(bool has_game_started, bool has_game_loaded) {
     loader.has_game_started = has_game_started ? 1 : 0;
     loader.has_game_loaded = has_game_loaded ? 1 : 0;
 
@@ -275,12 +275,8 @@ void PublishVcsGameLifecycleFlags(bool has_game_started, bool has_game_loaded) {
                 started, loaded);
         }
 
-        // The original x86 Mod Loader plugin API exposes these flags through
-        // modloader_t. Keep the worker's copy synchronized with the x64 game.
-        // BroadcastGameState coalesces all plugins sharing the same worker
-        // session, and the session suppresses unchanged state records.
-        modloader::vcs_legacy_plugin::LegacyPluginWorker::BroadcastGameState(
-            has_game_started, has_game_loaded);
+        // TickVcs forwards the updated flags to the shared x86 plugin
+        // worker immediately after this lifecycle update returns.
     }
 }
 
@@ -309,17 +305,17 @@ void UpdateVcsGameLifecycle() {
     }
 
     if (resolution != 2) {
-        PublishVcsGameLifecycleFlags(false, false);
+        SetVcsGameLifecycleFlags(false, false);
         return;
     }
 
     modloader::vcs_x64::VcsGameLifecycleFlags flags{};
     if (!modloader::vcs_x64::ReadVcsGameLifecycleFlags(g_game_lifecycle, flags)) {
-        PublishVcsGameLifecycleFlags(false, false);
+        SetVcsGameLifecycleFlags(false, false);
         return;
     }
 
-    PublishVcsGameLifecycleFlags(
+    SetVcsGameLifecycleFlags(
         flags.has_game_started, flags.has_game_loaded);
 }
 

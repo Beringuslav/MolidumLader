@@ -442,8 +442,10 @@ int Run(const std::string& pipe_name, const std::string& game_root,
             continue;
         }
 
+        // Execute/BuildFile receives the complete file-record-plus-path block.
+        // Passing only the path suffix makes the worker decode path bytes as a FileRecord.
         CallbackResult result = Execute(request,
-            request.file_record_size ? trailing + sizeof(FileRecord) : nullptr);
+            request.file_record_size ? trailing : nullptr);
         if (!SendResponse(header, &result, sizeof(result))) break;
     }
 

@@ -10,6 +10,7 @@
 
 #pragma comment(lib, "Comctl32.lib")
 
+#include <modloader/vcs_x64/engine_dispatcher.hpp>
 #include <modloader/vcs_x64/overlay_runtime.hpp>
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
@@ -22,8 +23,9 @@ namespace modloader { namespace vcs_x64 { namespace overlay {
 // the pending hook and the installed subclass.
 class WindowInputSubclass {
 public:
-    WindowInputSubclass(OverlayRegistry& registry, InputRouter& router)
-        : registry_(registry), router_(router) {}
+    WindowInputSubclass(OverlayRegistry& registry, InputRouter& router,
+                        EngineDispatcher* dispatcher = nullptr)
+        : registry_(registry), router_(router), dispatcher_(dispatcher) {}
 
     WindowInputSubclass(const WindowInputSubclass&) = delete;
     WindowInputSubclass& operator=(const WindowInputSubclass&) = delete;
@@ -87,6 +89,7 @@ public:
                 subclass_id_))
             return false;
         registry_.ClearAllInputCapture();
+        if (dispatcher_) dispatcher_->ClearWindow(window_);
         ClearAttachment();
         return true;
     }
@@ -179,8 +182,11 @@ private:
             ReleaseSRWLockExclusive(&pending.lock);
 
             if (instance) {
-                if (!instance->AttachOnCurrentThread(message->hwnd, thread_id))
+                if (!instance->AttachOnCurrentThread(message->hwnd, thread_id)) {
+                    if (instance->dispatcher_)
+                        instance->dispatcher_->ClearWindow(message->hwnd);
                     instance->ClearAttachment();
+                }
                 const LRESULT next = CallNextHookEx(hook, code, wparam, lparam);
                 if (hook) UnhookWindowsHookEx(hook);
                 return next;
@@ -199,12 +205,14 @@ private:
 
         if (message == WM_NCDESTROY) {
             self->registry_.ClearAllInputCapture();
+            if (self->dispatcher_) self->dispatcher_->ClearWindow(window);
             RemoveWindowSubclass(window, &WindowInputSubclass::SubclassProc,
                 subclass_id);
             self->ClearAttachment();
             return DefSubclassProc(window, message, wparam, lparam);
         }
 
+        if (self->dispatcher_) self->dispatcher_->Pump();
         if (message == WM_KILLFOCUS || message == WM_CANCELMODE ||
             message == WM_CAPTURECHANGED ||
             (message == WM_ACTIVATEAPP && wparam == FALSE))
@@ -233,6 +241,7 @@ private:
 
     OverlayRegistry& registry_;
     InputRouter& router_;
+    EngineDispatcher* dispatcher_ = nullptr;
     HWND window_ = nullptr;
     DWORD thread_id_ = 0;
     UINT_PTR subclass_id_ = 0;

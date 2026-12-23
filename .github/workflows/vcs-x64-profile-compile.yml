@@ -31,6 +31,7 @@ on:
       - "tools/prepare-upstream-x64.ps1"
       - "tests/compile_vcs_x64_profile.cpp"
       - "tests/vcs_entity_vtable_adapter_tests.cpp"
+      - "tests/vcs_engine_dispatcher_tests.cpp"
       - "tests/vcsfs_overlay_tests.cpp"
       - "tests/vcsasi_module_tests.cpp"
       - "tests/vcs_iat_patch_tests.cpp"
@@ -82,6 +83,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Profiled entity adapter test compilation failed." }
           build\\vcs_entity_vtable_adapter_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Profiled entity adapter tests failed." }
+      - name: Build and run game-thread engine dispatcher tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_engine_dispatcher_tests.cpp /I include /link /OUT:build\\vcs_engine_dispatcher_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Engine dispatcher test compilation failed." }
+          build\\vcs_engine_dispatcher_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Engine dispatcher tests failed." }
       - name: Build and run RPC v2 protocol tests (x64)
         shell: pwsh
         run: |

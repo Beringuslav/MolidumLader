@@ -15,6 +15,7 @@
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/vcs_plugin_api.hpp>
 #include <modloader/vcs_x64/remote_hook_manager.hpp>
+#include <modloader/vcs_x64/engine_dispatcher.hpp>
 #include <modloader/vcs_x64/overlay_runtime.hpp>
 #include <modloader/vcs_x64/overlay_input_router.hpp>
 #include <modloader/vcs_x64/overlay_window_input.hpp>
@@ -172,6 +173,7 @@ private:
 modloader_plugin_t* g_plugin = nullptr;
 modloader::vcs_x64::RemoteHookManager g_remote_hook_manager;
 modloader::vcs_x64::overlay::OverlayRegistry g_overlay_registry;
+modloader::vcs_x64::EngineDispatcher g_engine_dispatcher;
 SRWLOCK g_overlay_service_lock = SRWLOCK_INIT;
 class OverlayServiceLock {
 public:
@@ -187,7 +189,7 @@ modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
 volatile LONG64 g_overlay_owner_counter = 0;
 modloader::vcs_x64::overlay::WindowInputSubclass g_overlay_window_subclass(
-    g_overlay_registry, g_overlay_input_router);
+    g_overlay_registry, g_overlay_input_router, &g_engine_dispatcher);
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
@@ -7498,7 +7500,13 @@ BOOL WINAPI AttachOverlayWindow(HWND window) {
         return FALSE;
     }
 
+    if (!g_engine_dispatcher.SetWindow(window)) {
+        Log("could not register the game window thread for engine dispatch (HWND=%p).",
+            static_cast<void*>(window));
+        return FALSE;
+    }
     if (!g_overlay_window_subclass.Attach(window)) {
+        g_engine_dispatcher.ClearWindow(window);
         Log("could not attach or schedule the overlay window subclass (HWND=%p).",
             static_cast<void*>(window));
         return FALSE;
@@ -7517,6 +7525,13 @@ BOOL WINAPI AttachOverlayWindow(HWND window) {
 
 extern "C" __declspec(dllexport)
 void WINAPI VCSML_OverlayRender(IDirect3DDevice9* device) {
+    if (!g_engine_dispatcher.ConfirmRenderThread(GetCurrentThreadId()) &&
+        g_engine_dispatcher.MarkThreadMismatchLogged()) {
+        Log("engine dispatch disabled: D3D9 Present thread %lu differs from game window thread %lu; no engine-facing bridge calls will run until a common owner thread is verified.",
+            static_cast<unsigned long>(GetCurrentThreadId()),
+            static_cast<unsigned long>(g_engine_dispatcher.WindowThreadId()));
+    }
+    g_engine_dispatcher.Pump();
     g_overlay_renderer.Render(device, g_overlay_registry, g_overlay_draw_list_store);
 }
 

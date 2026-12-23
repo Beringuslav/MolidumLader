@@ -10,6 +10,25 @@ namespace {
 
 alignas(4096) std::uint8_t g_test_code[4096]{};
 alignas(64) std::uintptr_t g_test_vtables[22][2]{};
+bool g_fail_next_vtable_protection_restore = false;
+
+BOOL WINAPI TestVirtualProtect(
+    LPVOID address, SIZE_T size, DWORD protection, PDWORD old_protection) {
+    const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(address);
+    const std::uintptr_t end = begin + size;
+    const std::uintptr_t table_begin =
+        reinterpret_cast<std::uintptr_t>(g_test_vtables);
+    const std::uintptr_t table_end =
+        table_begin + sizeof(g_test_vtables);
+    const bool overlaps_vtables = begin < table_end && table_begin < end;
+    if (g_fail_next_vtable_protection_restore && overlaps_vtables &&
+        protection == PAGE_READONLY) {
+        g_fail_next_vtable_protection_restore = false;
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return ::VirtualProtect(address, size, protection, old_protection);
+}
 
 const std::uint8_t kEntityPrologue[14] = {
     0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x57,
@@ -136,8 +155,12 @@ int main() {
     // 21 vtable slots have been patched. Install must roll everything back.
     const std::uintptr_t valid_train_vtable = profile.train_vtable;
     profile.train_vtable = 0;
+    DWORD original_vtable_protection = 0;
+    Require(VirtualProtect(g_test_vtables, sizeof(g_test_vtables),
+        PAGE_READONLY, &original_vtable_protection) != FALSE);
+
     EntityRegistry registry;
-    EntityLifecycleHooks hooks(registry);
+    EntityLifecycleHooks hooks(registry, &TestVirtualProtect);
     Require(!hooks.Install(profile));
     Require(!hooks.IsInstalled());
     Require(AllVtableSlotsEqual(thunk));
@@ -152,6 +175,13 @@ int main() {
     Require(hooks.Install(profile));
     Require(hooks.IsInstalled());
     Require(!AllVtableSlotsEqual(thunk));
+
+    // A failed protection restore must remain tracked even after the slot
+    // itself has been restored. A second Uninstall retries the protection.
+    g_fail_next_vtable_protection_restore = true;
+    Require(!hooks.Uninstall());
+    Require(hooks.IsInstalled());
+    Require(AllVtableSlotsEqual(thunk));
     Require(hooks.Uninstall());
     Require(!hooks.IsInstalled());
     Require(AllVtableSlotsEqual(thunk));
@@ -160,7 +190,14 @@ int main() {
     Require(std::memcmp(g_test_code + 32, kEntityPrologue,
         sizeof(kEntityPrologue)) == 0);
 
+    MEMORY_BASIC_INFORMATION vtable_memory{};
+    Require(VirtualQuery(g_test_vtables, &vtable_memory,
+        sizeof(vtable_memory)) == sizeof(vtable_memory));
+    Require((vtable_memory.Protect & 0xFFu) == PAGE_READONLY);
+
     DWORD ignored = 0;
+    Require(VirtualProtect(g_test_vtables, sizeof(g_test_vtables),
+        original_vtable_protection, &ignored) != FALSE);
     Require(VirtualProtect(g_test_code, sizeof(g_test_code),
         original_code_protection, &ignored) != FALSE);
     return 0;

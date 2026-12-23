@@ -13,8 +13,14 @@ namespace modloader { namespace vcs_x64 {
 
 class EntityLifecycleHooks {
 public:
-    explicit EntityLifecycleHooks(EntityRegistry& registry)
-        : registry_(registry) {}
+    using VirtualProtectFunction =
+        BOOL (WINAPI*)(LPVOID, SIZE_T, DWORD, PDWORD);
+
+    explicit EntityLifecycleHooks(
+        EntityRegistry& registry,
+        VirtualProtectFunction virtual_protect = &::VirtualProtect)
+        : registry_(registry),
+          virtual_protect_(virtual_protect ? virtual_protect : &::VirtualProtect) {}
 
     EntityLifecycleHooks(const EntityLifecycleHooks&) = delete;
     EntityLifecycleHooks& operator=(const EntityLifecycleHooks&) = delete;
@@ -81,28 +87,38 @@ public:
         for (std::size_t index = patch_count_; index > 0; --index) {
             VtablePatch& patch = patches_[index - 1];
             if (!patch.installed) continue;
-            DWORD old_protection = 0;
-            if (!VirtualProtect(patch.slot, sizeof(void*),
-                    PAGE_READWRITE, &old_protection)) {
+            if (!patch.installed && patch.protection_restored) continue;
+            DWORD current_protection = 0;
+            if (!virtual_protect_(patch.slot, sizeof(void*),
+                    PAGE_READWRITE, &current_protection)) {
                 success = false;
                 continue;
             }
-            void* current = InterlockedCompareExchangePointer(
-                reinterpret_cast<PVOID volatile*>(patch.slot),
-                patch.original, patch.detour);
-            if (current != patch.detour && current != patch.original) {
-                success = false;
-            } else {
-                patch.installed = false;
+            if (patch.installed) {
+                void* current = InterlockedCompareExchangePointer(
+                    reinterpret_cast<PVOID volatile*>(patch.slot),
+                    patch.original, patch.detour);
+                if (current != patch.detour && current != patch.original) {
+                    success = false;
+                } else {
+                    patch.installed = false;
+                }
             }
             DWORD ignored = 0;
-            if (!VirtualProtect(patch.slot, sizeof(void*),
-                    old_protection, &ignored))
+            if (!virtual_protect_(patch.slot, sizeof(void*),
+                    patch.original_protection, &ignored)) {
+                patch.protection_restored = false;
                 success = false;
+            } else {
+                patch.protection_restored = true;
+            }
         }
 
-        for (const VtablePatch& patch : patches_)
-            if (patch.installed) return false;
+        for (std::size_t index = 0; index < patch_count_; ++index) {
+            const VtablePatch& patch = patches_[index];
+            if (patch.installed || !patch.protection_restored)
+                return false;
+        }
 
         if (destructor_body_hook_.installed &&
             !RemoveInlineHook(destructor_body_hook_))
@@ -125,8 +141,11 @@ public:
         if (installed_ || constructor_hook_.installed ||
             destructor_body_hook_.installed)
             return true;
-        for (const VtablePatch& patch : patches_)
-            if (patch.installed) return true;
+        for (std::size_t index = 0; index < patch_count_; ++index) {
+            const VtablePatch& patch = patches_[index];
+            if (patch.installed || !patch.protection_restored)
+                return true;
+        }
         return false;
     }
 
@@ -142,6 +161,8 @@ private:
         void* original = nullptr;
         void* detour = nullptr;
         bool installed = false;
+        DWORD original_protection = 0;
+        bool protection_restored = true;
     };
 
     static EntityLifecycleHooks*& ActiveHooks() {
@@ -256,24 +277,38 @@ private:
         patch.detour = detour;
         patch.installed = false;
 
+        patch.vtable = vtable;
+        patch.slot = slot;
+        patch.original = original;
+        patch.detour = detour;
+        patch.installed = false;
+        patch.protection_restored = true;
+
         DWORD old_protection = 0;
-        if (!VirtualProtect(slot, sizeof(void*),
-                PAGE_READWRITE, &old_protection))
+        if (!virtual_protect_(slot, sizeof(void*),
+                PAGE_READWRITE, &old_protection)) {
+            patch = VtablePatch{};
             return false;
+        }
+        patch.original_protection = old_protection;
+        if (patch_count_ <= index) patch_count_ = index + 1;
+
         void* observed = InterlockedCompareExchangePointer(
             reinterpret_cast<PVOID volatile*>(slot), detour, original);
         if (observed != original) {
             DWORD ignored = 0;
-            VirtualProtect(slot, sizeof(void*), old_protection, &ignored);
-            patch = VtablePatch{};
+            patch.protection_restored = virtual_protect_(
+                slot, sizeof(void*), patch.original_protection, &ignored) != FALSE;
+            if (patch.protection_restored)
+                patch = VtablePatch{};
             return false;
         }
         patch.installed = true;
-        if (patch_count_ <= index) patch_count_ = index + 1;
 
         DWORD ignored = 0;
-        return VirtualProtect(slot, sizeof(void*),
-            old_protection, &ignored) != FALSE;
+        patch.protection_restored = virtual_protect_(
+            slot, sizeof(void*), patch.original_protection, &ignored) != FALSE;
+        return patch.protection_restored;
     }
 
     static void* EntityConstructorDetour(void* object) {
@@ -297,6 +332,7 @@ private:
     }
 
     EntityRegistry& registry_;
+    VirtualProtectFunction virtual_protect_ = &::VirtualProtect;
     TargetProfile profile_{};
     InlineHook constructor_hook_{};
     InlineHook destructor_body_hook_{};

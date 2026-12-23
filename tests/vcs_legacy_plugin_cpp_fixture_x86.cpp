@@ -17,7 +17,13 @@ public:
         return plugin_info;
     }
     bool OnStartup() override {
-        if (!loader || !loader->gamepath || !Log) return false;
+        // The original loader populates these fields after GetPluginData and
+        // before OnStartup. The x86 worker must preserve that exact contract.
+        if (!loader || !loader->gamepath || !Log || !data ||
+            !data->name || !data->name[0] ||
+            !data->author || std::strcmp(data->author, "MolidumLader C++ fixture") != 0 ||
+            !data->version || std::strcmp(data->version, "2.0") != 0)
+            return false;
         Log("legacy C++ basic_plugin startup marker");
         return true;
     }

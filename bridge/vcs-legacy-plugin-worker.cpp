@@ -24,6 +24,12 @@ bool g_log_enabled = false;
 modloader_t g_loader{};
 struct PluginInstance {
     HMODULE module = nullptr;
+    // The original loader fills these metadata fields after GetPluginData and
+    // before OnStartup. Keep their backing strings alive for the plugin's
+    // entire lifetime, just like PluginInformation::identifier and metadata.
+    std::string identifier;
+    std::string author;
+    std::string version;
     // Keep the exact original C++ wrapper type at a stable map address:
     // basic_plugin::RegisterPluginData stores pointers into this object.
     modloader::plugin plugin{};
@@ -151,6 +157,33 @@ std::string CopyPluginString(const char* value, uint32_t maximum) {
     while (length < maximum && value[length]) ++length;
     if (length == maximum) return {};
     return std::string(value, length);
+}
+std::string BuildPluginIdentifier(const std::string& module_path) {
+    char current_directory[MAX_PATH + 1]{};
+    std::string relative = module_path;
+    const DWORD current_length = GetCurrentDirectoryA(
+        static_cast<DWORD>(sizeof(current_directory)), current_directory);
+    if (current_length && current_length < sizeof(current_directory)) {
+        std::string prefix(current_directory, current_length);
+        while (!prefix.empty() && (prefix.back() == '\\\\' || prefix.back() == '/'))
+            prefix.pop_back();
+        if (module_path.size() > prefix.size() &&
+            _strnicmp(module_path.c_str(), prefix.c_str(), prefix.size()) == 0 &&
+            (module_path[prefix.size()] == '\\\\' || module_path[prefix.size()] == '/')) {
+            relative = module_path.substr(prefix.size() + 1);
+        } else {
+            const size_t separator = module_path.find_last_of("\\\\/");
+            if (separator != std::string::npos) relative = module_path.substr(separator + 1);
+        }
+    }
+    for (char& character : relative) {
+        if (character == '\\\\' || character == '/') character = '.';
+        else character = static_cast<char>(tolower(static_cast<unsigned char>(character)));
+    }
+    if (relative.size() >= 4 &&
+        _stricmp(relative.c_str() + relative.size() - 4, ".dll") == 0)
+        relative.resize(relative.size() - 4);
+    return relative;
 }
 bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& output) {
     const std::string name = CopyPluginString(plugin.name, kMaxTextBytes);
@@ -290,7 +323,22 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.priority = 50;
     get_data(&instance.plugin);
 
-    if (!BuildPluginInfo(instance.plugin, info)) {
+    // Match the original Mod Loader's PluginInformation constructor: it
+    // assigns the normalized module identifier and resolves author/version
+    // strings before invoking the plugin's OnStartup callback. Several
+    // original plugins inspect these fields during startup.
+    instance.identifier = BuildPluginIdentifier(module_path);
+    instance.author = instance.plugin.GetAuthor
+        ? CopyPluginString(instance.plugin.GetAuthor(&instance.plugin), kMaxTextBytes)
+        : std::string();
+    instance.version = instance.plugin.GetVersion
+        ? CopyPluginString(instance.plugin.GetVersion(&instance.plugin), kMaxTextBytes)
+        : std::string();
+    instance.plugin.name = instance.identifier.c_str();
+    instance.plugin.author = instance.author.c_str();
+    instance.plugin.version = instance.version.c_str();
+
+    if (instance.identifier.empty() || !BuildPluginInfo(instance.plugin, info)) {
         FreeLibrary(instance.module);
         g_plugins.erase(inserted.first);
         status = StatusPluginRejected;

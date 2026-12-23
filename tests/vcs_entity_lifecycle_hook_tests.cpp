@@ -68,8 +68,15 @@ LONG WINAPI TestUnhandledExceptionFilter(EXCEPTION_POINTERS* exception) {
         ? exception->ExceptionRecord->ExceptionCode : 0;
     const void* address = exception && exception->ExceptionRecord
         ? exception->ExceptionRecord->ExceptionAddress : nullptr;
-    std::fprintf(stderr, "Entity lifecycle hook test exception 0x%08lX at %p\n",
-        static_cast<unsigned long>(code), address);
+    const void* fault_address = exception && exception->ExceptionRecord &&
+        exception->ExceptionRecord->NumberParameters > 1
+        ? reinterpret_cast<const void*>(
+            exception->ExceptionRecord->ExceptionInformation[1]) : nullptr;
+    const void* instruction = exception && exception->ContextRecord
+        ? reinterpret_cast<const void*>(exception->ContextRecord->Rip) : nullptr;
+    std::fprintf(stderr,
+        "Entity lifecycle hook test exception 0x%08lX at %p; RIP=%p; fault=%p\n",
+        static_cast<unsigned long>(code), address, instruction, fault_address);
     std::fflush(stderr);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -209,6 +216,8 @@ int main() {
     // deleting-destructor slots; Uninstall must restore every original.
     profile.train_vtable = valid_train_vtable;
     Require(hooks.Install(profile));
+    std::fprintf(stderr, "Lifecycle test: install completed\n");
+    std::fflush(stderr);
     Require(hooks.IsInstalled());
     Require(!AllDerivedVtableSlotsEqual(thunk));
     Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));
@@ -226,8 +235,14 @@ int main() {
     std::memcpy(test_entity + kCEntityModelIndexOffset,
         &test_model_index, sizeof(test_model_index));
     const DWORD render_thread = GetCurrentThreadId();
+    std::fprintf(stderr, "Lifecycle test: registering entity\n");
+    std::fflush(stderr);
     Require(registry.RegisterPending(test_entity, render_thread));
+    std::fprintf(stderr, "Lifecycle test: finalizing entity\n");
+    std::fflush(stderr);
     Require(registry.FinalizePending(profile, render_thread) == 1);
+    std::fprintf(stderr, "Lifecycle test: entity finalized\n");
+    std::fflush(stderr);
     Require(registry.ActiveCount() == 1);
     InterlockedExchange(&g_original_destructor_called, 0);
     InterlockedExchange(&g_active_count_during_original, -1);

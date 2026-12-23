@@ -123,12 +123,13 @@ enum ServiceMethod : uint32_t {
     ServiceEntityGetBasicInfo = 0x2017u,
     ServiceOverlayCreateTexture = 0x2018u,
     ServiceOverlayWriteTexture = 0x2019u,
-    ServiceOverlayDestroyTexture = 0x201Au
+    ServiceOverlayDestroyTexture = 0x201Au,
+    ServiceEntityGetPosition = 0x201Bu
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceOverlayDestroyTexture;
+        method_id <= ServiceEntityGetPosition;
 }
 
 inline bool IsOverlayServiceMethod(uint32_t method_id) {
@@ -759,6 +760,14 @@ static const ValueFieldSchema kServiceEntityGetBasicInfoResults[] = {
     {ValueUInt32, sizeof(uint32_t), sizeof(uint32_t)},
     {ValueInt32, sizeof(int32_t), sizeof(int32_t)}
 };
+static const ValueFieldSchema kServiceEntityGetPositionArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)}
+};
+static const ValueFieldSchema kServiceEntityGetPositionResults[] = {
+    {ValueFloat32, sizeof(float), sizeof(float)},
+    {ValueFloat32, sizeof(float), sizeof(float)},
+    {ValueFloat32, sizeof(float), sizeof(float)}
+};
 
 static const ServiceSchemaDescriptor kServiceSchemas[] = {
     {ServiceGetGameRoot, kServiceDescriptorVersion, 0, 1,
@@ -807,6 +816,8 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
         kServiceEntitySnapshotArguments, kServiceEntitySnapshotResults},
     {ServiceEntityGetBasicInfo, kServiceDescriptorVersion, 1, 2,
         kServiceEntityGetBasicInfoArguments, kServiceEntityGetBasicInfoResults},
+    {ServiceEntityGetPosition, kServiceDescriptorVersion, 1, 3,
+        kServiceEntityGetPositionArguments, kServiceEntityGetPositionResults},
     {ServiceOverlayCreateTexture, kServiceDescriptorVersion, 4, 2,
         kServiceOverlayCreateTextureArguments, kServiceOverlayCreateTextureResults},
     {ServiceOverlayWriteTexture, kServiceDescriptorVersion, 6, 0,

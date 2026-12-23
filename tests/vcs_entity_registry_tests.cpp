@@ -61,6 +61,9 @@ int main() {
     const std::int16_t expected_model_index = 321;
     std::memcpy(object + kCEntityModelIndexOffset,
         &expected_model_index, sizeof(expected_model_index));
+    const VcsVector3 expected_position{123.25f, -456.5f, 78.75f};
+    std::memcpy(object + kCEntityPlaceableOffset + kCMatrixPositionOffset,
+        &expected_position, sizeof(expected_position));
 
     static EntityRegistry registry;
     const DWORD owner_thread = GetCurrentThreadId();
@@ -83,6 +86,12 @@ int main() {
     assert(registry.TryGetModelIndex(profile, first_handle, model_index));
     assert(model_index == expected_model_index);
 
+    VcsVector3 position{};
+    assert(registry.TryGetPosition(profile, first_handle, position));
+    assert(position.x == expected_position.x);
+    assert(position.y == expected_position.y);
+    assert(position.z == expected_position.z);
+
     ProfiledEntityKind basic_kind = ProfiledEntityKind::Unknown;
     std::int16_t basic_model_index = -1;
     assert(registry.TryGetBasicInfo(
@@ -98,6 +107,8 @@ int main() {
     assert(registry.Unregister(object));
     assert(registry.ActiveCount() == 0);
     assert(!registry.TryGetModelIndex(profile, first_handle, model_index));
+    assert(!registry.TryGetPosition(profile, first_handle, position));
+    assert(position.x == 0.0f && position.y == 0.0f && position.z == 0.0f);
 
     assert(registry.RegisterPending(object, owner_thread));
     assert(registry.FinalizePending(profile, owner_thread) == 1);

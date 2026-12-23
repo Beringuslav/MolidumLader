@@ -41,6 +41,12 @@ typedef struct VCSML_EntitySnapshotEntry {
     uint64_t handle;
     VCSML_EntityKind kind;
 } VCSML_EntitySnapshotEntry;
+
+typedef struct VCSML_EntityVector3 {
+    float x;
+    float y;
+    float z;
+} VCSML_EntityVector3;
 #pragma pack(pop)
 
 #ifdef __cplusplus
@@ -180,6 +186,42 @@ static inline uint32_t VCSML_EntityEnumerate(
     }
     *entries_written = returned_count;
     *next_cursor = returned_cursor;
+    return 1;
+}
+
+static inline uint32_t VCSML_EntityGetPosition(
+    const VCSML_BridgeHostAPI* host, uint64_t handle,
+    VCSML_EntityVector3* position) {
+    if (position) memset(position, 0, sizeof(*position));
+    if (!handle || !position) return 0;
+
+    uint8_t arguments[
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(handle)] = {};
+    uint32_t argument_offset = 0;
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 1, vcsml_bridge::rpc::ValueUInt64,
+            &handle, (uint32_t)sizeof(handle)))
+        return 0;
+
+    uint8_t result[
+        3 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
+    uint32_t result_size = 0;
+    if (!VCSML_EntityInvoke(host,
+            vcsml_bridge::rpc::ServiceEntityGetPosition,
+            1, arguments, argument_offset, 3,
+            result, (uint32_t)sizeof(result), &result_size) ||
+        !VCSML_EntityReadValue(result, result_size, 3, 1,
+            vcsml_bridge::rpc::ValueFloat32, &position->x,
+            (uint32_t)sizeof(position->x)) ||
+        !VCSML_EntityReadValue(result, result_size, 3, 2,
+            vcsml_bridge::rpc::ValueFloat32, &position->y,
+            (uint32_t)sizeof(position->y)) ||
+        !VCSML_EntityReadValue(result, result_size, 3, 3,
+            vcsml_bridge::rpc::ValueFloat32, &position->z,
+            (uint32_t)sizeof(position->z))) {
+        memset(position, 0, sizeof(*position));
+        return 0;
+    }
     return 1;
 }
 

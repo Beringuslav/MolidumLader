@@ -554,6 +554,80 @@ void AppendSchemaTestValue(
     }
 }
 
+struct EntityPositionInvokeProbe {
+    uint32_t calls = 0;
+    uint64_t handle = 0;
+};
+
+EntityPositionInvokeProbe g_entity_position_probe{};
+
+uint32_t __cdecl FakeEntityPositionInvokeService(
+    uint32_t service_id, uint16_t descriptor_version,
+    uint16_t argument_count, const void* arguments, uint32_t arguments_size,
+    uint16_t result_count, void* result, uint32_t result_capacity,
+    uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (service_id != ServiceEntityGetPosition ||
+        descriptor_version != kServiceDescriptorVersion ||
+        argument_count != 1 || result_count != 3 ||
+        !arguments || !result || !result_size ||
+        !ValidateValueSequence(arguments, arguments_size, 1))
+        return 0;
+    ValueHeader header{};
+    std::memcpy(&header, arguments, sizeof(header));
+    if (header.field_id != 1 || header.value_type != ValueUInt64 ||
+        header.value_size != sizeof(uint64_t) ||
+        arguments_size != sizeof(ValueHeader) + sizeof(uint64_t))
+        return 0;
+    std::memcpy(&g_entity_position_probe.handle,
+        static_cast<const unsigned char*>(arguments) + sizeof(ValueHeader),
+        sizeof(uint64_t));
+    if (!g_entity_position_probe.handle) return 0;
+
+    const float x = 12.5f;
+    const float y = -34.25f;
+    const float z = 56.75f;
+    unsigned char encoded[3 * (sizeof(ValueHeader) + sizeof(float))] = {};
+    uint32_t encoded_size = 0;
+    AppendSchemaTestValue(encoded, encoded_size, 1, ValueFloat32, &x, sizeof(x));
+    AppendSchemaTestValue(encoded, encoded_size, 2, ValueFloat32, &y, sizeof(y));
+    AppendSchemaTestValue(encoded, encoded_size, 3, ValueFloat32, &z, sizeof(z));
+    if (encoded_size > result_capacity) return 0;
+    std::memcpy(result, encoded, encoded_size);
+    *result_size = encoded_size;
+    ++g_entity_position_probe.calls;
+    return 1;
+}
+
+bool TestEntityGetPositionApi() {
+    VCSML_BridgeHostAPI host{};
+    host.size = sizeof(host);
+    host.abi_version = VCSML_BRIDGE_ABI_VERSION;
+    host.invoke_service = &FakeEntityPositionInvokeService;
+
+    const uint64_t handle = 0x1234567800000042ull;
+    VCSML_EntityVector3 position{};
+    g_entity_position_probe = EntityPositionInvokeProbe{};
+    if (!Check(VCSML_EntityGetPosition(&host, handle, &position) != 0,
+            "entity position API should decode a valid host result") ||
+        !Check(g_entity_position_probe.calls == 1 &&
+            g_entity_position_probe.handle == handle,
+            "entity position API should invoke the expected service and handle") ||
+        !Check(position.x == 12.5f && position.y == -34.25f &&
+            position.z == 56.75f,
+            "entity position API should decode all three float components"))
+        return false;
+
+    position = VCSML_EntityVector3{1.0f, 2.0f, 3.0f};
+    if (!Check(!VCSML_EntityGetPosition(&host, 0, &position),
+            "entity position API must reject a zero handle") ||
+        !Check(position.x == 0.0f && position.y == 0.0f &&
+            position.z == 0.0f,
+            "failed entity position reads must clear output"))
+        return false;
+    return true;
+}
+
 bool TestServiceSchemas() {
     if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
             IsServiceMethod(ServiceOverlayRegister) &&
@@ -564,7 +638,8 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceOverlayCreateTexture) &&
             IsServiceMethod(ServiceOverlayWriteTexture) &&
             IsServiceMethod(ServiceOverlayDestroyTexture) &&
-            !IsServiceMethod(ServiceOverlayDestroyTexture + 1) &&
+            IsServiceMethod(ServiceEntityGetPosition) &&
+            !IsServiceMethod(ServiceEntityGetPosition + 1) &&
             IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
             IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
             IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
@@ -582,7 +657,8 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceOverlayWriteTexture) != nullptr &&
             FindServiceSchema(ServiceOverlayDestroyTexture) != nullptr &&
             FindServiceSchema(ServiceEntitySnapshot) != nullptr &&
-            FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr,
+            FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr &&
+            FindServiceSchema(ServiceEntityGetPosition) != nullptr,
             "overlay and entity services must expose typed schemas"))
         return false;
 
@@ -882,7 +958,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestServiceSchemas() ||
+        !TestTypedValues() || !TestEntityGetPositionApi() ||
+        !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;

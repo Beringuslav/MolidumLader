@@ -7,6 +7,7 @@
 #include "target_profile.hpp"
 
 #include <Windows.h>
+#include <cmath>
 #include <cstring>
 
 #include <cstddef>
@@ -23,6 +24,12 @@ enum class ProfiledEntityKind : std::uint32_t {
     CutsceneObject, Object, Projectile, StingerSegment, CivilianPed,
     Ped, CopPed, EmergencyPed, PlayerPed, Vehicle, Automobile, Bike,
     Boat, Helicopter, Plane, Train
+};
+
+struct VcsVector3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
 
 enum class VtableIndex : std::size_t {
@@ -197,6 +204,46 @@ inline bool IsProfiledEntityObject(
     const TargetProfile& profile, const void* object) {
     return ClassifyProfiledEntity(profile, object) !=
         ProfiledEntityKind::Unknown;
+}
+
+// CEntity delegates to CPlaceable at +0x08. That subobject owns the inline
+// 0x40-byte CMatrix; its position vector is the fourth row at +0x30. The
+// target's CPlaceable constructor initializes this matrix, and SetMatrix
+// updates it before synchronizing any external matrix link.
+constexpr std::size_t kCEntityPlaceableOffset = 0x08;
+constexpr std::size_t kCMatrixPositionOffset = 0x30;
+constexpr std::size_t kCMatrixSize = 0x40;
+
+inline bool TryGetProfiledEntityPosition(
+    const TargetProfile& profile, const void* object, VcsVector3& output) {
+    output = VcsVector3{};
+    if (!IsReadableRange(object, sizeof(std::uintptr_t)) ||
+        !IsProfiledEntityObject(profile, object))
+        return false;
+
+    const std::uintptr_t object_address =
+        reinterpret_cast<std::uintptr_t>(object);
+    const std::uintptr_t max_value =
+        static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (kCEntityPlaceableOffset > max_value - object_address)
+        return false;
+    const void* placeable = reinterpret_cast<const void*>(
+        object_address + kCEntityPlaceableOffset);
+    if (!IsReadableRange(placeable, kCMatrixSize))
+        return false;
+
+    const auto* matrix_bytes =
+        static_cast<const unsigned char*>(placeable);
+    VcsVector3 position{};
+    std::memcpy(&position,
+        matrix_bytes + kCMatrixPositionOffset, sizeof(position));
+    if (!std::isfinite(position.x) ||
+        !std::isfinite(position.y) ||
+        !std::isfinite(position.z))
+        return false;
+
+    output = position;
+    return true;
 }
 
 inline bool IsProfiledPedObject(

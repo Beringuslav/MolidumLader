@@ -163,6 +163,23 @@ public:
         return valid;
     }
 
+    bool TryGetPosition(
+        const TargetProfile& profile, EntityHandle handle,
+        VcsVector3& output) const {
+        output = VcsVector3{};
+        std::size_t index = 0;
+        std::uint32_t generation = 0;
+        if (!DecodeHandle(handle, index, generation)) return false;
+        AcquireSRWLockShared(&lock_);
+        const Entry& entry = entries_[index];
+        const bool valid = entry.state == kActive &&
+            entry.generation == generation && entry.object &&
+            TryGetProfiledEntityPosition(profile, entry.object, output);
+        ReleaseSRWLockShared(&lock_);
+        if (!valid) output = VcsVector3{};
+        return valid;
+    }
+
     bool TryGetBasicInfo(
         const TargetProfile& profile, EntityHandle handle,
         ProfiledEntityKind& kind, std::int16_t& model_index) const {

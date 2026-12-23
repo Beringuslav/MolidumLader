@@ -79,7 +79,7 @@ public:
         selected->clone_vtable = clone;
         selected->create_device =
             reinterpret_cast<CreateDeviceFunction>(original[16]);
-        selected->release = reinterpret_cast<ReleaseFunction>(original[2]);
+        selected->release = reinterpret_cast<D3D9ReleaseFunction>(original[2]);
         selected->owner = this;
         clone[16] = reinterpret_cast<void*>(&CreateDeviceDetour);
         clone[2] = reinterpret_cast<void*>(&D3D9ReleaseDetour);

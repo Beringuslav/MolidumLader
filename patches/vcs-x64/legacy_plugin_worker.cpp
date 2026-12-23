@@ -1,6 +1,4 @@
-#ifndef MOLIDUM_LEGACY_PLUGIN_WORKER_STANDALONE_TEST
 #include <stdinc.hpp>
-#endif
 #include "legacy_plugin_worker.hpp"
 #include <algorithm>
 #include <cstdio>

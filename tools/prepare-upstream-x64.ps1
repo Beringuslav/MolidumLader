@@ -95,6 +95,7 @@ $loaderHpp = Replace-Once $loaderHpp @'
                     this->pModule = nullptr;
                     this->loader = &::loader;
 
+                    ::modloader_plugin_t* legacyInterface = static_cast<::modloader_plugin_t*>(this);
                     const auto& info = worker->GetInfo();
                     this->major = info.major;
                     this->minor = info.minor;
@@ -102,26 +103,26 @@ $loaderHpp = Replace-Once $loaderHpp @'
                     this->priority = info.priority;
 
                     const uint32_t callbacks = info.callback_flags;
-                    this->GetAuthor = (callbacks & vcs_legacy_plugin::CallbackGetAuthor)
+                    legacyInterface->GetAuthor = (callbacks & vcs_legacy_plugin::CallbackGetAuthor)
                         ? &LegacyPluginWorker::ProxyGetAuthor : nullptr;
-                    this->GetVersion = (callbacks & vcs_legacy_plugin::CallbackGetVersion)
+                    legacyInterface->GetVersion = (callbacks & vcs_legacy_plugin::CallbackGetVersion)
                         ? &LegacyPluginWorker::ProxyGetVersion : nullptr;
-                    this->OnStartup = (callbacks & vcs_legacy_plugin::CallbackStartup)
+                    legacyInterface->OnStartup = (callbacks & vcs_legacy_plugin::CallbackStartup)
                         ? &LegacyPluginWorker::ProxyStartup : nullptr;
-                    this->OnShutdown = (callbacks & vcs_legacy_plugin::CallbackShutdown)
+                    legacyInterface->OnShutdown = (callbacks & vcs_legacy_plugin::CallbackShutdown)
                         ? &LegacyPluginWorker::ProxyShutdown : nullptr;
-                    this->GetBehaviour = (callbacks & vcs_legacy_plugin::CallbackGetBehaviour)
+                    legacyInterface->GetBehaviour = (callbacks & vcs_legacy_plugin::CallbackGetBehaviour)
                         ? &LegacyPluginWorker::ProxyGetBehaviour : nullptr;
-                    this->InstallFile = (callbacks & vcs_legacy_plugin::CallbackInstallFile)
+                    legacyInterface->InstallFile = (callbacks & vcs_legacy_plugin::CallbackInstallFile)
                         ? &LegacyPluginWorker::ProxyInstallFile : nullptr;
-                    this->ReinstallFile = (callbacks & vcs_legacy_plugin::CallbackReinstallFile)
+                    legacyInterface->ReinstallFile = (callbacks & vcs_legacy_plugin::CallbackReinstallFile)
                         ? &LegacyPluginWorker::ProxyReinstallFile : nullptr;
-                    this->UninstallFile = (callbacks & vcs_legacy_plugin::CallbackUninstallFile)
+                    legacyInterface->UninstallFile = (callbacks & vcs_legacy_plugin::CallbackUninstallFile)
                         ? &LegacyPluginWorker::ProxyUninstallFile : nullptr;
-                    this->Update = (callbacks & vcs_legacy_plugin::CallbackUpdate)
+                    legacyInterface->Update = (callbacks & vcs_legacy_plugin::CallbackUpdate)
                         ? &LegacyPluginWorker::ProxyUpdate : nullptr;
-                    this->extable = worker->ExtensionTable();
-                    this->extable_len = static_cast<uint32_t>(worker->ExtensionCount());
+                    legacyInterface->extable = worker->ExtensionTable();
+                    legacyInterface->extable_len = static_cast<uint32_t>(worker->ExtensionCount());
                     LegacyPluginWorker::Bind(this, worker);
 
                     this->identifier = NormalizePath(modulename);

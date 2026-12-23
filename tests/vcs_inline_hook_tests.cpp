@@ -67,6 +67,48 @@ int main() {
             "Removed hook retained active state.");
     }
 
+
+    // Exercise the trampoline as executable code, not just as a byte buffer.
+    // The displaced prologue is intentionally position-independent and ends
+    // on an instruction boundary; the original function returns 42.
+    auto* executable = static_cast<std::uint8_t*>(VirtualAlloc(
+        nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+    Require(executable != nullptr, "Could not allocate executable trampoline test memory.");
+    if (executable) {
+        const std::uint8_t executable_prologue[kAbsoluteJumpSize] = {
+            0x48, 0x83, 0xEC, 0x28,             // sub rsp, 28h
+            0xB8, 0x2A, 0x00, 0x00, 0x00,       // mov eax, 42
+            0x48, 0x83, 0xC4, 0x28,             // add rsp, 28h
+            0x90                                // nop
+        };
+        std::memcpy(executable, executable_prologue,
+            sizeof(executable_prologue));
+        executable[kAbsoluteJumpSize] = 0xC3; // ret
+        FlushInstructionCache(GetCurrentProcess(), executable,
+            kAbsoluteJumpSize + 1);
+
+        InlineHook executable_hook;
+        const bool executable_installed = InstallInlineHook(
+            executable, reinterpret_cast<void*>(&DummyDetour),
+            executable_prologue, sizeof(executable_prologue), executable_hook);
+        Require(executable_installed,
+            "Could not install executable trampoline test hook.");
+        if (executable_installed) {
+            using TestFunction = int(*)();
+            const auto trampoline_function =
+                reinterpret_cast<TestFunction>(executable_hook.trampoline);
+            Require(trampoline_function() == 42,
+                "Executable trampoline did not preserve original function behavior.");
+            Require(RemoveInlineHook(executable_hook),
+                "Could not remove executable trampoline test hook.");
+            const auto original_function =
+                reinterpret_cast<TestFunction>(executable);
+            Require(original_function() == 42,
+                "Restored target did not preserve original function behavior.");
+        }
+        VirtualFree(executable, 0, MEM_RELEASE);
+    }
+
     std::uint8_t mismatch[kAbsoluteJumpSize]{};
     InlineHook rejected;
     Require(!InstallInlineHook(memory, reinterpret_cast<void*>(&DummyDetour),

@@ -65,7 +65,8 @@ inline bool InstallInlineHook(
     void* target, void* detour, const std::uint8_t* expected,
     std::size_t expected_size, InlineHook& hook,
     std::size_t patch_size = kAbsoluteJumpSize,
-    InlineHookVirtualProtectFunction virtual_protect = &::VirtualProtect) {
+    InlineHookVirtualProtectFunction virtual_protect = &::VirtualProtect,
+    PVOID volatile* published_trampoline = nullptr) {
     if (!target || !detour || !expected ||
         patch_size < kAbsoluteJumpSize || patch_size > kMaxInlinePatchSize ||
         expected_size < patch_size || hook.installed || hook.cleanup_pending ||
@@ -124,6 +125,13 @@ inline bool InstallInlineHook(
         hook.virtual_protect = protect;
         return false;
     }
+
+    // Publish the callable original before exposing the detour jump. A thread
+    // entering the detour immediately after the patch is written can therefore
+    // always forward to a valid trampoline.
+    hook.trampoline = trampoline;
+    if (published_trampoline)
+        InterlockedExchangePointer(published_trampoline, trampoline);
 
     std::uint8_t patch[kMaxInlinePatchSize]{};
     std::memset(patch, 0x90, patch_size);

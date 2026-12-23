@@ -45,9 +45,8 @@ public:
             reinterpret_cast<void*>(profile_.entity_constructor),
             reinterpret_cast<void*>(&EntityConstructorDetour),
             expected_prologue, sizeof(expected_prologue),
-            constructor_hook_, kAbsoluteJumpSize, virtual_protect_);
-        if (constructor_hook_.trampoline)
-            SetOriginalEntityConstructorTarget(constructor_hook_.trampoline);
+            constructor_hook_, kAbsoluteJumpSize, virtual_protect_,
+            OriginalEntityConstructorTargetStorage());
         if (!constructor_installed ||
             !constructor_hook_.page_protection_restored) {
             if (constructor_hook_.installed || constructor_hook_.cleanup_pending)
@@ -60,10 +59,8 @@ public:
             reinterpret_cast<void*>(profile_.entity_destructor),
             reinterpret_cast<void*>(&EntityDestructorBodyDetour),
             expected_prologue, sizeof(expected_prologue),
-            destructor_body_hook_, kAbsoluteJumpSize, virtual_protect_);
-        if (destructor_body_hook_.trampoline)
-            SetOriginalEntityDestructorBodyTarget(
-                destructor_body_hook_.trampoline);
+            destructor_body_hook_, kAbsoluteJumpSize, virtual_protect_,
+            OriginalEntityDestructorBodyTargetStorage());
         if (!destructor_installed ||
             !destructor_body_hook_.page_protection_restored) {
             Uninstall();

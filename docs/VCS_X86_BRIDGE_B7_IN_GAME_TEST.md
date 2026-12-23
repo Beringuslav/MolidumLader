@@ -78,7 +78,10 @@ created. The log must show all of the following:
 - bridge ABI sample read game files and accessed the x64 main image;
 - bridge sample registered a persistent x86 overlay and uploaded an RGBA texture;
 - the visible panel, label and textured triangle are rendered over the game without capturing input;
-- bridge sample removed its persistent overlay and released its texture during shutdown;
+- x86 bridge shutdown: cleared 1 overlay draw list(s);
+- x86 bridge shutdown: released 1 overlay texture(s);
+- x86 bridge shutdown: removed 1 owned overlay(s);
+- x86 bridge shutdown: complete.
 - no bridge initialization, RPC, callback, or hook failure for the sample;
 - a normal x86 bridge shutdown: complete. when the game exits.
 

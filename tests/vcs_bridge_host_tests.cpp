@@ -542,12 +542,19 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     bool remote_hook_callback_sent = false;
     bool overlay_registered = false;
     bool overlay_visible = false;
-    bool overlay_capture_verified = false;
+    bool overlay_texture_created = false;
+    bool overlay_texture_written = false;
     bool overlay_draw_submitted = false;
     bool entity_snapshot_requested = false;
     uint32_t entity_basic_info_requests = 0;
     const uint64_t overlay_test_token = 0x0A11CE5500000001ull;
     const uint32_t overlay_test_generation = 3;
+    const uint64_t overlay_test_texture_token = 0x0A11CE5500000002ull;
+    const uint32_t overlay_test_texture_generation = 4;
+    const unsigned char expected_overlay_rgba[16] = {
+        0xFF, 0x40, 0x20, 0xFF, 0x20, 0xE0, 0x40, 0xFF,
+        0x20, 0x60, 0xFF, 0xFF, 0xF0, 0xD0, 0x20, 0xFF
+    };
 
     while (!got_ready) {
         MessageHeader request{};
@@ -999,22 +1006,62 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
-        case vcsml_bridge::rpc::ServiceOverlaySetInputCapture: {
+        case vcsml_bridge::rpc::ServiceOverlayCreateTexture: {
             const unsigned char* arguments = nullptr;
             uint32_t argument_size = 0;
             uint64_t token = 0;
             uint32_t generation = 0;
-            uint32_t capture = 0;
-            if (!using_rpc_v2 || !overlay_registered ||
-                !GetTypedServiceArguments(request.type, payload, 3,
+            uint32_t width = 0;
+            uint32_t height = 0;
+            if (!using_rpc_v2 || !overlay_registered || !overlay_visible ||
+                overlay_texture_created ||
+                !GetTypedServiceArguments(request.type, payload, 4,
                     arguments, argument_size) ||
-                !ReadTypedServiceUInt64(arguments, argument_size, 3, 1, token) ||
-                !ReadTypedServiceUInt32(arguments, argument_size, 3, 2, generation) ||
-                !ReadTypedServiceUInt32(arguments, argument_size, 3, 3, capture) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 4, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 4, 2, generation) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 4, 3, width) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 4, 4, height) ||
                 token != overlay_test_token || generation != overlay_test_generation ||
-                capture != (VCSML_OVERLAY_CAPTURE_KEYBOARD | VCSML_OVERLAY_CAPTURE_MOUSE))
+                width != 2 || height != 2 ||
+                !AppendTypedServiceValue(1, vcsml_bridge::rpc::ValueUInt64,
+                    &overlay_test_texture_token, sizeof(overlay_test_texture_token), response) ||
+                !AppendTypedServiceValue(2, vcsml_bridge::rpc::ValueUInt32,
+                    &overlay_test_texture_generation,
+                    sizeof(overlay_test_texture_generation), response))
                 return false;
-            overlay_capture_verified = true;
+            overlay_texture_created = true;
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceOverlayWriteTexture: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            const unsigned char* rgba_bytes = nullptr;
+            uint32_t rgba_size = 0;
+            uint64_t token = 0;
+            uint32_t generation = 0;
+            uint64_t texture_token = 0;
+            uint32_t texture_generation = 0;
+            uint32_t offset = 0;
+            if (!using_rpc_v2 || !overlay_registered ||
+                !overlay_texture_created || overlay_texture_written ||
+                !GetTypedServiceArguments(request.type, payload, 6,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 6, 1, token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 6, 2, generation) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 6, 3, texture_token) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 6, 4, texture_generation) ||
+                !ReadTypedServiceUInt32(arguments, argument_size, 6, 5, offset) ||
+                !ReadTypedServiceBytes(arguments, argument_size, 6, 6,
+                    rgba_bytes, rgba_size) ||
+                token != overlay_test_token || generation != overlay_test_generation ||
+                texture_token != overlay_test_texture_token ||
+                texture_generation != overlay_test_texture_generation ||
+                offset != 0 || rgba_size != sizeof(expected_overlay_rgba) ||
+                std::memcmp(rgba_bytes, expected_overlay_rgba,
+                    sizeof(expected_overlay_rgba)) != 0)
+                return false;
+            overlay_texture_written = true;
             break;
         }
 
@@ -1026,7 +1073,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             uint64_t token = 0;
             uint32_t generation = 0;
             if (!using_rpc_v2 || !overlay_registered || !overlay_visible ||
-                !overlay_capture_verified ||
+                !overlay_texture_created || !overlay_texture_written ||
                 !GetTypedServiceArguments(request.type, payload, 3,
                     arguments, argument_size) ||
                 !ReadTypedServiceUInt64(arguments, argument_size, 3, 1, token) ||
@@ -1038,10 +1085,40 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 return false;
             vcsml_bridge::overlay::DrawListHeader draw_header{};
             std::memcpy(&draw_header, draw_bytes, sizeof(draw_header));
-            if (draw_header.command_count != 2) return false;
+            if (draw_header.version != vcsml_bridge::overlay::kDrawListVersion ||
+                draw_header.command_count != 3)
+                return false;
+            uint32_t draw_offset = static_cast<uint32_t>(sizeof(draw_header));
+            bool textured_mesh_found = false;
+            for (uint32_t command_index = 0;
+                 command_index < draw_header.command_count; ++command_index) {
+                vcsml_bridge::overlay::DrawCommandHeader command{};
+                if (draw_offset > draw_size ||
+                    sizeof(command) > draw_size - draw_offset)
+                    return false;
+                std::memcpy(&command, draw_bytes + draw_offset, sizeof(command));
+                draw_offset += static_cast<uint32_t>(sizeof(command));
+                if (command.type == vcsml_bridge::overlay::DrawMesh) {
+                    if (command.payload_size <
+                            sizeof(vcsml_bridge::overlay::DrawMeshPayload))
+                        return false;
+                    vcsml_bridge::overlay::DrawMeshPayload mesh{};
+                    std::memcpy(&mesh, draw_bytes + draw_offset, sizeof(mesh));
+                    if (mesh.texture.token != overlay_test_texture_token ||
+                        mesh.texture.generation != overlay_test_texture_generation)
+                        return false;
+                    textured_mesh_found = true;
+                }
+                if (command.payload_size > draw_size - draw_offset)
+                    return false;
+                draw_offset += command.payload_size;
+            }
+            if (draw_offset != draw_size || !textured_mesh_found)
+                return false;
             overlay_draw_submitted = true;
             break;
         }
+
 
         case vcsml_bridge::rpc::ServiceOverlayUnregister: {
             const unsigned char* arguments = nullptr;
@@ -1623,9 +1700,9 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                     return false;
                 }
                 if (using_rpc_v2 && (!overlay_draw_submitted ||
-                        overlay_registered || !overlay_visible ||
-                        !overlay_capture_verified || !entity_snapshot_requested ||
-                        entity_basic_info_requests != 2)) {
+                        !overlay_registered || !overlay_visible ||
+                        !overlay_texture_created || !overlay_texture_written ||
+                        !entity_snapshot_requested || entity_basic_info_requests != 2)) {
                     std::fprintf(stderr,
                         "Bridge sample reached Ready with an incomplete overlay RPC lifecycle.\\n");
                     return false;

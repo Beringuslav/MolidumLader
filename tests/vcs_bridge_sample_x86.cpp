@@ -60,9 +60,6 @@ static volatile LONG g_callback_unregister_result = -1;
 static volatile LONG g_remote_hook_callback_completed = 0;
 static HANDLE g_remote_hook_callback_event = nullptr;
 static uint32_t g_remote_hook_callback_result = 0;
-static VCSML_OverlayHandle g_persistent_overlay{};
-static VCSML_OverlayTextureHandle g_persistent_overlay_texture{};
-static bool g_persistent_overlay_active = false;
 
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
@@ -1662,9 +1659,6 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         if (!VCSML_OverlayRegister(g_host, 17, &overlay) ||
             !overlay.token || !overlay.generation)
             return 160;
-        g_persistent_overlay = overlay;
-        g_persistent_overlay_active = true;
-
         if (!VCSML_OverlaySetVisible(g_host, overlay, 1))
             return 161;
         // New overlays default to CaptureNone. Keep that default so the
@@ -1673,7 +1667,6 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         VCSML_OverlayTextureHandle texture{};
         if (!VCSML_OverlayCreateTexture(g_host, overlay, 2, 2, &texture))
             return 163;
-        g_persistent_overlay_texture = texture;
         static const std::uint8_t rgba_texture[16] = {
             0xFF, 0x40, 0x20, 0xFF,  0x20, 0xE0, 0x40, 0xFF,
             0x20, 0x60, 0xFF, 0xFF,  0xF0, 0xD0, 0x20, 0xFF
@@ -1815,17 +1808,8 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
-    if (g_persistent_overlay_active && g_host) {
-        VCSML_OverlaySetVisible(g_host, g_persistent_overlay, 0);
-        if (g_persistent_overlay_texture.token)
-            VCSML_OverlayDestroyTexture(g_host, g_persistent_overlay,
-                g_persistent_overlay_texture);
-        if (VCSML_OverlayUnregister(g_host, g_persistent_overlay))
-            g_host->log("bridge sample removed its persistent x86 overlay and released its texture during shutdown");
-        g_persistent_overlay_active = false;
-        g_persistent_overlay = {};
-        g_persistent_overlay_texture = {};
-    }
+    if (g_host)
+        g_host->log("bridge sample shutdown: host-owned worker teardown will release its persistent overlay and texture");
 
     const bool translated_directory_active =
         g_init_translation_directory_active &&

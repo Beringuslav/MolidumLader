@@ -86,7 +86,7 @@ jobs:
       - name: Build and run game-thread engine dispatcher tests
         shell: pwsh
         run: |
-          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_engine_dispatcher_tests.cpp /I include /link /OUT:build\\vcs_engine_dispatcher_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\\vcs_engine_dispatcher_tests.cpp /I include /link user32.lib /OUT:build\\vcs_engine_dispatcher_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Engine dispatcher test compilation failed." }
           build\\vcs_engine_dispatcher_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Engine dispatcher tests failed." }

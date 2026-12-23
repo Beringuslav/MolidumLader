@@ -7521,15 +7521,19 @@ BOOL WINAPI AttachOverlayWindow(HWND window) {
     return TRUE;
 }
 
+void LogEngineDispatchThreadMismatch() {
+    Log("engine dispatch disabled: D3D9 Present thread %lu differs from game window thread %lu; no engine-facing bridge calls will run until a common owner thread is verified.",
+        static_cast<unsigned long>(GetCurrentThreadId()),
+        static_cast<unsigned long>(g_engine_dispatcher.WindowThreadId()));
+}
+
 } // namespace
 
 extern "C" __declspec(dllexport)
 void WINAPI VCSML_OverlayRender(IDirect3DDevice9* device) {
     if (!g_engine_dispatcher.ConfirmRenderThread(GetCurrentThreadId()) &&
         g_engine_dispatcher.MarkThreadMismatchLogged()) {
-        Log("engine dispatch disabled: D3D9 Present thread %lu differs from game window thread %lu; no engine-facing bridge calls will run until a common owner thread is verified.",
-            static_cast<unsigned long>(GetCurrentThreadId()),
-            static_cast<unsigned long>(g_engine_dispatcher.WindowThreadId()));
+        LogEngineDispatchThreadMismatch();
     }
     g_engine_dispatcher.Pump();
     g_overlay_renderer.Render(device, g_overlay_registry, g_overlay_draw_list_store);

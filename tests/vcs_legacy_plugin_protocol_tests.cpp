@@ -1,0 +1,65 @@
+#include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
+#include <cstdio>
+#include <cstring>
+
+using namespace modloader::vcs_legacy_plugin;
+
+static int Fail(const char* message) {
+    std::fprintf(stderr, "legacy plugin protocol test failed: %s\n", message);
+    return 1;
+}
+
+int main() {
+    MessageHeader header{};
+    header.magic = kMagic;
+    header.major = kMajorVersion;
+    header.minor = kMinorVersion;
+    header.kind = MessageRequest;
+    header.header_size = sizeof(MessageHeader);
+    header.payload_size = sizeof(RequestPayload);
+    header.request_id = 1;
+    if (!ValidateHeader(header)) return Fail("valid request header rejected");
+    header.request_id = 0;
+    if (ValidateHeader(header)) return Fail("zero request ID accepted");
+    header.request_id = 1;
+    header.payload_size = kMaxPayloadBytes + 1;
+    if (ValidateHeader(header)) return Fail("oversized payload accepted");
+
+    RequestPayload request{};
+    request.operation = OperationGetBehaviour;
+    request.file_record_size = sizeof(FileRecord);
+    request.trailing_data_size = 12;
+    if (!ValidateRequest(request,
+            sizeof(RequestPayload) + sizeof(FileRecord) + 12))
+        return Fail("valid file callback request rejected");
+    request.operation = 0xFFFFFFFFu;
+    if (ValidateRequest(request,
+            sizeof(RequestPayload) + sizeof(FileRecord) + 12))
+        return Fail("unknown operation accepted");
+
+    FileRecord file{};
+    file.path_size = 12;
+    file.mod_relative_offset = 4;
+    file.filename_offset = 8;
+    file.extension_offset = 11;
+    if (!ValidateFileRecord(file, 12))
+        return Fail("valid file record rejected");
+    file.filename_offset = 3;
+    if (ValidateFileRecord(file, 12))
+        return Fail("filename before mod-relative path accepted");
+
+    PluginInfoPrefix info{};
+    info.name_size = 10;
+    info.author_size = 20;
+    info.version_size = 4;
+    info.extension_count = 2;
+    info.extension_bytes = 16;
+    if (!ValidatePluginInfo(info))
+        return Fail("valid plugin metadata rejected");
+    info.extension_count = kMaxExtensionCount + 1;
+    if (ValidatePluginInfo(info))
+        return Fail("excessive extension count accepted");
+
+    std::puts("legacy original Mod Loader plugin wire ABI tests passed");
+    return 0;
+}

@@ -356,6 +356,8 @@ B7 and the overall stage remain incomplete until the bridge-aware x86 sample run
 
 The overlay service extension is additive to RPC v2. Existing draw-list version 1 (rectangles, lines and text) remains accepted. Version 2 adds indexed triangle meshes with 16-bit indices, per-vertex color/UV data, a per-command clip rectangle and an opaque generation-scoped texture handle.
 
+The header-only C++ helper `modloader/vcs_bridge/overlay_draw_list_builder.hpp` provides a bounded mesh-list builder for adapters. It serializes version-2 mesh commands and validates its finished output before it is passed to `VCSML_OverlaySubmitDrawList`. It accepts 16-bit indices; adapters for 32-bit index sources must split and rebase their triangles. The builder is tested under both x64 and x86 toolchains.
+
 Texture lifecycle is host-owned:
 - `ServiceOverlayCreateTexture` reserves an RGBA8 texture for one registered overlay.
 - `ServiceOverlayWriteTexture` accepts ordered chunks of at most 32 KiB. A texture is not renderable until its full byte range has been written.

@@ -130,7 +130,7 @@ private:
         void** original_vtable = nullptr;
         void** clone_vtable = nullptr;
         CreateDeviceFunction create_device = nullptr;
-        D3D9ReleaseFunction release = nullptr;
+        D3D9D3D9ReleaseFunction release = nullptr;
         OverlayBootstrap* owner = nullptr;
         volatile LONG active = 0;
         volatile LONG retired = 0;

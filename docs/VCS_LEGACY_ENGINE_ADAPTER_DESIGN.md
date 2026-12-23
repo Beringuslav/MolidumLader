@@ -215,7 +215,7 @@ The overlay implementation also does not by itself translate the engine-facing r
 
 The following work is still required before a legacy menu-driven plugin can be declared compatible:
 
-- Verify device/window behavior in the actual VCS runtime, including whether the game's window thread is the thread that calls `CreateDevice`; `WindowInputSubclass::Attach` deliberately rejects cross-thread attachment.
+- Cross-thread window attachment is now marshalled to the owning thread with a thread-specific `WH_GETMESSAGE` hook and a benign posted message; the subclass is installed only from that thread. Verify the actual VCS window/message-pump behavior in-game, including cleanup if the owner thread stops pumping before attachment completes.
 - Add explicit integration tests around the complete bootstrap-to-`std.vcsasi` render/input path. Existing unit tests cover registry arbitration, draw-list storage/validation, input translation and subclass forwarding separately; they do not prove the full in-game chain.
 - Define and test device-loss/reset behavior for overlay resources and in-flight draw-list leases. The device registry tracks reset generations, but the overlay facade does not yet expose a complete plugin-facing device lifecycle/resource recreation contract.
 - Extend the draw-list/resource ABI only through versioned descriptors and opaque resource handles. Do not pass D3D9 COM pointers or ImGui native structures across the x86/x64 boundary.

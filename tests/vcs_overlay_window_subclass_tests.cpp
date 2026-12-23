@@ -11,6 +11,20 @@ LRESULT CALLBACK GameWindowProc(HWND window, UINT message,
     if (message == WM_KEYDOWN) ++g_forwarded_key_down;
     return DefWindowProcW(window, message, wparam, lparam);
 }
+
+struct AttachRequest {
+    WindowInputSubclass* input = nullptr;
+    HWND window = nullptr;
+    HANDLE completed = nullptr;
+    BOOL result = FALSE;
+};
+
+DWORD WINAPI AttachFromOtherThread(void* parameter) {
+    auto* request = static_cast<AttachRequest*>(parameter);
+    request->result = request->input->Attach(request->window) ? TRUE : FALSE;
+    SetEvent(request->completed);
+    return 0;
+}
 }
 
 int main() {
@@ -35,8 +49,30 @@ int main() {
     assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
 
     WindowInputSubclass input(registry, router);
-    assert(input.Attach(window));
+    HANDLE attach_completed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    assert(attach_completed != nullptr);
+    AttachRequest attach_request{&input, window, attach_completed, FALSE};
+    HANDLE attach_thread = CreateThread(nullptr, 0, &AttachFromOtherThread,
+        &attach_request, 0, nullptr);
+    assert(attach_thread != nullptr);
+    assert(WaitForSingleObject(attach_completed, 5000) == WAIT_OBJECT_0);
+    assert(attach_request.result == TRUE);
+    assert(input.IsPending() || input.IsAttached());
+
+    // The owner thread pumps its queue. The WH_GETMESSAGE callback installs
+    // the subclass here, not on the thread that requested attachment.
+    for (unsigned attempt = 0; attempt < 500 && !input.IsAttached(); ++attempt) {
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        Sleep(1);
+    }
     assert(input.IsAttached() && input.Window() == window);
+    WaitForSingleObject(attach_thread, 5000);
+    CloseHandle(attach_thread);
+    CloseHandle(attach_completed);
 
     // Captured messages are queued and do not reach the game's WndProc.
     SendMessageW(window, WM_KEYDOWN, 'A', 1);
@@ -85,6 +121,7 @@ int main() {
 
     // Destroying an attached window must also clear capture and attachment.
     assert(input.Attach(window));
+    assert(input.IsAttached());
     assert(registry.SetInputCapture(overlay, CaptureKeyboard | CaptureMouse));
     DestroyWindow(window);
     assert(!input.IsAttached());

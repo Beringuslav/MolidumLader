@@ -7499,12 +7499,17 @@ BOOL WINAPI AttachOverlayWindow(HWND window) {
     }
 
     if (!g_overlay_window_subclass.Attach(window)) {
-        Log("could not attach the overlay window subclass (HWND=%p).",
+        Log("could not attach or schedule the overlay window subclass (HWND=%p).",
             static_cast<void*>(window));
         return FALSE;
     }
-    Log("overlay window subclass attached (HWND=%p).",
-        static_cast<void*>(window));
+    if (g_overlay_window_subclass.IsAttached()) {
+        Log("overlay window subclass attached (HWND=%p).",
+            static_cast<void*>(window));
+    } else {
+        Log("overlay window subclass attachment scheduled on the window thread (HWND=%p).",
+            static_cast<void*>(window));
+    }
     return TRUE;
 }
 

@@ -1,5 +1,6 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_bridge/entity_api.hpp>
+#include <modloader/vcs_bridge/legacy_overlay_api.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -554,6 +555,94 @@ void AppendSchemaTestValue(
     }
 }
 
+struct LegacyOverlayInvokeProbe {
+    uint32_t calls = 0;
+    int32_t z_order = 0;
+    bool unavailable = false;
+};
+LegacyOverlayInvokeProbe g_legacy_overlay_probe{};
+
+uint32_t __cdecl FakeLegacyOverlayInvokeService(
+    uint32_t service_id, const void* input, uint32_t input_size,
+    void* output, uint32_t* inout_output_size) {
+    if (!inout_output_size) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    const uint32_t output_capacity = *inout_output_size;
+    *inout_output_size = 0;
+    if (service_id != VCSML_LEGACY_HOST_SERVICE_OVERLAY(
+            ServiceOverlayRegister) ||
+        !input || !ValidateServiceArguments(ServiceOverlayRegister,
+            input, input_size))
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    ValueHeader argument{};
+    std::memcpy(&argument, input, sizeof(argument));
+    if (argument.field_id != 1 || argument.value_type != ValueInt32 ||
+        argument.value_size != sizeof(int32_t))
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    std::memcpy(&g_legacy_overlay_probe.z_order,
+        static_cast<const unsigned char*>(input) + sizeof(argument),
+        sizeof(g_legacy_overlay_probe.z_order));
+    ++g_legacy_overlay_probe.calls;
+    if (g_legacy_overlay_probe.unavailable)
+        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
+
+    const uint64_t token = 0xABCDEF1234567890ull;
+    const uint32_t generation = 7;
+    unsigned char encoded[
+        2 * sizeof(ValueHeader) + sizeof(token) + sizeof(generation)] = {};
+    uint32_t encoded_size = 0;
+    AppendSchemaTestValue(encoded, encoded_size, 1, ValueUInt64,
+        &token, sizeof(token));
+    AppendSchemaTestValue(encoded, encoded_size, 2, ValueUInt32,
+        &generation, sizeof(generation));
+    if (encoded_size > output_capacity) {
+        *inout_output_size = encoded_size;
+        return VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL;
+    }
+    if (!output) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    std::memcpy(output, encoded, encoded_size);
+    *inout_output_size = encoded_size;
+    return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
+}
+
+bool TestLegacyOverlayHostAdapter() {
+    VCSML_LegacyHostAPI legacy{};
+    legacy.magic = VCSML_LEGACY_HOST_API_MAGIC;
+    legacy.struct_size = static_cast<uint32_t>(sizeof(legacy));
+    legacy.abi_version = VCSML_LEGACY_HOST_API_VERSION;
+    legacy.invoke_service = &FakeLegacyOverlayInvokeService;
+    const VCSML_BridgeHostAPI* bridge =
+        VCSML_LegacyOverlayBindHostAPI(&legacy);
+    if (!Check(bridge && bridge->abi_version == VCSML_BRIDGE_ABI_VERSION &&
+            bridge->size >= offsetof(VCSML_BridgeHostAPI, invoke_service) +
+                sizeof(bridge->invoke_service),
+            "legacy adapter should receive a valid overlay bridge API"))
+        return false;
+
+    VCSML_OverlayHandle handle{};
+    if (!Check(VCSML_OverlayRegister(bridge, 42, &handle) != 0,
+            "legacy adapter should register an overlay through the host service") ||
+        !Check(handle.token == 0xABCDEF1234567890ull &&
+            handle.generation == 7 && g_legacy_overlay_probe.calls == 1 &&
+            g_legacy_overlay_probe.z_order == 42,
+            "legacy overlay wrapper should preserve handle and z-order values"))
+        return false;
+
+    g_legacy_overlay_probe.unavailable = true;
+    handle = VCSML_OverlayHandle{1, 1, 0};
+    if (!Check(VCSML_OverlayRegister(bridge, 5, &handle) == 0,
+            "legacy overlay wrapper should propagate an unavailable host service") ||
+        !Check(handle.token == 0 && handle.generation == 0,
+            "failed legacy overlay registration should clear its output handle"))
+        return false;
+
+    VCSML_LegacyHostAPI invalid = legacy;
+    invalid.magic = 0;
+    if (!Check(VCSML_LegacyOverlayBindHostAPI(&invalid) == nullptr,
+            "legacy overlay binding must reject an invalid host API"))
+        return false;
+    return true;
+}
+
 struct EntityPositionInvokeProbe {
     uint32_t calls = 0;
     uint64_t handle = 0;
@@ -959,7 +1048,7 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
         !TestTypedValues() || !TestEntityGetPositionApi() ||
-        !TestServiceSchemas() ||
+        !TestLegacyOverlayHostAdapter() || !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;

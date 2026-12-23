@@ -12,6 +12,7 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_bridge/overlay_draw_list.hpp>
 #include <modloader/vcs_bridge/entity_api.hpp>
+#include <modloader/vcs_bridge/legacy_host_api.hpp>
 
 #include <modloader/vcsfs_shared_api.hpp>
 #include <modloader/vcs_x64/iat_patch.hpp>
@@ -208,6 +209,14 @@ modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
 volatile LONG64 g_overlay_owner_counter = 0;
+struct LegacyOverlayOwnerState {
+    uint64_t owner_id = 0;
+    uint32_t generation = 0;
+};
+SRWLOCK g_legacy_overlay_owners_lock = SRWLOCK_INIT;
+std::unordered_map<uint64_t, LegacyOverlayOwnerState> g_legacy_overlay_owners;
+const VCSML_LegacyHostRegistryAPI* g_legacy_host_registry = nullptr;
+bool g_legacy_host_services_registered = false;
 modloader::vcs_x64::overlay::WindowInputSubclass g_overlay_window_subclass(
     g_overlay_registry, g_overlay_input_router, &g_engine_dispatcher);
 std::string g_game_root;
@@ -6015,6 +6024,174 @@ const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
     return nullptr;
 }
 
+bool GetOrCreateLegacyOverlayOwner(
+    uint64_t plugin_id, LegacyOverlayOwnerState& output) {
+    output = LegacyOverlayOwnerState{};
+    if (!plugin_id) return false;
+    AcquireSRWLockExclusive(&g_legacy_overlay_owners_lock);
+    const auto found = g_legacy_overlay_owners.find(plugin_id);
+    if (found != g_legacy_overlay_owners.end()) {
+        output = found->second;
+        ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
+        return output.owner_id != 0 && output.generation != 0;
+    }
+
+    LegacyOverlayOwnerState owner{};
+    owner.owner_id = static_cast<uint64_t>(
+        InterlockedIncrement64(&g_overlay_owner_counter));
+    owner.generation = 1;
+    bool inserted = false;
+    try {
+        inserted = g_legacy_overlay_owners.emplace(plugin_id, owner).second;
+    } catch (...) {
+        inserted = false;
+    }
+    if (inserted) output = owner;
+    ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
+    return inserted;
+}
+
+void RemoveLegacyOverlayOwner(uint64_t plugin_id) {
+    LegacyOverlayOwnerState owner{};
+    AcquireSRWLockExclusive(&g_legacy_overlay_owners_lock);
+    const auto found = g_legacy_overlay_owners.find(plugin_id);
+    if (found != g_legacy_overlay_owners.end()) {
+        owner = found->second;
+        g_legacy_overlay_owners.erase(found);
+    }
+    ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
+    if (!owner.owner_id || !owner.generation) return;
+
+    OverlayServiceLock service_lock;
+    g_overlay_draw_list_store.ClearOwner(owner.owner_id, owner.generation);
+    g_overlay_texture_store.RemoveOwner(owner.owner_id, owner.generation);
+    g_overlay_registry.UnregisterOwner(owner.owner_id, owner.generation);
+}
+
+uint32_t __cdecl LegacyOverlayHostService(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size,
+    void*) {
+    if (!inout_output_size) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    const uint32_t output_capacity = *inout_output_size;
+    *inout_output_size = 0;
+    if (!plugin_id) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+
+    if (service_id == VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED) {
+        if (input_size != 0 || input)
+            return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+        RemoveLegacyOverlayOwner(plugin_id);
+        return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
+    }
+    if ((service_id & 0xFFFF0000u) !=
+            VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE ||
+        (input_size && !input))
+        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
+
+    const uint32_t bridge_service_id = service_id & 0xFFFFu;
+    if (!vcsml_bridge::rpc::IsOverlayServiceMethod(bridge_service_id))
+        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
+    const BridgeRpcServiceDescriptor* descriptor =
+        FindBridgeRpcServiceDescriptor(bridge_service_id);
+    const vcsml_bridge::rpc::ServiceSchemaDescriptor* schema =
+        vcsml_bridge::rpc::FindServiceSchema(bridge_service_id);
+    if (!descriptor || !schema ||
+        descriptor->descriptor_version != schema->descriptor_version ||
+        descriptor->argument_count != schema->argument_count ||
+        descriptor->result_count != schema->result_count ||
+        input_size > descriptor->max_argument_size ||
+        !vcsml_bridge::rpc::ValidateServiceArguments(
+            bridge_service_id, input, input_size))
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+
+    LegacyOverlayOwnerState owner{};
+    if (!GetOrCreateLegacyOverlayOwner(plugin_id, owner))
+        return VCSML_LEGACY_HOST_SERVICE_FAILED;
+
+    BridgeWorker worker{};
+    worker.overlay_owner_id = owner.owner_id;
+    worker.overlay_owner_generation = owner.generation;
+    std::vector<unsigned char> result;
+    uint32_t rpc_status = vcsml_bridge::rpc::StatusSuccess;
+    bool handled = false;
+    try {
+        handled = descriptor->handler(
+            &worker, input, input_size, result, rpc_status);
+    } catch (...) {
+        return VCSML_LEGACY_HOST_SERVICE_FAILED;
+    }
+    if (!handled) return VCSML_LEGACY_HOST_SERVICE_FAILED;
+    if (rpc_status != vcsml_bridge::rpc::StatusSuccess) {
+        if (rpc_status == vcsml_bridge::rpc::StatusInvalidArgument ||
+            rpc_status == vcsml_bridge::rpc::StatusOutOfRange)
+            return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+        if (rpc_status == vcsml_bridge::rpc::StatusNotFound ||
+            rpc_status == vcsml_bridge::rpc::StatusUnsupportedFeature)
+            return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
+        return VCSML_LEGACY_HOST_SERVICE_FAILED;
+    }
+    if (result.size() > descriptor->max_result_size ||
+        !vcsml_bridge::rpc::ValidateServiceResults(
+            bridge_service_id, result.empty() ? nullptr : result.data(),
+            static_cast<uint32_t>(result.size())))
+        return VCSML_LEGACY_HOST_SERVICE_FAILED;
+    if (result.size() > output_capacity) {
+        *inout_output_size = static_cast<uint32_t>(result.size());
+        return VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL;
+    }
+    if (!result.empty() && !output)
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    if (!result.empty())
+        std::memcpy(output, result.data(), result.size());
+    *inout_output_size = static_cast<uint32_t>(result.size());
+    return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
+}
+
+bool RegisterLegacyOverlayHostServices(const char* registry_data) {
+    if (g_legacy_host_services_registered) return true;
+    const auto* registry =
+        reinterpret_cast<const VCSML_LegacyHostRegistryAPI*>(registry_data);
+    if (!registry ||
+        registry->magic != VCSML_LEGACY_HOST_REGISTRY_MAGIC ||
+        registry->abi_version != VCSML_LEGACY_HOST_API_VERSION ||
+        registry->struct_size <
+            offsetof(VCSML_LegacyHostRegistryAPI, unregister_service) +
+                sizeof(registry->unregister_service) ||
+        !registry->register_service || !registry->unregister_service)
+        return false;
+
+    const uint32_t service_ids[] = {
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayRegister),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlaySetVisible),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlaySetInputCapture),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayUnregister),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayPollInput),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlaySubmitDrawList),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayCreateTexture),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayWriteTexture),
+        VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayDestroyTexture),
+        VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED
+    };
+    std::size_t registered = 0;
+    for (; registered < sizeof(service_ids) / sizeof(service_ids[0]); ++registered) {
+        if (!registry->register_service(
+                service_ids[registered], &LegacyOverlayHostService, nullptr))
+            break;
+    }
+    if (registered != sizeof(service_ids) / sizeof(service_ids[0])) {
+        while (registered) registry->unregister_service(service_ids[--registered]);
+        return false;
+    }
+    if (!PinStdVcsasiUntilProcessExit()) {
+        for (std::size_t i = 0; i < registered; ++i)
+            registry->unregister_service(service_ids[i]);
+        return false;
+    }
+    g_legacy_host_registry = registry;
+    g_legacy_host_services_registered = true;
+    return true;
+}
+
 bool DispatchBridgeRpcService(
     BridgeWorker* worker, uint32_t service_id,
     const std::vector<unsigned char>& payload,
@@ -7278,6 +7455,9 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
+    if (!RegisterLegacyOverlayHostServices(data->loader->_rsvc))
+        Log("legacy x86 adapter overlay services could not be registered; legacy adapters retain their original host API only.");
+
     Log("native x64 ASI/DLL handler initialized; main executable path translation installed; "
         "x86 bridge worker %s (VCSML ABI v1 modules only).",
         g_worker_path.empty() ? "unavailable" : "ready");
@@ -7287,6 +7467,12 @@ int OnStartup(modloader_plugin_t* data) {
 int OnShutdown(modloader_plugin_t*) {
 
     bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
+    if (g_legacy_host_services_registered) {
+        keep_process_resident = true;
+        if (!PinStdVcsasiUntilProcessExit())
+            Log("critical: could not keep std.vcsasi resident for final legacy adapter host-service cleanup.");
+        Log("legacy adapter overlay host services remain registered through final plugin unload callbacks.");
+    }
     if (g_remote_hook_manager.HasRetainedStates()) {
         keep_process_resident = true;
         if (!PinStdVcsasiUntilProcessExit())

@@ -477,6 +477,12 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
             on_plugin_unload(plugin_id);
     }
 
+    // The host releases any overlay resources the adapter did not explicitly
+    // unregister. An unavailable service is harmless for older hosts.
+    uint32_t cleanup_output_size = 0;
+    WorkerInvokeHostService(VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED,
+        nullptr, 0, nullptr, &cleanup_output_size);
+
     if (it->second.module) FreeLibrary(it->second.module);
     g_plugins.erase(it);
     return result;

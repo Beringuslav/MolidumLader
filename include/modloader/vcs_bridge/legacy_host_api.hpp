@@ -10,6 +10,10 @@
 #define VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL 3u
 #define VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT 4u
 #define VCSML_LEGACY_HOST_SERVICE_TRANSPORT_FAILURE 5u
+#define VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE 0x4C4F0000u
+#define VCSML_LEGACY_HOST_SERVICE_OVERLAY(service_id) \
+    (VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE | ((uint32_t)(service_id) & 0xFFFFu))
+#define VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED 0x4C4FFFFFu
 
 // Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields
 // and callbacks retain their original layout and meaning.

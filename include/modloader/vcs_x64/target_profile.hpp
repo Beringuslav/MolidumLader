@@ -325,6 +325,38 @@ inline bool IsExecutableRva(const IMAGE_NT_HEADERS64* nt, std::uint32_t rva) {
     return false;
 }
 
+inline bool HasScalarDeletingDestructorThunk(
+    const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt,
+    std::uint32_t thunk_rva, std::uint32_t image_size) {
+    static const std::uint8_t expected_prologue[23] = {
+        0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24,
+        0x08, 0x55, 0x57, 0x48, 0x81, 0xEC, 0xE8, 0x00,
+        0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
+    };
+    if (!base || !nt ||
+        !RvaRangeValid(thunk_rva, 5, image_size) ||
+        !IsExecutableRva(nt, thunk_rva) ||
+        base[thunk_rva] != 0xE9)
+        return false;
+
+    std::int32_t displacement = 0;
+    std::memcpy(&displacement, base + thunk_rva + 1,
+        sizeof(displacement));
+    const std::int64_t target_rva64 =
+        static_cast<std::int64_t>(thunk_rva) + 5 + displacement;
+    if (target_rva64 < 0 ||
+        target_rva64 >= static_cast<std::int64_t>(image_size))
+        return false;
+    const std::uint32_t target_rva =
+        static_cast<std::uint32_t>(target_rva64);
+    return RvaRangeValid(target_rva, sizeof(expected_prologue), image_size) &&
+        IsExecutableRva(nt, target_rva) &&
+        std::memcmp(base + target_rva, expected_prologue,
+            sizeof(expected_prologue)) == 0 &&
+        HasRuntimeFunctionPrologueMetadata(
+            base, nt, target_rva, 0, 23, 5);
+}
+
 inline bool IsSectionRange(
     const IMAGE_NT_HEADERS64* nt,
     std::uint32_t rva,
@@ -784,71 +816,17 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
             return false;
     }
 
-    // CEntity's slot 1 has a distinct ABI and does not match the scalar
-    // deleting-destructor signature. Validate it separately and never route
-    // it through the deleting-destructor detour.
-    const std::uint32_t entity_destructor_thunk_rva = vtables[0].prefix[1];
-    if (!detail::RvaRangeValid(entity_destructor_thunk_rva, 5, image_size) ||
-        base[entity_destructor_thunk_rva] != 0xE9)
-        return false;
-    std::int32_t entity_destructor_displacement = 0;
-    std::memcpy(&entity_destructor_displacement,
-        base + entity_destructor_thunk_rva + 1,
-        sizeof(entity_destructor_displacement));
-    const std::int64_t entity_destructor_target64 =
-        static_cast<std::int64_t>(entity_destructor_thunk_rva) + 5 +
-        entity_destructor_displacement;
-    if (entity_destructor_target64 < 0 ||
-        entity_destructor_target64 >= static_cast<std::int64_t>(image_size))
-        return false;
-    const std::uint32_t entity_destructor_target =
-        static_cast<std::uint32_t>(entity_destructor_target64);
-    const std::uint8_t entity_destructor_prologue[44] = {
-        0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x57, 0x48,
-        0x81, 0xEC, 0x78, 0x02, 0x00, 0x00, 0x48, 0x8D,
-        0x6C, 0x24, 0x20, 0x48, 0x8D, 0x7C, 0x24, 0x20,
-        0xB9, 0x66, 0x00, 0x00, 0x00, 0xB8, 0xCC, 0xCC,
-        0xCC, 0xCC, 0xF3, 0xAB, 0x48, 0x8B, 0x8C, 0x24,
-        0x98, 0x02, 0x00, 0x00
-    };
-    if (!detail::RvaRangeValid(entity_destructor_target,
-            sizeof(entity_destructor_prologue), image_size) ||
-        !detail::IsExecutableRva(nt, entity_destructor_target) ||
-        std::memcmp(base + entity_destructor_target,
-            entity_destructor_prologue, sizeof(entity_destructor_prologue)) != 0 ||
-        !detail::HasRuntimeFunctionPrologueMetadata(
-            base, nt, entity_destructor_target, 0, 44, 5))
+    // CEntity's slot 1 is also a scalar-deleting thunk in this executable.
+    // Validate its real ABI, but leave the base slot unpatched: the base
+    // destructor-body hook is the fallback for every derived destructor chain.
+    if (!detail::HasScalarDeletingDestructorThunk(
+            base, nt, vtables[0].prefix[1], image_size))
         return false;
 
-    // The remaining 21 concrete class vtables use scalar deleting destructors.
-    const std::uint8_t deleting_destructor_prologue[] = {
-        0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24,
-        0x08, 0x55, 0x57, 0x48, 0x81, 0xEC, 0xE8, 0x00,
-        0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
-    };
+    // All profiled concrete classes use the same validated scalar-deleting ABI.
     for (std::size_t i = 1; i < sizeof(vtables) / sizeof(vtables[0]); ++i) {
-        const VtableCheck& check = vtables[i];
-        const std::uint32_t thunk_rva = check.prefix[1];
-        if (!detail::RvaRangeValid(thunk_rva, 5, image_size) ||
-            base[thunk_rva] != 0xE9)
-            return false;
-        std::int32_t displacement = 0;
-        std::memcpy(&displacement, base + thunk_rva + 1,
-            sizeof(displacement));
-        const std::int64_t target_rva64 =
-            static_cast<std::int64_t>(thunk_rva) + 5 + displacement;
-        if (target_rva64 < 0 ||
-            target_rva64 >= static_cast<std::int64_t>(image_size))
-            return false;
-        const std::uint32_t target_rva =
-            static_cast<std::uint32_t>(target_rva64);
-        if (!detail::RvaRangeValid(target_rva,
-                sizeof(deleting_destructor_prologue), image_size) ||
-            !detail::IsExecutableRva(nt, target_rva) ||
-            std::memcmp(base + target_rva, deleting_destructor_prologue,
-                sizeof(deleting_destructor_prologue)) != 0 ||
-            !detail::HasRuntimeFunctionPrologueMetadata(
-                base, nt, target_rva, 0, 23, 5))
+        if (!detail::HasScalarDeletingDestructorThunk(
+                base, nt, vtables[i].prefix[1], image_size))
             return false;
     }
 

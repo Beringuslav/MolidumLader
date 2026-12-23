@@ -76,6 +76,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path build | Out-Null
           cl /nologo /std:c++14 /EHsc /W4 /WX /c tests\compile_vcs_x64_profile.cpp /I include /Fo:build\compile_vcs_x64_profile.obj
+      - name: Build and run VCS scalar deleting thunk profile tests
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_target_profile_thunk_tests.cpp /I include /link /OUT:build\vcs_target_profile_thunk_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Target profile destructor thunk test compilation failed." }
+          build\vcs_target_profile_thunk_tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "Target profile destructor thunk tests failed." }
       - name: Build and run profiled entity adapter tests
         shell: pwsh
         run: |

@@ -71,10 +71,9 @@ public:
             ProfiledEntityKind::Plane, ProfiledEntityKind::Train
         };
 
-        // CEntity slot 1 has a different ABI from the scalar deleting
-        // destructors. Leave it untouched; the base destructor body hook
-        // handles base destruction, while derived deleting destructors are
-        // patched below.
+        // CEntity slot 1 has the same scalar-deleting ABI as derived
+        // classes, but remains unpatched: the base destructor-body hook is
+        // the fallback for every derived destructor chain.
         for (std::size_t i = 1; i < kVtableCount; ++i) {
             if (!PatchDeletingDestructor(
                     i, GetProfiledEntityVtable(profile_, kinds[i]))) {

@@ -18,7 +18,12 @@ struct EntityLifecycleHooksTestAccess {
 namespace {
 
 alignas(4096) std::uint8_t g_test_code[4096]{};
-alignas(64) std::uintptr_t g_test_vtables[22][2]{};
+// Reserve a complete, page-aligned page for synthetic vtables. VirtualProtect
+// changes protection at page granularity; sharing that page with unrelated
+// test globals would make those globals read-only during the hook test.
+alignas(4096) std::uintptr_t g_test_vtables[256][2]{};
+static_assert(sizeof(g_test_vtables) == 4096,
+    "Synthetic vtable storage must occupy exactly one isolated page.");
 alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
 modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
 volatile LONG g_original_destructor_called = 0;

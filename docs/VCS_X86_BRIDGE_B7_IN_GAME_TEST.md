@@ -43,8 +43,9 @@ VCS plugins, and the x86 worker. Do not mix artifacts from different runs.
 3. Copy the contents of the fixture's game-root directory into the game
    installation root. Back up same-name files before replacing them.
 4. Start GTA VCS 20th Anniversary Edition x64 and wait for the main menu.
-5. Exit normally to exercise the worker and module shutdown paths.
-6. Preserve and inspect modloader.log.
+5. Confirm that the dark panel, the `Bridge x86 - live overlay` label, and the textured triangle are visibly drawn over the game. Check that keyboard and mouse controls remain usable.
+6. Exit normally to exercise host-owned overlay cleanup and worker shutdown.
+7. Preserve and inspect modloader.log.
 
 The fixture exercises:
 

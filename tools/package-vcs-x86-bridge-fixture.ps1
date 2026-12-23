@@ -67,7 +67,7 @@ $rootProfile = "[bridge]" + [char]13 + [char]10 + "path=root-profile" + [char]13
 Write-AsciiFile (Join-Path $GameRootDirectory "bridge_profile.ini") $rootProfile
 
 $readme = @'
-VCS x86 bridge — in-game integration fixture (Etap B7)
+VCS x86 bridge — in-game integration fixture (Stage B7)
 
 This is a bridge-aware x86 test module, not an ordinary legacy ASI.
 Install the matching vcs-modloader-x64-package from the same GitHub Actions
@@ -86,12 +86,19 @@ x86 worker executable.
    <GTA VCS folder>\\bridge_probe.txt
    and NOT at <GTA VCS folder>\\game-root\\bridge_probe.txt.
    Back up same-name files before replacing them.
-4. Start GTA VCS 20th Anniversary Edition x64 and let it reach the main menu.
-5. Exit the game normally so the bridge shutdown path is exercised.
-6. Inspect modloader.log for:
+4. Start GTA VCS 20th Anniversary Edition x64 and wait for the main menu.
+5. Confirm that the dark panel, "Bridge x86 - live overlay" label, and
+   textured triangle are visible over the game. The overlay must remain visible
+   while the worker is active, and keyboard/mouse controls must still work.
+6. Exit the game normally so host-owned overlay cleanup and worker shutdown run.
+7. Inspect modloader.log for:
    - "started x86 bridge module:" ending in bridge_sample_x86.dll
    - "bridge ABI sample read game files and accessed the x64 main image"
-   - a normal "x86 bridge shutdown: complete." during game shutdown
+   - "bridge sample registered a persistent x86 overlay and uploaded an RGBA texture"
+   - "x86 bridge shutdown: cleared 1 overlay draw list(s)"
+   - "x86 bridge shutdown: released 1 overlay texture(s)"
+   - "x86 bridge shutdown: removed 1 owned overlay(s)"
+   - "x86 bridge shutdown: complete."
 
 The sample exercises production host services, callbacks, remote IAT hook
 notifications, VCSFS path resolution, module-local path translation, CRT and

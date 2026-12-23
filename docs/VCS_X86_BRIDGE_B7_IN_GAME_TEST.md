@@ -65,8 +65,8 @@ may still override that path to test a separate dependency directory.
 While the worker is active, the sample also keeps a visible x86-owned overlay
 registered through the production RPC services. It draws a dark panel, a
 "Bridge x86 - live overlay" label, and a textured triangle whose 2x2 RGBA8
-texture is uploaded in the worker-to-host path. The fixture requests no input
-capture, so the game's keyboard and mouse controls must remain available. The
+texture is uploaded in the worker-to-host path. The fixture leaves the overlay at its default no-capture setting, so the game's
+keyboard and mouse controls must remain available. The
 overlay and texture are removed during normal worker shutdown.
 
 ## Acceptance criteria

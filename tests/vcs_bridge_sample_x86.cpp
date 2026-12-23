@@ -1667,11 +1667,8 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 
         if (!VCSML_OverlaySetVisible(g_host, overlay, 1))
             return 161;
-        // The fixture intentionally does not capture input. The game's own
-        // controls must remain usable while the bridge-owned overlay is visible.
-        if (!VCSML_OverlaySetInputCapture(g_host, overlay,
-                VCSML_OVERLAY_CAPTURE_NONE))
-            return 162;
+        // New overlays default to CaptureNone. Keep that default so the
+        // fixture never intercepts the game's keyboard or mouse controls.
 
         VCSML_OverlayTextureHandle texture{};
         if (!VCSML_OverlayCreateTexture(g_host, overlay, 2, 2, &texture))

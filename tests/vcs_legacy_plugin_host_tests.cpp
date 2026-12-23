@@ -18,6 +18,7 @@ using namespace modloader::vcs_legacy_plugin;
 
 namespace {
 constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
+constexpr uint32_t kLegacyHostAdapterServiceId = 0x4D4C0002u;
 
 uint32_t __cdecl LegacyHostServiceProbe(uint64_t, uint32_t service_id,
     const void* input, uint32_t input_size, void* output,
@@ -31,7 +32,7 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t, uint32_t service_id,
     if (service_id == kLegacyHostServiceId) {
         expected_input = 0x13572468u;
         result = 0x24681357u;
-    } else if (service_id == 0x4D4C0002u) {
+    } else if (service_id == kLegacyHostAdapterServiceId) {
         expected_input = 0x11223344u;
         result = 0x55667788u;
     } else {
@@ -64,8 +65,6 @@ int main(int argc, char** argv) {
     // the plugin fixture must be recognized as x86, while this host test is x64.
     if (!Check(modloader::vcs_bridge::ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
             "original x86 plugin DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
-        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[5]) == IMAGE_FILE_MACHINE_I386,
-            "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[5]) == IMAGE_FILE_MACHINE_I386,
             "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[6]) == IMAGE_FILE_MACHINE_I386,
@@ -113,7 +112,10 @@ int main(int argc, char** argv) {
             "legacy host-service registry API is invalid") ||
         !Check(registry_api->register_service(
             kLegacyHostServiceId, &LegacyHostServiceProbe, nullptr),
-            "could not register legacy host-service test handler"))
+            "could not register legacy host-service test handler") ||
+        !Check(registry_api->register_service(
+            kLegacyHostAdapterServiceId, &LegacyHostServiceProbe, nullptr),
+            "could not register legacy adapter host-service test handler"))
         return 1;
     std::string error;
     std::shared_ptr<LegacyPluginWorker> worker = LegacyPluginWorker::Start(
@@ -297,7 +299,12 @@ int main(int argc, char** argv) {
     RemoveDirectoryA(adapter_directory.c_str());
     RemoveDirectoryA(adapter_root.c_str());
 
+    registry_api->unregister_service(kLegacyHostAdapterServiceId);
     registry_api->unregister_service(kLegacyHostServiceId);
+    if (!okay) {
+        std::cerr << "----- legacy plugin worker log -----\n"
+            << logContents << "\n----- end legacy plugin worker log -----\n";
+    }
     if (okay) std::puts("original Mod Loader x86 plugin worker integration tests passed");
     return okay ? 0 : 1;
 }

@@ -27,7 +27,7 @@ enum class ProfiledEntityKind : std::uint32_t {
 
 enum class VtableIndex : std::size_t {
     Slot00 = 0,
-    Slot01 = 1, // CEntity slot 1 is confirmed as a scalar-deleting destructor.
+    Slot01 = 1, // CEntity has a base-destructor thunk here; derived classes use scalar-deleting destructors.
     Slot02 = 2,
     Slot03 = 3,
     Slot04 = 4,

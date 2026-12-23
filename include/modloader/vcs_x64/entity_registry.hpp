@@ -96,11 +96,10 @@ public:
         if (pending_count_ != 0) {
             for (PendingEntry& pending : pending_) {
                 if (pending.state != kPendingActive) continue;
-                if (pending.thread_id != owner_thread) {
-                    if (++pending.frames_waited > kMaxPendingFrames)
-                        ClearPendingEntry(pending);
-                    continue;
-                }
+                // Constructors may run on streaming/worker threads. The
+                // object is only inspected here after its constructor returned;
+                // destruction removes the pending entry through the destructor
+                // hook before the next render-thread finalization if it died.
                 if (!IsReadableRange(pending.object,
                         sizeof(std::uintptr_t))) {
                     ClearPendingEntry(pending);

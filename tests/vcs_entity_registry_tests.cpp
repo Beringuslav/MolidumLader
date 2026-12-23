@@ -115,13 +115,16 @@ int main() {
     assert(registry.Unregister(collision_objects[2]));
     assert(registry.ActiveCount() == 0);
 
-    // A pending object created on another thread expires after the grace window.
+    // A completed constructor on a worker thread is finalized on the
+    // confirmed render/game thread; creator-thread affinity must not discard
+    // a still-live, profiled entity.
+    std::memcpy(object, &vtable, sizeof(vtable));
     assert(registry.RegisterPending(object, owner_thread + 1));
-    for (std::uint32_t frame = 0;
-         frame <= EntityRegistry::kMaxPendingFrames; ++frame) {
-        registry.FinalizePending(profile, owner_thread);
-    }
+    assert(registry.PendingCount() == 1);
+    assert(registry.FinalizePending(profile, owner_thread) == 1);
     assert(registry.PendingCount() == 0);
+    assert(registry.ActiveCount() == 1);
+    assert(registry.Unregister(object));
     assert(registry.ActiveCount() == 0);
     return 0;
 }

@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 using namespace modloader::vcs_x64;
 
@@ -131,6 +132,50 @@ int main() {
 
     std::memcpy(object, &profile.entity_vtable,
         sizeof(profile.entity_vtable));
+    const VcsEntityTransform expected_transform{
+        VcsVector3{1.0f, 2.0f, 3.0f},
+        VcsVector3{4.0f, 5.0f, 6.0f},
+        VcsVector3{7.0f, 8.0f, 9.0f},
+        VcsVector3{10.0f, 11.0f, 12.0f}
+    };
+    const float matrix[16] = {
+        1.0f, 2.0f, 3.0f, 0.0f,
+        4.0f, 5.0f, 6.0f, 0.0f,
+        7.0f, 8.0f, 9.0f, 0.0f,
+        10.0f, 11.0f, 12.0f, 0.0f
+    };
+    std::memcpy(object + kCEntityPlaceableOffset, matrix, sizeof(matrix));
+    VcsEntityTransform actual_transform{};
+    assert(TryGetProfiledEntityTransform(
+        profile, object, actual_transform));
+    assert(actual_transform.basis_right.x == expected_transform.basis_right.x);
+    assert(actual_transform.basis_right.y == expected_transform.basis_right.y);
+    assert(actual_transform.basis_right.z == expected_transform.basis_right.z);
+    assert(actual_transform.basis_up.x == expected_transform.basis_up.x);
+    assert(actual_transform.basis_up.y == expected_transform.basis_up.y);
+    assert(actual_transform.basis_up.z == expected_transform.basis_up.z);
+    assert(actual_transform.basis_at.x == expected_transform.basis_at.x);
+    assert(actual_transform.basis_at.y == expected_transform.basis_at.y);
+    assert(actual_transform.basis_at.z == expected_transform.basis_at.z);
+    assert(actual_transform.position.x == expected_transform.position.x);
+    assert(actual_transform.position.y == expected_transform.position.y);
+    assert(actual_transform.position.z == expected_transform.position.z);
+
+    float invalid_matrix[16];
+    std::memcpy(invalid_matrix, matrix, sizeof(matrix));
+    invalid_matrix[4] = std::numeric_limits<float>::quiet_NaN();
+    std::memcpy(object + kCEntityPlaceableOffset,
+        invalid_matrix, sizeof(invalid_matrix));
+    actual_transform.position.x = 99.0f;
+    assert(!TryGetProfiledEntityTransform(
+        profile, object, actual_transform));
+    assert(actual_transform.basis_right.x == 0.0f);
+    assert(actual_transform.basis_up.x == 0.0f);
+    assert(actual_transform.basis_at.z == 0.0f);
+    assert(actual_transform.position.x == 0.0f &&
+        actual_transform.position.y == 0.0f &&
+        actual_transform.position.z == 0.0f);
+
     std::uintptr_t virtual_function = 0;
     assert(TryGetProfiledVirtualFunction(
         profile, object, 3, virtual_function));

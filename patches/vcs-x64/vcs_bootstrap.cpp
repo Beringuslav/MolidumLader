@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include <modloader/vcs_x64/target_profile.hpp>
+#include <modloader/vcs_x64/game_lifecycle.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
 #include <modloader/vcs_x64/inline_hook.hpp>
 #include <modloader/vcs_x64/menu_table_runtime.hpp>
@@ -63,6 +64,8 @@ volatile LONG g_startup_state = 0;
 volatile LONG g_menu_diagnostic_written = 0;
 volatile LONG g_menu_state_text_calls = 0;
 volatile LONG g_menu_input_diagnostic_count = 0;
+modloader::vcs_x64::VcsGameLifecycleProfile g_game_lifecycle{};
+volatile LONG g_game_lifecycle_resolution_state = 0;
 
 void WriteVcsMenuDiagnostic(const char* message) {
     FILE* file = nullptr;
@@ -252,6 +255,40 @@ void EnsureLoaderStarted() {
         while (InterlockedCompareExchange(&g_startup_state, 0, 0) == 1)
             Sleep(0);
     }
+}
+
+void UpdateVcsGameLifecycle() {
+    LONG resolution = InterlockedCompareExchange(
+        &g_game_lifecycle_resolution_state, 0, 0);
+    if (resolution == 0 && InterlockedCompareExchange(
+            &g_game_lifecycle_resolution_state, 1, 0) == 0) {
+        const bool resolved = modloader::vcs_x64::ResolveVcsGameLifecycleProfile(
+            GetModuleHandleW(nullptr), g_game_lifecycle);
+        InterlockedExchange(&g_game_lifecycle_resolution_state, resolved ? 2 : -1);
+        if (resolved) {
+            OutputDebugStringA(g_game_lifecycle.get_player_ped
+                ? "VCS-ModLoader: game lifecycle state and player readiness resolved.\\n"
+                : "VCS-ModLoader: game lifecycle state resolved; player readiness unavailable.\\n");
+        } else {
+            OutputDebugStringA("VCS-ModLoader: game lifecycle signatures did not resolve; original plugin state flags remain false.\\n");
+        }
+        resolution = resolved ? 2 : -1;
+    }
+
+    if (resolution != 2) {
+        loader.has_game_started = 0;
+        loader.has_game_loaded = 0;
+        return;
+    }
+
+    modloader::vcs_x64::VcsGameLifecycleFlags flags{};
+    if (!modloader::vcs_x64::ReadVcsGameLifecycleFlags(g_game_lifecycle, flags)) {
+        loader.has_game_started = 0;
+        loader.has_game_loaded = 0;
+        return;
+    }
+    loader.has_game_started = flags.has_game_started ? 1 : 0;
+    loader.has_game_loaded = flags.has_game_loaded ? 1 : 0;
 }
 
 template <typename Fn>
@@ -805,6 +842,7 @@ HRESULT WINAPI BootstrapPresent(
     modloader::vcs_x64::d3d9::DeviceSnapshot device_snapshot{};
     const bool dispatch_started = FindD3D9DeviceBinding(device, device_handle) &&
         g_d3d9_device_registry.BeginDispatch(device_handle, &device_snapshot);
+    UpdateVcsGameLifecycle();
     loader.TickVcs();
     if (dispatch_started) RenderOverlayOnDevice(device);
     auto fn = reinterpret_cast<PresentFn>(GetD3D9Original(device, 2));

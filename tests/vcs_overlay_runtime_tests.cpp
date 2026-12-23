@@ -87,5 +87,25 @@ int main() {
     assert(registry.UnregisterOwner(20, 3) == 1);
     assert(registry.Size() == 0);
     assert(!registry.FindInputTarget(CaptureKeyboard, target));
+
+    // Registration is bounded and uses the same capacity as draw-list storage.
+    OverlayRegistry bounded_registry;
+    OverlayHandle bounded[kMaxRegisteredOverlays]{};
+    for (std::size_t i = 0; i < kMaxRegisteredOverlays; ++i) {
+        assert(bounded_registry.Register(1000 + i, 1,
+            static_cast<std::int32_t>(i), bounded[i]));
+    }
+    assert(bounded_registry.Size() == kMaxRegisteredOverlays);
+    OverlayHandle overflow{};
+    assert(!bounded_registry.Register(9999, 1, 9999, overflow));
+    assert(!overflow.IsValid());
+    std::vector<OverlaySnapshot> bounded_snapshot;
+    for (const OverlayHandle& handle : bounded)
+        assert(bounded_registry.SetVisible(handle, true));
+    assert(bounded_registry.SnapshotVisible(bounded_snapshot));
+    assert(bounded_snapshot.size() == kMaxRegisteredOverlays);
+    for (const OverlayHandle& handle : bounded)
+        assert(bounded_registry.Unregister(handle));
+    assert(bounded_registry.Size() == 0);
     return 0;
 }

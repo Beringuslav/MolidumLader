@@ -81,5 +81,22 @@ int main() {
     first[0] ^= 0xFFu;
     assert(!store.Submit(handle, 100, 1, first, first_size));
     assert(store.DroppedCount() >= 3);
+
+    // Every registered overlay can own a draw list up to the shared limit.
+    static DrawListStore bounded_store;
+    OverlayHandle bounded[kMaxStoredOverlayDrawLists]{};
+    for (std::size_t i = 0; i < kMaxStoredOverlayDrawLists; ++i) {
+        bounded[i].token = static_cast<std::uint64_t>(i + 1);
+        bounded[i].generation = 1;
+        assert(bounded_store.Submit(bounded[i], 500, 1, second, second_size));
+    }
+    assert(bounded_store.Size() == kMaxStoredOverlayDrawLists);
+    OverlayHandle overflow{};
+    overflow.token = kMaxStoredOverlayDrawLists + 1;
+    overflow.generation = 1;
+    assert(!bounded_store.Submit(overflow, 500, 1, second, second_size));
+    assert(bounded_store.Size() == kMaxStoredOverlayDrawLists);
+    assert(bounded_store.ClearOwner(500, 1) == kMaxStoredOverlayDrawLists);
+    assert(bounded_store.Size() == 0);
     return 0;
 }

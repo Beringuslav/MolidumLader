@@ -14,7 +14,7 @@
 
 namespace modloader { namespace vcs_x64 { namespace overlay {
 
-constexpr std::size_t kMaxStoredOverlayDrawLists = 32;
+constexpr std::size_t kMaxStoredOverlayDrawLists = kMaxRegisteredOverlays;
 constexpr std::size_t kOverlayDrawListBuffers = 2;
 
 struct DrawListLease {

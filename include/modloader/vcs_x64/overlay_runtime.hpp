@@ -17,6 +17,10 @@ enum InputCapture : std::uint32_t {
 constexpr std::uint32_t kKnownInputCapture =
     CaptureKeyboard | CaptureMouse | CaptureText;
 
+// Keep registration capacity aligned with the draw-list store. A successfully
+// registered overlay must always have a render-list slot available.
+constexpr std::size_t kMaxRegisteredOverlays = 64;
+
 struct OverlayHandle {
     std::uint64_t token = 0;
     std::uint32_t generation = 0;
@@ -50,7 +54,7 @@ public:
         output = {};
         if (owner_id == 0 || owner_generation == 0) return false;
         AcquireSRWLockExclusive(&lock_);
-        if (next_token_ == 0) {
+        if (entries_.size() >= kMaxRegisteredOverlays || next_token_ == 0) {
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }

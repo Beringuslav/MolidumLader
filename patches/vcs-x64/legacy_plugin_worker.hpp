@@ -37,7 +37,7 @@ public:
     const PluginInfo& GetInfo() const { return info_; }
     const char* GetAuthor() const { return info_.author.c_str(); }
     const char* GetVersion() const { return info_.version.c_str(); }
-    const char** ExtensionTable() const { return info_.extension_pointers.empty() ? nullptr : info_.extension_pointers.data(); }
+    const char** ExtensionTable() { return info_.extension_pointers.empty() ? nullptr : info_.extension_pointers.data(); }
     size_t ExtensionCount() const { return info_.extension_pointers.size(); }
 
     int Startup();

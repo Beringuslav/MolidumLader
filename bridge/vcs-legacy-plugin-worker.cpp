@@ -50,16 +50,31 @@ bool WriteExact(const void* data, DWORD size) {
 }
 void AppendWorkerLogLine(const char* message) {
     if (!g_log_enabled || g_log_file == INVALID_HANDLE_VALUE || !message) return;
-    const DWORD length = static_cast<DWORD>(std::strlen(message));
+
+    // Lock one shared byte so multiple x86 plugin workers append whole lines
+    // without interleaving. LockFileEx requires GENERIC_READ or GENERIC_WRITE.
     OVERLAPPED lock{};
-    if (!LockFileEx(g_log_file, LOCKFILE_EXCLUSIVE_LOCK, 0,
-            MAXDWORD, MAXDWORD, &lock))
+    if (!LockFileEx(g_log_file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock))
         return;
-    DWORD written = 0;
-    WriteFile(g_log_file, message, length, &written, nullptr);
+
+    LARGE_INTEGER end{};
+    bool okay = SetFilePointerEx(g_log_file, end, nullptr, FILE_END) != FALSE;
+    auto write_all = [&](const char* data, DWORD size) {
+        DWORD total = 0;
+        while (okay && total < size) {
+            DWORD written = 0;
+            if (!WriteFile(g_log_file, data + total, size - total, &written, nullptr) ||
+                written == 0) {
+                okay = false;
+                break;
+            }
+            total += written;
+        }
+    };
+    write_all(message, static_cast<DWORD>(std::strlen(message)));
     static const char newline[] = "\r\n";
-    WriteFile(g_log_file, newline, sizeof(newline) - 1, &written, nullptr);
-    UnlockFileEx(g_log_file, 0, MAXDWORD, MAXDWORD, &lock);
+    write_all(newline, sizeof(newline) - 1);
+    UnlockFileEx(g_log_file, 0, 1, 0, &lock);
 }
 void WorkerVLog(const char* format, va_list args) {
     char buffer[2048]{};
@@ -307,7 +322,7 @@ int Run(const std::string& pipe_name, const std::string& module_path,
 
     g_log_enabled = log_enabled && !log_file.empty();
     if (g_log_enabled) {
-        g_log_file = CreateFileA(log_file.c_str(), FILE_APPEND_DATA,
+        g_log_file = CreateFileA(log_file.c_str(), GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_log_file == INVALID_HANDLE_VALUE) {

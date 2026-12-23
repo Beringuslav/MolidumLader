@@ -116,6 +116,8 @@ bool Loader::LoadPlugin(std::string filename)
 
 
     // Load the plugin module, use full path because we don't want to conflict with any other plugin with same name but different directory
+    // Clear a stale thread error so a failed load always reports its own Win32 cause.
+    SetLastError(ERROR_SUCCESS);
     if(module = LoadLibraryA((this->modloaderPath + this->pluginPath + modulename).c_str()))
     {
         Log("Loading plugin module \"%s\"", modulename);
@@ -158,7 +160,13 @@ bool Loader::LoadPlugin(std::string filename)
         FreeLibrary(module);
     }
     else
-        Log("Warning: Could not load plugin module \"%s\"", modulename);
+    {
+        const DWORD loadError = GetLastError();
+        Log("Warning: Could not load plugin module \"%s\" (Win32 error %lu / 0x%08lX)",
+            modulename,
+            static_cast<unsigned long>(loadError),
+            static_cast<unsigned long>(loadError));
+    }
 
     return false;
 }

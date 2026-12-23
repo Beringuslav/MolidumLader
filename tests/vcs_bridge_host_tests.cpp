@@ -2221,10 +2221,9 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
 
     if (wait != WAIT_OBJECT_0 || exit_code != 0) {
         std::fprintf(stderr,
-            "Bridge worker process did not exit cleanly: wait=0x%08lX exit=%lu rpc_v2=%u shutdown_marker=%u\\n",
+            "Bridge worker process did not exit cleanly: wait=0x%08lX exit=%lu shutdown_marker=%u\\n",
             static_cast<unsigned long>(wait),
             static_cast<unsigned long>(exit_code),
-            using_rpc_v2 ? 1u : 0u,
             shutdown_marker_ok ? 1u : 0u);
         return 14;
     }

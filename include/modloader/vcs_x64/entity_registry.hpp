@@ -43,22 +43,44 @@ public:
             ReleaseSRWLockExclusive(&lock_);
             return true;
         }
-        for (std::size_t i = 0; i < kPendingCapacity; ++i) {
-            if (pending_[i].object == object) {
-                pending_[i].thread_id = constructor_thread;
-                pending_[i].frames_waited = 0;
+
+        const std::size_t start = HashPending(object);
+        std::size_t first_tombstone = kPendingCapacity;
+        for (std::size_t offset = 0; offset < kPendingCapacity; ++offset) {
+            const std::size_t index =
+                (start + offset) & (kPendingCapacity - 1);
+            PendingEntry& pending = pending_[index];
+            if (pending.state == kPendingActive &&
+                pending.object == object) {
+                pending.thread_id = constructor_thread;
+                pending.frames_waited = 0;
+                ReleaseSRWLockExclusive(&lock_);
+                return true;
+            }
+            if (pending.state == kPendingTombstone &&
+                first_tombstone == kPendingCapacity)
+                first_tombstone = index;
+            if (pending.state == kPendingEmpty) {
+                const std::size_t target =
+                    first_tombstone == kPendingCapacity
+                        ? index : first_tombstone;
+                PendingEntry& destination = pending_[target];
+                destination.object = object;
+                destination.thread_id = constructor_thread;
+                destination.frames_waited = 0;
+                destination.state = kPendingActive;
+                ++pending_count_;
                 ReleaseSRWLockExclusive(&lock_);
                 return true;
             }
         }
-        for (std::size_t offset = 0; offset < kPendingCapacity; ++offset) {
-            const std::size_t index =
-                (pending_cursor_ + offset) % kPendingCapacity;
-            if (pending_[index].object) continue;
-            pending_[index].object = object;
-            pending_[index].thread_id = constructor_thread;
-            pending_[index].frames_waited = 0;
-            pending_cursor_ = (index + 1) % kPendingCapacity;
+        if (first_tombstone != kPendingCapacity) {
+            PendingEntry& destination = pending_[first_tombstone];
+            destination.object = object;
+            destination.thread_id = constructor_thread;
+            destination.frames_waited = 0;
+            destination.state = kPendingActive;
+            ++pending_count_;
             ReleaseSRWLockExclusive(&lock_);
             return true;
         }
@@ -71,28 +93,31 @@ public:
         if (!owner_thread || owner_thread != GetCurrentThreadId()) return 0;
         std::size_t finalized = 0;
         AcquireSRWLockExclusive(&lock_);
-        for (PendingEntry& pending : pending_) {
-            if (!pending.object) continue;
-            if (pending.thread_id != owner_thread) {
-                if (++pending.frames_waited > kMaxPendingFrames)
+        if (pending_count_ != 0) {
+            for (PendingEntry& pending : pending_) {
+                if (pending.state != kPendingActive) continue;
+                if (pending.thread_id != owner_thread) {
+                    if (++pending.frames_waited > kMaxPendingFrames)
+                        ClearPendingEntry(pending);
+                    continue;
+                }
+                if (!IsReadableRange(pending.object,
+                        sizeof(std::uintptr_t))) {
                     ClearPendingEntry(pending);
-                continue;
-            }
-            if (!IsReadableRange(pending.object, sizeof(std::uintptr_t))) {
-                ClearPendingEntry(pending);
-                continue;
-            }
-            const ProfiledEntityKind kind =
-                ClassifyProfiledEntity(profile, pending.object);
-            if (kind == ProfiledEntityKind::Unknown) {
-                ClearPendingEntry(pending);
-                continue;
-            }
-            if (InsertActive(pending.object, kind)) {
-                ++finalized;
-                ClearPendingEntry(pending);
-            } else if (++pending.frames_waited > kMaxPendingFrames) {
-                ClearPendingEntry(pending);
+                    continue;
+                }
+                const ProfiledEntityKind kind =
+                    ClassifyProfiledEntity(profile, pending.object);
+                if (kind == ProfiledEntityKind::Unknown) {
+                    ClearPendingEntry(pending);
+                    continue;
+                }
+                if (InsertActive(pending.object, kind)) {
+                    ++finalized;
+                    ClearPendingEntry(pending);
+                } else if (++pending.frames_waited > kMaxPendingFrames) {
+                    ClearPendingEntry(pending);
+                }
             }
         }
         ReleaseSRWLockExclusive(&lock_);
@@ -112,11 +137,10 @@ public:
             if (++entry.generation == 0) entry.generation = 1;
             removed = true;
         }
-        for (PendingEntry& pending : pending_) {
-            if (pending.object == object) {
-                ClearPendingEntry(pending);
-                removed = true;
-            }
+        const std::size_t pending_index = FindPendingIndex(object);
+        if (pending_index != kPendingCapacity) {
+            ClearPendingEntry(pending_[pending_index]);
+            removed = true;
         }
         ReleaseSRWLockExclusive(&lock_);
         return removed;
@@ -184,23 +208,27 @@ public:
 
     std::size_t PendingCount() const {
         AcquireSRWLockShared(&lock_);
-        std::size_t count = 0;
-        for (const PendingEntry& pending : pending_)
-            if (pending.object) ++count;
+        const std::size_t count = pending_count_;
         ReleaseSRWLockShared(&lock_);
         return count;
     }
 
     void ClearPending() {
         AcquireSRWLockExclusive(&lock_);
-        for (PendingEntry& pending : pending_) ClearPendingEntry(pending);
-        pending_cursor_ = 0;
+        for (PendingEntry& pending : pending_)
+            pending = PendingEntry{};
+        pending_count_ = 0;
         ReleaseSRWLockExclusive(&lock_);
     }
+
 
 private:
     enum SlotState : std::uint8_t {
         kEmpty = 0, kActive = 1, kTombstone = 2
+    };
+
+    enum PendingSlotState : std::uint8_t {
+        kPendingEmpty = 0, kPendingActive = 1, kPendingTombstone = 2
     };
 
     struct Entry {
@@ -214,6 +242,7 @@ private:
         void* object = nullptr;
         DWORD thread_id = 0;
         std::uint32_t frames_waited = 0;
+        std::uint8_t state = kPendingEmpty;
     };
 
     static EntityHandle MakeHandle(
@@ -237,6 +266,11 @@ private:
             (kSlotCapacity - 1);
     }
 
+    static std::size_t HashPending(const void* object) {
+        return (reinterpret_cast<std::uintptr_t>(object) >> 4) &
+            (kPendingCapacity - 1);
+    }
+
     std::size_t FindActiveIndex(const void* object) const {
         const std::size_t start = HashObject(object);
         for (std::size_t offset = 0; offset < kSlotCapacity; ++offset) {
@@ -247,6 +281,21 @@ private:
                 return index;
         }
         return kSlotCapacity;
+    }
+
+    std::size_t FindPendingIndex(const void* object) const {
+        const std::size_t start = HashPending(object);
+        for (std::size_t offset = 0; offset < kPendingCapacity; ++offset) {
+            const std::size_t index =
+                (start + offset) & (kPendingCapacity - 1);
+            const PendingEntry& pending = pending_[index];
+            if (pending.state == kPendingEmpty)
+                return kPendingCapacity;
+            if (pending.state == kPendingActive &&
+                pending.object == object)
+                return index;
+        }
+        return kPendingCapacity;
     }
 
     bool InsertActive(void* object, ProfiledEntityKind kind) {
@@ -282,20 +331,26 @@ private:
         return false;
     }
 
-    static void ClearPendingEntry(PendingEntry& pending) {
+    void ClearPendingEntry(PendingEntry& pending) {
+        if (pending.state == kPendingActive && pending_count_ != 0)
+            --pending_count_;
         pending.object = nullptr;
         pending.thread_id = 0;
         pending.frames_waited = 0;
+        pending.state = kPendingTombstone;
     }
 
     static_assert((kSlotCapacity & (kSlotCapacity - 1)) == 0,
         "Entity registry capacity must be a power of two.");
+    static_assert((kPendingCapacity & (kPendingCapacity - 1)) == 0,
+        "Pending entity registry capacity must be a power of two.");
 
     mutable SRWLOCK lock_ = SRWLOCK_INIT;
     Entry entries_[kSlotCapacity]{};
     PendingEntry pending_[kPendingCapacity]{};
-    std::size_t pending_cursor_ = 0;
+    std::size_t pending_count_ = 0;
     volatile LONG capture_enabled_ = 1;
+
 };
 
 }} // namespace modloader::vcs_x64

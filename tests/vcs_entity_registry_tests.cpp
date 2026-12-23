@@ -7,6 +7,7 @@ using namespace modloader::vcs_x64;
 
 namespace {
 std::uintptr_t g_entity_vtable[18]{};
+alignas(std::uintptr_t) std::uint8_t g_pending_collision_objects[3][0x20000]{};
 }
 
 int main() {
@@ -23,7 +24,7 @@ int main() {
     std::memcpy(object + kCEntityModelIndexOffset,
         &expected_model_index, sizeof(expected_model_index));
 
-    EntityRegistry registry;
+    static EntityRegistry registry;
     const DWORD owner_thread = GetCurrentThreadId();
     assert(registry.RegisterPending(object, owner_thread));
     assert(registry.RegisterPending(object, owner_thread));
@@ -58,6 +59,7 @@ int main() {
     EntityHandle second_handle = 0;
     assert(registry.TryGetHandle(object, second_handle));
     assert(second_handle != first_handle);
+    assert(!registry.TryGetModelIndex(profile, first_handle, model_index));
 
     registry.SetCaptureEnabled(false);
     assert(!registry.RegisterPending(object, owner_thread));
@@ -68,6 +70,40 @@ int main() {
     std::memcpy(object, &unknown_vtable, sizeof(unknown_vtable));
     assert(registry.RegisterPending(object, owner_thread));
     assert(registry.FinalizePending(profile, owner_thread) == 0);
+    assert(registry.PendingCount() == 0);
+    assert(registry.ActiveCount() == 0);
+
+    // Three object addresses deliberately collide in the pending hash table.
+    void* collision_objects[3] = {
+        g_pending_collision_objects[0],
+        g_pending_collision_objects[1],
+        g_pending_collision_objects[2]
+    };
+    for (void* collision_object : collision_objects)
+        std::memcpy(collision_object, &vtable, sizeof(vtable));
+    assert(registry.RegisterPending(collision_objects[0], owner_thread));
+    assert(registry.RegisterPending(collision_objects[1], owner_thread));
+    assert(registry.PendingCount() == 2);
+    assert(registry.Unregister(collision_objects[0]));
+    assert(registry.PendingCount() == 1);
+    assert(registry.RegisterPending(collision_objects[2], owner_thread));
+    assert(registry.PendingCount() == 2);
+    assert(registry.FinalizePending(profile, owner_thread) == 2);
+    assert(registry.ActiveCount() == 2);
+    EntityHandle collision_handle_b = 0;
+    EntityHandle collision_handle_c = 0;
+    assert(registry.TryGetHandle(collision_objects[1], collision_handle_b));
+    assert(registry.TryGetHandle(collision_objects[2], collision_handle_c));
+    assert(registry.Unregister(collision_objects[1]));
+    assert(registry.Unregister(collision_objects[2]));
+    assert(registry.ActiveCount() == 0);
+
+    // A pending object created on another thread expires after the grace window.
+    assert(registry.RegisterPending(object, owner_thread + 1));
+    for (std::uint32_t frame = 0;
+         frame <= EntityRegistry::kMaxPendingFrames; ++frame) {
+        registry.FinalizePending(profile, owner_thread);
+    }
     assert(registry.PendingCount() == 0);
     assert(registry.ActiveCount() == 0);
     return 0;

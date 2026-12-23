@@ -2,7 +2,7 @@
 #define NOMINMAX
 #include <Windows.h>
 #include <shellapi.h>
-#include <modloader/modloader.h>
+#include <modloader/modloader.hpp>
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
 #include <cstdarg>
 #include <cstdio>
@@ -21,7 +21,9 @@ bool g_log_enabled = false;
 modloader_t g_loader{};
 struct PluginInstance {
     HMODULE module = nullptr;
-    modloader_plugin_t plugin{};
+    // Keep the exact original C++ wrapper type at a stable map address:
+    // basic_plugin::RegisterPluginData stores pointers into this object.
+    modloader::plugin plugin{};
 };
 std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
@@ -207,7 +209,7 @@ bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& out
     return true;
 }
 bool BuildFile(const RequestPayload& request, const unsigned char* payload,
-    modloader_file_t& file, modloader_mod_t& parent, std::string& path) {
+    modloader::file& file, modloader::mod& parent, std::string& path) {
     if (request.file_record_size != sizeof(FileRecord) || !payload) return false;
     FileRecord record{};
     std::memcpy(&record, payload, sizeof(record));
@@ -265,7 +267,16 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         return false;
     }
 
-    PluginInstance instance{};
+    // Insert first and only then call GetPluginData. The original C++
+    // wrapper stores data/interfc pointers to this exact object; moving it
+    // after registration would leave those pointers dangling.
+    auto inserted = g_plugins.emplace(plugin_id, PluginInstance{});
+    if (!inserted.second) {
+        FreeLibrary(module);
+        status = StatusPluginRejected;
+        return false;
+    }
+    PluginInstance& instance = inserted.first->second;
     instance.module = module;
     instance.plugin = {};
     instance.plugin.major = major;
@@ -276,14 +287,8 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.priority = 50;
     get_data(&instance.plugin);
 
-    auto inserted = g_plugins.emplace(plugin_id, std::move(instance));
-    if (!inserted.second) {
-        FreeLibrary(module);
-        status = StatusPluginRejected;
-        return false;
-    }
-    if (!BuildPluginInfo(inserted.first->second.plugin, info)) {
-        FreeLibrary(inserted.first->second.module);
+    if (!BuildPluginInfo(instance.plugin, info)) {
+        FreeLibrary(instance.module);
         g_plugins.erase(inserted.first);
         status = StatusPluginRejected;
         return false;
@@ -299,7 +304,7 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
         result.status = StatusPluginLoadFailed;
         return result;
     }
-    modloader_plugin_t& plugin = it->second.plugin;
+    modloader::plugin& plugin = it->second.plugin;
     if (plugin.has_started && plugin.OnShutdown)
         result.callback_result = plugin.OnShutdown(&plugin);
     plugin.has_started = 0;
@@ -333,8 +338,8 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
         return result;
     }
 
-    modloader_file_t file{};
-    modloader_mod_t parent{};
+    modloader::file file{};
+    modloader::mod parent{};
     std::string path;
     if (!BuildFile(request, trailing, file, parent, path)) {
         result.status = StatusInvalidMessage;

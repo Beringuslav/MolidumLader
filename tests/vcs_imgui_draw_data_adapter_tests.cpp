@@ -44,7 +44,7 @@ struct MockDrawList {
 
 struct MockDrawData {
     int CmdListsCount = 0;
-    MockDrawList** CmdLists = nullptr;
+    MockImVector<MockDrawList*> CmdLists;
     MockVec2 DisplayPos;
     MockVec2 DisplaySize;
     MockVec2 FramebufferScale;
@@ -92,7 +92,7 @@ int main() {
     MockDrawList* lists[] = {&list};
     MockDrawData data{};
     data.CmdListsCount = 1;
-    data.CmdLists = lists;
+    data.CmdLists = {1, lists};
     data.DisplayPos = {5, 10};
     data.DisplaySize = {100, 100};
     data.FramebufferScale = {2, 2};
@@ -174,13 +174,13 @@ int main() {
     MockDrawList32* large_lists32[] = {&large_list32};
     struct MockDrawData32 {
         int CmdListsCount;
-        MockDrawList32** CmdLists;
+        MockImVector<MockDrawList32*> CmdLists;
         MockVec2 DisplayPos;
         MockVec2 DisplaySize;
         MockVec2 FramebufferScale;
     } large_data32{};
     large_data32.CmdListsCount = 1;
-    large_data32.CmdLists = large_lists32;
+    large_data32.CmdLists = {1, large_lists32};
     large_data32.DisplaySize = {200, 200};
     large_data32.FramebufferScale = {1, 1};
     assert(BuildDrawListFromImGui(large_data32, builder, resolver,

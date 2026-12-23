@@ -29,7 +29,8 @@ bool BuildDrawListFromImGui(
 
     if (draw_data.CmdListsCount < 0 ||
         draw_data.CmdListsCount > kMaxDrawCommands ||
-        (draw_data.CmdListsCount != 0 && !draw_data.CmdLists))
+        draw_data.CmdListsCount != draw_data.CmdLists.Size ||
+        (draw_data.CmdListsCount != 0 && !draw_data.CmdLists.Data))
         return false;
 
     const float scale_x = draw_data.FramebufferScale.x;
@@ -55,7 +56,7 @@ bool BuildDrawListFromImGui(
     std::uint32_t processed_commands = 0;
     for (int list_index = 0; list_index < draw_data.CmdListsCount;
          ++list_index) {
-        const auto* list = draw_data.CmdLists[list_index];
+        const auto* list = draw_data.CmdLists.Data[list_index];
         if (!list || list->VtxBuffer.Size < 0 ||
             list->IdxBuffer.Size < 0 || list->CmdBuffer.Size < 0 ||
             (list->VtxBuffer.Size != 0 && !list->VtxBuffer.Data) ||

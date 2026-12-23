@@ -12,7 +12,7 @@ namespace {
 alignas(4096) std::uint8_t g_test_code[4096]{};
 alignas(64) std::uintptr_t g_test_vtables[22][2]{};
 alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
-EntityRegistry* g_lifecycle_registry = nullptr;
+modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
 volatile LONG g_original_destructor_called = 0;
 volatile LONG g_active_count_during_original = -1;
 

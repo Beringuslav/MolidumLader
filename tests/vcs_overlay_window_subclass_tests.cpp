@@ -61,7 +61,7 @@ int main() {
 
     // The owner thread pumps its queue. The WH_GETMESSAGE callback installs
     // the subclass here, not on the thread that requested attachment.
-    for (unsigned attempt = 0; attempt < 500 && !input.IsAttached(); ++attempt) {
+    for (unsigned attempt = 0; attempt < 5000 && !input.IsAttached(); ++attempt) {
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&message);

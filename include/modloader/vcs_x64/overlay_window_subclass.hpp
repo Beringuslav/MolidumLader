@@ -70,10 +70,10 @@ public:
         InterlockedExchange(&state_, 1);
         ReleaseSRWLockExclusive(&pending.lock);
 
-        // WH_GETMESSAGE executes on the window thread when this benign message
-        // is removed from its queue; subclass installation therefore occurs
-        // on the only thread allowed to modify that window's subclass chain.
-        if (!PostMessageW(window, WM_NULL, 0, 0)) {
+        // WH_GETMESSAGE executes on the window thread when this private,
+        // benign message is removed from its queue; subclass installation
+        // therefore occurs on the only thread allowed to modify the chain.
+        if (!PostMessageW(window, kAttachMessage, 0, 0)) {
             CancelPendingAttach();
             return false;
         }
@@ -105,6 +105,8 @@ public:
     HWND Window() const noexcept { return window_; }
 
 private:
+    enum : UINT { kAttachMessage = WM_APP + 0x3A1 };
+
     struct PendingAttachState {
         SRWLOCK lock = SRWLOCK_INIT;
         WindowInputSubclass* instance = nullptr;
@@ -170,7 +172,7 @@ private:
             AcquireSRWLockExclusive(&pending.lock);
             if (pending.instance && pending.window == message->hwnd &&
                 pending.thread_id == GetCurrentThreadId() &&
-                message->message == WM_NULL) {
+                message->message == kAttachMessage) {
                 instance = pending.instance;
                 hook = pending.hook;
                 thread_id = pending.thread_id;

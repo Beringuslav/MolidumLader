@@ -63,6 +63,17 @@ const std::uint8_t kDeletingDestructorBody[23] = {
     0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
 };
 
+LONG WINAPI TestUnhandledExceptionFilter(EXCEPTION_POINTERS* exception) {
+    const DWORD code = exception && exception->ExceptionRecord
+        ? exception->ExceptionRecord->ExceptionCode : 0;
+    const void* address = exception && exception->ExceptionRecord
+        ? exception->ExceptionRecord->ExceptionAddress : nullptr;
+    std::fprintf(stderr, "Entity lifecycle hook test exception 0x%08lX at %p\n",
+        static_cast<unsigned long>(code), address);
+    std::fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
 void RequireImpl(bool condition, const char* expression, int line) {
     if (!condition) {
         std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\n",
@@ -133,6 +144,7 @@ bool AllDerivedVtableSlotsEqual(void* expected) {
 
 int main() {
     using namespace modloader::vcs_x64;
+    SetUnhandledExceptionFilter(&TestUnhandledExceptionFilter);
 
     HMODULE module = GetModuleHandleW(nullptr);
     Require(module != nullptr);
@@ -219,7 +231,11 @@ int main() {
     Require(registry.ActiveCount() == 1);
     InterlockedExchange(&g_original_destructor_called, 0);
     InterlockedExchange(&g_active_count_during_original, -1);
+    std::fprintf(stderr, "Lifecycle test: invoking active detour\n");
+    std::fflush(stderr);
     Require(deleting_destructor(test_entity, 0) == test_entity);
+    std::fprintf(stderr, "Lifecycle test: active detour returned\n");
+    std::fflush(stderr);
     Require(InterlockedCompareExchange(
         &g_original_destructor_called, 0, 0) == 1);
     Require(InterlockedCompareExchange(
@@ -241,7 +257,11 @@ int main() {
     Require(registry.ActiveCount() == 1);
     InterlockedExchange(&g_original_destructor_called, 0);
     InterlockedExchange(&g_active_count_during_original, -1);
+    std::fprintf(stderr, "Lifecycle test: invoking stale detour after uninstall\n");
+    std::fflush(stderr);
     Require(deleting_destructor(test_entity, 0) == test_entity);
+    std::fprintf(stderr, "Lifecycle test: stale detour returned\n");
+    std::fflush(stderr);
     Require(InterlockedCompareExchange(
         &g_original_destructor_called, 0, 0) == 1);
     Require(InterlockedCompareExchange(

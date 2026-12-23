@@ -113,9 +113,8 @@ int main(int argc, char** argv) {
             "could not install x86 adapter dependency fixture") ||
         !Check(CopyFileA(adapter_source, adapter_destination.c_str(), FALSE) != FALSE,
             "could not install x86 adapter fixture into the worker adapter directory") ||
-        !Check(SetEnvironmentVariableA(
-            "VCSML_LEGACY_ADAPTER_DIR", adapter_directory.c_str()) != FALSE,
-            "could not publish legacy adapter directory to x86 worker"))
+        !Check(SetEnvironmentVariableA("VCSML_LEGACY_ADAPTER_DIR", nullptr) != FALSE,
+            "could not clear legacy adapter override for default-directory test"))
         return 1;
     const auto* registry_api = LegacyPluginWorker::GetHostRegistryAPI();
     if (!Check(registry_api &&

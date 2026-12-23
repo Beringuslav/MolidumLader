@@ -551,6 +551,18 @@ void LoadLegacyAdapters() {
         return;
     }
 
+    // LOAD_WITH_ALTERED_SEARCH_PATH requires a fully qualified module path.
+    // Normalize the default (worker-relative) directory and configured paths
+    // alike so sibling adapter dependencies resolve consistently.
+    char absolute_adapter_directory[MAX_PATH]{};
+    const DWORD absolute_directory_length = GetFullPathNameA(
+        adapter_directory.c_str(), MAX_PATH, absolute_adapter_directory, nullptr);
+    if (!absolute_directory_length || absolute_directory_length >= MAX_PATH) {
+        WorkerLog("Warning: could not resolve legacy adapter directory to an absolute path; adapters were not loaded.");
+        return;
+    }
+    adapter_directory.assign(absolute_adapter_directory, absolute_directory_length);
+
     // Load dependency DLL adapters before ASI facade adapters. An ASI adapter may
     // resolve a sibling DLL from DllMain/Initialize via GetModuleHandleA.
     const char* patterns[] = {"*.dll", "*.asi"};

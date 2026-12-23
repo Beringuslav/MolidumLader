@@ -83,6 +83,11 @@ public:
         selected->owner = this;
         clone[16] = reinterpret_cast<void*>(&CreateDeviceDetour);
         clone[2] = reinterpret_cast<void*>(&D3D9ReleaseDetour);
+        if (!ProtectVtableReadOnly(clone, kD3D9VtableEntries)) {
+            VirtualFree(clone, 0, MEM_RELEASE);
+            ReleaseSRWLockExclusive(&lock_);
+            return false;
+        }
         InterlockedExchange(&selected->retired, 0);
         InterlockedExchange(&selected->active, 1);
 
@@ -181,13 +186,14 @@ private:
             count * sizeof(void*), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
         if (!clone) return nullptr;
         std::memcpy(clone, original, count * sizeof(void*));
-        DWORD ignored = 0;
-        if (!VirtualProtect(clone, count * sizeof(void*),
-                PAGE_READONLY, &ignored)) {
-            VirtualFree(clone, 0, MEM_RELEASE);
-            return nullptr;
-        }
         return clone;
+    }
+
+    static bool ProtectVtableReadOnly(void** clone, std::size_t count) {
+        DWORD ignored = 0;
+        return clone && count != 0 &&
+            VirtualProtect(clone, count * sizeof(void*),
+                PAGE_READONLY, &ignored) != FALSE;
     }
 
     static bool ReplaceVtable(void* object, void** expected, void** replacement) {
@@ -278,6 +284,14 @@ private:
             ReleaseSRWLockExclusive(&lock_);
             return false;
         }
+        clone[17] = reinterpret_cast<void*>(&PresentDetour);
+        clone[16] = reinterpret_cast<void*>(&ResetDetour);
+        clone[2] = reinterpret_cast<void*>(&DeviceReleaseDetour);
+        if (!ProtectVtableReadOnly(clone, kDeviceVtableEntries)) {
+            VirtualFree(clone, 0, MEM_RELEASE);
+            ReleaseSRWLockExclusive(&lock_);
+            return false;
+        }
 
         DeviceHandle handle{};
         if (!registry_.Attach(reinterpret_cast<std::uintptr_t>(object),
@@ -298,9 +312,6 @@ private:
         InterlockedExchange(&selected->retired, 0);
         InterlockedExchange(&selected->cleanup_started, 0);
         InterlockedExchange(&selected->pending_reset_result, -1);
-        clone[17] = reinterpret_cast<void*>(&PresentDetour);
-        clone[16] = reinterpret_cast<void*>(&ResetDetour);
-        clone[2] = reinterpret_cast<void*>(&DeviceReleaseDetour);
         InterlockedExchange(&selected->active, 1);
 
         if (!ReplaceVtable(object, original, clone)) {

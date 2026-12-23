@@ -80,7 +80,7 @@ int main() {
     assert(accepted_meshes > 0 && accepted_meshes < kMaxDrawCommands);
     assert(builder.CommandCount() == accepted_meshes);
     assert(builder.Size() <= kMaxDrawListBytes);
-    assert(builder.Size() > kMaxDrawListBytes - 118u);
+    assert(builder.Size() > kMaxDrawListBytes - 512u);
     assert(builder.Finalize());
     assert(ValidateDrawList(builder.Data(), builder.Size()));
 

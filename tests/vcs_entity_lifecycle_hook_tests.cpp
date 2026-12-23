@@ -10,6 +10,24 @@
 
 namespace modloader { namespace vcs_x64 {
 struct EntityLifecycleHooksTestAccess {
+    static void SetOriginalEntityConstructorTarget(void* target) {
+        EntityLifecycleHooks::SetOriginalEntityConstructorTarget(target);
+    }
+    static void* GetOriginalEntityConstructorTarget() {
+        return EntityLifecycleHooks::GetOriginalEntityConstructorTarget();
+    }
+    static void SetOriginalEntityDestructorBodyTarget(void* target) {
+        EntityLifecycleHooks::SetOriginalEntityDestructorBodyTarget(target);
+    }
+    static void* GetOriginalEntityDestructorBodyTarget() {
+        return EntityLifecycleHooks::GetOriginalEntityDestructorBodyTarget();
+    }
+    static void* InvokeEntityConstructorDetour(void* object) {
+        return EntityLifecycleHooks::EntityConstructorDetour(object);
+    }
+    static void* InvokeEntityDestructorBodyDetour(void* object) {
+        return EntityLifecycleHooks::EntityDestructorBodyDetour(object);
+    }
     static void SetActiveHooks(EntityLifecycleHooks* hooks) {
         EntityLifecycleHooks::SetActiveHooks(hooks);
     }
@@ -39,7 +57,19 @@ alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
 alignas(4096) volatile LONG g_fail_next_inline_protection_restore = 0;
 modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
 volatile LONG g_original_destructor_called = 0;
+volatile LONG g_original_entity_constructor_called = 0;
+volatile LONG g_original_entity_destructor_body_called = 0;
 volatile LONG g_active_count_during_original = -1;
+
+void* TestOriginalEntityConstructor(void* object) {
+    InterlockedIncrement(&g_original_entity_constructor_called);
+    return object;
+}
+
+void* TestOriginalEntityDestructorBody(void* object) {
+    InterlockedIncrement(&g_original_entity_destructor_body_called);
+    return object;
+}
 
 void* TestOriginalDeletingDestructor(void* object, unsigned int flags) {
     (void)flags;
@@ -284,6 +314,16 @@ int main() {
     // A complete install must patch both inline entry points and all 22
     // deleting-destructor slots; Uninstall must restore every original.
     Require(hooks.Install(profile));
+    void* retained_constructor_trampoline =
+        EntityLifecycleHooksTestAccess::GetOriginalEntityConstructorTarget();
+    void* retained_destructor_trampoline =
+        EntityLifecycleHooksTestAccess::GetOriginalEntityDestructorBodyTarget();
+    Require(retained_constructor_trampoline != nullptr);
+    Require(retained_destructor_trampoline != nullptr);
+    EntityLifecycleHooksTestAccess::SetOriginalEntityConstructorTarget(
+        reinterpret_cast<void*>(&TestOriginalEntityConstructor));
+    EntityLifecycleHooksTestAccess::SetOriginalEntityDestructorBodyTarget(
+        reinterpret_cast<void*>(&TestOriginalEntityDestructorBody));
     std::fprintf(stderr, "Lifecycle test: install completed\n");
     std::fflush(stderr);
     Require(hooks.IsInstalled());
@@ -305,7 +345,11 @@ int main() {
     const DWORD render_thread = GetCurrentThreadId();
     std::fprintf(stderr, "Lifecycle test: registering entity\n");
     std::fflush(stderr);
-    Require(registry.RegisterPending(test_entity, render_thread));
+    Require(EntityLifecycleHooksTestAccess::InvokeEntityConstructorDetour(
+        test_entity) == test_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_entity_constructor_called, 0, 0) == 1);
+    Require(registry.PendingCount() == 1);
     std::fprintf(stderr, "Lifecycle test: finalizing entity\n");
     std::fflush(stderr);
     Require(registry.FinalizePending(profile, render_thread) == 1);
@@ -325,6 +369,18 @@ int main() {
         &g_active_count_during_original, -1, -1) == 0);
     Require(registry.ActiveCount() == 0);
 
+    alignas(std::uintptr_t) std::uint8_t body_entity[0x80]{};
+    std::memcpy(body_entity, &building_vtable, sizeof(building_vtable));
+    Require(EntityLifecycleHooksTestAccess::InvokeEntityConstructorDetour(
+        body_entity) == body_entity);
+    Require(registry.FinalizePending(profile, render_thread) == 1);
+    Require(registry.ActiveCount() == 1);
+    Require(EntityLifecycleHooksTestAccess::InvokeEntityDestructorBodyDetour(
+        body_entity) == body_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_entity_destructor_body_called, 0, 0) == 1);
+    Require(registry.ActiveCount() == 0);
+
     // A failed protection restore must remain tracked even after the slot
     // itself has been restored. A second Uninstall retries the protection.
     InterlockedExchange(&g_fail_next_vtable_protection_restore, 1);
@@ -334,6 +390,31 @@ int main() {
     Require(hooks.Uninstall());
     Require(!hooks.IsInstalled());
     Require(AllDerivedVtableSlotsEqual(thunk));
+    MEMORY_BASIC_INFORMATION retained_constructor_memory{};
+    MEMORY_BASIC_INFORMATION retained_destructor_memory{};
+    Require(VirtualQuery(retained_constructor_trampoline,
+        &retained_constructor_memory, sizeof(retained_constructor_memory)) ==
+            sizeof(retained_constructor_memory));
+    Require(VirtualQuery(retained_destructor_trampoline,
+        &retained_destructor_memory, sizeof(retained_destructor_memory)) ==
+            sizeof(retained_destructor_memory));
+    Require(retained_constructor_memory.State == MEM_COMMIT);
+    Require(retained_destructor_memory.State == MEM_COMMIT);
+
+    const LONG constructor_calls_before_stale =
+        InterlockedCompareExchange(&g_original_entity_constructor_called, 0, 0);
+    const LONG destructor_calls_before_stale =
+        InterlockedCompareExchange(&g_original_entity_destructor_body_called, 0, 0);
+    Require(EntityLifecycleHooksTestAccess::InvokeEntityConstructorDetour(
+        test_entity) == test_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_entity_constructor_called, 0, 0) ==
+            constructor_calls_before_stale + 1);
+    Require(EntityLifecycleHooksTestAccess::InvokeEntityDestructorBodyDetour(
+        test_entity) == test_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_entity_destructor_body_called, 0, 0) ==
+            destructor_calls_before_stale + 1);
 
     Require(registry.RegisterPending(test_entity, render_thread));
     Require(registry.FinalizePending(profile, render_thread) == 1);

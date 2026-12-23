@@ -41,11 +41,14 @@ public:
             0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00
         };
 
-        if (!InstallInlineHook(
-                reinterpret_cast<void*>(profile_.entity_constructor),
-                reinterpret_cast<void*>(&EntityConstructorDetour),
-                expected_prologue, sizeof(expected_prologue),
-                constructor_hook_, kAbsoluteJumpSize, virtual_protect_) ||
+        const bool constructor_installed = InstallInlineHook(
+            reinterpret_cast<void*>(profile_.entity_constructor),
+            reinterpret_cast<void*>(&EntityConstructorDetour),
+            expected_prologue, sizeof(expected_prologue),
+            constructor_hook_, kAbsoluteJumpSize, virtual_protect_);
+        if (constructor_hook_.trampoline)
+            SetOriginalEntityConstructorTarget(constructor_hook_.trampoline);
+        if (!constructor_installed ||
             !constructor_hook_.page_protection_restored) {
             if (constructor_hook_.installed || constructor_hook_.cleanup_pending)
                 RemoveInlineHook(constructor_hook_);
@@ -53,11 +56,15 @@ public:
                 !constructor_hook_.cleanup_pending) ClearActiveHooks(this);
             return false;
         }
-        if (!InstallInlineHook(
-                reinterpret_cast<void*>(profile_.entity_destructor),
-                reinterpret_cast<void*>(&EntityDestructorBodyDetour),
-                expected_prologue, sizeof(expected_prologue),
-                destructor_body_hook_, kAbsoluteJumpSize, virtual_protect_) ||
+        const bool destructor_installed = InstallInlineHook(
+            reinterpret_cast<void*>(profile_.entity_destructor),
+            reinterpret_cast<void*>(&EntityDestructorBodyDetour),
+            expected_prologue, sizeof(expected_prologue),
+            destructor_body_hook_, kAbsoluteJumpSize, virtual_protect_);
+        if (destructor_body_hook_.trampoline)
+            SetOriginalEntityDestructorBodyTarget(
+                destructor_body_hook_.trampoline);
+        if (!destructor_installed ||
             !destructor_body_hook_.page_protection_restored) {
             Uninstall();
             return false;
@@ -130,10 +137,10 @@ public:
 
         if ((destructor_body_hook_.installed ||
                 destructor_body_hook_.cleanup_pending) &&
-            !RemoveInlineHook(destructor_body_hook_))
+            !RemoveInlineHook(destructor_body_hook_, false))
             success = false;
         if ((constructor_hook_.installed || constructor_hook_.cleanup_pending) &&
-            !RemoveInlineHook(constructor_hook_))
+            !RemoveInlineHook(constructor_hook_, false))
             success = false;
 
         const bool any_hook_remains = destructor_body_hook_.installed ||
@@ -194,6 +201,36 @@ private:
     static void ClearActiveHooks(EntityLifecycleHooks* expected) {
         InterlockedCompareExchangePointer(
             ActiveHooksStorage(), nullptr, expected);
+    }
+
+    static PVOID volatile* OriginalEntityConstructorTargetStorage() {
+        static PVOID volatile target = nullptr;
+        return &target;
+    }
+
+    static void SetOriginalEntityConstructorTarget(void* target) {
+        InterlockedExchangePointer(
+            OriginalEntityConstructorTargetStorage(), target);
+    }
+
+    static void* GetOriginalEntityConstructorTarget() {
+        return InterlockedCompareExchangePointer(
+            OriginalEntityConstructorTargetStorage(), nullptr, nullptr);
+    }
+
+    static PVOID volatile* OriginalEntityDestructorBodyTargetStorage() {
+        static PVOID volatile target = nullptr;
+        return &target;
+    }
+
+    static void SetOriginalEntityDestructorBodyTarget(void* target) {
+        InterlockedExchangePointer(
+            OriginalEntityDestructorBodyTargetStorage(), target);
+    }
+
+    static void* GetOriginalEntityDestructorBodyTarget() {
+        return InterlockedCompareExchangePointer(
+            OriginalEntityDestructorBodyTargetStorage(), nullptr, nullptr);
     }
 
     static PVOID volatile* OriginalDeletingDestructorTargets() {
@@ -356,21 +393,19 @@ private:
 
     static void* EntityConstructorDetour(void* object) {
         EntityLifecycleHooks* self = GetActiveHooks();
-        if (!self) return object;
         const auto original = reinterpret_cast<EntityConstructor>(
-            self->constructor_hook_.trampoline);
+            GetOriginalEntityConstructorTarget());
         void* result = original ? original(object) : object;
-        if (result)
+        if (self && result)
             self->registry_.RegisterPending(result, GetCurrentThreadId());
         return result;
     }
 
     static void* EntityDestructorBodyDetour(void* object) {
         EntityLifecycleHooks* self = GetActiveHooks();
-        if (!self) return object;
-        self->registry_.Unregister(object);
+        if (self) self->registry_.Unregister(object);
         const auto original = reinterpret_cast<EntityDestructor>(
-            self->destructor_body_hook_.trampoline);
+            GetOriginalEntityDestructorBodyTarget());
         return original ? original(object) : object;
     }
 

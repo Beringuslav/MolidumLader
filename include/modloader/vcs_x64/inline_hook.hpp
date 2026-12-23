@@ -152,7 +152,8 @@ inline bool InstallInlineHook(
     return true;
 }
 
-inline bool RemoveInlineHook(InlineHook& hook) {
+inline bool RemoveInlineHook(
+    InlineHook& hook, bool release_trampoline = true) {
     if ((!hook.installed && !hook.cleanup_pending) ||
         !hook.target || !hook.trampoline ||
         hook.patch_size < kAbsoluteJumpSize ||
@@ -198,7 +199,8 @@ inline bool RemoveInlineHook(InlineHook& hook) {
     }
     hook.page_protection_restored = true;
 
-    if (!VirtualFree(hook.trampoline, 0, MEM_RELEASE))
+    if (release_trampoline &&
+        !VirtualFree(hook.trampoline, 0, MEM_RELEASE))
         return false;
 
     hook.installed = false;

@@ -483,11 +483,18 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     return true;
 }
 CallbackResult UnloadPlugin(uint64_t plugin_id) {
+    // Execute() normally establishes this identity, but UnloadAllPlugins()
+    // also calls UnloadPlugin during worker shutdown after the pipe loop exits.
+    // Keep callbacks and cleanup host services correctly scoped in both paths.
+    const uint64_t previous_plugin_id = g_active_plugin_id;
+    g_active_plugin_id = plugin_id;
+
     CallbackResult result{};
     result.status = StatusSuccess;
     auto it = g_plugins.find(plugin_id);
     if (it == g_plugins.end()) {
         result.status = StatusPluginLoadFailed;
+        g_active_plugin_id = previous_plugin_id;
         return result;
     }
     modloader::plugin& plugin = it->second.plugin;
@@ -525,6 +532,7 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
 
     if (it->second.module) FreeLibrary(it->second.module);
     g_plugins.erase(it);
+    g_active_plugin_id = previous_plugin_id;
     return result;
 }
 CallbackResult Execute(const RequestPayload& request, const unsigned char* trailing) {

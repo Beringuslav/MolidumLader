@@ -29,7 +29,7 @@ vcs-x86-bridge-integration-fixture. It contains:
 - module-local probe files and profile data;
 - a game-root/ directory containing corresponding root-level probe files
   used to verify module-local precedence and root fallback;
-- README-PL.txt with the copy and cleanup procedure.
+- README.txt with the copy and cleanup procedure.
 
 The separate vcs-modloader-x64-package artifact from the same workflow run
 must be installed first. It contains the original Mod Loader core, the native

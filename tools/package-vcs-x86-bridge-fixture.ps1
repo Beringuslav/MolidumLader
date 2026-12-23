@@ -108,7 +108,7 @@ If initialization fails or the success log line is absent, do not mark B7
 complete. Preserve modloader.log and report the last bridge-related messages.
 '@
 [System.IO.File]::WriteAllText(
-    (Join-Path $OutputDirectory "README-PL.txt"),
+    (Join-Path $OutputDirectory "README.txt"),
     $readme,
     [System.Text.UTF8Encoding]::new($false)
 )
@@ -120,7 +120,7 @@ $requiredOutputs = @(
     (Join-Path $ModuleDirectory "bridge_module_probe.txt"),
     (Join-Path $GameRootDirectory "bridge_probe.txt"),
     (Join-Path $GameRootDirectory "bridge_resolve_probe.txt"),
-    (Join-Path $OutputDirectory "README-PL.txt")
+    (Join-Path $OutputDirectory "README.txt")
 )
 foreach ($path in $requiredOutputs) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {

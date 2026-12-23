@@ -15,6 +15,77 @@ SRWLOCK g_shared_session_lock = SRWLOCK_INIT;
 std::weak_ptr<LegacyPluginWorkerSession> g_shared_session;
 std::string g_shared_session_key;
 volatile LONG g_worker_sequence = 0;
+struct HostServiceEntry {
+    LegacyHostServiceHandler handler = nullptr;
+    void* context = nullptr;
+};
+std::map<uint32_t, HostServiceEntry> g_host_services;
+std::mutex g_host_services_mutex;
+
+bool HandleWorkerHostServiceRequest(
+    HANDLE pipe, const MessageHeader& header,
+    const std::vector<unsigned char>& payload) {
+    if (header.kind != MessageRequest || payload.size() < sizeof(RequestPayload))
+        return false;
+    RequestPayload request{};
+    std::memcpy(&request, payload.data(), sizeof(request));
+    if (!ValidateRequest(request, static_cast<uint32_t>(payload.size())) ||
+        request.operation != OperationInvokeHostService)
+        return false;
+
+    const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
+    HostServiceRequest service{};
+    std::memcpy(&service, trailing, sizeof(service));
+    if (service.service_id == 0 || service.reserved != 0 ||
+        service.input_size != request.trailing_data_size - sizeof(service) ||
+        service.output_capacity > kMaxPayloadBytes - sizeof(HostServiceResponse))
+        return false;
+
+    HostServiceEntry entry{};
+    {
+        std::lock_guard<std::mutex> guard(g_host_services_mutex);
+        const auto found = g_host_services.find(service.service_id);
+        if (found != g_host_services.end()) entry = found->second;
+    }
+
+    HostServiceResponse result{};
+    result.status = HostServiceStatusUnavailable;
+    std::vector<unsigned char> output;
+    if (entry.handler) {
+        try {
+            result.status = entry.handler(request.plugin_id, service.service_id,
+                service.input_size ? trailing + sizeof(service) : nullptr,
+                service.input_size, output, entry.context);
+        } catch (...) {
+            result.status = HostServiceStatusFailed;
+            output.clear();
+        }
+    }
+    if (result.status == HostServiceStatusSuccess &&
+        output.size() > service.output_capacity) {
+        result.status = HostServiceStatusBufferTooSmall;
+        result.output_size = static_cast<uint32_t>(output.size());
+        output.clear();
+    } else if (result.status == HostServiceStatusSuccess) {
+        result.output_size = static_cast<uint32_t>(output.size());
+    } else {
+        output.clear();
+        result.output_size = 0;
+    }
+
+    MessageHeader response{};
+    response.magic = kMagic;
+    response.major = kMajorVersion;
+    response.minor = kMinorVersion;
+    response.kind = MessageResponse;
+    response.header_size = sizeof(response);
+    response.payload_size = sizeof(result) + static_cast<uint32_t>(output.size());
+    response.request_id = header.request_id;
+    return WriteExactHandle(pipe, &response, sizeof(response)) &&
+        WriteExactHandle(pipe, &result, sizeof(result)) &&
+        (output.empty() || WriteExactHandle(pipe, output.data(),
+            static_cast<DWORD>(output.size())));
+}
 
 std::string FullPath(const std::string& path) {
     if (path.empty()) return {};
@@ -350,13 +421,26 @@ private:
                 static_cast<DWORD>(path->size()))))
             return false;
 
-        MessageHeader reply{};
-        if (!ReadExactHandle(pipe_, &reply, sizeof(reply)) || !ValidateHeader(reply) ||
-            reply.kind != MessageResponse || reply.request_id != header.request_id ||
-            reply.payload_size > kMaxPayloadBytes)
-            return false;
-        response.resize(reply.payload_size);
-        return response.empty() || ReadExactHandle(pipe_, response.data(), reply.payload_size);
+        for (;;) {
+            MessageHeader reply{};
+            if (!ReadExactHandle(pipe_, &reply, sizeof(reply)) ||
+                !ValidateHeader(reply) || reply.payload_size > kMaxPayloadBytes)
+                return false;
+            if (reply.kind == MessageRequest) {
+                std::vector<unsigned char> nested_request(reply.payload_size);
+                if (!nested_request.empty() &&
+                    !ReadExactHandle(pipe_, nested_request.data(), reply.payload_size))
+                    return false;
+                if (!HandleWorkerHostServiceRequest(pipe_, reply, nested_request))
+                    return false;
+                continue;
+            }
+            if (reply.kind != MessageResponse || reply.request_id != header.request_id)
+                return false;
+            response.resize(reply.payload_size);
+            return response.empty() ||
+                ReadExactHandle(pipe_, response.data(), reply.payload_size);
+        }
     }
 
     void Stop() {
@@ -412,6 +496,19 @@ std::shared_ptr<LegacyPluginWorkerSession> AcquireSession(
     ReleaseSRWLockExclusive(&g_shared_session_lock);
     return session;
 }
+}
+
+bool LegacyPluginWorker::RegisterHostService(
+    uint32_t service_id, LegacyHostServiceHandler handler, void* context) {
+    if (service_id == 0 || !handler) return false;
+    std::lock_guard<std::mutex> guard(g_host_services_mutex);
+    return g_host_services.emplace(service_id,
+        HostServiceEntry{handler, context}).second;
+}
+
+void LegacyPluginWorker::UnregisterHostService(uint32_t service_id) {
+    std::lock_guard<std::mutex> guard(g_host_services_mutex);
+    g_host_services.erase(service_id);
 }
 
 std::shared_ptr<LegacyPluginWorker> LegacyPluginWorker::Start(

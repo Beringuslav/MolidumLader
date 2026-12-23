@@ -17,6 +17,23 @@ using namespace modloader;
 using namespace modloader::vcs_legacy_plugin;
 
 namespace {
+constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
+
+uint32_t LegacyHostServiceProbe(uint64_t, uint32_t service_id,
+    const void* input, uint32_t input_size,
+    std::vector<unsigned char>& output, void*) {
+    if (service_id != kLegacyHostServiceId || !input ||
+        input_size != sizeof(uint32_t))
+        return HostServiceStatusInvalidArgument;
+    uint32_t value = 0;
+    std::memcpy(&value, input, sizeof(value));
+    if (value != 0x13572468u) return HostServiceStatusFailed;
+    const uint32_t result = 0x24681357u;
+    output.resize(sizeof(result));
+    std::memcpy(output.data(), &result, sizeof(result));
+    return HostServiceStatusSuccess;
+}
+
 bool Check(bool value, const char* message) {
     if (!value) std::fprintf(stderr, "legacy plugin worker test failed: %s\n", message);
     return value;
@@ -51,6 +68,10 @@ int main(int argc, char** argv) {
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";
     DeleteFileA(logPath.c_str());
+    if (!Check(LegacyPluginWorker::RegisterHostService(
+            kLegacyHostServiceId, &LegacyHostServiceProbe, nullptr),
+            "could not register legacy host-service test handler"))
+        return 1;
     std::string error;
     std::shared_ptr<LegacyPluginWorker> worker = LegacyPluginWorker::Start(
         argv[1], argv[2], cwd, cwd, "", "", logPath, true, error);
@@ -230,6 +251,7 @@ int main(int argc, char** argv) {
         "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
     DeleteFileA(logPath.c_str());
 
+    LegacyPluginWorker::UnregisterHostService(kLegacyHostServiceId);
     if (okay) std::puts("original Mod Loader x86 plugin worker integration tests passed");
     return okay ? 0 : 1;
 }

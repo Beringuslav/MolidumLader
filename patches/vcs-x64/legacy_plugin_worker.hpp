@@ -11,8 +11,17 @@ namespace vcs_legacy_plugin {
 
 class LegacyPluginWorkerSession;
 
+using LegacyHostServiceHandler = uint32_t (*)(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, std::vector<unsigned char>& output, void* context);
+
 class LegacyPluginWorker {
 public:
+    // Host services are called synchronously from an x86 plugin callback.
+    // Handlers must be bounded and must not re-enter this worker session.
+    static bool RegisterHostService(uint32_t service_id,
+        LegacyHostServiceHandler handler, void* context);
+    static void UnregisterHostService(uint32_t service_id);
     struct PluginInfo {
         uint8_t major = 0;
         uint8_t minor = 0;

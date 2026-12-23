@@ -7,10 +7,12 @@
 #include <modloader/modloader.hpp>
 #pragma warning(pop)
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
+#include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <utility>
@@ -36,6 +38,18 @@ struct PluginInstance {
 };
 std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
+std::mutex g_pipe_io_mutex;
+volatile LONG64 g_active_plugin_id = 0;
+volatile LONG64 g_worker_service_request_sequence = 1;
+
+uint32_t __cdecl WorkerInvokeHostService(
+    uint32_t service_id, const void* input, uint32_t input_size,
+    void* output, uint32_t* inout_output_size);
+
+VCSML_LegacyHostAPI g_legacy_host_api = {
+    sizeof(VCSML_LegacyHostAPI), VCSML_LEGACY_HOST_API_VERSION,
+    &WorkerInvokeHostService
+};
 
 using GetLoaderVersionFn = modloader_fGetLoaderVersion;
 using GetPluginDataFn = modloader_fGetPluginData;
@@ -141,6 +155,7 @@ std::string WideToAnsi(const wchar_t* value) {
     return result;
 }
 bool SendResponse(const MessageHeader& request, const void* payload, uint32_t size) {
+    std::lock_guard<std::mutex> guard(g_pipe_io_mutex);
     MessageHeader response{};
     response.magic = kMagic;
     response.major = kMajorVersion;
@@ -151,6 +166,75 @@ bool SendResponse(const MessageHeader& request, const void* payload, uint32_t si
     response.request_id = request.request_id;
     return WriteExact(&response, sizeof(response)) && (!size || WriteExact(payload, size));
 }
+uint32_t __cdecl WorkerInvokeHostService(
+    uint32_t service_id, const void* input, uint32_t input_size,
+    void* output, uint32_t* inout_output_size) {
+    if (service_id == 0 || !inout_output_size ||
+        (input_size != 0 && !input) ||
+        input_size > kMaxPayloadBytes - sizeof(RequestPayload) -
+            sizeof(HostServiceRequest))
+        return HostServiceStatusInvalidArgument;
+
+    const uint64_t plugin_id = static_cast<uint64_t>(
+        InterlockedCompareExchange64(&g_active_plugin_id, 0, 0));
+    if (plugin_id == 0) return HostServiceStatusUnavailable;
+
+    const uint32_t output_capacity = *inout_output_size;
+    if (output_capacity > kMaxPayloadBytes - sizeof(HostServiceResponse))
+        return HostServiceStatusInvalidArgument;
+
+    RequestPayload request{};
+    request.operation = OperationInvokeHostService;
+    request.plugin_id = plugin_id;
+    request.trailing_data_size = sizeof(HostServiceRequest) + input_size;
+    HostServiceRequest service{service_id, input_size, output_capacity, 0};
+
+    MessageHeader header{};
+    header.magic = kMagic;
+    header.major = kMajorVersion;
+    header.minor = kMinorVersion;
+    header.kind = MessageRequest;
+    header.header_size = sizeof(header);
+    header.payload_size = sizeof(request) + request.trailing_data_size;
+    const uint64_t sequence = static_cast<uint64_t>(
+        InterlockedIncrement64(&g_worker_service_request_sequence));
+    header.request_id = 0x8000000000000000ull | sequence;
+
+    std::vector<unsigned char> payload(header.payload_size);
+    std::memcpy(payload.data(), &request, sizeof(request));
+    std::memcpy(payload.data() + sizeof(request), &service, sizeof(service));
+    if (input_size)
+        std::memcpy(payload.data() + sizeof(request) + sizeof(service), input, input_size);
+
+    std::lock_guard<std::mutex> guard(g_pipe_io_mutex);
+    if (!WriteExact(&header, sizeof(header)) ||
+        !WriteExact(payload.data(), static_cast<DWORD>(payload.size())))
+        return HostServiceStatusTransportFailure;
+
+    MessageHeader reply{};
+    if (!ReadExact(&reply, sizeof(reply)) || !ValidateHeader(reply) ||
+        reply.kind != MessageResponse || reply.request_id != header.request_id ||
+        reply.payload_size < sizeof(HostServiceResponse) ||
+        reply.payload_size > kMaxPayloadBytes)
+        return HostServiceStatusTransportFailure;
+
+    std::vector<unsigned char> response(reply.payload_size);
+    if (!ReadExact(response.data(), reply.payload_size))
+        return HostServiceStatusTransportFailure;
+    HostServiceResponse result{};
+    std::memcpy(&result, response.data(), sizeof(result));
+    if (result.output_size != response.size() - sizeof(result))
+        return HostServiceStatusTransportFailure;
+    *inout_output_size = result.output_size;
+    if (result.status != HostServiceStatusSuccess) return result.status;
+    if (result.output_size > output_capacity ||
+        (result.output_size != 0 && !output))
+        return HostServiceStatusBufferTooSmall;
+    if (result.output_size)
+        std::memcpy(output, response.data() + sizeof(result), result.output_size);
+    return HostServiceStatusSuccess;
+}
+
 std::string CopyPluginString(const char* value, uint32_t maximum) {
     if (!value) return {};
     size_t length = 0;
@@ -466,6 +550,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         }
     }
     g_loader = {};
+    g_loader._rsvc = reinterpret_cast<const char*>(&g_legacy_host_api);
     g_loader.gamepath = game_root.c_str();
     g_loader.commonappdata = common_app_data.c_str();
     g_loader.localappdata = local_app_data.c_str();
@@ -489,12 +574,16 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
 
         if (request.operation == OperationLoadPlugin) {
+            InterlockedExchange64(&g_active_plugin_id,
+                static_cast<LONG64>(header.request_id));
             const std::string module_path(
                 reinterpret_cast<const char*>(trailing), request.trailing_data_size);
             uint32_t status = StatusSuccess;
             std::vector<unsigned char> info;
-            if (module_path.find('\0') != std::string::npos ||
-                !LoadPlugin(header.request_id, module_path, info, status)) {
+            const bool load_succeeded = module_path.find('\0') == std::string::npos &&
+                LoadPlugin(header.request_id, module_path, info, status);
+            InterlockedExchange64(&g_active_plugin_id, 0);
+            if (!load_succeeded) {
                 CallbackResult failure{};
                 failure.status = module_path.find('\0') != std::string::npos
                     ? StatusInvalidMessage : status;
@@ -507,8 +596,11 @@ int Run(const std::string& pipe_name, const std::string& game_root,
 
         // Execute/BuildFile receives the complete file-record-plus-path block.
         // Passing only the path suffix makes the worker decode path bytes as a FileRecord.
+        InterlockedExchange64(&g_active_plugin_id,
+            static_cast<LONG64>(request.plugin_id));
         CallbackResult result = Execute(request,
             request.trailing_data_size ? trailing : nullptr);
+        InterlockedExchange64(&g_active_plugin_id, 0);
         if (!SendResponse(header, &result, sizeof(result))) break;
     }
 

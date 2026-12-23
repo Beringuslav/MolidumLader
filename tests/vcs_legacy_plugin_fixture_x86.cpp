@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <modloader/modloader.h>
+#include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <cstring>
 #include <string.h>
 
@@ -14,6 +15,21 @@ int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath ||
         !data->loader->CreateSharedData ||
         !data->loader->has_game_started || !data->loader->has_game_loaded) return 1;
+
+    const auto* host_api = reinterpret_cast<const VCSML_LegacyHostAPI*>(
+        data->loader->_rsvc);
+    const uint32_t service_input = 0x13572468u;
+    uint32_t service_output = 0;
+    uint32_t service_output_size = sizeof(service_output);
+    if (!host_api || host_api->struct_size < sizeof(VCSML_LegacyHostAPI) ||
+        host_api->abi_version != VCSML_LEGACY_HOST_API_VERSION ||
+        !host_api->invoke_service ||
+        host_api->invoke_service(0x4D4C0001u, &service_input,
+            sizeof(service_input), &service_output, &service_output_size) !=
+            VCSML_LEGACY_HOST_SERVICE_SUCCESS ||
+        service_output_size != sizeof(service_output) ||
+        service_output != 0x24681357u)
+        return 1;
     char dependency_path[MAX_PATH]{};
     const DWORD dependency_path_length = GetEnvironmentVariableA(
         "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path, MAX_PATH);

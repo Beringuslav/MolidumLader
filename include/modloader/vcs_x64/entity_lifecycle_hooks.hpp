@@ -45,17 +45,20 @@ public:
                 reinterpret_cast<void*>(profile_.entity_constructor),
                 reinterpret_cast<void*>(&EntityConstructorDetour),
                 expected_prologue, sizeof(expected_prologue),
-                constructor_hook_) || !constructor_hook_.page_protection_restored) {
-            if (constructor_hook_.installed)
+                constructor_hook_, kAbsoluteJumpSize, virtual_protect_) ||
+            !constructor_hook_.page_protection_restored) {
+            if (constructor_hook_.installed || constructor_hook_.cleanup_pending)
                 RemoveInlineHook(constructor_hook_);
-            if (!constructor_hook_.installed) ActiveHooks() = nullptr;
+            if (!constructor_hook_.installed &&
+                !constructor_hook_.cleanup_pending) ActiveHooks() = nullptr;
             return false;
         }
         if (!InstallInlineHook(
                 reinterpret_cast<void*>(profile_.entity_destructor),
                 reinterpret_cast<void*>(&EntityDestructorBodyDetour),
                 expected_prologue, sizeof(expected_prologue),
-                destructor_body_hook_) || !destructor_body_hook_.page_protection_restored) {
+                destructor_body_hook_, kAbsoluteJumpSize, virtual_protect_) ||
+            !destructor_body_hook_.page_protection_restored) {
             Uninstall();
             return false;
         }
@@ -125,15 +128,17 @@ public:
                 return false;
         }
 
-        if (destructor_body_hook_.installed &&
+        if ((destructor_body_hook_.installed ||
+                destructor_body_hook_.cleanup_pending) &&
             !RemoveInlineHook(destructor_body_hook_))
             success = false;
-        if (constructor_hook_.installed &&
+        if ((constructor_hook_.installed || constructor_hook_.cleanup_pending) &&
             !RemoveInlineHook(constructor_hook_))
             success = false;
 
         const bool any_hook_remains = destructor_body_hook_.installed ||
-            constructor_hook_.installed;
+            destructor_body_hook_.cleanup_pending ||
+            constructor_hook_.installed || constructor_hook_.cleanup_pending;
         if (!any_hook_remains) {
             installed_ = false;
             if (ActiveHooks() == this) ActiveHooks() = nullptr;
@@ -144,7 +149,8 @@ public:
 
     bool IsInstalled() const {
         if (installed_ || constructor_hook_.installed ||
-            destructor_body_hook_.installed)
+            constructor_hook_.cleanup_pending || destructor_body_hook_.installed ||
+            destructor_body_hook_.cleanup_pending)
             return true;
         for (std::size_t index = 0; index < patch_count_; ++index) {
             const VtablePatch& patch = patches_[index];

@@ -25,6 +25,7 @@ alignas(4096) std::uintptr_t g_test_vtables[256][2]{};
 static_assert(sizeof(g_test_vtables) == 4096,
     "Synthetic vtable storage must occupy exactly one isolated page.");
 alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
+alignas(4096) volatile LONG g_fail_next_inline_protection_restore = 0;
 modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
 volatile LONG g_original_destructor_called = 0;
 volatile LONG g_active_count_during_original = -1;
@@ -47,6 +48,17 @@ BOOL WINAPI TestVirtualProtect(
     const std::uintptr_t table_end =
         table_begin + sizeof(g_test_vtables);
     const bool overlaps_vtables = begin < table_end && table_begin < end;
+    const std::uintptr_t code_begin =
+        reinterpret_cast<std::uintptr_t>(g_test_code);
+    const std::uintptr_t code_end = code_begin + sizeof(g_test_code);
+    const bool overlaps_code = begin < code_end && code_begin < end;
+    if (InterlockedCompareExchange(
+            &g_fail_next_inline_protection_restore, 0, 0) != 0 &&
+        overlaps_code && protection == PAGE_EXECUTE_READ) {
+        InterlockedExchange(&g_fail_next_inline_protection_restore, 0);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     if (InterlockedCompareExchange(
             &g_fail_next_vtable_protection_restore, 0, 0) != 0 &&
         overlaps_vtables && protection == PAGE_READONLY) {
@@ -184,6 +196,9 @@ int main() {
         sizeof(kDeletingDestructorBody));
     FlushInstructionCache(GetCurrentProcess(), g_test_code,
         sizeof(g_test_code));
+    DWORD writable_code_protection = 0;
+    Require(VirtualProtect(g_test_code, sizeof(g_test_code),
+        PAGE_EXECUTE_READ, &writable_code_protection) != FALSE);
 
     for (auto& table : g_test_vtables) {
         table[0] = 0;
@@ -217,9 +232,21 @@ int main() {
     Require(std::memcmp(g_test_code + 32, kEntityPrologue,
         sizeof(kEntityPrologue)) == 0);
 
+    // A failed inline-code protection restore must be tracked and retried.
+    // The target bytes must remain original and the page must regain RX access.
+    profile.train_vtable = valid_train_vtable;
+    InterlockedExchange(&g_fail_next_inline_protection_restore, 1);
+    Require(!hooks.Install(profile));
+    Require(!hooks.IsInstalled());
+    Require(std::memcmp(g_test_code, kEntityPrologue,
+        sizeof(kEntityPrologue)) == 0);
+    MEMORY_BASIC_INFORMATION code_memory{};
+    Require(VirtualQuery(g_test_code, &code_memory,
+        sizeof(code_memory)) == sizeof(code_memory));
+    Require((code_memory.Protect & 0xFFu) == PAGE_EXECUTE_READ);
+
     // A complete install must patch both inline entry points and all 22
     // deleting-destructor slots; Uninstall must restore every original.
-    profile.train_vtable = valid_train_vtable;
     Require(hooks.Install(profile));
     std::fprintf(stderr, "Lifecycle test: install completed\n");
     std::fflush(stderr);

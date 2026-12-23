@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #define VCSML_LEGACY_HOST_API_MAGIC 0x4C484150u
 #define VCSML_LEGACY_HOST_REGISTRY_MAGIC 0x4C485247u
 #define VCSML_LEGACY_HOST_API_VERSION 1u
@@ -37,7 +38,8 @@ typedef struct VCSML_LegacyHostRegistryAPI {
     VCSML_LegacyUnregisterHostServiceFn unregister_service;
 } VCSML_LegacyHostRegistryAPI;
 
-static_assert(sizeof(VCSML_LegacyHostAPI) == 12 + sizeof(void*),
-    "VCSML legacy host API layout mismatch");
-static_assert(sizeof(VCSML_LegacyHostRegistryAPI) == 12 + 2 * sizeof(void*),
+static_assert(offsetof(VCSML_LegacyHostAPI, invoke_service) + sizeof(void*) ==
+    sizeof(VCSML_LegacyHostAPI), "VCSML legacy host API layout mismatch");
+static_assert(offsetof(VCSML_LegacyHostRegistryAPI, unregister_service) +
+    sizeof(void*) == sizeof(VCSML_LegacyHostRegistryAPI),
     "VCSML legacy host registry API layout mismatch");

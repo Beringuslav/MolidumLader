@@ -5,7 +5,7 @@
 #include <modloader/vcs_bridge/pe_image.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_x64/legacy_overlay_owner_registry.hpp>
-#pragma warning(push>
+#pragma warning(push)
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
 #pragma warning(pop)

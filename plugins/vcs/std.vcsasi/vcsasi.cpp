@@ -209,6 +209,9 @@ modloader::vcs_x64::overlay::D3D9OverlayRenderer g_overlay_renderer;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
+// Separate ID space for VCSML bridge workers; legacy plugin owners use the
+// independently synchronized LegacyOverlayOwnerRegistry.
+volatile LONG64 g_bridge_overlay_owner_counter = 0;
 using LegacyOverlayOwnerState =
     modloader::vcs_x64::LegacyOverlayOwnerState;
 modloader::vcs_x64::LegacyOverlayOwnerRegistry g_legacy_overlay_owners;
@@ -7143,7 +7146,7 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     auto* worker = new BridgeWorker();
     worker->identity = identity;
     worker->overlay_owner_id = static_cast<std::uint64_t>(
-        InterlockedIncrement64(&g_overlay_owner_counter));
+        InterlockedIncrement64(&g_bridge_overlay_owner_counter));
     if (worker->overlay_owner_id == 0) {
         delete worker;
         return false;

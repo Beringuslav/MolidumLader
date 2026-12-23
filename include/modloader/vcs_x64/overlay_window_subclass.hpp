@@ -56,7 +56,7 @@ public:
         thread_id_ = thread_id;
         subclass_id_ =
             static_cast<UINT_PTR>(reinterpret_cast<std::uintptr_t>(this));
-        HHOOK hook = SetWindowsHookExW(WH_GETMESSAGE,
+        HHOOK hook = SetWindowsHookExW(WH_CALLWNDPROC,
             &WindowInputSubclass::GetMessageHookProc, nullptr, thread_id);
         if (!hook) {
             ClearAttachment();
@@ -70,9 +70,9 @@ public:
         InterlockedExchange(&state_, 1);
         ReleaseSRWLockExclusive(&pending.lock);
 
-        // WH_GETMESSAGE executes on the window thread when this private,
-        // benign message is removed from its queue; subclass installation
-        // therefore occurs on the only thread allowed to modify the chain.
+        // WH_CALLWNDPROC executes on the window thread when this private,
+        // benign message is dispatched; subclass installation therefore
+        // occurs on the only thread allowed to modify the chain.
         if (!PostMessageW(window, kAttachMessage, 0, 0)) {
             CancelPendingAttach();
             return false;
@@ -162,9 +162,9 @@ private:
     }
 
     static LRESULT CALLBACK GetMessageHookProc(
-        int code, WPARAM wparam, LPARAM lparam) {
-        if (code >= 0 && wparam == PM_REMOVE && lparam) {
-            const MSG* message = reinterpret_cast<const MSG*>(lparam);
+        int code, WPARAM, LPARAM lparam) {
+        if (code >= 0 && lparam) {
+            const CWPSTRUCT* message = reinterpret_cast<const CWPSTRUCT*>(lparam);
             PendingAttachState& pending = GetPendingAttachState();
             WindowInputSubclass* instance = nullptr;
             HHOOK hook = nullptr;

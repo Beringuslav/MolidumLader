@@ -69,16 +69,18 @@ int main() {
     assert(!builder.AddMesh(0, 0, 10, 10, no_texture,
         invalid_vertices, 3, triangle_indices, 3));
 
-    // The builder enforces the protocol's command-count limit without
-    // overrunning its bounded 56 KiB payload.
+    // The builder stops at the byte budget before the protocol's command
+    // count limit; failed appends must leave the last valid list untouched.
     builder.Reset();
-    for (std::uint16_t i = 0; i < kMaxDrawCommands; ++i) {
-        assert(builder.AddMesh(0, 0, 640, 480, no_texture,
-            triangle, 3, triangle_indices, 3));
+    std::uint32_t accepted_meshes = 0;
+    while (builder.AddMesh(0, 0, 640, 480, no_texture,
+            triangle, 3, triangle_indices, 3)) {
+        ++accepted_meshes;
     }
-    assert(builder.CommandCount() == kMaxDrawCommands);
-    assert(!builder.AddMesh(0, 0, 640, 480, no_texture,
-        triangle, 3, triangle_indices, 3));
+    assert(accepted_meshes > 0 && accepted_meshes < kMaxDrawCommands);
+    assert(builder.CommandCount() == accepted_meshes);
+    assert(builder.Size() <= kMaxDrawListBytes);
+    assert(builder.Size() > kMaxDrawListBytes - 118u);
     assert(builder.Finalize());
     assert(ValidateDrawList(builder.Data(), builder.Size()));
 

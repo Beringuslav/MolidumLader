@@ -52,7 +52,11 @@ Copy-Item -LiteralPath $legacyWorkerHeader -Destination (Join-Path $UpstreamPath
 Copy-Item -LiteralPath $legacyWorkerSource -Destination (Join-Path $UpstreamPath "src\core\legacy_plugin_worker.cpp") -Force
 $legacyProtocolDirectory = Join-Path $UpstreamPath "include\modloader\vcs_bridge"
 New-Item -ItemType Directory -Force -Path $legacyProtocolDirectory | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot "include\modloader\vcs_bridge\legacy_plugin_protocol.hpp") -Destination (Join-Path $legacyProtocolDirectory "legacy_plugin_protocol.hpp") -Force
+$legacyProtocolSource = Join-Path $repoRoot "include\modloader\vcs_bridge\legacy_plugin_protocol.hpp"
+$legacyProtocolDestination = Join-Path $legacyProtocolDirectory "legacy_plugin_protocol.hpp"
+if ([System.IO.Path]::GetFullPath($legacyProtocolSource) -ne [System.IO.Path]::GetFullPath($legacyProtocolDestination)) {
+    Copy-Item -LiteralPath $legacyProtocolSource -Destination $legacyProtocolDestination -Force
+}
 
 # Build the VCS x64 core with the branch watcher implementation, including its
 # VCS-specific AutoRefresh notification filtering.

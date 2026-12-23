@@ -125,6 +125,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x64 ImGui draw-data adapter test compilation failed." }
           build\vcs_imgui_draw_data_adapter_tests_x64.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 ImGui draw-data adapter tests failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /DIMGUI_USE_BGRA_PACKED_COLOR tests\vcs_imgui_draw_data_adapter_tests.cpp /I include /link /OUT:build\vcs_imgui_draw_data_adapter_bgra_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 BGRA ImGui adapter test compilation failed." }
+          build\vcs_imgui_draw_data_adapter_bgra_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 BGRA ImGui adapter tests failed." }
       - name: Test read-only VCS archive directory inspector
         shell: pwsh
         run: |
@@ -176,6 +180,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x86 ImGui draw-data adapter test compilation failed." }
           build\vcs_imgui_draw_data_adapter_tests_x86.exe
           if ($LASTEXITCODE -ne 0) { throw "x86 ImGui draw-data adapter tests failed." }
+          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /DIMGUI_USE_BGRA_PACKED_COLOR tests\vcs_imgui_draw_data_adapter_tests.cpp /I include /link /OUT:build\vcs_imgui_draw_data_adapter_bgra_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 BGRA ImGui adapter test compilation failed." }
+          build\vcs_imgui_draw_data_adapter_bgra_tests_x86.exe
+          if ($LASTEXITCODE -ne 0) { throw "x86 BGRA ImGui adapter tests failed." }
       - name: Build and run file-path ABI regression tests with x86 compiler
         shell: pwsh
         run: |

@@ -358,10 +358,12 @@ The overlay service extension is additive to RPC v2. Existing draw-list version 
 
 The header-only C++ helper `modloader/vcs_bridge/overlay_draw_list_builder.hpp` provides a bounded mesh-list builder for adapters. It serializes version-2 mesh commands and validates its finished output before it is passed to `VCSML_OverlaySubmitDrawList`. It accepts 16-bit indices; adapters for 32-bit index sources must split and rebase their triangles. The builder is tested under both x64 and x86 toolchains.
 
+The companion `modloader/vcs_bridge/imgui_draw_data_adapter.hpp` is a header-only template adapter for ImGui 1.71+-style draw data. It translates display offsets/scaling, clip rectangles and packed vertex colors, asks a plugin-supplied resolver to map texture IDs to host handles, and splits both 16- and 32-bit index streams into bounded 16-bit meshes. It skips the reset-render-state callback and rejects other user callbacks. Its CI tests use mock structures matching the expected data layout; they do not compile against an upstream Dear ImGui release. The plugin remains responsible for creating/uploading the font atlas and mapping its texture ID.
+
 Texture lifecycle is host-owned:
 - `ServiceOverlayCreateTexture` reserves an RGBA8 texture for one registered overlay.
 - `ServiceOverlayWriteTexture` accepts ordered chunks of at most 32 KiB. A texture is not renderable until its full byte range has been written.
 - `ServiceOverlayDestroyTexture` releases the resource. Unregistering an overlay or stopping its worker also releases its textures.
 - The host limits each texture to 2048x2048 and 4 MiB, with a 16 MiB aggregate CPU-data budget and 256 resource slots. D3D9 resources are created lazily on the render path; no COM pointer crosses RPC.
 
-A draw-list v2 adapter must serialize its own vertices, 16-bit triangle indices, clip rectangles and texture handles. It must not pass native ImGui structures, callback pointers or D3D9 interfaces. This representation is sufficient for a bounded subset of ImGui-style triangle rendering, but does not itself provide a Dear ImGui adapter or guarantee compatibility with arbitrary third-party UI backends.
+The adapter serializes ImGui draw data into the host's own bounded representation; native ImGui structures, callback pointers and D3D9 interfaces never cross RPC. This is a partial plugin-side adapter baseline, not proof of compatibility with an upstream ImGui release, arbitrary backends or user callbacks.

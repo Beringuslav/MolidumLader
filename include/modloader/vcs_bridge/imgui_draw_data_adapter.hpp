@@ -156,9 +156,13 @@ bool BuildDrawListFromImGui(
                             static_cast<std::uint32_t>(source.col);
                         // ImGui's packed IM_COL32 is AABBGGRR on little-endian
                         // targets; the bridge contract is 0xAARRGGBB.
+#if defined(IMGUI_USE_BGRA_PACKED_COLOR)
+                        vertex.color = color;
+#else
                         vertex.color = (color & 0xFF00FF00u) |
                             ((color & 0x00FF0000u) >> 16) |
                             ((color & 0x000000FFu) << 16);
+#endif
                         if (!std::isfinite(vertex.x) ||
                             !std::isfinite(vertex.y) ||
                             !std::isfinite(vertex.u) ||
@@ -211,8 +215,18 @@ bool BuildDrawListFromImGui(
                         return false;
                     triangle_sources[corner] =
                         static_cast<std::uint32_t>(source_index);
+                    bool duplicate_in_triangle = false;
+                    for (std::uint32_t previous = 0;
+                         previous < corner; ++previous) {
+                        if (triangle_sources[previous] ==
+                            triangle_sources[corner]) {
+                            duplicate_in_triangle = true;
+                            break;
+                        }
+                    }
                     std::uint16_t ignored = 0;
-                    if (!find_local(triangle_sources[corner], ignored))
+                    if (!duplicate_in_triangle &&
+                        !find_local(triangle_sources[corner], ignored))
                         ++additional_vertices;
                 }
 

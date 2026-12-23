@@ -127,7 +127,11 @@ int main() {
     assert(output_vertices[0].x == 90.0f);
     assert(output_vertices[0].y == 80.0f);
     assert(output_vertices[0].color == 0xFFFFFFFFu);
+#if defined(IMGUI_USE_BGRA_PACKED_COLOR)
+    assert(output_vertices[1].color == 0xFF332211u);
+#else
     assert(output_vertices[1].color == 0xFF112233u);
+#endif
 
     // Non-zero IdxOffset and VtxOffset are applied before rebasing.
     std::uint16_t offset_indices[] = {2, 2, 2, 0, 1, 2};

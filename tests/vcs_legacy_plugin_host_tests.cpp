@@ -36,6 +36,8 @@ struct LegacyAdapterLifecycleProbe {
     std::vector<uint64_t> cleaned_plugin_ids;
     std::vector<uint64_t> overlay_registered_plugin_ids;
     std::vector<uint64_t> overlay_unregistered_plugin_ids;
+    std::vector<uint64_t> overlay_auto_cleaned_plugin_ids;
+    std::vector<uint64_t> active_overlay_plugin_ids;
     std::vector<int32_t> overlay_z_orders;
     std::vector<std::string> loaded_module_paths;
 };
@@ -55,6 +57,15 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         {
             std::lock_guard<std::mutex> guard(probe->mutex);
             probe->cleaned_plugin_ids.push_back(plugin_id);
+            for (auto it = probe->active_overlay_plugin_ids.begin();
+                    it != probe->active_overlay_plugin_ids.end();) {
+                if (*it == plugin_id) {
+                    probe->overlay_auto_cleaned_plugin_ids.push_back(plugin_id);
+                    it = probe->active_overlay_plugin_ids.erase(it);
+                } else {
+                    ++it;
+                }
+            }
         }
         *inout_output_size = 0;
         return HostServiceStatusSuccess;
@@ -109,6 +120,7 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         {
             std::lock_guard<std::mutex> guard(probe->mutex);
             probe->overlay_registered_plugin_ids.push_back(plugin_id);
+            probe->active_overlay_plugin_ids.push_back(plugin_id);
             probe->overlay_z_orders.push_back(z_order);
         }
         return HostServiceStatusSuccess;
@@ -150,6 +162,13 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         {
             std::lock_guard<std::mutex> guard(probe->mutex);
             probe->overlay_unregistered_plugin_ids.push_back(plugin_id);
+            for (auto it = probe->active_overlay_plugin_ids.begin();
+                    it != probe->active_overlay_plugin_ids.end();) {
+                if (*it == plugin_id)
+                    it = probe->active_overlay_plugin_ids.erase(it);
+                else
+                    ++it;
+            }
         }
         *inout_output_size = 0;
         return HostServiceStatusSuccess;
@@ -510,19 +529,24 @@ int main(int argc, char** argv) {
         okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 3,
             "legacy worker did not notify the host after each plugin unload") && okay;
         okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 3 &&
-                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 3 &&
+                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 2 &&
+                g_adapter_lifecycle_probe.overlay_auto_cleaned_plugin_ids.size() == 1 &&
+                g_adapter_lifecycle_probe.active_overlay_plugin_ids.empty() &&
                 g_adapter_lifecycle_probe.overlay_z_orders.size() == 3,
-            "legacy adapter did not register and unregister one overlay per plugin") && okay;
+            "legacy overlay owner cleanup did not reclaim both explicit and abandoned registrations") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool found_register = false;
-            bool found_unregister = false;
+            bool found_release = false;
             for (uint64_t overlay_id :
                     g_adapter_lifecycle_probe.overlay_registered_plugin_ids)
                 if (overlay_id == loaded_id) found_register = true;
             for (uint64_t overlay_id :
                     g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids)
-                if (overlay_id == loaded_id) found_unregister = true;
-            if (!found_register || !found_unregister) lifecycle_ids_match = false;
+                if (overlay_id == loaded_id) found_release = true;
+            for (uint64_t overlay_id :
+                    g_adapter_lifecycle_probe.overlay_auto_cleaned_plugin_ids)
+                if (overlay_id == loaded_id) found_release = true;
+            if (!found_register || !found_release) lifecycle_ids_match = false;
         }
         okay = Check(lifecycle_ids_match,
             "legacy overlay operations were not paired by plugin ID") && okay;

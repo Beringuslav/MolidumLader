@@ -8,6 +8,7 @@ namespace {
 const VCSML_LegacyHostAPI* g_host_api = nullptr;
 const VCSML_BridgeHostAPI* g_overlay_host_api = nullptr;
 std::map<uint64_t, VCSML_OverlayHandle> g_plugin_overlay_handles;
+uint64_t g_auto_cleanup_plugin_id = 0;
 }
 
 extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
@@ -40,6 +41,8 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
     if (!VCSML_OverlayRegister(g_overlay_host_api, 17, &overlay_handle))
         return;
     g_plugin_overlay_handles[plugin_id] = overlay_handle;
+    if (!g_auto_cleanup_plugin_id)
+        g_auto_cleanup_plugin_id = plugin_id;
     char payload[sizeof(uint32_t) + MAX_PATH] = {};
     const uint32_t event = 0xAABBCCDDu;
     const size_t path_size = std::strlen(module_path) + 1;
@@ -59,7 +62,11 @@ VCSML_LegacyAdapterPluginUnload(uint64_t plugin_id) {
         !g_overlay_host_api || !plugin_id)
         return;
     const auto overlay = g_plugin_overlay_handles.find(plugin_id);
-    if (overlay == g_plugin_overlay_handles.end() ||
+    if (overlay == g_plugin_overlay_handles.end())
+        return;
+    // Leave the first plugin's overlay registered so the worker's mandatory
+    // plugin-unloaded host notification must reclaim it.
+    if (plugin_id != g_auto_cleanup_plugin_id &&
         !VCSML_OverlayUnregister(g_overlay_host_api, overlay->second))
         return;
     g_plugin_overlay_handles.erase(overlay);

@@ -147,30 +147,7 @@ def scan(data: bytes, pe, signature: str):
     return hits
 
 
-def executable_range(rva: int, size: int, pe):
-    if size <= 0 or rva < 0:
-        return False
-    return any(
-        section["flags"] & 0x20000000
-        and section["va"] <= rva
-        and rva + size <= section["va"] + section["vs"]
-        for section in pe["sections"]
-    )
-
-
-def empty_exception_directory(data: bytes, pe):
-    if len(pe["directories"]) <= 3:
-        return False
-    pdata_rva, pdata_size = pe["directories"][3]
-    if not pdata_rva or pdata_size < 12:
-        return False
-    offset = rva_to_offset(pdata_rva, pe["sections"], len(data))
-    return offset is not None and offset + pdata_size <= len(data) and not any(
-        data[offset:offset + pdata_size]
-    )
-
-
-def function_bounds(rva: int, data: bytes, pe, expected=None):
+def function_bounds(rva: int, data: bytes, pe):
     if len(pe["directories"]) <= 3:
         return None
     pdata_rva, pdata_size = pe["directories"][3]
@@ -179,21 +156,6 @@ def function_bounds(rva: int, data: bytes, pe, expected=None):
     offset = rva_to_offset(pdata_rva, pe["sections"], len(data))
     if offset is None:
         return None
-
-    if empty_exception_directory(data, pe):
-        if expected is None:
-            return None
-        begin, end = expected
-        end_offset = rva_to_offset(end, pe["sections"], len(data))
-        if (begin <= rva < end and end_offset is not None
-                and executable_range(begin, end - begin + 1, pe)
-                and data[end_offset] == 0xCC):
-            return {
-                "begin_rva": begin, "end_rva": end, "unwind_rva": None,
-                "source": "unique_signature_and_int3_boundary",
-            }
-        return None
-
     count = pdata_size // 12
     lo, hi = 0, count
     while lo < hi:
@@ -208,10 +170,7 @@ def function_bounds(rva: int, data: bytes, pe, expected=None):
     begin, end, unwind = struct.unpack_from("<III", data, offset + (lo - 1) * 12)
     if not begin <= rva < end:
         return None
-    return {
-        "begin_rva": begin, "end_rva": end, "unwind_rva": unwind,
-        "source": "exception_directory",
-    }
+    return {"begin_rva": begin, "end_rva": end, "unwind_rva": unwind}
 
 
 

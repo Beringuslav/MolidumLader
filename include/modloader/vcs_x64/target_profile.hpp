@@ -160,71 +160,17 @@ inline bool FindUniquePattern(
 inline bool RvaRangeValid(
     std::uint32_t rva, std::size_t size, std::uint32_t image_size);
 
-inline bool HasEmptyExceptionDirectory(
-    const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt) {
-    if (!base || !nt) return false;
-    const IMAGE_DATA_DIRECTORY& directory =
-        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (!directory.VirtualAddress ||
-        directory.Size < sizeof(RUNTIME_FUNCTION) ||
-        !RvaRangeValid(directory.VirtualAddress, directory.Size,
-            nt->OptionalHeader.SizeOfImage))
-        return false;
-    for (std::uint32_t i = 0; i < directory.Size; ++i) {
-        if (base[directory.VirtualAddress + i] != 0) return false;
-    }
-    return true;
-}
-
-inline bool HasExecutableRange(
-    const IMAGE_NT_HEADERS64* nt, std::uint32_t rva, std::size_t size) {
-    if (!nt || !size ||
-        !RvaRangeValid(rva, size, nt->OptionalHeader.SizeOfImage))
-        return false;
-    const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
-    for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
-        if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        const std::uint32_t start = section->VirtualAddress;
-        const std::uint32_t section_size = section->Misc.VirtualSize;
-        if (section_size && rva >= start &&
-            rva - start <= section_size &&
-            size <= static_cast<std::size_t>(section_size - (rva - start)))
-            return true;
-    }
-    return false;
-}
-
-inline bool IsKnownTargetUnwindProfile(
-    std::uint8_t flags, std::uint8_t prolog, std::uint8_t code_count) {
-    return (flags == 0 && prolog == 23 && code_count == 5) ||
-        (flags == 2 && prolog == 19 && code_count == 5) ||
-        (flags == 3 && prolog == 19 && code_count == 5);
-}
-
 inline bool HasRuntimeFunction(
     const std::uint8_t* base,
     const IMAGE_NT_HEADERS64* nt,
     std::uint32_t target_rva,
     std::uint32_t expected_begin,
     std::uint32_t expected_end) {
-    if (!base || !nt || expected_end <= expected_begin ||
-        target_rva < expected_begin || target_rva >= expected_end)
-        return false;
     const IMAGE_DATA_DIRECTORY& directory =
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
     if (!directory.VirtualAddress || directory.Size < sizeof(RUNTIME_FUNCTION) ||
         directory.VirtualAddress >= nt->OptionalHeader.SizeOfImage ||
         directory.Size > nt->OptionalHeader.SizeOfImage - directory.VirtualAddress) return false;
-
-    // This VCS executable has a present but zero-filled .pdata directory.
-    // Its exact code ranges are instead anchored by the unique signatures
-    // checked by the callers and the INT3 byte immediately after each range.
-    if (HasEmptyExceptionDirectory(base, nt)) {
-        const std::size_t range_size =
-            static_cast<std::size_t>(expected_end - expected_begin) + 1;
-        return HasExecutableRange(nt, expected_begin, range_size) &&
-            base[expected_end] == 0xCC;
-    }
 
     const auto* functions = reinterpret_cast<const RUNTIME_FUNCTION*>(base + directory.VirtualAddress);
     const std::size_t count = directory.Size / sizeof(RUNTIME_FUNCTION);
@@ -247,13 +193,6 @@ inline bool HasRuntimeFunctionMetadata(
         return false;
     const IMAGE_DATA_DIRECTORY& directory =
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (HasEmptyExceptionDirectory(base, nt)) {
-        // The callers independently verify the target function's byte
-        // signature; retain the known unwind-profile constraints here.
-        return HasExecutableRange(nt, expected_begin, expected_prolog) &&
-            IsKnownTargetUnwindProfile(
-                expected_flags, expected_prolog, expected_code_count);
-    }
     const auto* functions = reinterpret_cast<const RUNTIME_FUNCTION*>(
         base + directory.VirtualAddress);
     const std::size_t count = directory.Size / sizeof(RUNTIME_FUNCTION);
@@ -278,16 +217,8 @@ inline bool HasRuntimeFunctionPrologueMetadata(
     const std::uint8_t* base, const IMAGE_NT_HEADERS64* nt,
     std::uint32_t expected_begin, std::uint8_t expected_flags,
     std::uint8_t expected_prolog, std::uint8_t expected_code_count) {
-    if (!base || !nt) return false;
     const IMAGE_DATA_DIRECTORY& directory =
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (HasEmptyExceptionDirectory(base, nt)) {
-        // The vtable thunk caller checks the exact 23-byte prologue before
-        // reaching this fallback; this validates its executable range/profile.
-        return HasExecutableRange(nt, expected_begin, expected_prolog) &&
-            IsKnownTargetUnwindProfile(
-                expected_flags, expected_prolog, expected_code_count);
-    }
     if (!directory.VirtualAddress ||
         directory.Size < sizeof(RUNTIME_FUNCTION) ||
         directory.VirtualAddress >= nt->OptionalHeader.SizeOfImage ||

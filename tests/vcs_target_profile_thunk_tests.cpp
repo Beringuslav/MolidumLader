@@ -75,7 +75,6 @@ struct Fixture {
         image[kUnwindRva + 3] = 0x25;
         std::memcpy(image.data() + kTargetRva,
             kDeletingDestructorPrologue, sizeof(kDeletingDestructorPrologue));
-        image[0x1200] = 0xCC;
 
         image[kThunkRva] = 0xE9;
         const std::int32_t displacement =
@@ -96,32 +95,6 @@ struct Fixture {
 int main() {
     Fixture fixture;
     assert(fixture.Valid());
-
-    // The target VCS executable ships a present but zero-filled exception
-    // directory. Its unique code signatures and INT3 range markers are the
-    // fallback proof for profiled functions when .pdata has no entries.
-    Fixture empty_pdata;
-    std::memset(empty_pdata.image.data() + kExceptionRva, 0,
-        sizeof(RUNTIME_FUNCTION));
-    assert(empty_pdata.Valid());
-    assert(modloader::vcs_x64::detail::HasRuntimeFunction(
-        empty_pdata.image.data(), &empty_pdata.headers.nt,
-        kTargetRva + 4, kTargetRva, 0x1200));
-    assert(modloader::vcs_x64::detail::HasRuntimeFunctionMetadata(
-        empty_pdata.image.data(), &empty_pdata.headers.nt,
-        kTargetRva, 0x1200, 0, 23, 5));
-    empty_pdata.image[0x1200] = 0x90;
-    assert(!modloader::vcs_x64::detail::HasRuntimeFunction(
-        empty_pdata.image.data(), &empty_pdata.headers.nt,
-        kTargetRva + 4, kTargetRva, 0x1200));
-    empty_pdata.image[0x1200] = 0xCC;
-
-    // A partially populated or malformed exception directory must not use
-    // the empty-directory fallback.
-    empty_pdata.image[kExceptionRva] = 0x01;
-    assert(!modloader::vcs_x64::detail::HasRuntimeFunction(
-        empty_pdata.image.data(), &empty_pdata.headers.nt,
-        kTargetRva + 4, kTargetRva, 0x1200));
 
     using namespace modloader::vcs_x64;
     const auto startup = DeriveVcsGameLifecycleFlags(0, false, false);

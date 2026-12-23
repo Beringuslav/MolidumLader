@@ -275,7 +275,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "x64 original plugin wire ABI test compilation failed." }
           build\\vcs_legacy_plugin_protocol_tests_x64.exe
           if ($LASTEXITCODE -ne 0) { throw "x64 original plugin wire ABI tests failed." }
-          cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT tests\vcs_legacy_plugin_host_tests.cpp patches\vcs-x64\legacy_plugin_worker.cpp /I include /I patches\vcs-x64 /I src\shared\stdinc /link /OUT:build\vcs_legacy_plugin_host_tests.exe
+          cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT /DMOLIDUM_LEGACY_PLUGIN_WORKER_STANDALONE_TEST tests\vcs_legacy_plugin_host_tests.cpp patches\vcs-x64\legacy_plugin_worker.cpp /I include /I patches\vcs-x64 /link /OUT:build\vcs_legacy_plugin_host_tests.exe
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 worker host test compilation failed." }
           build\vcs_legacy_plugin_host_tests.exe build\vcs-legacy-plugin-worker.exe build\vcs_legacy_plugin_fixture_x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 worker integration tests failed." }

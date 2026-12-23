@@ -564,16 +564,26 @@ void LoadLegacyAdapters() {
                 continue;
             const std::string module_path =
                 adapter_directory + "\\" + find_data.cFileName;
-            HMODULE module = LoadLibraryA(module_path.c_str());
+            HMODULE module = LoadLibraryExA(
+                module_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
             if (!module) {
-                WorkerLog("Warning: could not load legacy module adapter %s (error %lu).",
+                WorkerLog("Warning: could not load legacy adapter module %s (error %lu).",
                     module_path.c_str(), GetLastError());
                 continue;
             }
             const auto initialize = reinterpret_cast<VCSML_LegacyAdapterInitializeFn>(
                 GetProcAddress(module, VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT));
             if (!initialize) {
-                WorkerLog("Warning: legacy module adapter %s has no %s export.",
+                // A DLL without the adapter entry point is a dependency module,
+                // not an adapter. Keep it resident so later ASI facades can
+                // resolve it by import or GetModuleHandleA/GetProcAddress.
+                if (std::strcmp(pattern, "*.dll") == 0) {
+                    g_legacy_adapter_modules.push_back(module);
+                    WorkerLog("Loaded legacy x86 adapter dependency %s.",
+                        module_path.c_str());
+                    continue;
+                }
+                WorkerLog("Warning: legacy ASI adapter %s has no %s export.",
                     module_path.c_str(), VCSML_LEGACY_ADAPTER_INITIALIZE_EXPORT);
                 FreeLibrary(module);
                 continue;

@@ -31,6 +31,8 @@ public:
         const std::string& plugin_directory,
         const std::string& common_app_data,
         const std::string& local_app_data,
+        const std::string& log_file,
+        bool log_enabled,
         std::string& error);
     ~LegacyPluginWorker();
 
@@ -68,7 +70,8 @@ private:
     bool Launch(const std::string& worker_executable,
         const std::string& module_path, const std::string& game_path,
         const std::string& plugin_directory, const std::string& common_app_data,
-        const std::string& local_app_data, std::string& error);
+        const std::string& local_app_data, const std::string& log_file,
+        bool log_enabled, std::string& error);
     bool Request(uint32_t operation, const FileRecord* file,
         const std::string* path, CallbackResult& result);
     bool SimpleRequest(uint32_t operation, CallbackResult& result);

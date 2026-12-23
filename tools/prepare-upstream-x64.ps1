@@ -179,7 +179,8 @@ $newLegacyLoadAnchor = @'
         std::string workerError;
         auto legacyWorker = modloader::vcs_legacy_plugin::LegacyPluginWorker::Start(
             workerPath, fullPluginPath, this->gamePath, pluginDirectory,
-            this->commonAppDataPath, this->localAppDataPath, workerError);
+            this->commonAppDataPath, this->localAppDataPath,
+            this->modloaderPath + "modloader.log", this->bEnableLog, workerError);
         if (!legacyWorker) {
             Log("Warning: Could not host original x86 plugin \"%s\": %s",
                 modulename, workerError.c_str());

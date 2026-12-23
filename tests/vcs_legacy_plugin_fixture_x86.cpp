@@ -9,7 +9,9 @@ const uint64_t kExpectedBehaviour = 0x1122334455667788ull;
 const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
 int OnStartup(modloader_plugin_t* data) {
-    return (!data || !data->loader || !data->loader->gamepath) ? 1 : 0;
+    if (!data || !data->loader || !data->loader->gamepath) return 1;
+    if (data->loader->Log) data->loader->Log("legacy x86 fixture startup log marker");
+    return 0;
 }
 int OnShutdown(modloader_plugin_t*) { return 0; }
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {

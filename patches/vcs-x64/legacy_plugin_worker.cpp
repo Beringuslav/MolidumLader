@@ -77,10 +77,11 @@ std::shared_ptr<LegacyPluginWorker> LegacyPluginWorker::Start(
     const std::string& worker_executable, const std::string& module_path,
     const std::string& game_path, const std::string& plugin_directory,
     const std::string& common_app_data, const std::string& local_app_data,
-    std::string& error) {
+    const std::string& log_file, bool log_enabled, std::string& error) {
     std::shared_ptr<LegacyPluginWorker> worker(new LegacyPluginWorker());
     if (!worker->Launch(worker_executable, module_path, game_path,
-            plugin_directory, common_app_data, local_app_data, error))
+            plugin_directory, common_app_data, local_app_data, log_file,
+            log_enabled, error))
         return {};
     return worker;
 }
@@ -92,7 +93,8 @@ LegacyPluginWorker::~LegacyPluginWorker() {
 bool LegacyPluginWorker::Launch(const std::string& worker_executable,
     const std::string& module_path, const std::string& game_path,
     const std::string& plugin_directory, const std::string& common_app_data,
-    const std::string& local_app_data, std::string& error) {
+    const std::string& local_app_data, const std::string& log_file,
+    bool log_enabled, std::string& error) {
     const std::string worker = FullPath(worker_executable);
     const std::string module = FullPath(module_path);
     const std::string game = FullPath(game_path);
@@ -116,7 +118,9 @@ bool LegacyPluginWorker::Launch(const std::string& worker_executable,
         " --module " + QuoteArgument(module) + " --game-root " + QuoteArgument(game) +
         " --plugin-dir " + QuoteArgument(plugin_dir) +
         " --common-app-data " + QuoteArgument(common_app_data) +
-        " --local-app-data " + QuoteArgument(local_app_data);
+        " --local-app-data " + QuoteArgument(local_app_data) +
+        " --log-file " + QuoteArgument(log_file) +
+        " --log-enabled " + (log_enabled ? "1" : "0");
     std::vector<char> mutable_command(command.begin(), command.end());
     mutable_command.push_back('\0');
     STARTUPINFOA startup{};

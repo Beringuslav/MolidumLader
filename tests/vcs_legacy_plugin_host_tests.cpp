@@ -4,6 +4,7 @@
 #include "legacy_plugin_worker.hpp"
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 using namespace modloader;
@@ -22,9 +23,11 @@ int main(int argc, char** argv) {
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
         return 1;
 
+    const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";
+    DeleteFileA(logPath.c_str());
     std::string error;
     std::shared_ptr<LegacyPluginWorker> worker = LegacyPluginWorker::Start(
-        argv[1], argv[2], cwd, cwd, "", "", error);
+        argv[1], argv[2], cwd, cwd, "", "", logPath, true, error);
     if (!Check(static_cast<bool>(worker), error.empty() ? "worker failed to start" : error.c_str()))
         return 1;
 
@@ -111,6 +114,14 @@ int main(int argc, char** argv) {
 
     LegacyPluginWorker::Unbind(&proxy);
     worker.reset();
+
+    std::ifstream logFile(logPath.c_str(), std::ios::binary);
+    const std::string logContents((std::istreambuf_iterator<char>(logFile)),
+        std::istreambuf_iterator<char>());
+    okay = Check(logContents.find("legacy x86 fixture startup log marker") != std::string::npos,
+        "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
+    DeleteFileA(logPath.c_str());
+
     if (okay) std::puts("original Mod Loader x86 plugin worker integration tests passed");
     return okay ? 0 : 1;
 }

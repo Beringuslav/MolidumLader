@@ -16,6 +16,8 @@ using namespace modloader::vcs_legacy_plugin;
 
 namespace {
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
+HANDLE g_log_file = INVALID_HANDLE_VALUE;
+bool g_log_enabled = false;
 HMODULE g_module = nullptr;
 modloader_t g_loader{};
 modloader_plugin_t g_plugin{};
@@ -46,12 +48,26 @@ bool WriteExact(const void* data, DWORD size) {
     }
     return true;
 }
+void AppendWorkerLogLine(const char* message) {
+    if (!g_log_enabled || g_log_file == INVALID_HANDLE_VALUE || !message) return;
+    const DWORD length = static_cast<DWORD>(std::strlen(message));
+    OVERLAPPED lock{};
+    if (!LockFileEx(g_log_file, LOCKFILE_EXCLUSIVE_LOCK, 0,
+            MAXDWORD, MAXDWORD, &lock))
+        return;
+    DWORD written = 0;
+    WriteFile(g_log_file, message, length, &written, nullptr);
+    static const char newline[] = "\r\n";
+    WriteFile(g_log_file, newline, sizeof(newline) - 1, &written, nullptr);
+    UnlockFileEx(g_log_file, 0, MAXDWORD, MAXDWORD, &lock);
+}
 void WorkerVLog(const char* format, va_list args) {
     char buffer[2048]{};
     _vsnprintf_s(buffer, sizeof(buffer), _TRUNCATE, format ? format : "(null)", args);
     OutputDebugStringA("[MolidumLader legacy x86 plugin] ");
     OutputDebugStringA(buffer);
     OutputDebugStringA("\n");
+    AppendWorkerLogLine(buffer);
 }
 void WorkerLog(const char* format, ...) {
     va_list args;
@@ -68,6 +84,7 @@ void WorkerError(const char* format, ...) {
     OutputDebugStringA("[MolidumLader legacy x86 plugin error] ");
     OutputDebugStringA(buffer);
     OutputDebugStringA("\n");
+    MessageBoxA(nullptr, buffer, "Mod Loader", MB_ICONERROR | MB_OK);
 }
 modloader_shdata_t* WorkerCreateSharedData(const char* name) {
     if (!name || !*name) return nullptr;
@@ -260,7 +277,8 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
 }
 int Run(const std::string& pipe_name, const std::string& module_path,
         const std::string& game_root, const std::string& plugin_directory,
-        const std::string& common_app_data, const std::string& local_app_data) {
+        const std::string& common_app_data, const std::string& local_app_data,
+        const std::string& log_file, bool log_enabled) {
     if (pipe_name.empty() || module_path.empty() || game_root.empty() ||
         plugin_directory.empty()) return 2;
     if (!SetCurrentDirectoryA(plugin_directory.c_str())) return 3;
@@ -286,6 +304,17 @@ int Run(const std::string& pipe_name, const std::string& module_path,
     if (minor < 2 || major > MODLOADER_VERSION_MAJOR ||
         (major == MODLOADER_VERSION_MAJOR && minor > MODLOADER_VERSION_MINOR))
         return 7;
+
+    g_log_enabled = log_enabled && !log_file.empty();
+    if (g_log_enabled) {
+        g_log_file = CreateFileA(log_file.c_str(), FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (g_log_file == INVALID_HANDLE_VALUE) {
+            OutputDebugStringA("[MolidumLader legacy x86 plugin] Could not open Mod Loader log file.\n");
+            g_log_enabled = false;
+        }
+    }
 
     g_loader.gamepath = game_root.c_str();
     g_loader.commonappdata = common_app_data.c_str();
@@ -335,6 +364,10 @@ int Run(const std::string& pipe_name, const std::string& module_path,
         g_plugin.OnShutdown(&g_plugin);
     if (g_module) FreeLibrary(g_module);
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
+    if (g_log_file != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_log_file);
+        g_log_file = INVALID_HANDLE_VALUE;
+    }
     return 0;
 }
 } // namespace
@@ -344,7 +377,8 @@ int main() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 1;
     std::string pipe_name, module_path, game_root, plugin_directory;
-    std::string common_app_data, local_app_data;
+    std::string common_app_data, local_app_data, log_file;
+    bool log_enabled = false;
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring key = argv[i];
         if (key == L"--pipe") pipe_name = WideToAnsi(argv[++i]);
@@ -353,8 +387,10 @@ int main() {
         else if (key == L"--plugin-dir") plugin_directory = WideToAnsi(argv[++i]);
         else if (key == L"--common-app-data") common_app_data = WideToAnsi(argv[++i]);
         else if (key == L"--local-app-data") local_app_data = WideToAnsi(argv[++i]);
+        else if (key == L"--log-file") log_file = WideToAnsi(argv[++i]);
+        else if (key == L"--log-enabled") log_enabled = (argv[++i] == std::wstring(L"1"));
     }
     LocalFree(argv);
     return Run(pipe_name, module_path, game_root, plugin_directory,
-        common_app_data, local_app_data);
+        common_app_data, local_app_data, log_file, log_enabled);
 }

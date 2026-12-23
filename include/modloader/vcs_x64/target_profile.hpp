@@ -157,6 +157,9 @@ inline bool FindUniquePattern(
     return true;
 }
 
+inline bool RvaRangeValid(
+    std::uint32_t rva, std::size_t size, std::uint32_t image_size);
+
 inline bool HasRuntimeFunction(
     const std::uint8_t* base,
     const IMAGE_NT_HEADERS64* nt,

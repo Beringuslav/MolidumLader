@@ -1280,6 +1280,82 @@ void TestDynamicDependencyDllPathContext(
     RemoveDirectoryA(root.c_str());
 }
 
+void TestFailedModuleReleaseRetainsLivePathContext(
+    const char* dependency_fixture_source) {
+    Require(dependency_fixture_source && dependency_fixture_source[0],
+        "The failed-release dependency fixture path was not supplied.");
+    Require(PinStdVcsasiUntilProcessExit(),
+        "The VCS ASI host could not be pinned for the failed-release retention test.");
+
+    char absolute_path[MAX_PATH] = {};
+    Require(GetFullPathNameA(dependency_fixture_source, MAX_PATH,
+                absolute_path, nullptr) != 0,
+        "Could not resolve the failed-release dependency fixture path.");
+
+    char temp_path[MAX_PATH] = {};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0,
+        "Could not obtain a temporary directory for the failed-release fixture.");
+    std::string marker_path = std::string(temp_path) +
+        "vcsasi-failed-release-" + std::to_string(GetCurrentProcessId()) +
+        ".marker";
+    DeleteFileA(marker_path.c_str());
+    Require(SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH",
+                marker_path.c_str()) != FALSE,
+        "Could not configure the failed-release DllMain marker.");
+    HMODULE module = LoadLibraryA(absolute_path);
+    SetEnvironmentVariableA("VCSASI_DLLMAIN_MARKER_PATH", nullptr);
+    Require(module != nullptr &&
+        GetFileAttributesA(marker_path.c_str()) != INVALID_FILE_ATTRIBUTES,
+        "The failed-release dependency fixture did not load and execute DllMain.");
+
+    auto* context = new ModulePathContext();
+    context->module = module;
+    context->module_name = LowerAscii(GetFileName(absolute_path));
+    context->game_root = GetParentDirectory(absolute_path);
+    context->translation_directory = context->game_root;
+    std::wstring root_wide;
+    std::wstring module_wide;
+    Require(vcsml_module_path::ToWide(context->game_root, root_wide) &&
+        vcsml_module_path::FullPathW(root_wide, context->game_root_wide) &&
+        vcsml_module_path::ToWide(absolute_path, module_wide) &&
+        vcsml_module_path::FullPathW(module_wide, context->full_path_wide),
+        "Could not normalize the failed-release path context.");
+    RegisterModulePathContext(context);
+
+    FARPROC probe = GetProcAddress(module, "VcsasiWriteRuntimeMarker");
+    Require(probe != nullptr &&
+        FindModulePathContext(reinterpret_cast<const void*>(probe)) == context,
+        "The loaded dependency was not associated with its registered path context.");
+
+    const std::size_t previous_orphan_count =
+        g_orphaned_module_path_contexts.size();
+    LoadedModule failed_release{
+        "failed-release-retention-test", module, context, false, false};
+    bool keep_process_resident = false;
+    HandleFailedLoadedModuleRelease(failed_release, keep_process_resident);
+    Require(keep_process_resident && failed_release.path_context == nullptr &&
+        failed_release.handle == nullptr,
+        "A failed release did not transfer ownership to the retained path-context registry.");
+    Require(g_orphaned_module_path_contexts.size() == previous_orphan_count + 1,
+        "The live path context was not retained as an orphan after failed release.");
+    Require(FindModulePathContext(reinterpret_cast<const void*>(probe)) == context,
+        "The retained path context was unregistered while its module remained loaded.");
+
+    Require(FreeLibrary(module) != FALSE,
+        "Could not release the failed-release fixture after verifying retention.");
+    PruneOrphanedModulePathContexts();
+    Require(g_orphaned_module_path_contexts.size() == previous_orphan_count,
+        "The retained path context was not pruned after its module unloaded.");
+    AcquireSRWLockShared(&g_module_path_context_lock);
+    const bool context_still_registered = std::find(
+        g_module_path_contexts.begin(), g_module_path_contexts.end(), context) !=
+        g_module_path_contexts.end();
+    ReleaseSRWLockShared(&g_module_path_context_lock);
+    Require(!context_still_registered,
+        "The failed-release path context remained registered after its module unloaded.");
+    DeleteFileA(marker_path.c_str());
+}
+
 void TestSharedDependencyPathContextSurvivesFirstOwnerUnload(
     const char* parent_fixture_source, const char* dependency_fixture_source) {
     Require(parent_fixture_source && dependency_fixture_source,
@@ -3673,6 +3749,8 @@ int main(int argc, char** argv) {
         TestDynamicDependencyDllPathContext(argv[1], argv[2]);
         std::cout << "[native module tests] TestSharedDependencyPathContextSurvivesFirstOwnerUnload(argv[1], argv[2]);" << std::endl;
         TestSharedDependencyPathContextSurvivesFirstOwnerUnload(argv[1], argv[2]);
+        std::cout << "[native module tests] TestFailedModuleReleaseRetainsLivePathContext(argv[2]);" << std::endl;
+        TestFailedModuleReleaseRetainsLivePathContext(argv[2]);
         std::cout << "[native module tests] TestInstallAndUninstallNativeModule(argv[1], argv[2]);" << std::endl;
         TestInstallAndUninstallNativeModule(argv[1], argv[2]);
         std::cout << "[native module tests] TestBridgeResponseWritesSerializeAndRetryBackpressure();" << std::endl;

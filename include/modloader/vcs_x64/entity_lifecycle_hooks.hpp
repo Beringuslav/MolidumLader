@@ -29,13 +29,13 @@ public:
     EntityLifecycleHooks& operator=(const EntityLifecycleHooks&) = delete;
 
     bool Install(const TargetProfile& profile) {
-        if (IsInstalled() || ActiveHooks() ||
+        if (IsInstalled() || GetActiveHooks() ||
             !profile.module || !profile.base || !profile.image_size ||
             !profile.entity_constructor || !profile.entity_destructor)
             return false;
 
         profile_ = profile;
-        ActiveHooks() = this;
+        SetActiveHooks(this);
         static const std::uint8_t expected_prologue[14] = {
             0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x57,
             0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00
@@ -50,7 +50,7 @@ public:
             if (constructor_hook_.installed || constructor_hook_.cleanup_pending)
                 RemoveInlineHook(constructor_hook_);
             if (!constructor_hook_.installed &&
-                !constructor_hook_.cleanup_pending) ActiveHooks() = nullptr;
+                !constructor_hook_.cleanup_pending) ClearActiveHooks(this);
             return false;
         }
         if (!InstallInlineHook(
@@ -141,7 +141,7 @@ public:
             constructor_hook_.installed || constructor_hook_.cleanup_pending;
         if (!any_hook_remains) {
             installed_ = false;
-            if (ActiveHooks() == this) ActiveHooks() = nullptr;
+            if (GetActiveHooks() == this) ClearActiveHooks(this);
             patch_count_ = 0;
         }
         return success && !any_hook_remains;
@@ -176,9 +176,24 @@ private:
         bool protection_restored = true;
     };
 
-    static EntityLifecycleHooks*& ActiveHooks() {
-        static EntityLifecycleHooks* hooks = nullptr;
-        return hooks;
+    static PVOID volatile* ActiveHooksStorage() {
+        static PVOID volatile hooks = nullptr;
+        return &hooks;
+    }
+
+    static EntityLifecycleHooks* GetActiveHooks() {
+        return static_cast<EntityLifecycleHooks*>(
+            InterlockedCompareExchangePointer(
+                ActiveHooksStorage(), nullptr, nullptr));
+    }
+
+    static void SetActiveHooks(EntityLifecycleHooks* hooks) {
+        InterlockedExchangePointer(ActiveHooksStorage(), hooks);
+    }
+
+    static void ClearActiveHooks(EntityLifecycleHooks* expected) {
+        InterlockedCompareExchangePointer(
+            ActiveHooksStorage(), nullptr, expected);
     }
 
     static PVOID volatile* OriginalDeletingDestructorTargets() {
@@ -251,7 +266,7 @@ private:
     template <std::size_t Index>
     static void* DeletingDestructorDetour(
         void* object, unsigned int flags) {
-        EntityLifecycleHooks* self = ActiveHooks();
+        EntityLifecycleHooks* self = GetActiveHooks();
         if (self && object)
             self->registry_.Unregister(object);
 
@@ -340,7 +355,7 @@ private:
     }
 
     static void* EntityConstructorDetour(void* object) {
-        EntityLifecycleHooks* self = ActiveHooks();
+        EntityLifecycleHooks* self = GetActiveHooks();
         if (!self) return object;
         const auto original = reinterpret_cast<EntityConstructor>(
             self->constructor_hook_.trampoline);
@@ -351,7 +366,7 @@ private:
     }
 
     static void* EntityDestructorBodyDetour(void* object) {
-        EntityLifecycleHooks* self = ActiveHooks();
+        EntityLifecycleHooks* self = GetActiveHooks();
         if (!self) return object;
         self->registry_.Unregister(object);
         const auto original = reinterpret_cast<EntityDestructor>(

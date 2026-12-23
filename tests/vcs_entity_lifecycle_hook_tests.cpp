@@ -1,6 +1,8 @@
 #include <Windows.h>
 #include <cstdint>
 #include <cstdlib>
+#include <atomic>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 
@@ -8,6 +10,15 @@
 
 namespace modloader { namespace vcs_x64 {
 struct EntityLifecycleHooksTestAccess {
+    static void SetActiveHooks(EntityLifecycleHooks* hooks) {
+        EntityLifecycleHooks::SetActiveHooks(hooks);
+    }
+    static EntityLifecycleHooks* GetActiveHooks() {
+        return EntityLifecycleHooks::GetActiveHooks();
+    }
+    static void ClearActiveHooks(EntityLifecycleHooks* expected) {
+        EntityLifecycleHooks::ClearActiveHooks(expected);
+    }
     static void SetOriginalDeletingDestructorTarget(
         std::size_t index, void* target) {
         EntityLifecycleHooks::SetOriginalDeletingDestructorTarget(index, target);
@@ -223,6 +234,31 @@ int main() {
 
     EntityRegistry registry;
     EntityLifecycleHooks hooks(registry, &TestVirtualProtect);
+    EntityLifecycleHooks alternate_hooks(registry, &TestVirtualProtect);
+    std::atomic<bool> publication_done(false);
+    std::atomic<bool> invalid_publication(false);
+    std::thread publisher([&]() {
+        for (std::uint32_t i = 0; i < 100000; ++i) {
+            EntityLifecycleHooksTestAccess::SetActiveHooks(
+                (i & 1u) ? &hooks : &alternate_hooks);
+        }
+        EntityLifecycleHooksTestAccess::ClearActiveHooks(&hooks);
+        EntityLifecycleHooksTestAccess::ClearActiveHooks(&alternate_hooks);
+        publication_done.store(true, std::memory_order_release);
+    });
+    std::thread observer([&]() {
+        while (!publication_done.load(std::memory_order_acquire)) {
+            EntityLifecycleHooks* observed =
+                EntityLifecycleHooksTestAccess::GetActiveHooks();
+            if (observed && observed != &hooks && observed != &alternate_hooks)
+                invalid_publication.store(true, std::memory_order_relaxed);
+        }
+    });
+    publisher.join();
+    observer.join();
+    Require(!invalid_publication.load(std::memory_order_relaxed));
+    Require(EntityLifecycleHooksTestAccess::GetActiveHooks() == nullptr);
+
     Require(!hooks.Install(profile));
     Require(!hooks.IsInstalled());
     Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));

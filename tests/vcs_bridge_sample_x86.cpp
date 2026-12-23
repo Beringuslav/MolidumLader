@@ -1764,36 +1764,35 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     }
 
     if (invoke_service_present) {
+        // The game can be at the main menu when the bridge initializes, so
+        // there may legitimately be no live entities yet. Validate the API's
+        // snapshot contract without assuming a fixed world population or
+        // specific model indices.
         VCSML_EntitySnapshotEntry entities[4]{};
         uint32_t entities_written = 0;
         uint32_t next_cursor = 0;
         if (!VCSML_EntityEnumerate(g_host, 0, 4, entities, 4,
                 &entities_written, &next_cursor) ||
-            entities_written != 2 || next_cursor != 0 ||
-            entities[0].handle == 0 || entities[1].handle == 0 ||
-            entities[0].handle == entities[1].handle)
+            entities_written > 4 || next_cursor != 0)
             return 165;
 
-        bool entity_seen = false;
-        bool vehicle_seen = false;
         for (uint32_t i = 0; i < entities_written; ++i) {
+            if (entities[i].handle == 0 ||
+                entities[i].kind == VCSML_ENTITY_KIND_UNKNOWN)
+                return 166;
+            for (uint32_t previous = 0; previous < i; ++previous) {
+                if (entities[previous].handle == entities[i].handle)
+                    return 166;
+            }
+
             VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
             int32_t entity_model_index = -1;
             if (!VCSML_EntityGetBasicInfo(g_host, entities[i].handle,
                     &entity_kind, &entity_model_index) ||
-                entity_kind != entities[i].kind)
+                entity_kind != entities[i].kind ||
+                entity_model_index < 0)
                 return 166;
-            if (entity_kind == VCSML_ENTITY_KIND_ENTITY &&
-                entity_model_index == 321 && !entity_seen) {
-                entity_seen = true;
-            } else if (entity_kind == VCSML_ENTITY_KIND_VEHICLE &&
-                entity_model_index == 654 && !vehicle_seen) {
-                vehicle_seen = true;
-            } else {
-                return 167;
-            }
         }
-        if (!entity_seen || !vehicle_seen) return 167;
         g_host->log("bridge sample completed x86 entity enumeration and generation-handle query RPC cycle");
     }
 

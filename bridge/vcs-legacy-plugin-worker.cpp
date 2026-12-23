@@ -259,7 +259,8 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     return result;
 }
 int Run(const std::string& pipe_name, const std::string& module_path,
-        const std::string& game_root, const std::string& plugin_directory) {
+        const std::string& game_root, const std::string& plugin_directory,
+        const std::string& common_app_data, const std::string& local_app_data) {
     if (pipe_name.empty() || module_path.empty() || game_root.empty() ||
         plugin_directory.empty()) return 2;
     if (!SetCurrentDirectoryA(plugin_directory.c_str())) return 3;
@@ -287,8 +288,8 @@ int Run(const std::string& pipe_name, const std::string& module_path,
         return 7;
 
     g_loader.gamepath = game_root.c_str();
-    g_loader.commonappdata = "";
-    g_loader.localappdata = "";
+    g_loader.commonappdata = common_app_data.c_str();
+    g_loader.localappdata = local_app_data.c_str();
     g_loader.Log = &WorkerLog;
     g_loader.vLog = &WorkerVLog;
     g_loader.Error = &WorkerError;
@@ -343,13 +344,17 @@ int main() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argv) return 1;
     std::string pipe_name, module_path, game_root, plugin_directory;
+    std::string common_app_data, local_app_data;
     for (int i = 1; i + 1 < argc; ++i) {
         const std::wstring key = argv[i];
         if (key == L"--pipe") pipe_name = WideToAnsi(argv[++i]);
         else if (key == L"--module") module_path = WideToAnsi(argv[++i]);
         else if (key == L"--game-root") game_root = WideToAnsi(argv[++i]);
         else if (key == L"--plugin-dir") plugin_directory = WideToAnsi(argv[++i]);
+        else if (key == L"--common-app-data") common_app_data = WideToAnsi(argv[++i]);
+        else if (key == L"--local-app-data") local_app_data = WideToAnsi(argv[++i]);
     }
     LocalFree(argv);
-    return Run(pipe_name, module_path, game_root, plugin_directory);
+    return Run(pipe_name, module_path, game_root, plugin_directory,
+        common_app_data, local_app_data);
 }

@@ -6,11 +6,32 @@
 
 #include <modloader/vcs_x64/entity_lifecycle_hooks.hpp>
 
+namespace modloader { namespace vcs_x64 {
+struct EntityLifecycleHooksTestAccess {
+    static void SetOriginalDeletingDestructorTarget(
+        std::size_t index, void* target) {
+        EntityLifecycleHooks::SetOriginalDeletingDestructorTarget(index, target);
+    }
+};
+}} // namespace modloader::vcs_x64
+
 namespace {
 
 alignas(4096) std::uint8_t g_test_code[4096]{};
 alignas(64) std::uintptr_t g_test_vtables[22][2]{};
 alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
+modloader::vcs_x64::EntityRegistry* g_lifecycle_registry = nullptr;
+volatile LONG g_original_destructor_called = 0;
+volatile LONG g_active_count_during_original = -1;
+
+void* TestOriginalDeletingDestructor(void* object, unsigned int flags) {
+    (void)flags;
+    InterlockedExchange(&g_active_count_during_original,
+        static_cast<LONG>(g_lifecycle_registry
+            ? g_lifecycle_registry->ActiveCount() : -1));
+    InterlockedIncrement(&g_original_destructor_called);
+    return object;
+}
 
 BOOL WINAPI TestVirtualProtect(
     LPVOID address, SIZE_T size, DWORD protection, PDWORD old_protection) {
@@ -180,6 +201,31 @@ int main() {
     Require(!AllDerivedVtableSlotsEqual(thunk));
     Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));
 
+    using TestDeletingDestructor = void*(*)(void*, unsigned int);
+    const auto deleting_destructor =
+        reinterpret_cast<TestDeletingDestructor>(g_test_vtables[1][1]);
+    g_lifecycle_registry = &registry;
+    EntityLifecycleHooksTestAccess::SetOriginalDeletingDestructorTarget(
+        1, reinterpret_cast<void*>(&TestOriginalDeletingDestructor));
+    alignas(std::uintptr_t) std::uint8_t test_entity[0x80]{};
+    const std::uintptr_t building_vtable = profile.building_vtable;
+    std::memcpy(test_entity, &building_vtable, sizeof(building_vtable));
+    const std::int16_t test_model_index = 123;
+    std::memcpy(test_entity + kCEntityModelIndexOffset,
+        &test_model_index, sizeof(test_model_index));
+    const DWORD render_thread = GetCurrentThreadId();
+    Require(registry.RegisterPending(test_entity, render_thread));
+    Require(registry.FinalizePending(profile, render_thread) == 1);
+    Require(registry.ActiveCount() == 1);
+    InterlockedExchange(&g_original_destructor_called, 0);
+    InterlockedExchange(&g_active_count_during_original, -1);
+    Require(deleting_destructor(test_entity, 0) == test_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_destructor_called, 0, 0) == 1);
+    Require(InterlockedCompareExchange(
+        &g_active_count_during_original, -1, -1) == 0);
+    Require(registry.ActiveCount() == 0);
+
     // A failed protection restore must remain tracked even after the slot
     // itself has been restored. A second Uninstall retries the protection.
     InterlockedExchange(&g_fail_next_vtable_protection_restore, 1);
@@ -189,6 +235,23 @@ int main() {
     Require(hooks.Uninstall());
     Require(!hooks.IsInstalled());
     Require(AllDerivedVtableSlotsEqual(thunk));
+
+    Require(registry.RegisterPending(test_entity, render_thread));
+    Require(registry.FinalizePending(profile, render_thread) == 1);
+    Require(registry.ActiveCount() == 1);
+    InterlockedExchange(&g_original_destructor_called, 0);
+    InterlockedExchange(&g_active_count_during_original, -1);
+    Require(deleting_destructor(test_entity, 0) == test_entity);
+    Require(InterlockedCompareExchange(
+        &g_original_destructor_called, 0, 0) == 1);
+    Require(InterlockedCompareExchange(
+        &g_active_count_during_original, -1, -1) == 1);
+    Require(registry.ActiveCount() == 1);
+    Require(registry.Unregister(test_entity));
+    EntityLifecycleHooksTestAccess::SetOriginalDeletingDestructorTarget(
+        1, reinterpret_cast<void*>(thunk));
+    g_lifecycle_registry = nullptr;
+
     Require(std::memcmp(g_test_code, kEntityPrologue,
         sizeof(kEntityPrologue)) == 0);
     Require(std::memcmp(g_test_code + 32, kEntityPrologue,

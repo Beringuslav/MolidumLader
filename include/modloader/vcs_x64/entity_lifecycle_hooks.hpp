@@ -11,7 +11,10 @@
 
 namespace modloader { namespace vcs_x64 {
 
+struct EntityLifecycleHooksTestAccess;
+
 class EntityLifecycleHooks {
+    friend struct EntityLifecycleHooksTestAccess;
 public:
     using VirtualProtectFunction =
         BOOL (WINAPI*)(LPVOID, SIZE_T, DWORD, PDWORD);
@@ -172,6 +175,24 @@ private:
         return hooks;
     }
 
+    static PVOID volatile* OriginalDeletingDestructorTargets() {
+        static PVOID volatile targets[kVtableCount]{};
+        return targets;
+    }
+
+    static void SetOriginalDeletingDestructorTarget(
+        std::size_t index, void* target) {
+        if (index >= kVtableCount) return;
+        InterlockedExchangePointer(
+            &OriginalDeletingDestructorTargets()[index], target);
+    }
+
+    static void* GetOriginalDeletingDestructorTarget(std::size_t index) {
+        if (index >= kVtableCount) return nullptr;
+        return InterlockedCompareExchangePointer(
+            &OriginalDeletingDestructorTargets()[index], nullptr, nullptr);
+    }
+
     bool IsExecutableTarget(void* address) const {
         if (!address) return false;
         const std::uintptr_t function =
@@ -225,10 +246,14 @@ private:
     static void* DeletingDestructorDetour(
         void* object, unsigned int flags) {
         EntityLifecycleHooks* self = ActiveHooks();
-        if (!self || !object) return object;
-        self->registry_.Unregister(object);
+        if (self && object)
+            self->registry_.Unregister(object);
+
+        // A thread may already have fetched this vtable detour when rollback
+        // restores the slot and clears ActiveHooks. Always forward to the
+        // original game function even when the hook owner is no longer active.
         const auto original = reinterpret_cast<DeletingDestructor>(
-            self->patches_[Index].original);
+            GetOriginalDeletingDestructorTarget(Index));
         return original ? original(object, flags) : object;
     }
 
@@ -271,6 +296,7 @@ private:
         if (!IsScalarDeletingDestructorThunk(original)) return false;
         void* detour = GetDeletingDestructorDetour(index);
         if (!detour) return false;
+        SetOriginalDeletingDestructorTarget(index, original);
 
         VtablePatch& patch = patches_[index];
         patch.vtable = vtable;

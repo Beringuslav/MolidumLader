@@ -222,7 +222,9 @@ void Loader::ModInformation::ScanFile(const std::string& relative_path, Status c
                                     ? filepath.length() : extension + 1;
     m.pos_filename = static_cast<uint8_t>(filename_offset);
     m.pos_filext = static_cast<uint8_t>(extension_offset);
-    m.hash = modloader::hash(filepath.data() + filename_offset);
+    // modloader::hash uses the 32-bit FNV-1a specialization for file IDs.
+    m.hash = static_cast<uint32_t>(
+        modloader::hash(filepath.data() + filename_offset));
     m._rsv1 = 0;
 
 #ifdef MODLOADER_VCS_X64

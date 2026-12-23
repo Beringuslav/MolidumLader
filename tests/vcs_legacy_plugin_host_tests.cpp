@@ -4,7 +4,8 @@
 #include "legacy_plugin_worker.hpp"
 #include <modloader/vcs_bridge/pe_image.hpp>
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
-#pragma warning(push)
+#include <modloader/vcs_x64/legacy_overlay_owner_registry.hpp>
+#pragma warning(push>
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
 #pragma warning(pop)
@@ -14,6 +15,9 @@
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <atomic>
+#include <condition_variable>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -248,6 +252,96 @@ bool Check(bool value, const char* message) {
     return value;
 }
 }
+bool TestLegacyOverlayOwnerRegistry() {
+    using namespace modloader::vcs_x64;
+    LegacyOverlayOwnerRegistry registry;
+    LegacyOverlayOwnerState first{};
+    if (!registry.WithActiveOwner(100, [&](const LegacyOverlayOwnerState& owner) {
+            first = owner;
+        }) || !first.owner_id || !first.generation)
+        return false;
+
+    LegacyOverlayOwnerState retired{};
+    if (!registry.Retire(100, retired) ||
+        retired.owner_id != first.owner_id ||
+        retired.generation != first.generation)
+        return false;
+    bool late_dispatch_ran = false;
+    if (registry.WithActiveOwner(100, [&](const LegacyOverlayOwnerState&) {
+            late_dispatch_ran = true;
+        }) || late_dispatch_ran)
+        return false;
+
+    // Unloading a plugin before it creates any overlay must still install a
+    // tombstone, preventing a delayed first service call from creating one.
+    LegacyOverlayOwnerState unused{};
+    if (registry.Retire(101, unused))
+        return false;
+    if (registry.WithActiveOwner(101, [&](const LegacyOverlayOwnerState&) {
+            late_dispatch_ran = true;
+        }) || late_dispatch_ran)
+        return false;
+
+    LegacyOverlayOwnerRegistry concurrent_registry;
+    std::mutex gate_mutex;
+    std::condition_variable gate_changed;
+    bool dispatch_entered = false;
+    bool allow_dispatch_to_finish = false;
+    std::atomic<bool> retire_started(false);
+    std::atomic<bool> retire_completed(false);
+    std::atomic<bool> service_succeeded(false);
+    LegacyOverlayOwnerState concurrent_owner{};
+    LegacyOverlayOwnerState concurrent_retired{};
+
+    std::thread service_thread([&]() {
+        const bool ok = concurrent_registry.WithActiveOwner(
+            200, [&](const LegacyOverlayOwnerState& owner) {
+                concurrent_owner = owner;
+                std::unique_lock<std::mutex> lock(gate_mutex);
+                dispatch_entered = true;
+                gate_changed.notify_all();
+                gate_changed.wait(lock, [&]() {
+                    return allow_dispatch_to_finish;
+                });
+            });
+        service_succeeded.store(ok, std::memory_order_release);
+    });
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        gate_changed.wait(lock, [&]() { return dispatch_entered; });
+    }
+    std::thread retire_thread([&]() {
+        retire_started.store(true, std::memory_order_release);
+        const bool retired_ok = concurrent_registry.Retire(
+            200, concurrent_retired);
+        retire_completed.store(retired_ok, std::memory_order_release);
+    });
+    while (!retire_started.load(std::memory_order_acquire))
+        std::this_thread::yield();
+    // Give the unload thread time to reach Retire(); it must wait for the
+    // active service callback to release the registry lock.
+    Sleep(20);
+    const bool cleanup_waited = !retire_completed.load(std::memory_order_acquire);
+    {
+        std::lock_guard<std::mutex> lock(gate_mutex);
+        allow_dispatch_to_finish = true;
+    }
+    gate_changed.notify_all();
+    service_thread.join();
+    retire_thread.join();
+
+    if (!cleanup_waited || !service_succeeded.load(std::memory_order_acquire) ||
+        !retire_completed.load(std::memory_order_acquire) ||
+        !concurrent_owner.owner_id ||
+        concurrent_retired.owner_id != concurrent_owner.owner_id)
+        return false;
+    if (concurrent_registry.WithActiveOwner(200,
+            [&](const LegacyOverlayOwnerState&) { late_dispatch_ran = true; }) ||
+        late_dispatch_ran)
+        return false;
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (!Check(argc == 8, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL and adapter dependency DLL"))
         return 1;
@@ -346,7 +440,9 @@ int main(int argc, char** argv) {
         return 1;
 
     const LegacyPluginWorker::PluginInfo& info = worker->GetInfo();
-    bool okay = Check(info.priority == 37, "plugin priority mismatch") &&
+    bool okay = Check(TestLegacyOverlayOwnerRegistry(),
+        "legacy overlay owner registry did not serialize service calls and unload") &&
+        Check(info.priority == 37, "plugin priority mismatch") &&
         Check(info.major == MODLOADER_VERSION_MAJOR && info.minor == MODLOADER_VERSION_MINOR,
             "plugin version mismatch") &&
         Check(info.version == "1.2.3", "plugin version string mismatch") &&

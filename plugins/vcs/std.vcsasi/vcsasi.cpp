@@ -28,6 +28,7 @@
 #include <modloader/vcs_x64/overlay_draw_list_store.hpp>
 #include <modloader/vcs_x64/overlay_texture_store.hpp>
 #include <modloader/vcs_x64/overlay_d3d9_renderer.hpp>
+#include <modloader/vcs_x64/legacy_overlay_owner_registry.hpp>
 #include <d3d9.h>
 
 static_assert(VCSML_ENTITY_KIND_ENTITY ==
@@ -208,16 +209,9 @@ modloader::vcs_x64::overlay::D3D9OverlayRenderer g_overlay_renderer;
 modloader::vcs_x64::overlay::InputEventQueue g_overlay_input_queue;
 modloader::vcs_x64::overlay::InputRouter g_overlay_input_router(
     g_overlay_registry, g_overlay_input_queue);
-volatile LONG64 g_overlay_owner_counter = 0;
-struct LegacyOverlayOwnerState {
-    uint64_t owner_id = 0;
-    uint32_t generation = 0;
-    // A tombstone prevents late calls from plugin-created threads from
-    // recreating resources after the worker has announced plugin unload.
-    bool retired = false;
-};
-SRWLOCK g_legacy_overlay_owners_lock = SRWLOCK_INIT;
-std::unordered_map<uint64_t, LegacyOverlayOwnerState> g_legacy_overlay_owners;
+using LegacyOverlayOwnerState =
+    modloader::vcs_x64::LegacyOverlayOwnerState;
+modloader::vcs_x64::LegacyOverlayOwnerRegistry g_legacy_overlay_owners;
 const VCSML_LegacyHostRegistryAPI* g_legacy_host_registry = nullptr;
 bool g_legacy_host_services_registered = false;
 modloader::vcs_x64::overlay::WindowInputSubclass g_overlay_window_subclass(
@@ -6069,54 +6063,10 @@ const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
     return nullptr;
 }
 
-bool GetOrCreateLegacyOverlayOwnerLocked(
-    uint64_t plugin_id, LegacyOverlayOwnerState& output) {
-    output = LegacyOverlayOwnerState{};
-    if (!plugin_id) return false;
-    const auto found = g_legacy_overlay_owners.find(plugin_id);
-    if (found != g_legacy_overlay_owners.end()) {
-        if (found->second.retired) return false;
-        output = found->second;
-        return output.owner_id != 0 && output.generation != 0;
-    }
-
-    LegacyOverlayOwnerState owner{};
-    owner.owner_id = static_cast<uint64_t>(
-        InterlockedIncrement64(&g_overlay_owner_counter));
-    owner.generation = 1;
-    bool inserted = false;
-    try {
-        inserted = g_legacy_overlay_owners.emplace(plugin_id, owner).second;
-    } catch (...) {
-        inserted = false;
-    }
-    if (inserted) output = owner;
-    return inserted;
-}
-
 void RemoveLegacyOverlayOwner(uint64_t plugin_id) {
-    if (!plugin_id) return;
     LegacyOverlayOwnerState owner{};
-    AcquireSRWLockExclusive(&g_legacy_overlay_owners_lock);
-    auto found = g_legacy_overlay_owners.find(plugin_id);
-    if (found != g_legacy_overlay_owners.end()) {
-        if (!found->second.retired) {
-            owner = found->second;
-            found->second.retired = true;
-        }
-    } else {
-        // Record unload even if the plugin never created an overlay owner.
-        // A delayed call from one of its threads must not create one later.
-        LegacyOverlayOwnerState tombstone{};
-        tombstone.retired = true;
-        try {
-            g_legacy_overlay_owners.emplace(plugin_id, tombstone);
-        } catch (...) {
-            // Resource cleanup is still attempted when an owner existed.
-        }
-    }
-    ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
-    if (!owner.owner_id || !owner.generation) return;
+    if (!g_legacy_overlay_owners.Retire(plugin_id, owner))
+        return;
 
     OverlayServiceLock service_lock;
     g_overlay_draw_list_store.ClearOwner(owner.owner_id, owner.generation);
@@ -6160,30 +6110,26 @@ uint32_t __cdecl LegacyOverlayHostService(
             bridge_service_id, input, input_size))
         return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
 
-    // Serialize owner lookup and service dispatch against unload. The
-    // owner lock remains held while the descriptor runs; unload marks the
-    // owner retired under the same lock before reclaiming its resources.
-    AcquireSRWLockExclusive(&g_legacy_overlay_owners_lock);
-    LegacyOverlayOwnerState owner{};
-    if (!GetOrCreateLegacyOverlayOwnerLocked(plugin_id, owner)) {
-        ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
-        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
-    }
-
-    BridgeWorker worker{};
-    worker.overlay_owner_id = owner.owner_id;
-    worker.overlay_owner_generation = owner.generation;
+    // Dispatch under the owner registry lock. Retire() uses the same lock,
+    // so an in-flight operation finishes before cleanup and no late operation
+    // can recreate the owner after unload.
     std::vector<unsigned char> result;
     uint32_t rpc_status = vcsml_bridge::rpc::StatusSuccess;
     bool handled = false;
+    bool dispatched = false;
     try {
-        handled = descriptor->handler(
-            &worker, input, input_size, result, rpc_status);
+        dispatched = g_legacy_overlay_owners.WithActiveOwner(
+            plugin_id, [&](const LegacyOverlayOwnerState& owner) {
+                BridgeWorker worker{};
+                worker.overlay_owner_id = owner.owner_id;
+                worker.overlay_owner_generation = owner.generation;
+                handled = descriptor->handler(
+                    &worker, input, input_size, result, rpc_status);
+            });
     } catch (...) {
-        ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
         return VCSML_LEGACY_HOST_SERVICE_FAILED;
     }
-    ReleaseSRWLockExclusive(&g_legacy_overlay_owners_lock);
+    if (!dispatched) return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
     if (!handled) return VCSML_LEGACY_HOST_SERVICE_FAILED;
     if (rpc_status != vcsml_bridge::rpc::StatusSuccess) {
         if (rpc_status == vcsml_bridge::rpc::StatusInvalidArgument ||

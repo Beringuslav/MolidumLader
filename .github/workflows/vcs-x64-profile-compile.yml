@@ -124,15 +124,27 @@ jobs:
           $imguiRoot = Join-Path $env:RUNNER_TEMP "imgui-v1.91.9b"
           New-Item -ItemType Directory -Force -Path $imguiRoot | Out-Null
           $imguiCommit = "f5befd2d29e66809cd1110a152e375a7f1981f06"
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ocornut/imgui/$imguiCommit/imgui.h" -OutFile (Join-Path $imguiRoot "imgui.h")
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ocornut/imgui/$imguiCommit/imconfig.h" -OutFile (Join-Path $imguiRoot "imconfig.h")
-          if (!(Test-Path (Join-Path $imguiRoot "imgui.h")) -or !(Test-Path (Join-Path $imguiRoot "imconfig.h"))) { throw "Pinned upstream Dear ImGui headers were not downloaded." }
+          $imguiFiles = @("imgui.h", "imconfig.h", "imgui_internal.h", "imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imstb_rectpack.h", "imstb_textedit.h", "imstb_truetype.h")
+          foreach ($file in $imguiFiles) {
+            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ocornut/imgui/$imguiCommit/$file" -OutFile (Join-Path $imguiRoot $file)
+          }
+          foreach ($file in $imguiFiles) {
+            if (!(Test-Path (Join-Path $imguiRoot $file))) { throw "Pinned upstream Dear ImGui file $file was not downloaded." }
+          }
       - name: Compile adapter against upstream Dear ImGui 1.91.9b headers (x64)
         shell: pwsh
         run: |
           $imguiRoot = Join-Path $env:RUNNER_TEMP "imgui-v1.91.9b"
           cl /c /nologo /std:c++14 /EHsc /W4 /WX tests\vcs_imgui_upstream_header_compile_tests.cpp /I include /I $imguiRoot /Fo:build\vcs_imgui_upstream_header_compile_x64.obj
           if ($LASTEXITCODE -ne 0) { throw "x64 upstream Dear ImGui adapter compile test failed." }
+      - name: Build and run real Dear ImGui 1.91.9b draw-data integration test (x64)
+        shell: pwsh
+        run: |
+          $imguiRoot = Join-Path $env:RUNNER_TEMP "imgui-v1.91.9b"
+          cl /nologo /std:c++14 /EHsc /W0 tests\vcs_imgui_real_draw_data_integration_tests.cpp $imguiRoot\imgui.cpp $imguiRoot\imgui_draw.cpp $imguiRoot\imgui_tables.cpp $imguiRoot\imgui_widgets.cpp /I include /I $imguiRoot /link /OUT:build\vcs_imgui_real_draw_data_integration_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 real Dear ImGui integration test compilation failed." }
+          build\vcs_imgui_real_draw_data_integration_tests_x64.exe
+          if ($LASTEXITCODE -ne 0) { throw "x64 real Dear ImGui integration test failed." }
       - name: Build and run VCS ImGui draw-data adapter tests (x64)
         shell: pwsh
         run: |

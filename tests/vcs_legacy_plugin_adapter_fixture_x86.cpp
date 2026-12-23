@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <cstring>
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
 
 namespace {

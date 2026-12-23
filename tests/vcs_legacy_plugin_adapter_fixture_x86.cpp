@@ -1,9 +1,13 @@
 #include <windows.h>
 #include <cstring>
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
+#include <modloader/vcs_bridge/legacy_overlay_api.hpp>
+#include <map>
 
 namespace {
 const VCSML_LegacyHostAPI* g_host_api = nullptr;
+const VCSML_BridgeHostAPI* g_overlay_host_api = nullptr;
+std::map<uint64_t, VCSML_OverlayHandle> g_plugin_overlay_handles;
 }
 
 extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
@@ -23,14 +27,19 @@ extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
     if (!dependency_value || dependency_value() != 0xA1B2C3D4u)
         return 1;
     g_host_api = host_api;
-    return 0;
+    g_overlay_host_api = VCSML_LegacyOverlayBindHostAPI(host_api);
+    return g_overlay_host_api ? 0 : 1;
 }
 
 extern "C" __declspec(dllexport) void __cdecl
 VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
-    if (!g_host_api || !g_host_api->invoke_service || !plugin_id ||
-        !module_path || !module_path[0])
+    if (!g_host_api || !g_host_api->invoke_service || !g_overlay_host_api ||
+        !plugin_id || !module_path || !module_path[0])
         return;
+    VCSML_OverlayHandle overlay_handle{};
+    if (!VCSML_OverlayRegister(g_overlay_host_api, 17, &overlay_handle))
+        return;
+    g_plugin_overlay_handles[plugin_id] = overlay_handle;
     char payload[sizeof(uint32_t) + MAX_PATH] = {};
     const uint32_t event = 0xAABBCCDDu;
     const size_t path_size = std::strlen(module_path) + 1;
@@ -46,8 +55,14 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
 
 extern "C" __declspec(dllexport) void __cdecl
 VCSML_LegacyAdapterPluginUnload(uint64_t plugin_id) {
-    if (!g_host_api || !g_host_api->invoke_service || !plugin_id)
+    if (!g_host_api || !g_host_api->invoke_service ||
+        !g_overlay_host_api || !plugin_id)
         return;
+    const auto overlay = g_plugin_overlay_handles.find(plugin_id);
+    if (overlay == g_plugin_overlay_handles.end() ||
+        !VCSML_OverlayUnregister(g_overlay_host_api, overlay->second))
+        return;
+    g_plugin_overlay_handles.erase(overlay);
     const uint32_t event = 0xDDCCBBAAu;
     uint32_t output = 0;
     uint32_t output_size = sizeof(output);

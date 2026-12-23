@@ -259,6 +259,31 @@ void EnsureLoaderStarted() {
     }
 }
 
+void PublishVcsGameLifecycleFlags(bool has_game_started, bool has_game_loaded) {
+    loader.has_game_started = has_game_started ? 1 : 0;
+    loader.has_game_loaded = has_game_loaded ? 1 : 0;
+
+    const LONG started = has_game_started ? 1 : 0;
+    const LONG loaded = has_game_loaded ? 1 : 0;
+    const LONG previous_started = InterlockedExchange(
+        &g_last_logged_game_started, started);
+    const LONG previous_loaded = InterlockedExchange(
+        &g_last_logged_game_loaded, loaded);
+    if (previous_started != started || previous_loaded != loaded) {
+        if (loader.Log) {
+            loader.Log("VCS game lifecycle: has_game_started=%ld, has_game_loaded=%ld",
+                started, loaded);
+        }
+
+        // The original x86 Mod Loader plugin API exposes these flags through
+        // modloader_t. Keep the worker's copy synchronized with the x64 game.
+        // BroadcastGameState coalesces all plugins sharing the same worker
+        // session, and the session suppresses unchanged state records.
+        modloader::vcs_legacy_plugin::LegacyPluginWorker::BroadcastGameState(
+            has_game_started, has_game_loaded);
+    }
+}
+
 void UpdateVcsGameLifecycle() {
     LONG resolution = InterlockedCompareExchange(
         &g_game_lifecycle_resolution_state, 0, 0);
@@ -284,30 +309,18 @@ void UpdateVcsGameLifecycle() {
     }
 
     if (resolution != 2) {
-        loader.has_game_started = 0;
-        loader.has_game_loaded = 0;
+        PublishVcsGameLifecycleFlags(false, false);
         return;
     }
 
     modloader::vcs_x64::VcsGameLifecycleFlags flags{};
     if (!modloader::vcs_x64::ReadVcsGameLifecycleFlags(g_game_lifecycle, flags)) {
-        loader.has_game_started = 0;
-        loader.has_game_loaded = 0;
+        PublishVcsGameLifecycleFlags(false, false);
         return;
     }
-    loader.has_game_started = flags.has_game_started ? 1 : 0;
-    loader.has_game_loaded = flags.has_game_loaded ? 1 : 0;
 
-    const LONG started = flags.has_game_started ? 1 : 0;
-    const LONG loaded = flags.has_game_loaded ? 1 : 0;
-    const LONG previous_started = InterlockedExchange(
-        &g_last_logged_game_started, started);
-    const LONG previous_loaded = InterlockedExchange(
-        &g_last_logged_game_loaded, loaded);
-    if (loader.Log && (previous_started != started || previous_loaded != loaded)) {
-        loader.Log("VCS game lifecycle: has_game_started=%ld, has_game_loaded=%ld",
-            started, loaded);
-    }
+    PublishVcsGameLifecycleFlags(
+        flags.has_game_started, flags.has_game_loaded);
 }
 
 template <typename Fn>

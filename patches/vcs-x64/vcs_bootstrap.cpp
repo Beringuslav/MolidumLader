@@ -270,10 +270,8 @@ void SetVcsGameLifecycleFlags(bool has_game_started, bool has_game_loaded) {
     const LONG previous_loaded = InterlockedExchange(
         &g_last_logged_game_loaded, loaded);
     if (previous_started != started || previous_loaded != loaded) {
-        if (loader.Log) {
-            loader.Log("VCS game lifecycle: has_game_started=%ld, has_game_loaded=%ld",
-                started, loaded);
-        }
+        loader.Log("VCS game lifecycle: has_game_started=%ld, has_game_loaded=%ld",
+            started, loaded);
 
         // TickVcs forwards the updated flags to the shared x86 plugin
         // worker immediately after this lifecycle update returns.
@@ -294,12 +292,12 @@ void UpdateVcsGameLifecycle() {
                 : "VCS game lifecycle adapter resolved; player readiness is unavailable.";
             OutputDebugStringA(message);
             OutputDebugStringA("\n");
-            if (loader.Log) loader.Log("%s", message);
+            loader.Log("%s", message);
         } else {
             const char* message = "VCS game lifecycle signatures did not resolve; original plugin state flags remain false.";
             OutputDebugStringA(message);
             OutputDebugStringA("\n");
-            if (loader.Log) loader.Log("Warning: %s", message);
+            loader.Log("Warning: %s", message);
         }
         resolution = resolved ? 2 : -1;
     }

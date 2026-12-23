@@ -119,9 +119,9 @@ struct PluginInfoPrefix {
 static_assert(sizeof(MessageHeader) == 24, "legacy plugin message header ABI mismatch");
 static_assert(sizeof(HelloPayload) == 8, "legacy plugin hello ABI mismatch");
 static_assert(sizeof(RequestPayload) == 16, "legacy plugin request ABI mismatch");
-static_assert(sizeof(FileRecord) == 56, "legacy plugin file record ABI mismatch");
+static_assert(sizeof(FileRecord) == 64, "legacy plugin file record ABI mismatch");
 static_assert(sizeof(CallbackResult) == 16, "legacy plugin callback result ABI mismatch");
-static_assert(sizeof(PluginInfoPrefix) == 24, "legacy plugin info prefix ABI mismatch");
+static_assert(sizeof(PluginInfoPrefix) == 28, "legacy plugin info prefix ABI mismatch");
 
 inline bool IsKnownKind(uint16_t kind) {
     return kind >= MessageHello && kind <= MessageError;

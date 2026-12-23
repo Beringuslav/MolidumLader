@@ -56,7 +56,7 @@ bool Check(bool value, const char* message) {
 }
 }
 int main(int argc, char** argv) {
-    if (!Check(argc == 7, "expected worker executable, three x86 plugin fixtures, dependency DLL and adapter DLL"))
+    if (!Check(argc == 8, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL and adapter dependency DLL"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -70,6 +70,8 @@ int main(int argc, char** argv) {
             "x86 dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[6]) == IMAGE_FILE_MACHINE_I386,
             "x86 adapter DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[7]) == IMAGE_FILE_MACHINE_I386,
+            "x86 adapter dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
@@ -98,7 +100,18 @@ int main(int argc, char** argv) {
         return 1;
     const std::string adapter_destination =
         adapter_directory + "\\vcs_legacy_plugin_adapter_fixture.asi";
-    if (!Check(CopyFileA(adapter_source, adapter_destination.c_str(), FALSE) != FALSE,
+    char adapter_dependency_source[MAX_PATH]{};
+    const DWORD adapter_dependency_source_length = GetFullPathNameA(
+        argv[7], MAX_PATH, adapter_dependency_source, nullptr);
+    const std::string adapter_dependency_destination =
+        adapter_directory + "\\vcs_legacy_plugin_adapter_dependency.dll";
+    if (!Check(adapter_dependency_source_length != 0 &&
+            adapter_dependency_source_length < MAX_PATH,
+            "could not resolve legacy adapter dependency fixture path") ||
+        !Check(CopyFileA(adapter_dependency_source,
+            adapter_dependency_destination.c_str(), FALSE) != FALSE,
+            "could not install x86 adapter dependency fixture") ||
+        !Check(CopyFileA(adapter_source, adapter_destination.c_str(), FALSE) != FALSE,
             "could not install x86 adapter fixture into the worker adapter directory") ||
         !Check(SetEnvironmentVariableA(
             "VCSML_LEGACY_ADAPTER_DIR", adapter_directory.c_str()) != FALSE,
@@ -297,6 +310,7 @@ int main(int argc, char** argv) {
         "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());
+    DeleteFileA(adapter_dependency_destination.c_str());
     RemoveDirectoryA(adapter_directory.c_str());
     RemoveDirectoryA(adapter_root.c_str());
 

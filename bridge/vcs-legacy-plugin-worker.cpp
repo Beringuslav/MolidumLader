@@ -551,7 +551,9 @@ void LoadLegacyAdapters() {
         return;
     }
 
-    const char* patterns[] = {"*.asi", "*.dll"};
+    // Load dependency DLL adapters before ASI facade adapters. An ASI adapter may
+    // resolve a sibling DLL from DllMain/Initialize via GetModuleHandleA.
+    const char* patterns[] = {"*.dll", "*.asi"};
     for (const char* pattern : patterns) {
         const std::string search = adapter_directory + "\\" + pattern;
         WIN32_FIND_DATAA find_data{};

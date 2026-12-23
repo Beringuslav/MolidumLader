@@ -10,7 +10,7 @@ namespace {
 
 alignas(4096) std::uint8_t g_test_code[4096]{};
 alignas(64) std::uintptr_t g_test_vtables[22][2]{};
-bool g_fail_next_vtable_protection_restore = false;
+alignas(4096) volatile LONG g_fail_next_vtable_protection_restore = 0;
 
 BOOL WINAPI TestVirtualProtect(
     LPVOID address, SIZE_T size, DWORD protection, PDWORD old_protection) {
@@ -21,9 +21,10 @@ BOOL WINAPI TestVirtualProtect(
     const std::uintptr_t table_end =
         table_begin + sizeof(g_test_vtables);
     const bool overlaps_vtables = begin < table_end && table_begin < end;
-    if (g_fail_next_vtable_protection_restore && overlaps_vtables &&
-        protection == PAGE_READONLY) {
-        g_fail_next_vtable_protection_restore = false;
+    if (InterlockedCompareExchange(
+            &g_fail_next_vtable_protection_restore, 0, 0) != 0 &&
+        overlaps_vtables && protection == PAGE_READONLY) {
+        InterlockedExchange(&g_fail_next_vtable_protection_restore, 0);
         SetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
@@ -99,9 +100,10 @@ void SetProfileVtables(modloader::vcs_x64::TargetProfile& profile) {
     profile.train_vtable = tables[21];
 }
 
-bool AllVtableSlotsEqual(void* expected) {
-    for (const auto& table : g_test_vtables) {
-        if (reinterpret_cast<void*>(table[1]) != expected) return false;
+bool AllDerivedVtableSlotsEqual(void* expected) {
+    for (std::size_t i = 1; i < 22; ++i) {
+        if (reinterpret_cast<void*>(g_test_vtables[i][1]) != expected)
+            return false;
     }
     return true;
 }
@@ -163,7 +165,8 @@ int main() {
     EntityLifecycleHooks hooks(registry, &TestVirtualProtect);
     Require(!hooks.Install(profile));
     Require(!hooks.IsInstalled());
-    Require(AllVtableSlotsEqual(thunk));
+    Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));
+    Require(AllDerivedVtableSlotsEqual(thunk));
     Require(std::memcmp(g_test_code, kEntityPrologue,
         sizeof(kEntityPrologue)) == 0);
     Require(std::memcmp(g_test_code + 32, kEntityPrologue,
@@ -174,17 +177,18 @@ int main() {
     profile.train_vtable = valid_train_vtable;
     Require(hooks.Install(profile));
     Require(hooks.IsInstalled());
-    Require(!AllVtableSlotsEqual(thunk));
+    Require(!AllDerivedVtableSlotsEqual(thunk));
+    Require(g_test_vtables[0][1] == reinterpret_cast<std::uintptr_t>(thunk));
 
     // A failed protection restore must remain tracked even after the slot
     // itself has been restored. A second Uninstall retries the protection.
-    g_fail_next_vtable_protection_restore = true;
+    InterlockedExchange(&g_fail_next_vtable_protection_restore, 1);
     Require(!hooks.Uninstall());
     Require(hooks.IsInstalled());
-    Require(AllVtableSlotsEqual(thunk));
+    Require(AllDerivedVtableSlotsEqual(thunk));
     Require(hooks.Uninstall());
     Require(!hooks.IsInstalled());
-    Require(AllVtableSlotsEqual(thunk));
+    Require(AllDerivedVtableSlotsEqual(thunk));
     Require(std::memcmp(g_test_code, kEntityPrologue,
         sizeof(kEntityPrologue)) == 0);
     Require(std::memcmp(g_test_code + 32, kEntityPrologue,

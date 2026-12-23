@@ -71,7 +71,11 @@ public:
             ProfiledEntityKind::Plane, ProfiledEntityKind::Train
         };
 
-        for (std::size_t i = 0; i < kVtableCount; ++i) {
+        // CEntity slot 1 is its ordinary virtual destructor, not a
+        // scalar deleting destructor. The base destructor body is already
+        // covered by EntityDestructorBodyDetour; patch derived deleting
+        // destructors only.
+        for (std::size_t i = 1; i < kVtableCount; ++i) {
             if (!PatchDeletingDestructor(
                     i, GetProfiledEntityVtable(profile_, kinds[i]))) {
                 Uninstall();

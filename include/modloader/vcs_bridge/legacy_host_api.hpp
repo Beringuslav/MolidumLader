@@ -1,12 +1,8 @@
 #pragma once
-
 #include <stdint.h>
-
-// Optional VCS x86-worker extension carried in modloader_t::_rsvc.
-// Legacy plugins may ignore this deprecated reserved field. An adapter must
-// check struct_size and abi_version before using the function pointer.
+#define VCSML_LEGACY_HOST_API_MAGIC 0x4C484150u
+#define VCSML_LEGACY_HOST_REGISTRY_MAGIC 0x4C485247u
 #define VCSML_LEGACY_HOST_API_VERSION 1u
-
 #define VCSML_LEGACY_HOST_SERVICE_SUCCESS 0u
 #define VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE 1u
 #define VCSML_LEGACY_HOST_SERVICE_FAILED 2u
@@ -14,18 +10,34 @@
 #define VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT 4u
 #define VCSML_LEGACY_HOST_SERVICE_TRANSPORT_FAILURE 5u
 
+// Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields
+// and callbacks retain their original layout and meaning.
 typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceFn)(
-    uint32_t service_id,
-    const void* input,
-    uint32_t input_size,
-    void* output,
-    uint32_t* inout_output_size);
-
+    uint32_t service_id, const void* input, uint32_t input_size,
+    void* output, uint32_t* inout_output_size);
 typedef struct VCSML_LegacyHostAPI {
+    uint32_t magic;
     uint32_t struct_size;
     uint32_t abi_version;
     VCSML_LegacyInvokeHostServiceFn invoke_service;
 } VCSML_LegacyHostAPI;
 
-static_assert(sizeof(VCSML_LegacyHostAPI) == 8 + sizeof(void*),
+typedef uint32_t (__cdecl *VCSML_LegacyHostServiceHandler)(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size,
+    void* context);
+typedef bool (__cdecl *VCSML_LegacyRegisterHostServiceFn)(
+    uint32_t service_id, VCSML_LegacyHostServiceHandler handler, void* context);
+typedef void (__cdecl *VCSML_LegacyUnregisterHostServiceFn)(uint32_t service_id);
+typedef struct VCSML_LegacyHostRegistryAPI {
+    uint32_t magic;
+    uint32_t struct_size;
+    uint32_t abi_version;
+    VCSML_LegacyRegisterHostServiceFn register_service;
+    VCSML_LegacyUnregisterHostServiceFn unregister_service;
+} VCSML_LegacyHostRegistryAPI;
+
+static_assert(sizeof(VCSML_LegacyHostAPI) == 12 + sizeof(void*),
     "VCSML legacy host API layout mismatch");
+static_assert(sizeof(VCSML_LegacyHostRegistryAPI) == 12 + 2 * sizeof(void*),
+    "VCSML legacy host registry API layout mismatch");

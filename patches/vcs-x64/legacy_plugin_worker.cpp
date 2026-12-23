@@ -54,24 +54,33 @@ bool HandleWorkerHostServiceRequest(
     std::vector<unsigned char> output;
     if (entry.handler) {
         try {
+            output.resize(service.output_capacity);
+            uint32_t output_size = service.output_capacity;
             result.status = entry.handler(request.plugin_id, service.service_id,
                 service.input_size ? trailing + sizeof(service) : nullptr,
-                service.input_size, output, entry.context);
+                service.input_size, output.empty() ? nullptr : output.data(),
+                &output_size, entry.context);
+            if (result.status == HostServiceStatusSuccess) {
+                if (output_size > service.output_capacity) {
+                    result.status = HostServiceStatusBufferTooSmall;
+                    result.output_size = output_size;
+                    output.clear();
+                } else {
+                    result.output_size = output_size;
+                    output.resize(output_size);
+                }
+            } else if (result.status == HostServiceStatusBufferTooSmall) {
+                result.output_size = output_size;
+                output.clear();
+            } else {
+                result.output_size = 0;
+                output.clear();
+            }
         } catch (...) {
             result.status = HostServiceStatusFailed;
+            result.output_size = 0;
             output.clear();
         }
-    }
-    if (result.status == HostServiceStatusSuccess &&
-        output.size() > service.output_capacity) {
-        result.status = HostServiceStatusBufferTooSmall;
-        result.output_size = static_cast<uint32_t>(output.size());
-        output.clear();
-    } else if (result.status == HostServiceStatusSuccess) {
-        result.output_size = static_cast<uint32_t>(output.size());
-    } else {
-        output.clear();
-        result.output_size = 0;
     }
 
     MessageHeader response{};
@@ -510,6 +519,27 @@ bool LegacyPluginWorker::RegisterHostService(
 void LegacyPluginWorker::UnregisterHostService(uint32_t service_id) {
     std::lock_guard<std::mutex> guard(g_host_services_mutex);
     g_host_services.erase(service_id);
+}
+
+namespace {
+bool __cdecl RegisterHostServiceApi(uint32_t service_id,
+    VCSML_LegacyHostServiceHandler handler, void* context) {
+    return LegacyPluginWorker::RegisterHostService(service_id, handler, context);
+}
+void __cdecl UnregisterHostServiceApi(uint32_t service_id) {
+    LegacyPluginWorker::UnregisterHostService(service_id);
+}
+const VCSML_LegacyHostRegistryAPI g_host_registry_api = {
+    VCSML_LEGACY_HOST_REGISTRY_MAGIC,
+    sizeof(VCSML_LegacyHostRegistryAPI),
+    VCSML_LEGACY_HOST_API_VERSION,
+    &RegisterHostServiceApi,
+    &UnregisterHostServiceApi
+};
+}
+
+const VCSML_LegacyHostRegistryAPI* LegacyPluginWorker::GetHostRegistryAPI() {
+    return &g_host_registry_api;
 }
 
 std::shared_ptr<LegacyPluginWorker> LegacyPluginWorker::Start(

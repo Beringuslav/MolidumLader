@@ -2,6 +2,7 @@
 #include <Windows.h>
 #include <modloader/modloader.h>
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
+#include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,9 +12,7 @@ namespace vcs_legacy_plugin {
 
 class LegacyPluginWorkerSession;
 
-using LegacyHostServiceHandler = uint32_t (*)(
-    uint64_t plugin_id, uint32_t service_id, const void* input,
-    uint32_t input_size, std::vector<unsigned char>& output, void* context);
+using LegacyHostServiceHandler = VCSML_LegacyHostServiceHandler;
 
 class LegacyPluginWorker {
 public:
@@ -22,6 +21,7 @@ public:
     static bool RegisterHostService(uint32_t service_id,
         LegacyHostServiceHandler handler, void* context);
     static void UnregisterHostService(uint32_t service_id);
+    static const VCSML_LegacyHostRegistryAPI* GetHostRegistryAPI();
     struct PluginInfo {
         uint8_t major = 0;
         uint8_t minor = 0;

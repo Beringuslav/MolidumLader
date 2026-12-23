@@ -62,6 +62,11 @@ $peImageHelperDestination = Join-Path $legacyProtocolDirectory "pe_image.hpp"
 if ([System.IO.Path]::GetFullPath($peImageHelperSource) -ne [System.IO.Path]::GetFullPath($peImageHelperDestination)) {
     Copy-Item -LiteralPath $peImageHelperSource -Destination $peImageHelperDestination -Force
 }
+$legacyHostApiSource = Join-Path $repoRoot "include\modloader\vcs_bridge\legacy_host_api.hpp"
+$legacyHostApiDestination = Join-Path $legacyProtocolDirectory "legacy_host_api.hpp"
+if ([System.IO.Path]::GetFullPath($legacyHostApiSource) -ne [System.IO.Path]::GetFullPath($legacyHostApiDestination)) {
+    Copy-Item -LiteralPath $legacyHostApiSource -Destination $legacyHostApiDestination -Force
+}
 
 # Build the VCS x64 core with the branch watcher implementation, including its
 # VCS-specific AutoRefresh notification filtering.
@@ -253,6 +258,18 @@ Write-Utf8NoBom $pluginsCppPath $pluginsCpp
 # Add the VCS-only bootstrap branch to the original Loader::Patch implementation.
 $loaderCppPath = Join-Path $UpstreamPath "src\core\loader.cpp"
 $loaderCpp = [System.IO.File]::ReadAllText($loaderCppPath)
+
+$oldLegacyHostApiAnchor = @'
+        modloader_t::FindSharedData  = this->FindSharedData;
+'@
+$newLegacyHostApiAnchor = @'
+        modloader_t::FindSharedData  = this->FindSharedData;
+#ifdef MODLOADER_VCS_X64
+        modloader_t::_rsvc = reinterpret_cast<const char*>(
+            modloader::vcs_legacy_plugin::LegacyPluginWorker::GetHostRegistryAPI());
+#endif
+'@
+$loaderCpp = Replace-Once $loaderCpp $oldLegacyHostApiAnchor $newLegacyHostApiAnchor "legacy x86 host-service registry pointer"
 
 $oldIncludes = @'
 #include <stdinc.hpp>

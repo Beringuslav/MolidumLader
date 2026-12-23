@@ -47,7 +47,9 @@ uint32_t __cdecl WorkerInvokeHostService(
     void* output, uint32_t* inout_output_size);
 
 VCSML_LegacyHostAPI g_legacy_host_api = {
-    sizeof(VCSML_LegacyHostAPI), VCSML_LEGACY_HOST_API_VERSION,
+    VCSML_LEGACY_HOST_API_MAGIC,
+    sizeof(VCSML_LegacyHostAPI),
+    VCSML_LEGACY_HOST_API_VERSION,
     &WorkerInvokeHostService
 };
 

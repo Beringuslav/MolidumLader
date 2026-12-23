@@ -19,18 +19,23 @@ using namespace modloader::vcs_legacy_plugin;
 namespace {
 constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
 
-uint32_t LegacyHostServiceProbe(uint64_t, uint32_t service_id,
-    const void* input, uint32_t input_size,
-    std::vector<unsigned char>& output, void*) {
+uint32_t __cdecl LegacyHostServiceProbe(uint64_t, uint32_t service_id,
+    const void* input, uint32_t input_size, void* output,
+    uint32_t* inout_output_size, void*) {
     if (service_id != kLegacyHostServiceId || !input ||
-        input_size != sizeof(uint32_t))
+        input_size != sizeof(uint32_t) || !inout_output_size)
         return HostServiceStatusInvalidArgument;
     uint32_t value = 0;
     std::memcpy(&value, input, sizeof(value));
     if (value != 0x13572468u) return HostServiceStatusFailed;
+    if (*inout_output_size < sizeof(uint32_t)) {
+        *inout_output_size = sizeof(uint32_t);
+        return HostServiceStatusBufferTooSmall;
+    }
     const uint32_t result = 0x24681357u;
-    output.resize(sizeof(result));
-    std::memcpy(output.data(), &result, sizeof(result));
+    if (!output) return HostServiceStatusInvalidArgument;
+    std::memcpy(output, &result, sizeof(result));
+    *inout_output_size = sizeof(result);
     return HostServiceStatusSuccess;
 }
 
@@ -68,7 +73,14 @@ int main(int argc, char** argv) {
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";
     DeleteFileA(logPath.c_str());
-    if (!Check(LegacyPluginWorker::RegisterHostService(
+    const auto* registry_api = LegacyPluginWorker::GetHostRegistryAPI();
+    if (!Check(registry_api &&
+            registry_api->magic == VCSML_LEGACY_HOST_REGISTRY_MAGIC &&
+            registry_api->struct_size >= sizeof(VCSML_LegacyHostRegistryAPI) &&
+            registry_api->abi_version == VCSML_LEGACY_HOST_API_VERSION &&
+            registry_api->register_service && registry_api->unregister_service,
+            "legacy host-service registry API is invalid") ||
+        !Check(registry_api->register_service(
             kLegacyHostServiceId, &LegacyHostServiceProbe, nullptr),
             "could not register legacy host-service test handler"))
         return 1;
@@ -251,7 +263,7 @@ int main(int argc, char** argv) {
         "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
     DeleteFileA(logPath.c_str());
 
-    LegacyPluginWorker::UnregisterHostService(kLegacyHostServiceId);
+    registry_api->unregister_service(kLegacyHostServiceId);
     if (okay) std::puts("original Mod Loader x86 plugin worker integration tests passed");
     return okay ? 0 : 1;
 }

@@ -21,7 +21,8 @@ int OnStartup(modloader_plugin_t* data) {
     const uint32_t service_input = 0x13572468u;
     uint32_t service_output = 0;
     uint32_t service_output_size = 1;
-    if (!host_api || host_api->struct_size < sizeof(VCSML_LegacyHostAPI) ||
+    if (!host_api || host_api->magic != VCSML_LEGACY_HOST_API_MAGIC ||
+        host_api->struct_size < sizeof(VCSML_LegacyHostAPI) ||
         host_api->abi_version != VCSML_LEGACY_HOST_API_VERSION ||
         !host_api->invoke_service ||
         host_api->invoke_service(0x4D4C0001u, &service_input,

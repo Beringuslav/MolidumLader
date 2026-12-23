@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 
 #include <modloader/vcs_x64/entity_lifecycle_hooks.hpp>
@@ -21,9 +22,14 @@ const std::uint8_t kDeletingDestructorBody[23] = {
     0x00, 0x00, 0x48, 0x8D, 0x6C, 0x24, 0x20
 };
 
-void Require(bool condition) {
-    if (!condition) std::abort();
+void RequireImpl(bool condition, const char* expression, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "Entity lifecycle hook test failed at line %d: %s\\n",
+            line, expression);
+        std::abort();
+    }
 }
+#define Require(expression) RequireImpl((expression), #expression, __LINE__)
 
 void SetProfileVtables(modloader::vcs_x64::TargetProfile& profile) {
     const std::uintptr_t tables[22] = {
@@ -57,22 +63,21 @@ void SetProfileVtables(modloader::vcs_x64::TargetProfile& profile) {
     profile.dummy_object_vtable = tables[4];
     profile.physical_vtable = tables[5];
     profile.cutscene_object_vtable = tables[6];
-    profile.projectile_vtable = tables[7];
-    profile.stinger_segment_vtable = tables[8];
-    profile.civilian_ped_vtable = tables[9];
-    profile.ped_vtable = tables[10];
-    profile.cop_ped_vtable = tables[11];
-    profile.emergency_ped_vtable = tables[12];
-    profile.player_ped_vtable = tables[13];
-    profile.vehicle_vtable = tables[14];
-    profile.automobile_vtable = tables[15];
-    profile.bike_vtable = tables[16];
-    profile.boat_vtable = tables[17];
-    profile.heli_vtable = tables[18];
-    profile.plane_vtable = tables[19];
-    profile.train_vtable = tables[20];
-    // Keep slot 21 as a second train-like profile entry is not valid. The
-    // profile contains exactly 21 non-entity types plus Entity = 22 entries.
+    profile.object_vtable = tables[7];
+    profile.projectile_vtable = tables[8];
+    profile.stinger_segment_vtable = tables[9];
+    profile.civilian_ped_vtable = tables[10];
+    profile.ped_vtable = tables[11];
+    profile.cop_ped_vtable = tables[12];
+    profile.emergency_ped_vtable = tables[13];
+    profile.player_ped_vtable = tables[14];
+    profile.vehicle_vtable = tables[15];
+    profile.automobile_vtable = tables[16];
+    profile.bike_vtable = tables[17];
+    profile.boat_vtable = tables[18];
+    profile.heli_vtable = tables[19];
+    profile.plane_vtable = tables[20];
+    profile.train_vtable = tables[21];
 }
 
 bool AllVtableSlotsEqual(void* expected) {
@@ -126,11 +131,6 @@ int main() {
     profile.entity_constructor = reinterpret_cast<std::uintptr_t>(g_test_code);
     profile.entity_destructor = reinterpret_cast<std::uintptr_t>(g_test_code + 32);
     SetProfileVtables(profile);
-
-    // All 22 vtable fields must be populated. The profile's 22nd entry is
-    // Train; the array is indexed Entity, then the remaining 21 kinds.
-    profile.train_vtable =
-        reinterpret_cast<std::uintptr_t>(g_test_vtables[21]);
 
     // Force failure on the final vtable after both inline hooks and the first
     // 21 vtable slots have been patched. Install must roll everything back.

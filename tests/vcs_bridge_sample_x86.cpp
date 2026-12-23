@@ -1808,8 +1808,9 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
-    if (g_host)
-        g_host->log("bridge sample shutdown: host-owned worker teardown will release its persistent overlay and texture");
+    // Do not issue host RPCs from the shutdown callback. The host may already
+    // have stopped servicing worker requests; it owns and removes all overlay
+    // resources after the worker process exits.
 
     const bool translated_directory_active =
         g_init_translation_directory_active &&

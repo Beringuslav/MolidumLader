@@ -526,6 +526,70 @@ void TestCleoScriptRegistrationAndTranslation() {
     RemoveDirectoryA(unique_path);
 }
 
+
+
+void TestCleoRuntimeDiscovery(const char* parent_fixture) {
+    Require(parent_fixture && parent_fixture[0],
+        "The parent fixture path is required for CLEO runtime discovery tests.");
+    char temp_path[MAX_PATH]{};
+    char unique_path[MAX_PATH]{};
+    Require(GetTempPathA(MAX_PATH, temp_path) != 0 &&
+        GetTempFileNameA(temp_path, "clr", 0, unique_path) != 0,
+        "Could not allocate a unique CLEO runtime test directory.");
+    DeleteFileA(unique_path);
+    Require(CreateDirectoryA(unique_path, nullptr) != FALSE,
+        "Could not create the CLEO runtime test directory.");
+    const std::string previous_root = g_game_root;
+    g_game_root = NormalizeRoot(unique_path);
+    struct RestoreGameRoot {
+        std::string previous;
+        ~RestoreGameRoot() { g_game_root = previous; }
+    } restore_game_root{previous_root};
+
+    const std::string runtime_path = g_game_root + "CLEO.asi";
+    const std::string plugin_path = g_game_root + "sample.cleo";
+    const std::string cleo_folder = g_game_root + "CLEO";
+    Require(CreateDirectoryA(cleo_folder.c_str(), nullptr) != FALSE &&
+        CopyFileA(parent_fixture, runtime_path.c_str(), FALSE) != FALSE &&
+        CopyFileA(parent_fixture, plugin_path.c_str(), FALSE) != FALSE,
+        "Could not create the CLEO runtime/module fixture files.");
+    Require(RegisterCleoModuleNotifications(),
+        "Could not register the persistent CLEO module-load notification.");
+    InterlockedExchange(&g_cleo_scan_pending, 0);
+    HMODULE runtime = LoadLibraryA(runtime_path.c_str());
+    Require(runtime != nullptr,
+        "Could not load the x64 fixture under the CLEO.asi runtime name.");
+    HMODULE plugin = LoadLibraryA(plugin_path.c_str());
+    Require(plugin != nullptr,
+        "Could not load the x64 fixture under the .cleo plugin name.");
+    Require(InterlockedCompareExchange(&g_cleo_scan_pending, 0, 0) != 0,
+        "The DLL notification did not flag the newly loaded CLEO runtime/module.");
+
+    Update(nullptr);
+    Require(g_cleo_runtime_available != 0 && g_cleo_runtime_module == runtime &&
+            g_cleo_runtime_context && g_cleo_runtime_context->cleo_module,
+        "The original LocateCleo runtime discovery did not register the loaded CLEO.asi module.");
+    Require(g_cleo_runtime_version == 0 && g_cleo_has_no_folder == 0,
+        "CLEO runtime version fallback or CLEO folder detection is incorrect.");
+    const auto plugin_context = std::find_if(
+        g_external_cleo_contexts.begin(), g_external_cleo_contexts.end(),
+        [plugin](const ModulePathContext* context) {
+            return context && context->module == plugin && context->cleo_module;
+        });
+    Require(plugin_context != g_external_cleo_contexts.end(),
+        "The original ModulesWalk equivalent did not register an already-loaded .cleo module.");
+
+    Require(UnregisterCleoModuleNotifications(),
+        "Could not unregister the persistent CLEO module-load notification.");
+    CleanupExternalCleoContexts();
+    Require(FreeLibrary(plugin) != FALSE && FreeLibrary(runtime) != FALSE,
+        "Could not unload the CLEO runtime/module fixtures after restoring their imports.");
+    DeleteFileA(runtime_path.c_str());
+    DeleteFileA(plugin_path.c_str());
+    RemoveDirectoryA(cleo_folder.c_str());
+    RemoveDirectoryA(unique_path);
+}
+
 void TestLoadLibraryFallbackPathRules() {
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
@@ -4029,6 +4093,8 @@ int main(int argc, char** argv) {
         TestCleoModuleBehaviour();
         std::cout << "[native module tests] TestCleoScriptRegistrationAndTranslation();" << std::endl;
         TestCleoScriptRegistrationAndTranslation();
+        std::cout << "[native module tests] TestCleoRuntimeDiscovery(argv[1]);" << std::endl;
+        TestCleoRuntimeDiscovery(argv[1]);
         std::cout << "[native module tests] TestLoadLibraryFallbackPathRules();" << std::endl;
         TestLoadLibraryFallbackPathRules();
         std::cout << "[native module tests] TestMainExecutableOrderedPathFallback();" << std::endl;

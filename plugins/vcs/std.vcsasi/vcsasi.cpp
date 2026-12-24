@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <winternl.h>
+#include <TlHelp32.h>
 
 #pragma warning(push)
 #pragma warning(disable: 4201)
@@ -243,6 +244,13 @@ std::vector<AsiSearchDirectory> g_asi_search_directories;
 SRWLOCK g_asi_search_directories_lock = SRWLOCK_INIT;
 ModulePathContext* g_main_exe_context = nullptr;
 std::vector<ModulePathContext*> g_module_path_contexts;
+std::vector<ModulePathContext*> g_external_cleo_contexts;
+ModulePathContext* g_cleo_runtime_context = nullptr;
+HMODULE g_cleo_runtime_module = nullptr;
+volatile LONG g_cleo_runtime_available = 0;
+volatile LONG g_cleo_runtime_version = 0;
+volatile LONG g_cleo_has_no_folder = 1;
+volatile LONG g_cleo_scan_pending = 1;
 SRWLOCK g_module_path_context_lock = SRWLOCK_INIT;
 std::vector<BridgeWorker*> g_bridge_workers;
 volatile LONG g_bridge_counter = 0;
@@ -3364,6 +3372,64 @@ using VcsLdrRegisterDllNotificationFn =
     NTSTATUS (NTAPI *)(ULONG, VcsLdrDllNotificationCallback, PVOID, PVOID*);
 using VcsLdrUnregisterDllNotificationFn = NTSTATUS (NTAPI *)(PVOID);
 
+PVOID g_cleo_dll_notification_cookie = nullptr;
+VcsLdrUnregisterDllNotificationFn g_cleo_dll_notification_unregister = nullptr;
+
+bool IsCleoNotificationName(const UNICODE_STRING* name) {
+    if (!name || !name->Buffer || (name->Length % sizeof(wchar_t)) != 0)
+        return false;
+    const int length = static_cast<int>(name->Length / sizeof(wchar_t));
+    const wchar_t* runtime_names[] = {
+        L"CLEO.asi", L"III.CLEO.asi", L"VC.CLEO.asi"
+    };
+    for (const wchar_t* expected : runtime_names) {
+        if (CompareStringOrdinal(name->Buffer, length, expected, -1, TRUE) == CSTR_EQUAL)
+            return true;
+    }
+    return length >= 5 && CompareStringOrdinal(
+        name->Buffer + length - 5, 5, L".cleo", 5, TRUE) == CSTR_EQUAL;
+}
+
+VOID CALLBACK OnCleoDllNotification(
+    ULONG reason, const VcsLdrDllNotificationData* notification, PVOID) {
+    if (!notification || (reason != 1 && reason != 2)) return;
+    const UNICODE_STRING* base_name = reason == 1
+        ? notification->Loaded.BaseDllName
+        : notification->Unloaded.BaseDllName;
+    if (IsCleoNotificationName(base_name))
+        InterlockedExchange(&g_cleo_scan_pending, 1);
+}
+
+bool RegisterCleoModuleNotifications() {
+    if (g_cleo_dll_notification_cookie) return true;
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return false;
+    auto register_notification = reinterpret_cast<VcsLdrRegisterDllNotificationFn>(
+        GetProcAddress(ntdll, "LdrRegisterDllNotification"));
+    auto unregister_notification = reinterpret_cast<VcsLdrUnregisterDllNotificationFn>(
+        GetProcAddress(ntdll, "LdrUnregisterDllNotification"));
+    if (!register_notification || !unregister_notification) return false;
+    PVOID cookie = nullptr;
+    const NTSTATUS status = register_notification(
+        0, &OnCleoDllNotification, nullptr, &cookie);
+    if (status < 0 || !cookie) return false;
+    g_cleo_dll_notification_cookie = cookie;
+    g_cleo_dll_notification_unregister = unregister_notification;
+    return true;
+}
+
+bool UnregisterCleoModuleNotifications() {
+    if (!g_cleo_dll_notification_cookie) return true;
+    if (!g_cleo_dll_notification_unregister ||
+        g_cleo_dll_notification_unregister(g_cleo_dll_notification_cookie) < 0) {
+        Log("could not unregister the CLEO module-load notification; std.vcsasi must remain resident.");
+        return false;
+    }
+    g_cleo_dll_notification_cookie = nullptr;
+    g_cleo_dll_notification_unregister = nullptr;
+    return true;
+}
+
 VOID CALLBACK OnModuleDllNotification(
     ULONG reason, const VcsLdrDllNotificationData* notification, PVOID parameter) {
     if (reason != 1 || !notification || !parameter) return;
@@ -3579,6 +3645,224 @@ void RestoreModulePathImports(ModulePathContext* context) {
         else
             vcsml_iat::DiscardModule(dependency.module, context->patches);
     }
+}
+
+bool ConvertCleoModulePathToAnsi(const std::wstring& wide, std::string& ansi) {
+    const int required = WideCharToMultiByte(
+        CP_ACP, 0, wide.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (required <= 1) return false;
+    std::vector<char> buffer(static_cast<std::size_t>(required));
+    if (!WideCharToMultiByte(CP_ACP, 0, wide.c_str(), -1,
+            buffer.data(), required, nullptr, nullptr))
+        return false;
+    ansi.assign(buffer.data());
+    return !ansi.empty();
+}
+
+bool GetLoadedModuleFullPath(HMODULE module, std::wstring& full_path) {
+    if (!module) return false;
+    std::vector<wchar_t> buffer(32768);
+    const DWORD length = GetModuleFileNameW(
+        module, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (length == 0 || length >= buffer.size()) return false;
+    return vcsml_module_path::FullPathW(
+        std::wstring(buffer.data(), length), full_path);
+}
+
+bool HasModulePathContextForHandle(HMODULE module) {
+    if (!module) return false;
+    bool found = false;
+    AcquireSRWLockShared(&g_module_path_context_lock);
+    for (ModulePathContext* context : g_module_path_contexts) {
+        if (ContextOwnsModule(context, module)) {
+            found = true;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&g_module_path_context_lock);
+    return found;
+}
+
+ModulePathContext* RegisterExternalCleoModule(
+    HMODULE module, const std::wstring& full_path_wide,
+    const std::string& full_path) {
+    if (!module || !vcsml_module_path::IsWithinRoot(full_path, g_game_root))
+        return nullptr;
+    auto* context = new (std::nothrow) ModulePathContext();
+    if (!context) return nullptr;
+    context->game_root = g_game_root;
+    context->translation_directory = vcsml_module_path::ParentDirectory(full_path);
+    context->full_path_wide = full_path_wide;
+    std::wstring root_wide;
+    if (!vcsml_module_path::ToWide(g_game_root, root_wide) ||
+        !vcsml_module_path::FullPathW(root_wide, context->game_root_wide)) {
+        delete context;
+        return nullptr;
+    }
+    const std::size_t slash = full_path.find_last_of("\\\\/");
+    context->module_name = LowerAscii(full_path.substr(
+        slash == std::string::npos ? 0 : slash + 1));
+    context->cleo_module = true;
+    InterlockedExchange(&context->loading, 0);
+    context->patches.reserve(128);
+    SetModulePathContextModule(context, module);
+    RegisterModulePathContext(context);
+    if (!PatchModulePathImports(context, module, true)) {
+        RestoreModulePathImports(context);
+        UnregisterModulePathContext(context);
+        delete context;
+        return nullptr;
+    }
+    context->imports_patched = true;
+    try {
+        g_external_cleo_contexts.push_back(context);
+    } catch (...) {
+        RestoreModulePathImports(context);
+        UnregisterModulePathContext(context);
+        delete context;
+        return nullptr;
+    }
+    return context;
+}
+
+void PruneExternalCleoContexts() {
+    for (std::size_t index = 0; index < g_external_cleo_contexts.size();) {
+        ModulePathContext* context = g_external_cleo_contexts[index];
+        if (context && context->module && IsSameLoadedModulePath(
+                context->module, context->full_path_wide)) {
+            ++index;
+            continue;
+        }
+        if (context) {
+            RestoreModulePathImports(context);
+            UnregisterModulePathContext(context);
+            if (context == g_cleo_runtime_context) {
+                g_cleo_runtime_context = nullptr;
+                g_cleo_runtime_module = nullptr;
+                InterlockedExchange(&g_cleo_runtime_available, 0);
+                InterlockedExchange(&g_cleo_runtime_version, 0);
+            }
+            delete context;
+        }
+        g_external_cleo_contexts.erase(
+            g_external_cleo_contexts.begin() + index);
+    }
+}
+
+void CleanupExternalCleoContexts() {
+    for (auto it = g_external_cleo_contexts.rbegin();
+         it != g_external_cleo_contexts.rend(); ++it) {
+        ModulePathContext* context = *it;
+        if (!context) continue;
+        RestoreModulePathImports(context);
+        UnregisterModulePathContext(context);
+        delete context;
+    }
+    g_external_cleo_contexts.clear();
+    g_cleo_runtime_context = nullptr;
+    g_cleo_runtime_module = nullptr;
+    InterlockedExchange(&g_cleo_runtime_available, 0);
+    InterlockedExchange(&g_cleo_runtime_version, 0);
+    InterlockedExchange(&g_cleo_has_no_folder, 1);
+    InterlockedExchange(&g_cleo_scan_pending, 0);
+}
+
+std::uint32_t ReadCleoRuntimeVersion(HMODULE module) {
+    if (!module) return 0;
+    using GetCleoVersionFn = std::uint32_t (WINAPI*)();
+    const char* exports[] = {
+        "_CLEO_GetVersion@0", "?CLEO_GetVersion@@YAIXZ", "CLEO_GetVersion"
+    };
+    for (const char* name : exports) {
+        FARPROC address = GetProcAddress(module, name);
+        if (address)
+            return reinterpret_cast<GetCleoVersionFn>(address)();
+    }
+    return 0;
+}
+
+bool DiscoverCleoRuntime() {
+    if (g_game_root.empty()) return false;
+    if (g_cleo_runtime_context && g_cleo_runtime_module &&
+        IsSameLoadedModulePath(g_cleo_runtime_module,
+            g_cleo_runtime_context->full_path_wide))
+        return true;
+    static const char* runtime_names[] = {
+        "CLEO.asi", "III.CLEO.asi", "VC.CLEO.asi"
+    };
+    for (const char* name : runtime_names) {
+        HMODULE module = GetModuleHandleA(name);
+        if (!module) continue;
+        std::wstring full_path_wide;
+        std::string full_path;
+        if (!GetLoadedModuleFullPath(module, full_path_wide) ||
+            !ConvertCleoModulePathToAnsi(full_path_wide, full_path)) {
+            Log("CLEO runtime was found but its module path could not be resolved: %s", name);
+            continue;
+        }
+        ModulePathContext* context = RegisterExternalCleoModule(
+            module, full_path_wide, full_path);
+        if (!context) {
+            Log("CLEO runtime was found but its original std.asi path translators could not be installed: %s", name);
+            continue;
+        }
+        g_cleo_runtime_context = context;
+        g_cleo_runtime_module = module;
+        InterlockedExchange(&g_cleo_runtime_version,
+            static_cast<LONG>(ReadCleoRuntimeVersion(module)));
+        const DWORD attributes = GetFileAttributesA((g_game_root + "CLEO").c_str());
+        InterlockedExchange(&g_cleo_has_no_folder,
+            attributes == INVALID_FILE_ATTRIBUTES ||
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ? 1 : 0);
+        InterlockedExchange(&g_cleo_runtime_available, 1);
+        Log("discovered CLEO runtime through the original std.asi module lookup: %s (version 0x%08lX, CLEO folder %s).",
+            name, static_cast<unsigned long>(g_cleo_runtime_version),
+            g_cleo_has_no_folder ? "missing" : "present");
+        return true;
+    }
+    return false;
+}
+
+void DiscoverLoadedCleoModules() {
+    if (InterlockedCompareExchange(&g_cleo_runtime_available, 0, 0) == 0)
+        return;
+    HANDLE snapshot = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Module32FirstW(snapshot, &entry)) {
+        do {
+            const std::wstring module_name(entry.szModule);
+            const std::size_t dot = module_name.find_last_of(L'.');
+            if (dot == std::wstring::npos ||
+                CompareStringOrdinal(module_name.data() + dot,
+                    static_cast<int>(module_name.size() - dot),
+                    L".cleo", 5, TRUE) != CSTR_EQUAL ||
+                HasModulePathContextForHandle(entry.hModule))
+                continue;
+            std::wstring full_path_wide;
+            std::string full_path;
+            if (!GetLoadedModuleFullPath(entry.hModule, full_path_wide) ||
+                !ConvertCleoModulePathToAnsi(full_path_wide, full_path))
+                continue;
+            if (RegisterExternalCleoModule(
+                    entry.hModule, full_path_wide, full_path)) {
+                Log("registered an already-loaded CLEO module using the original std.asi module walk: %s",
+                    full_path.c_str());
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+}
+
+void UpdateCleoRuntimeState() {
+    if (InterlockedCompareExchange(&g_cleo_runtime_available, 0, 0) == 0)
+        return;
+    const DWORD attributes = GetFileAttributesA((g_game_root + "CLEO").c_str());
+    InterlockedExchange(&g_cleo_has_no_folder,
+        attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ? 1 : 0);
 }
 
 bool HasLiveModulesInPathContext(ModulePathContext* context) {
@@ -7739,6 +8023,10 @@ int OnStartup(modloader_plugin_t* data) {
 
     if (!RegisterLegacyBridgeHostServices(data->loader->_rsvc))
         Log("legacy x86 adapter bridge services could not be registered; legacy adapters retain their original host API only.");
+    if (!RegisterCleoModuleNotifications())
+        Log("CLEO DLL notifications are unavailable; runtime discovery will retry on Mod Loader updates.");
+    InterlockedExchange(&g_cleo_scan_pending, 1);
+    Update(data);
 
     Log("native x64 ASI/DLL handler initialized; main executable path translation installed; "
         "x86 bridge worker %s (VCSML ABI v1 modules only).",
@@ -7749,6 +8037,12 @@ int OnStartup(modloader_plugin_t* data) {
 int OnShutdown(modloader_plugin_t*) {
 
     bool keep_process_resident = g_std_vcsasi_process_pin != nullptr;
+    if (!UnregisterCleoModuleNotifications()) {
+        keep_process_resident = true;
+        if (!PinStdVcsasiUntilProcessExit())
+            Log("critical: could not pin std.vcsasi after CLEO notification unregistration failed.");
+    }
+    CleanupExternalCleoContexts();
     if (g_legacy_host_services_registered) {
         keep_process_resident = true;
         if (!PinStdVcsasiUntilProcessExit())
@@ -7825,6 +8119,16 @@ int OnShutdown(modloader_plugin_t*) {
     g_worker_path.clear();
     g_plugin = nullptr;
     return 0;
+}
+
+void Update(modloader_plugin_t*) {
+    if (g_game_root.empty()) return;
+    PruneExternalCleoContexts();
+    if (!g_cleo_runtime_context) DiscoverCleoRuntime();
+    if (InterlockedCompareExchange(&g_cleo_runtime_available, 0, 0) != 0)
+        DiscoverLoadedCleoModules();
+    UpdateCleoRuntimeState();
+    InterlockedExchange(&g_cleo_scan_pending, 0);
 }
 
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
@@ -8405,6 +8709,7 @@ void GetPluginData(modloader_plugin_t* data) {
     data->InstallFile = &InstallFile;
     data->ReinstallFile = &ReinstallFile;
     data->UninstallFile = &UninstallFile;
+    data->Update = &Update;
     data->extable = g_module_extensions;
     data->extable_len = sizeof(g_module_extensions) / sizeof(g_module_extensions[0]);
 }

@@ -13,6 +13,10 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <chrono>
 #include <unordered_set>
 #include <string>
 #include <vector>
@@ -39,7 +43,25 @@ struct PluginInstance {
 };
 std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
-std::mutex g_pipe_io_mutex;
+std::mutex g_pipe_write_mutex;
+std::mutex g_pipe_dispatch_mutex;
+std::condition_variable g_pipe_request_available;
+struct PendingHostServiceResponse {
+    std::mutex mutex;
+    std::condition_variable available;
+    MessageHeader header{};
+    std::vector<unsigned char> payload;
+    bool completed = false;
+    bool failed = false;
+};
+struct IncomingPipeRequest {
+    MessageHeader header{};
+    std::vector<unsigned char> payload;
+};
+std::map<uint64_t, std::shared_ptr<PendingHostServiceResponse>> g_pending_host_responses;
+std::deque<IncomingPipeRequest> g_incoming_pipe_requests;
+bool g_pipe_reader_stopped = false;
+HANDLE g_pipe_reader_thread = nullptr;
 // Host-service identity is callback-thread scoped. A process-wide ID could
 // misattribute an adapter call from a plugin-created thread to another plugin.
 thread_local uint64_t g_active_plugin_id = 0;
@@ -126,6 +148,74 @@ void WorkerLog(const char* format, ...) {
     WorkerVLog(format, args);
     va_end(args);
 }
+DWORD WINAPI PipeReaderThread(void*) {
+    for (;;) {
+        IncomingPipeRequest message{};
+        if (!ReadExact(&message.header, sizeof(message.header)) ||
+            !ValidateHeader(message.header) ||
+            message.header.payload_size > kMaxPayloadBytes) {
+            break;
+        }
+        message.payload.resize(message.header.payload_size);
+        if (!message.payload.empty() &&
+            !ReadExact(message.payload.data(), message.header.payload_size)) {
+            break;
+        }
+
+        if (message.header.kind == MessageResponse) {
+            std::shared_ptr<PendingHostServiceResponse> pending;
+            {
+                std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+                const auto found = g_pending_host_responses.find(message.header.request_id);
+                if (found != g_pending_host_responses.end())
+                    pending = found->second;
+            }
+            if (!pending) {
+                WorkerLog("Ignoring unmatched host-service response %llu.",
+                    static_cast<unsigned long long>(message.header.request_id));
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> guard(pending->mutex);
+                if (!pending->completed && !pending->failed) {
+                    pending->header = message.header;
+                    pending->payload = std::move(message.payload);
+                    pending->completed = true;
+                }
+            }
+            pending->available.notify_all();
+        } else if (message.header.kind == MessageRequest) {
+            {
+                std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+                g_incoming_pipe_requests.push_back(std::move(message));
+            }
+            g_pipe_request_available.notify_one();
+        } else {
+            WorkerLog("Pipe reader received unsupported message kind %u.",
+                message.header.kind);
+            break;
+        }
+    }
+
+    std::vector<std::shared_ptr<PendingHostServiceResponse>> pending_calls;
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        g_pipe_reader_stopped = true;
+        for (const auto& entry : g_pending_host_responses)
+            pending_calls.push_back(entry.second);
+    }
+    for (const auto& pending : pending_calls) {
+        if (!pending) continue;
+        {
+            std::lock_guard<std::mutex> guard(pending->mutex);
+            if (!pending->completed) pending->failed = true;
+        }
+        pending->available.notify_all();
+    }
+    g_pipe_request_available.notify_all();
+    return 0;
+}
+
 void WorkerError(const char* format, ...) {
     char buffer[2048]{};
     va_list args;
@@ -167,7 +257,7 @@ std::string WideToAnsi(const wchar_t* value) {
     return result;
 }
 bool SendResponse(const MessageHeader& request, const void* payload, uint32_t size) {
-    std::lock_guard<std::mutex> guard(g_pipe_io_mutex);
+    std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
     MessageHeader response{};
     response.magic = kMagic;
     response.major = kMajorVersion;
@@ -217,21 +307,53 @@ uint32_t __cdecl WorkerInvokeHostService(
     if (input_size)
         std::memcpy(payload.data() + sizeof(request) + sizeof(service), input, input_size);
 
-    std::lock_guard<std::mutex> guard(g_pipe_io_mutex);
-    if (!WriteExact(&header, sizeof(header)) ||
-        !WriteExact(payload.data(), static_cast<DWORD>(payload.size())))
-        return HostServiceStatusTransportFailure;
+    auto pending = std::make_shared<PendingHostServiceResponse>();
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        if (g_pipe_reader_stopped)
+            return HostServiceStatusTransportFailure;
+        g_pending_host_responses.emplace(header.request_id, pending);
+    }
 
+    bool sent = false;
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
+        sent = WriteExact(&header, sizeof(header)) &&
+            WriteExact(payload.data(), static_cast<DWORD>(payload.size()));
+    }
+    if (!sent) {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        g_pending_host_responses.erase(header.request_id);
+        return HostServiceStatusTransportFailure;
+    }
+
+    std::vector<unsigned char> response;
     MessageHeader reply{};
-    if (!ReadExact(&reply, sizeof(reply)) || !ValidateHeader(reply) ||
-        reply.kind != MessageResponse || reply.request_id != header.request_id ||
+    {
+        std::unique_lock<std::mutex> lock(pending->mutex);
+        const bool signaled = pending->available.wait_for(
+            lock, std::chrono::milliseconds(230000),
+            [&pending]() { return pending->completed || pending->failed; });
+        if (!signaled || pending->failed || !pending->completed) {
+            lock.unlock();
+            std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+            g_pending_host_responses.erase(header.request_id);
+            return HostServiceStatusTransportFailure;
+        }
+        reply = pending->header;
+        response = std::move(pending->payload);
+    }
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        g_pending_host_responses.erase(header.request_id);
+    }
+    if (!ValidateHeader(reply) || reply.kind != MessageResponse ||
+        reply.request_id != header.request_id ||
+        reply.payload_size != response.size() ||
         reply.payload_size < sizeof(HostServiceResponse) ||
         reply.payload_size > kMaxPayloadBytes)
         return HostServiceStatusTransportFailure;
 
-    std::vector<unsigned char> response(reply.payload_size);
-    if (!ReadExact(response.data(), reply.payload_size))
-        return HostServiceStatusTransportFailure;
     HostServiceResponse result{};
     std::memcpy(&result, response.data(), sizeof(result));
     const uint32_t received_output_size = static_cast<uint32_t>(
@@ -749,17 +871,41 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
 
-    // Load explicit adapter modules before legacy plugins so normal module
-    // lookup APIs can resolve their exported compatibility surface.
-    LoadLegacyAdapters();
+    // One reader owns the duplex pipe. It demultiplexes host requests from
+    // responses to plugin-thread host-service calls, preventing concurrent
+    // ReadFile calls from stealing each other's message headers.
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        g_pipe_reader_stopped = false;
+        g_incoming_pipe_requests.clear();
+        g_pending_host_responses.clear();
+    }
+    g_pipe_reader_thread = CreateThread(
+        nullptr, 0, &PipeReaderThread, nullptr, 0, nullptr);
+    if (!g_pipe_reader_thread) {
+        WorkerLog("Could not start the single-owner IPC reader (error %lu).",
+            GetLastError());
+        UnloadLegacyAdapters();
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+        return 5;
+    }
 
     for (;;) {
-        MessageHeader header{};
-        if (!ReadExact(&header, sizeof(header))) break;
-        if (!ValidateHeader(header) || header.kind != MessageRequest ||
-            header.payload_size < sizeof(RequestPayload)) break;
-        std::vector<unsigned char> payload(header.payload_size);
-        if (!ReadExact(payload.data(), header.payload_size)) break;
+        IncomingPipeRequest message{};
+        {
+            std::unique_lock<std::mutex> lock(g_pipe_dispatch_mutex);
+            g_pipe_request_available.wait(lock, []() {
+                return !g_incoming_pipe_requests.empty() || g_pipe_reader_stopped;
+            });
+            if (g_incoming_pipe_requests.empty()) break;
+            message = std::move(g_incoming_pipe_requests.front());
+            g_incoming_pipe_requests.pop_front();
+        }
+        const MessageHeader& header = message.header;
+        const std::vector<unsigned char>& payload = message.payload;
+        if (header.payload_size < sizeof(RequestPayload) ||
+            payload.size() != header.payload_size) break;
         RequestPayload request{};
         std::memcpy(&request, payload.data(), sizeof(request));
         if (!ValidateRequest(request, header.payload_size)) break;
@@ -798,6 +944,17 @@ int Run(const std::string& pipe_name, const std::string& game_root,
 
     UnloadAllPlugins();
     UnloadLegacyAdapters();
+    if (g_pipe_reader_thread) {
+        CancelSynchronousIo(g_pipe_reader_thread);
+        WaitForSingleObject(g_pipe_reader_thread, 5000);
+        CloseHandle(g_pipe_reader_thread);
+        g_pipe_reader_thread = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
+        g_pending_host_responses.clear();
+        g_incoming_pipe_requests.clear();
+    }
     g_shared_data.clear();
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
     if (g_log_file != INVALID_HANDLE_VALUE) CloseHandle(g_log_file);

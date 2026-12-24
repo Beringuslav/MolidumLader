@@ -60,8 +60,8 @@ public:
     int ReinstallFile(const modloader_file_t* file);
     int UninstallFile(const modloader_file_t* file);
     void Update();
-    void SetGameState(bool has_game_started, bool has_game_loaded);
-    static void BroadcastGameState(bool has_game_started, bool has_game_loaded);
+    bool SetGameState(bool has_game_started, bool has_game_loaded);
+    static bool BroadcastGameState(bool has_game_started, bool has_game_loaded);
     void Stop();
 
     static void Bind(modloader_plugin_t* plugin, const std::shared_ptr<LegacyPluginWorker>& worker);

@@ -29,11 +29,14 @@ DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
 const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
 int OnStartup(modloader_plugin_t* data) {
+    if (!data || !data->loader) return 1;
+    if (data->loader->Log)
+        data->loader->Log("legacy fixture game-state probe: started=%u loaded=%u",
+            static_cast<unsigned>(data->loader->has_game_started),
+            static_cast<unsigned>(data->loader->has_game_loaded));
     // The host integration test broadcasts the active-game state before
-    // invoking OnStartup; verify that the original modloader_t fields arrive
-    // in the x86 worker with their original byte-valued semantics.
-    if (!data || !data->loader || !data->loader->gamepath ||
-        !data->loader->CreateSharedData ||
+    // invoking OnStartup; verify that both original modloader_t flags arrive.
+    if (!data->loader->gamepath || !data->loader->CreateSharedData ||
         data->loader->has_game_started != 1 ||
         data->loader->has_game_loaded != 1) return 1;
 

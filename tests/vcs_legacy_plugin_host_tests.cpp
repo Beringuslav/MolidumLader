@@ -580,7 +580,8 @@ int main(int argc, char** argv) {
     modloader_plugin_t proxy{};
     proxy.pThis = &proxy;
     LegacyPluginWorker::Bind(&proxy, worker);
-    LegacyPluginWorker::BroadcastGameState(true, true);
+    okay = okay && Check(LegacyPluginWorker::BroadcastGameState(true, true),
+        "game-state broadcast did not reach the x86 worker");
     proxy.GetAuthor = &LegacyPluginWorker::ProxyGetAuthor;
     proxy.GetVersion = &LegacyPluginWorker::ProxyGetVersion;
     proxy.OnStartup = &LegacyPluginWorker::ProxyStartup;

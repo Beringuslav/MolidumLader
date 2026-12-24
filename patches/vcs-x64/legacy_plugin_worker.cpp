@@ -639,12 +639,12 @@ void LegacyPluginWorker::Update() {
     Request(OperationUpdate, nullptr, nullptr, result);
 }
 
-void LegacyPluginWorker::SetGameState(bool has_game_started, bool has_game_loaded) {
-    if (session_)
+bool LegacyPluginWorker::SetGameState(bool has_game_started, bool has_game_loaded) {
+    return session_ &&
         session_->SetGameState(plugin_id_, has_game_started, has_game_loaded);
 }
 
-void LegacyPluginWorker::BroadcastGameState(bool has_game_started, bool has_game_loaded) {
+bool LegacyPluginWorker::BroadcastGameState(bool has_game_started, bool has_game_loaded) {
     std::vector<std::shared_ptr<LegacyPluginWorker>> workers;
     AcquireSRWLockShared(&g_bound_workers_lock);
     workers.reserve(g_bound_workers.size());

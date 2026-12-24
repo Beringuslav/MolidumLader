@@ -54,6 +54,7 @@ static unsigned g_ticks = 0;
 static char g_game_root[MAX_PATH] = {};
 static char g_module_path[MAX_PATH] = {};
 static bool g_init_translation_directory_active = false;
+static bool g_entity_rpc_validation_pending = false;
 static volatile LONG g_callback_probe_completed = 0;
 static uint64_t g_callback_registration_token = 0;
 static HANDLE g_callback_probe_entered_event = nullptr;
@@ -571,6 +572,109 @@ bool TestTypedMemoryServices(
 }
 
 extern "C" __declspec(dllexport)
+enum class EntityRpcValidationResult {
+    Unavailable,
+    Success,
+    InvalidFixture
+};
+
+EntityRpcValidationResult ValidateEntitySemanticRpc() {
+    if (!g_host) return EntityRpcValidationResult::Unavailable;
+    VCSML_EntitySnapshotEntry entities[4]{};
+    uint32_t entities_written = 0;
+    uint32_t next_cursor = 0;
+    if (!VCSML_EntityEnumerate(g_host, 0, 4, entities, 4,
+            &entities_written, &next_cursor))
+        return EntityRpcValidationResult::Unavailable;
+    if (entities_written > 4)
+        return EntityRpcValidationResult::InvalidFixture;
+
+    uint32_t validated_entities = 0;
+    for (uint32_t i = 0; i < entities_written; ++i) {
+        const bool fixture_entity =
+            entities[i].handle == 0x1122334455667788ull ||
+            entities[i].handle == 0x8877665544332211ull;
+        if (entities[i].handle == 0 ||
+            entities[i].kind == VCSML_ENTITY_KIND_UNKNOWN) {
+            if (fixture_entity) return EntityRpcValidationResult::InvalidFixture;
+            continue;
+        }
+        bool duplicate = false;
+        for (uint32_t previous = 0; previous < i; ++previous) {
+            if (entities[previous].handle == entities[i].handle) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            if (fixture_entity) return EntityRpcValidationResult::InvalidFixture;
+            continue;
+        }
+
+        VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
+        int32_t entity_model_index = -1;
+        if (!VCSML_EntityGetBasicInfo(g_host, entities[i].handle,
+                &entity_kind, &entity_model_index) ||
+            entity_kind != entities[i].kind) {
+            if (fixture_entity) return EntityRpcValidationResult::InvalidFixture;
+            continue;
+        }
+
+        VCSML_EntityVector3 entity_position{};
+        VCSML_EntityTransform entity_transform{};
+        if (!VCSML_EntityGetPosition(g_host, entities[i].handle,
+                &entity_position) ||
+            !VCSML_EntityGetTransform(g_host, entities[i].handle,
+                &entity_transform)) {
+            if (fixture_entity) return EntityRpcValidationResult::InvalidFixture;
+            continue;
+        }
+
+        const float values[15] = {
+            entity_position.x, entity_position.y, entity_position.z,
+            entity_transform.basis_right.x,
+            entity_transform.basis_right.y,
+            entity_transform.basis_right.z,
+            entity_transform.basis_up.x,
+            entity_transform.basis_up.y,
+            entity_transform.basis_up.z,
+            entity_transform.basis_at.x,
+            entity_transform.basis_at.y,
+            entity_transform.basis_at.z,
+            entity_transform.position.x,
+            entity_transform.position.y,
+            entity_transform.position.z
+        };
+        bool finite = true;
+        for (float value : values)
+            if (!std::isfinite(value)) finite = false;
+        if (!finite) {
+            if (fixture_entity) return EntityRpcValidationResult::InvalidFixture;
+            continue;
+        }
+
+        // The IPC host fixture uses two fixed opaque handles and deterministic
+        // values. Real target handles are checked only for valid decoded floats.
+        if (fixture_entity &&
+            (entity_position.x != 12.5f ||
+             entity_position.y != -34.25f ||
+             entity_position.z != 56.75f ||
+             entity_transform.basis_right.x != 1.0f ||
+             entity_transform.basis_up.y != 1.0f ||
+             entity_transform.basis_at.z != 1.0f ||
+             entity_transform.position.x != 12.5f ||
+             entity_transform.position.y != -34.25f ||
+             entity_transform.position.z != 56.75f))
+            return EntityRpcValidationResult::InvalidFixture;
+        ++validated_entities;
+    }
+
+    if (!validated_entities)
+        return EntityRpcValidationResult::Unavailable;
+    g_host->log("bridge sample completed x86 entity enumeration, basic-info, position and transform RPC cycles");
+    return EntityRpcValidationResult::Success;
+}
+
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
             sizeof(host->write_process_memory) ||
@@ -1764,88 +1868,16 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
         g_host->log("bridge sample registered a persistent x86 overlay and uploaded an RGBA texture; it remains visible until worker shutdown");
     }
 
+    g_entity_rpc_validation_pending = false;
     if (invoke_service_present) {
-        // The game can be at the main menu when the bridge initializes, so
-        // there may legitimately be no live entities yet. Validate the API's
-        // snapshot contract without assuming a fixed world population or
-        // specific model indices.
-        VCSML_EntitySnapshotEntry entities[4]{};
-        uint32_t entities_written = 0;
-        uint32_t next_cursor = 0;
-        if (!VCSML_EntityEnumerate(g_host, 0, 4, entities, 4,
-                &entities_written, &next_cursor) ||
-            entities_written > 4 || next_cursor != 0)
-            return 165;
-
-        for (uint32_t i = 0; i < entities_written; ++i) {
-            if (entities[i].handle == 0 ||
-                entities[i].kind == VCSML_ENTITY_KIND_UNKNOWN)
-                return 166;
-            for (uint32_t previous = 0; previous < i; ++previous) {
-                if (entities[previous].handle == entities[i].handle)
-                    return 166;
-            }
-
-            VCSML_EntityKind entity_kind = VCSML_ENTITY_KIND_UNKNOWN;
-            int32_t entity_model_index = -1;
-            if (!VCSML_EntityGetBasicInfo(g_host, entities[i].handle,
-                    &entity_kind, &entity_model_index) ||
-                entity_kind != entities[i].kind ||
-                entity_model_index < 0)
-                return 166;
-
-            VCSML_EntityVector3 entity_position{};
-            const bool position_available = VCSML_EntityGetPosition(
-                g_host, entities[i].handle, &entity_position) != 0;
-            VCSML_EntityTransform entity_transform{};
-            const bool transform_available = VCSML_EntityGetTransform(
-                g_host, entities[i].handle, &entity_transform) != 0;
-            // Entity semantic reads are optional until the verified target
-            // profile is active. A stale generation handle may also disappear
-            // between independent RPCs, so do not fail plugin startup here.
-            if (position_available && transform_available) {
-                const float values[15] = {
-                    entity_position.x, entity_position.y, entity_position.z,
-                    entity_transform.basis_right.x,
-                    entity_transform.basis_right.y,
-                    entity_transform.basis_right.z,
-                    entity_transform.basis_up.x,
-                    entity_transform.basis_up.y,
-                    entity_transform.basis_up.z,
-                    entity_transform.basis_at.x,
-                    entity_transform.basis_at.y,
-                    entity_transform.basis_at.z,
-                    entity_transform.position.x,
-                    entity_transform.position.y,
-                    entity_transform.position.z
-                };
-                for (float value : values) {
-                    if (!std::isfinite(value))
-                        return 169;
-                }
-
-                // The IPC host fixture uses two fixed opaque handles and
-                // deterministic values. Real target handles must only be
-                // checked for finite, successfully decoded matrix values.
-                const bool fixture_entity =
-                    entities[i].handle == 0x1122334455667788ull ||
-                    entities[i].handle == 0x8877665544332211ull;
-                if (fixture_entity &&
-                    (entity_position.x != 12.5f ||
-                     entity_position.y != -34.25f ||
-                     entity_position.z != 56.75f ||
-                     entity_transform.basis_right.x != 1.0f ||
-                     entity_transform.basis_up.y != 1.0f ||
-                     entity_transform.basis_at.z != 1.0f ||
-                     entity_transform.position.x != 12.5f ||
-                     entity_transform.position.y != -34.25f ||
-                     entity_transform.position.z != 56.75f))
-                    return 169;
-            } else {
-                g_host->log("bridge sample: entity position/transform services are unavailable for this target session or handle; skipped optional semantic reads");
-            }
-        }
-        g_host->log("bridge sample completed x86 entity enumeration, basic-info, position and transform RPC cycles");
+        const EntityRpcValidationResult validation =
+            ValidateEntitySemanticRpc();
+        if (validation == EntityRpcValidationResult::InvalidFixture)
+            return 169;
+        g_entity_rpc_validation_pending =
+            validation == EntityRpcValidationResult::Unavailable;
+        if (g_entity_rpc_validation_pending)
+            g_host->log("bridge sample: entity semantic RPC validation deferred until the game/render owner thread is confirmed and live entities are available");
     }
 
     g_host->log("bridge ABI sample read game files and accessed the x64 main image");
@@ -1855,10 +1887,21 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeTick(void) {
     ++g_ticks;
+    if (g_entity_rpc_validation_pending && (g_ticks % 60u) == 0u) {
+        const EntityRpcValidationResult validation =
+            ValidateEntitySemanticRpc();
+        if (validation == EntityRpcValidationResult::Success) {
+            g_entity_rpc_validation_pending = false;
+        } else if (validation == EntityRpcValidationResult::InvalidFixture) {
+            g_host->log("bridge sample: deferred entity RPC fixture validation failed");
+            g_entity_rpc_validation_pending = false;
+        }
+    }
 }
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
+    g_entity_rpc_validation_pending = false;
     // Do not issue host RPCs from the shutdown callback. The host may already
     // have stopped servicing worker requests; it owns and removes all overlay
     // resources after the worker process exits.

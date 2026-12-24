@@ -20,6 +20,106 @@ void TestVLog(const char* format, va_list args) {
     std::vfprintf(stderr, format ? format : "(null)", args);
     std::fputc('\n', stderr);
 }
+
+class ScopedBridgeDispatcherTestThread {
+public:
+    ~ScopedBridgeDispatcherTestThread() { Stop(); }
+
+    bool Start() {
+        ready_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!ready_event_ || !stop_event_) return false;
+        thread_ = CreateThread(nullptr, 0, &ThreadProc, this, 0, nullptr);
+        if (!thread_) return false;
+        if (WaitForSingleObject(ready_event_, 5000) != WAIT_OBJECT_0)
+            return false;
+        return InterlockedCompareExchange(&startup_status_, 0, 0) == 1;
+    }
+
+    void Stop() {
+        if (thread_) {
+            if (stop_event_) SetEvent(stop_event_);
+            WaitForSingleObject(thread_, INFINITE);
+            CloseHandle(thread_);
+            thread_ = nullptr;
+        }
+        if (ready_event_) {
+            CloseHandle(ready_event_);
+            ready_event_ = nullptr;
+        }
+        if (stop_event_) {
+            CloseHandle(stop_event_);
+            stop_event_ = nullptr;
+        }
+    }
+
+private:
+    static LRESULT CALLBACK WindowProc(
+        HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+        return DefWindowProcW(window, message, wparam, lparam);
+    }
+
+    static DWORD WINAPI ThreadProc(void* parameter) {
+        auto* self = static_cast<ScopedBridgeDispatcherTestThread*>(parameter);
+        if (!self) return ERROR_INVALID_PARAMETER;
+        HINSTANCE instance = GetModuleHandleW(nullptr);
+        const wchar_t class_name[] =
+            L"MolidumLaderEntityDispatcherTestWindow";
+        WNDCLASSEXW window_class{};
+        window_class.cbSize = sizeof(window_class);
+        window_class.lpfnWndProc = &WindowProc;
+        window_class.hInstance = instance;
+        window_class.lpszClassName = class_name;
+        const ATOM atom = RegisterClassExW(&window_class);
+        const bool registered_here = atom != 0;
+        if (!registered_here && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+            InterlockedExchange(&self->startup_status_, -1);
+            SetEvent(self->ready_event_);
+            return ERROR_CLASS_ALREADY_EXISTS;
+        }
+
+        HWND window = CreateWindowExW(0, class_name, L"", 0,
+            0, 0, 0, 0, HWND_MESSAGE, nullptr, instance, nullptr);
+        if (!window) {
+            if (registered_here) UnregisterClassW(class_name, instance);
+            InterlockedExchange(&self->startup_status_, -2);
+            SetEvent(self->ready_event_);
+            return GetLastError();
+        }
+
+        if (!g_engine_dispatcher.SetWindow(window) ||
+            !g_engine_dispatcher.ConfirmRenderThread(GetCurrentThreadId())) {
+            g_engine_dispatcher.ClearWindow(window);
+            DestroyWindow(window);
+            if (registered_here) UnregisterClassW(class_name, instance);
+            InterlockedExchange(&self->startup_status_, -3);
+            SetEvent(self->ready_event_);
+            return ERROR_INVALID_STATE;
+        }
+
+        InterlockedExchange(&self->startup_status_, 1);
+        SetEvent(self->ready_event_);
+        while (WaitForSingleObject(self->stop_event_, 0) == WAIT_TIMEOUT) {
+            MSG message{};
+            while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            g_engine_dispatcher.Pump();
+            Sleep(1);
+        }
+        g_engine_dispatcher.Pump();
+        g_engine_dispatcher.ClearWindow(window);
+        DestroyWindow(window);
+        if (registered_here) UnregisterClassW(class_name, instance);
+        return ERROR_SUCCESS;
+    }
+
+    HANDLE ready_event_ = nullptr;
+    HANDLE stop_event_ = nullptr;
+    HANDLE thread_ = nullptr;
+    volatile LONG startup_status_ = 0;
+};
  
 alignas(16) std::uintptr_t g_bridge_test_entity_vtable[2]{};
 alignas(16) std::uintptr_t g_bridge_test_vehicle_vtable[2]{};
@@ -46,6 +146,21 @@ void InitializeBridgeEntityTestFixtures() {
         &entity_model_index, sizeof(entity_model_index));
     std::memcpy(g_bridge_test_vehicle_object + kCEntityModelIndexOffset,
         &vehicle_model_index, sizeof(vehicle_model_index));
+
+    const float basis_right[3] = {1.0f, 0.0f, 0.0f};
+    const float basis_up[3] = {0.0f, 1.0f, 0.0f};
+    const float basis_at[3] = {0.0f, 0.0f, 1.0f};
+    const float position[3] = {12.5f, -34.25f, 56.75f};
+    const auto initialize_matrix = [&](std::uint8_t* object) {
+        std::uint8_t* placeable = object + kCEntityPlaceableOffset;
+        std::memcpy(placeable + 0x00, basis_right, sizeof(basis_right));
+        std::memcpy(placeable + 0x10, basis_up, sizeof(basis_up));
+        std::memcpy(placeable + 0x20, basis_at, sizeof(basis_at));
+        std::memcpy(placeable + kCMatrixPositionOffset,
+            position, sizeof(position));
+    };
+    initialize_matrix(g_bridge_test_entity_object);
+    initialize_matrix(g_bridge_test_vehicle_object);
 
     g_entity_registry.SetCaptureEnabled(true);
     Require(g_entity_registry.RegisterPending(
@@ -2558,8 +2673,30 @@ void TestInstallAndUninstallX86BridgeModule(
 
     std::cout << "[x86 bridge integration] startup" << std::endl;
     const int startup_result = OnStartup(&plugin);
-    if (startup_result == 0)
+    ScopedBridgeDispatcherTestThread entity_dispatcher;
+    if (startup_result == 0) {
         InitializeBridgeEntityTestFixtures();
+        Require(g_engine_dispatcher.WindowThreadId() == 0 &&
+                g_engine_dispatcher.OwnerThreadId() == 0,
+            "The native module test unexpectedly started with an engine owner thread.");
+        std::vector<unsigned char> snapshot_arguments;
+        const uint32_t first_cursor = 0;
+        const uint32_t page_capacity = 4;
+        Require(AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
+                    &first_cursor, sizeof(first_cursor), snapshot_arguments) &&
+                AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueUInt32,
+                    &page_capacity, sizeof(page_capacity), snapshot_arguments),
+            "Could not construct the no-owner entity snapshot RPC probe.");
+        std::vector<unsigned char> snapshot_response;
+        uint32_t snapshot_status = vcsml_bridge::rpc::StatusSuccess;
+        BridgeRpcServiceEntitySnapshot(nullptr, snapshot_arguments.data(),
+            static_cast<uint32_t>(snapshot_arguments.size()),
+            snapshot_response, snapshot_status);
+        Require(snapshot_status == vcsml_bridge::rpc::StatusUnsupportedFeature,
+            "Entity snapshot RPC ran before a game/render owner thread was confirmed.");
+        Require(entity_dispatcher.Start(),
+            "Could not create and confirm the synthetic game/render owner thread.");
+    }
     bool install_ok = false;
     bool worker_created = true;
     bool write_probe_exists = true;
@@ -2828,8 +2965,10 @@ void TestInstallAndUninstallX86BridgeModule(
         "The standalone x86 bridge DLL did not receive its shutdown callback.");
     Require(shutdown_result == 0,
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
-    if (startup_result == 0)
+    if (startup_result == 0) {
+        entity_dispatcher.Stop();
         CleanupBridgeEntityTestFixtures();
+    }
 }
 
 bool ReadBridgeBackpressureExact(HANDLE pipe, void* data, DWORD size) {

@@ -5037,6 +5037,82 @@ bool IsBridgeOverlayOwnedBy(
         snapshot.owner_generation == worker->overlay_owner_generation;
 }
 
+struct EntitySnapshotDispatchContext {
+    modloader::vcs_x64::EntityHandleSnapshot* output = nullptr;
+    std::size_t capacity = 0;
+    std::size_t cursor = 0;
+    std::size_t count = 0;
+    std::size_t next_cursor = 0;
+};
+
+bool CopyEntitySnapshotOnGameThread(void* context) {
+    auto* request = static_cast<EntitySnapshotDispatchContext*>(context);
+    if (!request) return false;
+    request->count = g_entity_registry.CopySnapshotPage(
+        g_vcs_target_profile, request->output, request->capacity,
+        request->cursor, request->next_cursor);
+    return true;
+}
+
+struct EntityBasicInfoDispatchContext {
+    modloader::vcs_x64::EntityHandle handle = 0;
+    modloader::vcs_x64::ProfiledEntityKind kind =
+        modloader::vcs_x64::ProfiledEntityKind::Unknown;
+    std::int16_t model_index = -1;
+    bool found = false;
+};
+
+bool ReadEntityBasicInfoOnGameThread(void* context) {
+    auto* request = static_cast<EntityBasicInfoDispatchContext*>(context);
+    if (!request) return false;
+    request->found = g_entity_registry.TryGetBasicInfo(
+        g_vcs_target_profile, request->handle,
+        request->kind, request->model_index);
+    return true;
+}
+
+struct EntityPositionDispatchContext {
+    modloader::vcs_x64::EntityHandle handle = 0;
+    modloader::vcs_x64::VcsVector3 position{};
+    bool found = false;
+};
+
+bool ReadEntityPositionOnGameThread(void* context) {
+    auto* request = static_cast<EntityPositionDispatchContext*>(context);
+    if (!request) return false;
+    request->found = g_entity_registry.TryGetPosition(
+        g_vcs_target_profile, request->handle, request->position);
+    return true;
+}
+
+struct EntityTransformDispatchContext {
+    modloader::vcs_x64::EntityHandle handle = 0;
+    modloader::vcs_x64::VcsEntityTransform transform{};
+    bool found = false;
+};
+
+bool ReadEntityTransformOnGameThread(void* context) {
+    auto* request = static_cast<EntityTransformDispatchContext*>(context);
+    if (!request) return false;
+    request->found = g_entity_registry.TryGetTransform(
+        g_vcs_target_profile, request->handle, request->transform);
+    return true;
+}
+
+bool InvokeEntityReadOnGameThread(
+    modloader::vcs_x64::EngineDispatcher::TaskCallback callback,
+    void* context, uint32_t& status) {
+    if (g_engine_dispatcher.OwnerThreadId() == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return false;
+    }
+    if (!g_engine_dispatcher.Invoke(callback, context)) {
+        status = vcsml_bridge::rpc::StatusTimeout;
+        return false;
+    }
+    return true;
+}
+
 bool BridgeRpcServiceEntitySnapshot(
     BridgeWorker*, const void* arguments, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -5062,9 +5138,15 @@ bool BridgeRpcServiceEntitySnapshot(
         vcsml_bridge::rpc::kMaxEntitySnapshotEntries]{};
     VCSML_EntitySnapshotEntry wire_entries[
         vcsml_bridge::rpc::kMaxEntitySnapshotEntries]{};
-    std::size_t next_cursor = 0;
-    const std::size_t count = g_entity_registry.CopySnapshotPage(
-        g_vcs_target_profile, snapshots, max_entries, cursor, next_cursor);
+    EntitySnapshotDispatchContext dispatch{};
+    dispatch.output = snapshots;
+    dispatch.capacity = max_entries;
+    dispatch.cursor = cursor;
+    if (!InvokeEntityReadOnGameThread(
+            &CopyEntitySnapshotOnGameThread, &dispatch, status))
+        return true;
+    const std::size_t count = dispatch.count;
+    const std::size_t next_cursor = dispatch.next_cursor;
     for (std::size_t i = 0; i < count; ++i) {
         wire_entries[i].handle = snapshots[i].handle;
         wire_entries[i].kind = static_cast<uint32_t>(snapshots[i].kind);
@@ -5100,16 +5182,17 @@ bool BridgeRpcServiceEntityGetBasicInfo(
         return true;
     }
 
-    modloader::vcs_x64::ProfiledEntityKind kind =
-        modloader::vcs_x64::ProfiledEntityKind::Unknown;
-    std::int16_t model_index = -1;
-    if (!g_entity_registry.TryGetBasicInfo(
-            g_vcs_target_profile, handle, kind, model_index)) {
+    EntityBasicInfoDispatchContext dispatch{};
+    dispatch.handle = handle;
+    if (!InvokeEntityReadOnGameThread(
+            &ReadEntityBasicInfoOnGameThread, &dispatch, status))
+        return true;
+    if (!dispatch.found) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
-    const uint32_t kind_value = static_cast<uint32_t>(kind);
-    const int32_t model_index_value = static_cast<int32_t>(model_index);
+    const uint32_t kind_value = static_cast<uint32_t>(dispatch.kind);
+    const int32_t model_index_value = static_cast<int32_t>(dispatch.model_index);
     if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
             &kind_value, sizeof(kind_value), result) ||
         !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueInt32,
@@ -5135,12 +5218,16 @@ bool BridgeRpcServiceEntityGetPosition(
         return true;
     }
 
-    modloader::vcs_x64::VcsVector3 position{};
-    if (!g_entity_registry.TryGetPosition(
-            g_vcs_target_profile, handle, position)) {
+    EntityPositionDispatchContext dispatch{};
+    dispatch.handle = handle;
+    if (!InvokeEntityReadOnGameThread(
+            &ReadEntityPositionOnGameThread, &dispatch, status))
+        return true;
+    if (!dispatch.found) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
+    const modloader::vcs_x64::VcsVector3& position = dispatch.position;
     if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueFloat32,
             &position.x, sizeof(position.x), result) ||
         !AppendBridgeTypedValue(2, vcsml_bridge::rpc::ValueFloat32,
@@ -5167,12 +5254,17 @@ bool BridgeRpcServiceEntityGetTransform(
         status = vcsml_bridge::rpc::StatusUnsupportedFeature;
         return true;
     }
-    modloader::vcs_x64::VcsEntityTransform transform{};
-    if (!g_entity_registry.TryGetTransform(
-            g_vcs_target_profile, handle, transform)) {
+    EntityTransformDispatchContext dispatch{};
+    dispatch.handle = handle;
+    if (!InvokeEntityReadOnGameThread(
+            &ReadEntityTransformOnGameThread, &dispatch, status))
+        return true;
+    if (!dispatch.found) {
         status = vcsml_bridge::rpc::StatusNotFound;
         return true;
     }
+    const modloader::vcs_x64::VcsEntityTransform& transform =
+        dispatch.transform;
     const float fields[12] = {
         transform.basis_right.x, transform.basis_right.y, transform.basis_right.z,
         transform.basis_up.x, transform.basis_up.y, transform.basis_up.z,

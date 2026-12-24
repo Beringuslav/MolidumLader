@@ -82,9 +82,10 @@ public:
             const bool installed = candidate->installed;
             const bool original_matches =
                 candidate->original == reinterpret_cast<Function>(original);
+            const bool patches_installed = PatchesStillInstalled(*candidate);
             ReleaseSRWLockShared(&candidate->lock);
 
-            if (active && installed && original_matches) {
+            if (active && installed && original_matches && patches_installed) {
                 matching = candidate.get();
                 break;
             }
@@ -409,6 +410,15 @@ private:
             if (subscriber.occupied && subscriber.active)
                 return true;
         return false;
+    }
+
+    static bool PatchesStillInstalled(const State& state) {
+        if (state.patches.empty()) return false;
+        for (const vcsml_iat::Patch& patch : state.patches) {
+            if (!patch.slot || *patch.slot != patch.replacement)
+                return false;
+        }
+        return true;
     }
 
     static void ClearSubscriber(Subscriber& subscriber) {

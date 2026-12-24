@@ -435,7 +435,10 @@ private:
             Stop();
             return false;
         }
-        DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        // ConnectNamedPipe is polled in PIPE_NOWAIT mode above. Once the
+        // client is connected, switch the server endpoint to blocking byte
+        // mode so nested worker-to-host service requests are read reliably.
+        DWORD mode = PIPE_READMODE_BYTE;
         if (!SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr)) {
             error = "could not set x86 plugin worker pipe to blocking byte mode";
             Stop();

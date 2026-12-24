@@ -18,41 +18,6 @@
     (VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE | ((uint32_t)(service_id) & 0xFFFFu))
 #define VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED 0x4C4FFFFFu
 
-#define VCSML_LEGACY_HOST_SERVICE_SCM_BASE 0x4C530000u
-#define VCSML_LEGACY_HOST_SERVICE_SCM(service_id) \
-    (VCSML_LEGACY_HOST_SERVICE_SCM_BASE | ((uint32_t)(service_id) & 0xFFFFu))
-
-#define VCSML_LEGACY_SCM_SERVICE_EXECUTE 1u
-#define VCSML_LEGACY_SCM_MAX_ARGUMENTS 16u
-#define VCSML_LEGACY_SCM_STRING_BYTES 64u
-
-enum VCSML_LegacyScmArgumentType {
-    VCSML_LEGACY_SCM_ARG_INT32 = 1,
-    VCSML_LEGACY_SCM_ARG_FLOAT32 = 2,
-    VCSML_LEGACY_SCM_ARG_STRING = 3,
-    VCSML_LEGACY_SCM_ARG_VARIABLE = 4
-};
-
-// Float values are supplied as their IEEE-754 32-bit representation.
-// VARIABLE supplies an initial SCM local value; this fire-and-forget API does
-// not copy modified locals back to the x86 caller.
-typedef struct VCSML_LegacyScmArgument {
-    uint32_t type;
-    uint32_t value;
-    char text[VCSML_LEGACY_SCM_STRING_BYTES];
-} VCSML_LegacyScmArgument;
-
-typedef struct VCSML_LegacyScmCommandRequest {
-    uint16_t opcode;
-    uint16_t argument_count;
-    VCSML_LegacyScmArgument arguments[VCSML_LEGACY_SCM_MAX_ARGUMENTS];
-} VCSML_LegacyScmCommandRequest;
-
-static_assert(sizeof(VCSML_LegacyScmArgument) == 72,
-    "VCSML SCM argument layout mismatch");
-static_assert(sizeof(VCSML_LegacyScmCommandRequest) == 1156,
-    "VCSML SCM command request layout mismatch");
-
 // Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields
 // and callbacks retain their original layout and meaning.
 typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceFn)(

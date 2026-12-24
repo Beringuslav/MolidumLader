@@ -166,8 +166,21 @@ bool ReadExactHandle(HANDLE handle, void* data, DWORD size) {
     const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr)) {
+            return false;
+        }
+        if (available == 0) {
+            if (GetTickCount() - started >= kLegacyPluginIpcTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        const DWORD chunk = (std::min)(available, size - total);
         DWORD read = 0;
-        if (!ReadFile(handle, bytes + total, size - total, &read, nullptr)) {
+        if (!ReadFile(handle, bytes + total, chunk, &read, nullptr)) {
             const DWORD error = GetLastError();
             if (!IsTransientPipeIoError(error)) return false;
             if (GetTickCount() - started >= kLegacyPluginIpcTimeoutMs) {
@@ -177,7 +190,10 @@ bool ReadExactHandle(HANDLE handle, void* data, DWORD size) {
             Sleep(1);
             continue;
         }
-        if (read == 0) return false;
+        if (read == 0) {
+            SetLastError(ERROR_BROKEN_PIPE);
+            return false;
+        }
         total += read;
     }
     return true;
@@ -465,15 +481,9 @@ private:
             Stop();
             return false;
         }
-        // ConnectNamedPipe is polled in PIPE_NOWAIT mode above. Once the
-        // client is connected, switch the server endpoint to blocking byte
-        // mode so nested worker-to-host service requests are read reliably.
-        DWORD mode = PIPE_READMODE_BYTE;
-        if (!SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr)) {
-            error = "could not set x86 plugin worker pipe to blocking byte mode";
-            Stop();
-            return false;
-        }
+        // Keep the server endpoint nonblocking. ReadExactHandle polls
+        // PeekNamedPipe before every read so its timeout remains effective;
+        // switching to PIPE_WAIT would let ReadFile block past that timeout.
         return true;
     }
 

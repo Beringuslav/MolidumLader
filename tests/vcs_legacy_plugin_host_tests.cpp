@@ -556,8 +556,17 @@ int main(int argc, char** argv) {
     std::string error;
     std::shared_ptr<LegacyPluginWorker> worker = LegacyPluginWorker::Start(
         argv[1], argv[2], cwd, cwd, "", "", logPath, true, error);
-    if (!Check(static_cast<bool>(worker), error.empty() ? "worker failed to start" : error.c_str()))
+    if (!worker) {
+        Check(false, error.empty() ? "worker failed to start" : error.c_str());
+        std::ifstream worker_log(logPath.c_str(), std::ios::binary);
+        if (worker_log) {
+            std::fprintf(stderr, "----- legacy x86 worker diagnostic log -----\n");
+            std::cerr << worker_log.rdbuf();
+        } else {
+            std::fprintf(stderr, "legacy x86 worker diagnostic log was not created.\n");
+        }
         return 1;
+    }
 
     const LegacyPluginWorker::PluginInfo& info = worker->GetInfo();
     bool okay = Check(TestLegacyOverlayOwnerRegistry(),

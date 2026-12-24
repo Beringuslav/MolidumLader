@@ -179,16 +179,31 @@ void WorkerLog(const char* format, ...) {
     va_end(args);
 }
 DWORD WINAPI PipeReaderThread(void*) {
+    DWORD reader_error = ERROR_SUCCESS;
     for (;;) {
         IncomingPipeRequest message{};
-        if (!ReadExact(&message.header, sizeof(message.header)) ||
-            !ValidateHeader(message.header) ||
+        if (!ReadExact(&message.header, sizeof(message.header))) {
+            reader_error = GetLastError();
+            WorkerLog("IPC reader could not read a message header (error=%lu).",
+                reader_error);
+            break;
+        }
+        if (!ValidateHeader(message.header) ||
             message.header.payload_size > kMaxPayloadBytes) {
+            reader_error = ERROR_INVALID_DATA;
+            WorkerLog("IPC reader rejected header (kind=%u request=%llu payload=%u).",
+                message.header.kind,
+                static_cast<unsigned long long>(message.header.request_id),
+                message.header.payload_size);
             break;
         }
         message.payload.resize(message.header.payload_size);
         if (!message.payload.empty() &&
             !ReadExact(message.payload.data(), message.header.payload_size)) {
+            reader_error = GetLastError();
+            WorkerLog("IPC reader could not read payload (request=%llu size=%u error=%lu).",
+                static_cast<unsigned long long>(message.header.request_id),
+                message.header.payload_size, reader_error);
             break;
         }
 
@@ -215,6 +230,9 @@ DWORD WINAPI PipeReaderThread(void*) {
             }
             pending->available.notify_all();
         } else if (message.header.kind == MessageRequest) {
+            WorkerLog("IPC reader queued host request id=%llu payload=%u.",
+                static_cast<unsigned long long>(message.header.request_id),
+                message.header.payload_size);
             {
                 std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
                 g_incoming_pipe_requests.push_back(std::move(message));
@@ -243,6 +261,7 @@ DWORD WINAPI PipeReaderThread(void*) {
         pending->available.notify_all();
     }
     g_pipe_request_available.notify_all();
+    WorkerLog("IPC reader stopped (error=%lu).", reader_error);
     return 0;
 }
 
@@ -365,7 +384,11 @@ uint32_t __cdecl WorkerInvokeHostService(
             lock, std::chrono::milliseconds(230000),
             [&pending]() { return pending->completed || pending->failed; });
         if (!signaled || pending->failed || !pending->completed) {
+            const bool reader_failed = pending->failed;
             lock.unlock();
+            WorkerLog("Host-service response wait failed (request=%llu service=%u reader_failed=%u).",
+                static_cast<unsigned long long>(header.request_id),
+                service.service_id, reader_failed ? 1u : 0u);
             std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
             g_pending_host_responses.erase(header.request_id);
             return HostServiceStatusTransportFailure;
@@ -905,6 +928,8 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     // dependencies and facades must be resident before the first legacy
     // plugin is loaded and its GetPluginData/OnStartup callbacks can run.
     LoadLegacyAdapters();
+    WorkerLog("Legacy adapters initialized: %llu module(s).",
+        static_cast<unsigned long long>(g_legacy_adapter_modules.size()));
 
     // One reader owns the duplex pipe. It demultiplexes host requests from
     // responses to plugin-thread host-service calls, preventing concurrent
@@ -925,6 +950,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         g_pipe = INVALID_HANDLE_VALUE;
         return 5;
     }
+    WorkerLog("Single-owner IPC reader started.");
 
     for (;;) {
         IncomingPipeRequest message{};
@@ -940,11 +966,24 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         const MessageHeader& header = message.header;
         const std::vector<unsigned char>& payload = message.payload;
         if (header.payload_size < sizeof(RequestPayload) ||
-            payload.size() != header.payload_size) break;
+            payload.size() != header.payload_size) {
+            WorkerLog("Main dispatcher rejected request payload (id=%llu size=%u).",
+                static_cast<unsigned long long>(header.request_id),
+                header.payload_size);
+            break;
+        }
         RequestPayload request{};
         std::memcpy(&request, payload.data(), sizeof(request));
-        if (!ValidateRequest(request, header.payload_size)) break;
+        if (!ValidateRequest(request, header.payload_size)) {
+            WorkerLog("Main dispatcher rejected request (id=%llu operation=%u size=%u).",
+                static_cast<unsigned long long>(header.request_id),
+                request.operation, header.payload_size);
+            break;
+        }
         const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
+        WorkerLog("Main dispatcher received request id=%llu operation=%u plugin=%llu.",
+            static_cast<unsigned long long>(header.request_id), request.operation,
+            static_cast<unsigned long long>(request.plugin_id));
 
         if (request.operation == OperationLoadPlugin) {
             const uint64_t previous_plugin_id = g_active_plugin_id;
@@ -953,8 +992,13 @@ int Run(const std::string& pipe_name, const std::string& game_root,
                 reinterpret_cast<const char*>(trailing), request.trailing_data_size);
             uint32_t status = StatusSuccess;
             std::vector<unsigned char> info;
+            WorkerLog("Loading original Mod Loader plugin id=%llu path=%s.",
+                static_cast<unsigned long long>(header.request_id), module_path.c_str());
             const bool load_succeeded = module_path.find('\0') == std::string::npos &&
                 LoadPlugin(header.request_id, module_path, info, status);
+            WorkerLog("Plugin load returned success=%u status=%u metadata=%u bytes.",
+                load_succeeded ? 1u : 0u, status,
+                static_cast<unsigned>(info.size()));
             g_active_plugin_id = previous_plugin_id;
             if (!load_succeeded) {
                 CallbackResult failure{};

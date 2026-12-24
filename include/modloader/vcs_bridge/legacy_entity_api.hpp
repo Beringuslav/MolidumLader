@@ -10,8 +10,8 @@ extern "C" {
 // threads remain scoped to the correct plugin and are rejected during unload.
 static inline uint32_t VCSML_LegacyEntityInvoke(
     const VCSML_LegacyHostAPI* host, uint64_t plugin_id,
-    uint32_t service_id, uint16_t argument_count, const void* arguments,
-    uint32_t arguments_size, uint16_t result_count, void* result,
+    uint32_t service_id, const void* arguments,
+    uint32_t arguments_size, void* result,
     uint32_t result_capacity, uint32_t* result_size) {
     if (result_size) *result_size = 0;
     if (!host || host->magic != VCSML_LEGACY_HOST_API_MAGIC ||
@@ -31,8 +31,6 @@ static inline uint32_t VCSML_LegacyEntityInvoke(
         output_size > result_capacity)
         return 0;
     *result_size = output_size;
-    (void)argument_count;
-    (void)result_count;
     return 1;
 }
 
@@ -50,17 +48,17 @@ static inline uint32_t VCSML_LegacyEntityEnumerate(
     uint8_t arguments[2 * (sizeof(vcsml_bridge::rpc::ValueHeader) +
         sizeof(uint32_t))] = {};
     uint32_t argument_size = 0;
-    if (!VCSML_EntityAppendValue(arguments, sizeof(arguments), &argument_size,
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
             1, vcsml_bridge::rpc::ValueUInt32, &cursor, sizeof(cursor)) ||
-        !VCSML_EntityAppendValue(arguments, sizeof(arguments), &argument_size,
+        !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
             2, vcsml_bridge::rpc::ValueUInt32, &max_entries, sizeof(max_entries)))
         return 0;
     uint8_t result[3 * sizeof(vcsml_bridge::rpc::ValueHeader) +
         2 * sizeof(uint32_t) + vcsml_bridge::rpc::kMaxEntitySnapshotBytes] = {};
     uint32_t result_size = 0;
     if (!VCSML_LegacyEntityInvoke(host, plugin_id,
-            vcsml_bridge::rpc::ServiceEntitySnapshot, 2, arguments,
-            argument_size, 3, result, sizeof(result), &result_size))
+            vcsml_bridge::rpc::ServiceEntitySnapshot, arguments,
+            argument_size, result, (uint32_t)sizeof(result), &result_size))
         return 0;
     uint32_t returned_cursor = 0, returned_count = 0;
     if (!VCSML_EntityReadValue(result, result_size, 3, 1,
@@ -72,7 +70,7 @@ static inline uint32_t VCSML_LegacyEntityEnumerate(
         (returned_cursor != 0 && returned_cursor <= cursor) ||
         !VCSML_EntityReadValue(result, result_size, 3, 3,
             vcsml_bridge::rpc::ValueBytes, entries,
-            returned_count * sizeof(VCSML_EntitySnapshotEntry)))
+            returned_count * (uint32_t)sizeof(VCSML_EntitySnapshotEntry)))
         return 0;
     for (uint32_t i = 0; i < returned_count; ++i)
         if (!entries[i].handle || entries[i].kind == VCSML_ENTITY_KIND_UNKNOWN ||
@@ -90,14 +88,14 @@ static inline uint32_t VCSML_LegacyEntityGetPosition(
     if (!handle || !position) return 0;
     uint8_t arguments[sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(handle)] = {};
     uint32_t argument_size = 0;
-    if (!VCSML_EntityAppendValue(arguments, sizeof(arguments), &argument_size,
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
             1, vcsml_bridge::rpc::ValueUInt64, &handle, sizeof(handle)))
         return 0;
     uint8_t result[3 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
     uint32_t result_size = 0;
     if (!VCSML_LegacyEntityInvoke(host, plugin_id,
-            vcsml_bridge::rpc::ServiceEntityGetPosition, 1, arguments,
-            argument_size, 3, result, sizeof(result), &result_size) ||
+            vcsml_bridge::rpc::ServiceEntityGetPosition, arguments,
+            argument_size, result, (uint32_t)sizeof(result), &result_size) ||
         !VCSML_EntityReadValue(result, result_size, 3, 1,
             vcsml_bridge::rpc::ValueFloat32, &position->x, sizeof(float)) ||
         !VCSML_EntityReadValue(result, result_size, 3, 2,
@@ -117,14 +115,14 @@ static inline uint32_t VCSML_LegacyEntityGetTransform(
     if (!handle || !transform) return 0;
     uint8_t arguments[sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(handle)] = {};
     uint32_t argument_size = 0;
-    if (!VCSML_EntityAppendValue(arguments, sizeof(arguments), &argument_size,
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
             1, vcsml_bridge::rpc::ValueUInt64, &handle, sizeof(handle)))
         return 0;
     uint8_t result[12 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
     uint32_t result_size = 0;
     if (!VCSML_LegacyEntityInvoke(host, plugin_id,
-            vcsml_bridge::rpc::ServiceEntityGetTransform, 1, arguments,
-            argument_size, 12, result, sizeof(result), &result_size))
+            vcsml_bridge::rpc::ServiceEntityGetTransform, arguments,
+            argument_size, result, (uint32_t)sizeof(result), &result_size))
         return 0;
     float* fields[] = {
         &transform->basis_right.x, &transform->basis_right.y, &transform->basis_right.z,
@@ -150,15 +148,15 @@ static inline uint32_t VCSML_LegacyEntityGetBasicInfo(
     if (!handle || !kind || !model_index) return 0;
     uint8_t arguments[sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(handle)] = {};
     uint32_t argument_size = 0;
-    if (!VCSML_EntityAppendValue(arguments, sizeof(arguments), &argument_size,
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
             1, vcsml_bridge::rpc::ValueUInt64, &handle, sizeof(handle)))
         return 0;
     uint8_t result[2 * sizeof(vcsml_bridge::rpc::ValueHeader) +
         sizeof(uint32_t) + sizeof(int32_t)] = {};
     uint32_t result_size = 0;
     if (!VCSML_LegacyEntityInvoke(host, plugin_id,
-            vcsml_bridge::rpc::ServiceEntityGetBasicInfo, 1, arguments,
-            argument_size, 2, result, sizeof(result), &result_size) ||
+            vcsml_bridge::rpc::ServiceEntityGetBasicInfo, arguments,
+            argument_size, result, (uint32_t)sizeof(result), &result_size) ||
         !VCSML_EntityReadValue(result, result_size, 2, 1,
             vcsml_bridge::rpc::ValueUInt32, kind, sizeof(*kind)) ||
         !VCSML_EntityReadValue(result, result_size, 2, 2,

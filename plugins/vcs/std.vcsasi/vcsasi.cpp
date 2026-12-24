@@ -7581,7 +7581,7 @@ int OnStartup(modloader_plugin_t* data) {
     }
 
     if (!RegisterLegacyBridgeHostServices(data->loader->_rsvc))
-        Log("legacy x86 adapter overlay services could not be registered; legacy adapters retain their original host API only.");
+        Log("legacy x86 adapter bridge services could not be registered; legacy adapters retain their original host API only.");
 
     Log("native x64 ASI/DLL handler initialized; main executable path translation installed; "
         "x86 bridge worker %s (VCSML ABI v1 modules only).",

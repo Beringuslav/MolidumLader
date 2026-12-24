@@ -363,6 +363,117 @@ bool Check(bool value, const char* message) {
     if (!value) std::fprintf(stderr, "legacy plugin worker test failed: %s\n", message);
     return value;
 }
+
+bool TestReaderShutdownOnDispatcherAbort(
+    const char* worker_executable, const std::string& cwd) {
+    if (!worker_executable || !*worker_executable) return false;
+
+    const std::string pipe_name = std::string("\\\\.\\pipe\\MolidumLegacyShutdown_") +
+        std::to_string(GetCurrentProcessId());
+    const std::string log_path = cwd + "\\legacy-worker-shutdown-test.log";
+    DeleteFileA(log_path.c_str());
+
+    HANDLE pipe = CreateNamedPipeA(pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT, 1,
+        65536, 65536, 5000, nullptr);
+    if (!Check(pipe != INVALID_HANDLE_VALUE,
+            "could not create the shutdown regression named pipe"))
+        return false;
+
+    const std::string command = "\"" + std::string(worker_executable) +
+        "\" --pipe \"" + pipe_name +
+        "\" --game-root \"" + cwd +
+        "\" --plugin-dir \"" + cwd +
+        "\" --common-app-data \"\" --local-app-data \"\" --log-file \"" +
+        log_path + "\" --log-enabled 1";
+    std::vector<char> mutable_command(command.begin(), command.end());
+    mutable_command.push_back('\0');
+
+    STARTUPINFOA startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessA(worker_executable, mutable_command.data(),
+            nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+            cwd.c_str(), &startup, &process)) {
+        const DWORD error = GetLastError();
+        CloseHandle(pipe);
+        std::fprintf(stderr,
+            "legacy worker shutdown regression could not launch worker (error=%lu).\n",
+            static_cast<unsigned long>(error));
+        return false;
+    }
+    CloseHandle(process.hThread);
+
+    bool connected = false;
+    for (unsigned attempt = 0; attempt < 500; ++attempt) {
+        if (ConnectNamedPipe(pipe, nullptr)) {
+            connected = true;
+            break;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_PIPE_CONNECTED) {
+            connected = true;
+            break;
+        }
+        if (error != ERROR_PIPE_LISTENING && error != ERROR_NO_DATA)
+            break;
+        DWORD exit_code = STILL_ACTIVE;
+        if (GetExitCodeProcess(process.hProcess, &exit_code) &&
+            exit_code != STILL_ACTIVE)
+            break;
+        Sleep(10);
+    }
+
+    bool sent = false;
+    if (connected) {
+        MessageHeader header{};
+        header.magic = kMagic;
+        header.major = kMajorVersion;
+        header.minor = kMinorVersion;
+        header.kind = MessageRequest;
+        header.header_size = sizeof(header);
+        header.payload_size = sizeof(RequestPayload);
+        header.request_id = 1;
+
+        // A valid envelope with an invalid operation makes the main dispatcher
+        // exit while the independent reader is waiting for the next header.
+        RequestPayload invalid_request{};
+        invalid_request.operation = UINT32_MAX;
+        DWORD written_header = 0;
+        DWORD written_request = 0;
+        sent = WriteFile(pipe, &header, sizeof(header), &written_header, nullptr) &&
+            written_header == sizeof(header) &&
+            WriteFile(pipe, &invalid_request, sizeof(invalid_request),
+                &written_request, nullptr) &&
+            written_request == sizeof(invalid_request);
+    }
+
+    const DWORD wait = WaitForSingleObject(process.hProcess, 5000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, ERROR_TIMEOUT);
+        WaitForSingleObject(process.hProcess, 1000);
+    }
+    DWORD exit_code = STILL_ACTIVE;
+    const bool exited = GetExitCodeProcess(process.hProcess, &exit_code) &&
+        exit_code != STILL_ACTIVE;
+    CloseHandle(process.hProcess);
+    CloseHandle(pipe);
+
+    std::ifstream log_file(log_path.c_str(), std::ios::binary);
+    const std::string log_contents((std::istreambuf_iterator<char>(log_file)),
+        std::istreambuf_iterator<char>());
+    DeleteFileA(log_path.c_str());
+
+    const bool reader_stopped =
+        log_contents.find("IPC reader stopped") != std::string::npos;
+    return Check(connected, "shutdown regression worker did not connect") &&
+        Check(sent, "shutdown regression request could not be sent") &&
+        Check(wait == WAIT_OBJECT_0 && exited,
+            "worker did not exit promptly after the dispatcher rejected a request") &&
+        Check(reader_stopped,
+            "worker released its IPC state before the single-owner reader stopped");
+}
+
 }
 bool TestLegacyOverlayOwnerRegistry() {
     using namespace modloader::vcs_x64;
@@ -484,6 +595,8 @@ int main(int argc, char** argv) {
             "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path) != FALSE,
             "could not publish dependency fixture path to x86 worker"))
         return 1;
+
+    if (!TestReaderShutdownOnDispatcherAbort(argv[1], cwd)) return 1;
 
     const std::string logPath = std::string(cwd) + "\\legacy-plugin-worker-test.log";
     DeleteFileA(logPath.c_str());

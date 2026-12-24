@@ -871,6 +871,11 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
 
+    // Preserve the original Mod Loader initialization order: adapter
+    // dependencies and facades must be resident before the first legacy
+    // plugin is loaded and its GetPluginData/OnStartup callbacks can run.
+    LoadLegacyAdapters();
+
     // One reader owns the duplex pipe. It demultiplexes host requests from
     // responses to plugin-thread host-service calls, preventing concurrent
     // ReadFile calls from stealing each other's message headers.

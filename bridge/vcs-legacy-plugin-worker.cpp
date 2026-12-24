@@ -925,16 +925,10 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
 
-    // Preserve the original Mod Loader initialization order: adapter
-    // dependencies and facades must be resident before the first legacy
-    // plugin is loaded and its GetPluginData/OnStartup callbacks can run.
-    LoadLegacyAdapters();
-    WorkerLog("Legacy adapters initialized: %llu module(s).",
-        static_cast<unsigned long long>(g_legacy_adapter_modules.size()));
-
-    // One reader owns the duplex pipe. It demultiplexes host requests from
-    // responses to plugin-thread host-service calls, preventing concurrent
-    // ReadFile calls from stealing each other's message headers.
+    // Start the single-owner reader before adapter initialization. Adapter
+    // Initialize exports may synchronously call host services through the
+    // original loader's optional VCS extension; without the reader, those
+    // calls wait for a response that no worker thread can receive.
     {
         std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
         g_pipe_reader_stopped = false;
@@ -946,12 +940,19 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     if (!g_pipe_reader_thread) {
         WorkerLog("Could not start the single-owner IPC reader (error %lu).",
             GetLastError());
-        UnloadLegacyAdapters();
         CloseHandle(g_pipe);
         g_pipe = INVALID_HANDLE_VALUE;
         return 5;
     }
     WorkerLog("Single-owner IPC reader started.");
+
+    // Keep the original Mod Loader lifecycle: adapter dependencies/facades
+    // are resident before the first legacy plugin's GetPluginData/OnStartup.
+    // The IPC reader is already live so adapter initialization can safely use
+    // the optional host-service extension.
+    LoadLegacyAdapters();
+    WorkerLog("Legacy adapters initialized: %llu module(s).",
+        static_cast<unsigned long long>(g_legacy_adapter_modules.size()));
 
     for (;;) {
         IncomingPipeRequest message{};

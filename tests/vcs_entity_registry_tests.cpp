@@ -246,7 +246,8 @@ int main() {
     assert(static_cast<DWORD>(context.worker_thread) != owner_thread);
     assert(context.registered == static_cast<LONG>(kConcurrentEntityCount));
     assert(context.failed == 0);
-    assert(concurrent_registry.PendingCount() == 0);
+    // The worker can finish after the final in-loop pump. Drain any entries
+    // registered in that interval before asserting that the queue is empty.
     concurrent_registry.FinalizePending(profile, owner_thread);
     assert(concurrent_registry.PendingCount() == 0);
     assert(concurrent_registry.ActiveCount() == kConcurrentEntityCount);

@@ -2819,11 +2819,12 @@ void TestInstallAndUninstallNativeModule(
 
 void TestInstallAndUninstallX86BridgeModule(
     const char* bridge_sample_path, const char* path_stubs_path,
-    const char* dependency_path) {
+    const char* dependency_path, const char* legacy_fixture_path) {
     Require(bridge_sample_path && bridge_sample_path[0] &&
         path_stubs_path && path_stubs_path[0] &&
-        dependency_path && dependency_path[0],
-        "The x86 bridge sample, path-stub DLL, and dependency DLL paths were not supplied by the test runner.");
+        dependency_path && dependency_path[0] &&
+        legacy_fixture_path && legacy_fixture_path[0],
+        "The x86 bridge sample, path-stub DLL, dependency DLL, and generic legacy ASI paths were not supplied by the test runner.");
 
     char temp_path[MAX_PATH] = {};
     char temp_name[MAX_PATH] = {};
@@ -2948,6 +2949,13 @@ void TestInstallAndUninstallX86BridgeModule(
     bool dll_shutdown_marker_exists = false;
     std::string dll_shutdown_text;
     std::string shutdown_text;
+    bool legacy_asi_behaviour = false;
+    bool legacy_asi_install_ok = false;
+    bool legacy_asi_worker_created = false;
+    bool legacy_asi_worker_stopped = false;
+    bool legacy_asi_attach_marker_exists = false;
+    bool legacy_asi_detach_marker_exists = false;
+    int legacy_asi_uninstall_result = 1;
     int shutdown_result = 1;
 
     modloader_mod_t mod{};
@@ -3140,6 +3148,45 @@ void TestInstallAndUninstallX86BridgeModule(
                         std::istreambuf_iterator<char>());
                 }
             }
+
+            // A plain legacy x86 ASI with no VCSML exports must still enter
+            // the original std.asi-style DllMain/path lifecycle. Engine calls
+            // remain unavailable until a semantic x64 adapter is supplied.
+            const std::string legacy_module_path =
+                module_directory + "\\legacy_x86_generic.asi";
+            Require(CopyFileA(legacy_fixture_path, legacy_module_path.c_str(), FALSE) != FALSE,
+                "Could not copy the generic x86 legacy ASI fixture.");
+            file.buffer = legacy_module_path.c_str();
+            file.pos_eos = static_cast<std::uint8_t>(legacy_module_path.size());
+            file.pos_filedir = static_cast<std::uint8_t>(
+                legacy_module_path.find_last_of("\\/") + 1);
+            file.hash = 0xA51A51A5u;
+            LARGE_INTEGER legacy_file_size{};
+            HANDLE legacy_file = CreateFileA(legacy_module_path.c_str(), GENERIC_READ,
+                FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            Require(legacy_file != INVALID_HANDLE_VALUE &&
+                GetFileSizeEx(legacy_file, &legacy_file_size) != FALSE,
+                "Could not read the generic x86 legacy ASI fixture size.");
+            CloseHandle(legacy_file);
+            file.size = static_cast<std::uint64_t>(legacy_file_size.QuadPart);
+
+            legacy_asi_behaviour =
+                GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES;
+            if (legacy_asi_behaviour) {
+                legacy_asi_install_ok = InstallFile(nullptr, &file) == 0;
+                legacy_asi_worker_created = g_bridge_workers.size() == 1;
+                legacy_asi_attach_marker_exists = GetFileAttributesA(
+                    (module_directory + "\\legacy_dllmain_attach.marker").c_str()) !=
+                    INVALID_FILE_ATTRIBUTES;
+                legacy_asi_uninstall_result = UninstallFile(nullptr, &file);
+                legacy_asi_worker_stopped = g_bridge_workers.empty();
+                legacy_asi_detach_marker_exists = GetFileAttributesA(
+                    (module_directory + "\\legacy_dllmain_detach.marker").c_str()) !=
+                    INVALID_FILE_ATTRIBUTES;
+            }
+            DeleteFileA((module_directory + "\\legacy_dllmain_attach.marker").c_str());
+            DeleteFileA((module_directory + "\\legacy_dllmain_detach.marker").c_str());
+            DeleteFileA(legacy_module_path.c_str());
         }
         shutdown_result = OnShutdown(&plugin);
     }
@@ -3152,6 +3199,8 @@ void TestInstallAndUninstallX86BridgeModule(
     DeleteFileA((module_directory + "\\bridge_shutdown_probe.txt").c_str());
     DeleteFileA((module_directory + "\\bridge_resolve_path_probe.txt").c_str());
     DeleteFileA((module_directory + "\\bridge_module_probe.txt").c_str());
+    DeleteFileA((module_directory + "\\legacy_dllmain_attach.marker").c_str());
+    DeleteFileA((module_directory + "\\legacy_dllmain_detach.marker").c_str());
     DeleteFileA((root + "bridge_probe.txt").c_str());
     DeleteFileA((root + "bridge_resolve_probe.txt").c_str());
     DeleteFileA((root + "bridge_module_probe.txt").c_str());
@@ -3197,6 +3246,14 @@ void TestInstallAndUninstallX86BridgeModule(
         "The standalone x86 bridge DLL did not retain module-local and VCSFS path behavior.");
     Require(dll_shutdown_marker_exists && dll_shutdown_text == "shutdown-ok",
         "The standalone x86 bridge DLL did not receive its shutdown callback.");
+    Require(legacy_asi_behaviour && legacy_asi_install_ok && legacy_asi_worker_created,
+        "std.vcsasi did not install a plain x86 ASI without VCSML exports.");
+    Require(legacy_asi_attach_marker_exists,
+        "The generic x86 ASI DllMain attach routine did not execute through std.vcsasi.");
+    Require(legacy_asi_uninstall_result == 0 && legacy_asi_worker_stopped,
+        "std.vcsasi did not cleanly uninstall the generic x86 ASI worker.");
+    Require(legacy_asi_detach_marker_exists,
+        "The generic x86 ASI DllMain detach routine did not execute during uninstall.");
     Require(shutdown_result == 0,
         "std.vcsasi failed to shut down after the x86 bridge integration test.");
     if (startup_result == 0) {
@@ -4087,7 +4144,7 @@ void TestRelativePathValidation() {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc == 8, "Expected parent, dependency, x86 bridge sample, path-stub, x86 bridge dependency, and VCS plugin API DLL fixture paths.");
+        Require(argc == 9, "Expected parent, dependency, x86 bridge sample, path-stub, x86 bridge dependency, generic legacy ASI, and VCS plugin API DLL fixture paths.");
         std::cout << "[native module tests] TestAmd64PeAccepted();" << std::endl;
         TestAmd64PeAccepted();
         std::cout << "[native module tests] TestX86PeRejected();" << std::endl;
@@ -4098,8 +4155,8 @@ int main(int argc, char** argv) {
         TestX86BridgeExportDetection(argv[3]);
         std::cout << "[native module tests] TestGetBehaviourAcceptsLegacyX86WithoutBridge();" << std::endl;
         TestGetBehaviourAcceptsLegacyX86WithoutBridge();
-        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);" << std::endl;
-        TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);
+        std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5], argv[6]);" << std::endl;
+        TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5], argv[6]);
         std::cout << "[native module tests] TestMalformedOptionalHeaderRejected();" << std::endl;
         TestMalformedOptionalHeaderRejected();
         std::cout << "[native module tests] TestOriginalBehaviourOverrideSemantics();" << std::endl;
@@ -4121,12 +4178,12 @@ int main(int argc, char** argv) {
         std::cout << "[native module tests] TestOriginalModuleExtensionFiltering();" << std::endl;
         TestWorkerExecutablePathSupportsLongModulePaths();
         TestOriginalModuleExtensionFiltering();
-        std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[6], argv[7], argv[2]);" << std::endl;
-        TestVcsPluginDllRecognition(argv[6], argv[7], argv[2]);
-        std::cout << "[native module tests] TestVcsPluginApiVersionSelection(argv[6], argv[7], argv[2]);" << std::endl;
-        TestVcsPluginApiVersionSelection(argv[6], argv[7], argv[2]);
-        std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[6], argv[7]);" << std::endl;
-        TestVcsPluginApiInitialization(argv[6], argv[7]);
+        std::cout << "[native module tests] TestVcsPluginDllRecognition(argv[7], argv[8], argv[2]);" << std::endl;
+        TestVcsPluginDllRecognition(argv[7], argv[8], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiVersionSelection(argv[7], argv[8], argv[2]);" << std::endl;
+        TestVcsPluginApiVersionSelection(argv[7], argv[8], argv[2]);
+        std::cout << "[native module tests] TestVcsPluginApiInitialization(argv[7], argv[8]);" << std::endl;
+        TestVcsPluginApiInitialization(argv[7], argv[8]);
         std::cout << "[native module tests] TestVcsPluginCandidateCountUpdatesExistingContexts();" << std::endl;
         TestVcsPluginCandidateCountUpdatesExistingContexts();
         std::cout << "[native module tests] TestOriginalIncompatibleAsiBinaryChecks();" << std::endl;

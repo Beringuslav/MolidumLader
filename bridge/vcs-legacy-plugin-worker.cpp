@@ -106,8 +106,20 @@ bool ReadExact(void* data, DWORD size) {
     const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr))
+            return false;
+        if (available == 0) {
+            if (GetTickCount() - started >= kPipeIoTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        const DWORD chunk = (std::min)(available, size - total);
         DWORD read = 0;
-        if (!ReadFile(g_pipe, out + total, size - total, &read, nullptr)) {
+        if (!ReadFile(g_pipe, out + total, chunk, &read, nullptr)) {
             const DWORD error = GetLastError();
             if (!IsTransientPipeIoError(error)) return false;
             if (GetTickCount() - started >= kPipeIoTimeoutMs) {
@@ -117,7 +129,10 @@ bool ReadExact(void* data, DWORD size) {
             Sleep(1);
             continue;
         }
-        if (read == 0) return false;
+        if (read == 0) {
+            SetLastError(ERROR_BROKEN_PIPE);
+            return false;
+        }
         total += read;
     }
     return true;
@@ -940,6 +955,14 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         else WaitNamedPipeA(pipe_name.c_str(), 100);
     }
     if (g_pipe == INVALID_HANDLE_VALUE) return 4;
+    DWORD pipe_mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+    if (!SetNamedPipeHandleState(g_pipe, &pipe_mode, nullptr, nullptr)) {
+        const DWORD error = GetLastError();
+        CloseHandle(g_pipe);
+        g_pipe = INVALID_HANDLE_VALUE;
+        WorkerLog("Could not enable nonblocking legacy IPC (error %lu).", error);
+        return 5;
+    }
 
     g_log_enabled = log_enabled && !log_file.empty();
     if (g_log_enabled) {

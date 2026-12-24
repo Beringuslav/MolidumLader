@@ -606,11 +606,89 @@ uint32_t __cdecl FakeLegacyOverlayInvokeService(
 }
 
 
+struct EntitySnapshotInvokeProbe {
+    uint32_t calls = 0;
+    bool malformed = false;
+};
+EntitySnapshotInvokeProbe g_entity_snapshot_probe{};
+
+uint32_t __cdecl FakeEntitySnapshotInvokeService(
+    uint32_t service_id, uint16_t descriptor_version,
+    uint16_t argument_count, const void* arguments, uint32_t arguments_size,
+    uint16_t result_count, void* result, uint32_t result_capacity,
+    uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (service_id != ServiceEntitySnapshot ||
+        descriptor_version != kServiceDescriptorVersion ||
+        argument_count != 2 || result_count != 3 ||
+        !arguments || !result || !result_size ||
+        !ValidateServiceArguments(ServiceEntitySnapshot, arguments, arguments_size))
+        return 0;
+    const uint32_t next_cursor = 0;
+    const uint32_t count = g_entity_snapshot_probe.malformed ? 2u : 1u;
+    const VCSML_EntitySnapshotEntry entry = {
+        0x123456789ABCDEFull, VCSML_ENTITY_KIND_VEHICLE
+    };
+    unsigned char encoded[
+        3 * sizeof(ValueHeader) + 2 * sizeof(uint32_t) +
+        sizeof(VCSML_EntitySnapshotEntry)] = {};
+    uint32_t encoded_size = 0;
+    AppendSchemaTestValue(encoded, encoded_size, 1, ValueUInt32,
+        &next_cursor, sizeof(next_cursor));
+    AppendSchemaTestValue(encoded, encoded_size, 2, ValueUInt32,
+        &count, sizeof(count));
+    AppendSchemaTestValue(encoded, encoded_size, 3, ValueBytes,
+        &entry, sizeof(entry));
+    if (encoded_size > result_capacity) return 0;
+    std::memcpy(result, encoded, encoded_size);
+    *result_size = encoded_size;
+    ++g_entity_snapshot_probe.calls;
+    return 1;
+}
+
+bool TestEntityEnumerateApi() {
+    VCSML_BridgeHostAPI host{};
+    host.size = sizeof(host);
+    host.abi_version = VCSML_BRIDGE_ABI_VERSION;
+    host.invoke_service = &FakeEntitySnapshotInvokeService;
+    g_entity_snapshot_probe = {};
+    VCSML_EntitySnapshotEntry entries[2] = {
+        {1, VCSML_ENTITY_KIND_VEHICLE},
+        {2, VCSML_ENTITY_KIND_PED}
+    };
+    uint32_t entries_written = 99, next_cursor = 99;
+    if (!Check(VCSML_EntityEnumerate(&host, 0, 2, entries, 2,
+            &entries_written, &next_cursor) != 0,
+            "native entity API should enumerate a valid snapshot page") ||
+        !Check(entries_written == 1 && next_cursor == 0 &&
+            entries[0].handle == 0x123456789ABCDEFull &&
+            entries[0].kind == VCSML_ENTITY_KIND_VEHICLE &&
+            entries[1].handle == 0 && entries[1].kind == VCSML_ENTITY_KIND_UNKNOWN,
+            "native entity API should return only validated entries and clear unused slots"))
+        return false;
+
+    g_entity_snapshot_probe.malformed = true;
+    entries[0] = VCSML_EntitySnapshotEntry{11, VCSML_ENTITY_KIND_VEHICLE};
+    entries[1] = VCSML_EntitySnapshotEntry{22, VCSML_ENTITY_KIND_PED};
+    entries_written = 99;
+    next_cursor = 99;
+    if (!Check(!VCSML_EntityEnumerate(&host, 0, 2, entries, 2,
+            &entries_written, &next_cursor),
+            "native entity API should reject a truncated snapshot payload") ||
+        !Check(entries_written == 0 && next_cursor == 0 &&
+            entries[0].handle == 0 && entries[0].kind == VCSML_ENTITY_KIND_UNKNOWN &&
+            entries[1].handle == 0 && entries[1].kind == VCSML_ENTITY_KIND_UNKNOWN,
+            "native entity API should clear all snapshot outputs on malformed responses"))
+        return false;
+    return true;
+}
+
 struct LegacyEntityInvokeProbe {
     uint32_t calls = 0;
     uint64_t plugin_id = 0;
     uint32_t service_id = 0;
     uint64_t entity_handle = 0;
+    bool malformed_snapshot = false;
 };
 LegacyEntityInvokeProbe g_legacy_entity_probe{};
 
@@ -638,7 +716,7 @@ uint32_t __cdecl FakeLegacyEntityInvokeService(
     uint32_t encoded_size = 0;
     if (method == ServiceEntitySnapshot) {
         const uint32_t next_cursor = 0;
-        const uint32_t count = 1;
+        const uint32_t count = g_legacy_entity_probe.malformed_snapshot ? 2u : 1u;
         const VCSML_EntitySnapshotEntry entry = {
             0x123456789ABCDEFull, VCSML_ENTITY_KIND_VEHICLE
         };
@@ -749,6 +827,22 @@ bool TestLegacyEntityHostAdapter() {
             entries[0].kind == VCSML_ENTITY_KIND_VEHICLE,
             "legacy entity enumeration should decode opaque handles and kinds"))
         return false;
+
+    g_legacy_entity_probe.malformed_snapshot = true;
+    entries[0] = VCSML_EntitySnapshotEntry{11, VCSML_ENTITY_KIND_VEHICLE};
+    entries[1] = VCSML_EntitySnapshotEntry{22, VCSML_ENTITY_KIND_PED};
+    entries_written = 99;
+    next_cursor = 99;
+    if (!Check(!VCSML_LegacyEntityEnumerate(
+            &legacy, plugin_id, 0, 2, entries, 2,
+            &entries_written, &next_cursor),
+            "legacy entity API should reject a truncated snapshot payload") ||
+        !Check(entries_written == 0 && next_cursor == 0 &&
+            entries[0].handle == 0 && entries[0].kind == VCSML_ENTITY_KIND_UNKNOWN &&
+            entries[1].handle == 0 && entries[1].kind == VCSML_ENTITY_KIND_UNKNOWN,
+            "legacy entity API should clear all snapshot outputs on malformed responses"))
+        return false;
+    g_legacy_entity_probe.malformed_snapshot = false;
 
     const uint32_t calls_before_invalid = g_legacy_entity_probe.calls;
     position = VCSML_EntityVector3{1.0f, 2.0f, 3.0f};
@@ -1297,8 +1391,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestEntityGetPositionApi() ||
-        !TestEntityGetTransformApi() || !TestLegacyOverlayHostAdapter() ||
+        !TestTypedValues() || !TestEntityGetPositionApi() || !TestEntityGetTransformApi() ||
+        !TestEntityEnumerateApi() || !TestLegacyOverlayHostAdapter() ||
         !TestLegacyEntityHostAdapter() || !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())

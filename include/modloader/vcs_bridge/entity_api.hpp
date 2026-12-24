@@ -132,6 +132,16 @@ static inline uint32_t VCSML_EntityReadValue(
 
 // Returns one page of generation-checked handles. Pass next_cursor back into
 // the next call; a zero next_cursor means enumeration is complete.
+static inline void VCSML_EntityClearSnapshotEntries(
+    VCSML_EntitySnapshotEntry* entries, uint32_t max_entries,
+    uint32_t entry_capacity) {
+    if (!entries) return;
+    const uint32_t clear_count =
+        max_entries < entry_capacity ? max_entries : entry_capacity;
+    if (clear_count <= vcsml_bridge::rpc::kMaxEntitySnapshotEntries)
+        memset(entries, 0, clear_count * sizeof(*entries));
+}
+
 static inline uint32_t VCSML_EntityEnumerate(
     const VCSML_BridgeHostAPI* host, uint32_t cursor,
     uint32_t max_entries, VCSML_EntitySnapshotEntry* entries,
@@ -139,6 +149,7 @@ static inline uint32_t VCSML_EntityEnumerate(
     uint32_t* next_cursor) {
     if (entries_written) *entries_written = 0;
     if (next_cursor) *next_cursor = 0;
+    VCSML_EntityClearSnapshotEntries(entries, max_entries, entry_capacity);
     if (!entries || !entries_written || !next_cursor ||
         max_entries == 0 ||
         max_entries > vcsml_bridge::rpc::kMaxEntitySnapshotEntries ||
@@ -170,6 +181,8 @@ static inline uint32_t VCSML_EntityEnumerate(
 
     uint32_t returned_cursor = 0;
     uint32_t returned_count = 0;
+    VCSML_EntitySnapshotEntry decoded[
+        vcsml_bridge::rpc::kMaxEntitySnapshotEntries] = {};
     if (!VCSML_EntityReadValue(result, result_size, 3, 1,
             vcsml_bridge::rpc::ValueUInt32, &returned_cursor,
             (uint32_t)sizeof(returned_cursor)) ||
@@ -181,16 +194,19 @@ static inline uint32_t VCSML_EntityEnumerate(
         (returned_count == 0 && returned_cursor != 0) ||
         (returned_cursor != 0 && returned_cursor <= cursor) ||
         !VCSML_EntityReadValue(result, result_size, 3, 3,
-            vcsml_bridge::rpc::ValueBytes, entries,
+            vcsml_bridge::rpc::ValueBytes, decoded,
             (uint32_t)(returned_count * sizeof(VCSML_EntitySnapshotEntry))))
         return 0;
 
     for (uint32_t i = 0; i < returned_count; ++i) {
-        if (!entries[i].handle ||
-            entries[i].kind == VCSML_ENTITY_KIND_UNKNOWN ||
-            entries[i].kind > VCSML_ENTITY_KIND_TRAIN)
+        if (!decoded[i].handle ||
+            decoded[i].kind == VCSML_ENTITY_KIND_UNKNOWN ||
+            decoded[i].kind > VCSML_ENTITY_KIND_TRAIN)
             return 0;
     }
+    if (returned_count)
+        memcpy(entries, decoded,
+            returned_count * sizeof(VCSML_EntitySnapshotEntry));
     *entries_written = returned_count;
     *next_cursor = returned_cursor;
     return 1;

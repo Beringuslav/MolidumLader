@@ -41,6 +41,7 @@ static inline uint32_t VCSML_LegacyEntityEnumerate(
     uint32_t* entries_written, uint32_t* next_cursor) {
     if (entries_written) *entries_written = 0;
     if (next_cursor) *next_cursor = 0;
+    VCSML_EntityClearSnapshotEntries(entries, max_entries, entry_capacity);
     if (!entries_written || !next_cursor || !entries || !max_entries ||
         max_entries > vcsml_bridge::rpc::kMaxEntitySnapshotEntries ||
         entry_capacity < max_entries)
@@ -49,9 +50,9 @@ static inline uint32_t VCSML_LegacyEntityEnumerate(
         sizeof(uint32_t))] = {};
     uint32_t argument_size = 0;
     if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
-            1, vcsml_bridge::rpc::ValueUInt32, &cursor, sizeof(cursor)) ||
+            1, vcsml_bridge::rpc::ValueUInt32, &cursor, (uint32_t)sizeof(cursor)) ||
         !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments), &argument_size,
-            2, vcsml_bridge::rpc::ValueUInt32, &max_entries, sizeof(max_entries)))
+            2, vcsml_bridge::rpc::ValueUInt32, &max_entries, (uint32_t)sizeof(max_entries)))
         return 0;
     uint8_t result[3 * sizeof(vcsml_bridge::rpc::ValueHeader) +
         2 * sizeof(uint32_t) + vcsml_bridge::rpc::kMaxEntitySnapshotBytes] = {};
@@ -61,21 +62,26 @@ static inline uint32_t VCSML_LegacyEntityEnumerate(
             argument_size, result, (uint32_t)sizeof(result), &result_size))
         return 0;
     uint32_t returned_cursor = 0, returned_count = 0;
+    VCSML_EntitySnapshotEntry decoded[
+        vcsml_bridge::rpc::kMaxEntitySnapshotEntries] = {};
     if (!VCSML_EntityReadValue(result, result_size, 3, 1,
-            vcsml_bridge::rpc::ValueUInt32, &returned_cursor, sizeof(returned_cursor)) ||
+            vcsml_bridge::rpc::ValueUInt32, &returned_cursor, (uint32_t)sizeof(returned_cursor)) ||
         !VCSML_EntityReadValue(result, result_size, 3, 2,
-            vcsml_bridge::rpc::ValueUInt32, &returned_count, sizeof(returned_count)) ||
+            vcsml_bridge::rpc::ValueUInt32, &returned_count, (uint32_t)sizeof(returned_count)) ||
         returned_count > max_entries || returned_count > entry_capacity ||
         (returned_count == 0 && returned_cursor != 0) ||
         (returned_cursor != 0 && returned_cursor <= cursor) ||
         !VCSML_EntityReadValue(result, result_size, 3, 3,
-            vcsml_bridge::rpc::ValueBytes, entries,
+            vcsml_bridge::rpc::ValueBytes, decoded,
             returned_count * (uint32_t)sizeof(VCSML_EntitySnapshotEntry)))
         return 0;
     for (uint32_t i = 0; i < returned_count; ++i)
-        if (!entries[i].handle || entries[i].kind == VCSML_ENTITY_KIND_UNKNOWN ||
-            entries[i].kind > VCSML_ENTITY_KIND_TRAIN)
+        if (!decoded[i].handle || decoded[i].kind == VCSML_ENTITY_KIND_UNKNOWN ||
+            decoded[i].kind > VCSML_ENTITY_KIND_TRAIN)
             return 0;
+    if (returned_count)
+        memcpy(entries, decoded,
+            returned_count * sizeof(VCSML_EntitySnapshotEntry));
     *entries_written = returned_count;
     *next_cursor = returned_cursor;
     return 1;

@@ -571,7 +571,6 @@ bool TestTypedMemoryServices(
     return written == read_size;
 }
 
-extern "C" __declspec(dllexport)
 enum class EntityRpcValidationResult {
     Unavailable,
     Success,
@@ -675,6 +674,7 @@ EntityRpcValidationResult ValidateEntitySemanticRpc() {
     return EntityRpcValidationResult::Success;
 }
 
+extern "C" __declspec(dllexport)
 int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (!host || host->size < offsetof(VCSML_BridgeHostAPI, write_process_memory) +
             sizeof(host->write_process_memory) ||

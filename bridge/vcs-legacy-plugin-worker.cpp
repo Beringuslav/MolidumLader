@@ -310,12 +310,16 @@ std::string WideToAnsi(const wchar_t* value) {
     return result;
 }
 bool SendResponse(const MessageHeader& request, const void* payload, uint32_t size) {
+    WorkerLog("IPC response %llu preparing writer priority (payload=%u).",
+        static_cast<unsigned long long>(request.request_id), size);
     // Publish response intent before taking the shared writer lock. Background
     // plugin threads pause new host-service writes until this response is sent.
     InterlockedExchange(&g_dispatch_response_pending, 1);
     bool sent = false;
     {
         std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
+        WorkerLog("IPC response %llu acquired writer lock.",
+            static_cast<unsigned long long>(request.request_id));
         MessageHeader response{};
         response.magic = kMagic;
         response.major = kMajorVersion;
@@ -326,6 +330,8 @@ bool SendResponse(const MessageHeader& request, const void* payload, uint32_t si
         response.request_id = request.request_id;
         sent = WriteExact(&response, sizeof(response)) &&
             (!size || WriteExact(payload, size));
+        WorkerLog("IPC response %llu write completed=%u.",
+            static_cast<unsigned long long>(request.request_id), sent ? 1u : 0u);
     }
     InterlockedExchange(&g_dispatch_response_pending, 0);
     return sent;
@@ -378,6 +384,9 @@ uint32_t __cdecl WorkerInvokeHostService(
     }
 
     bool sent = false;
+    if (sequence <= 8)
+        WorkerLog("Host-service request %llu waiting for writer (service=%u).",
+            static_cast<unsigned long long>(header.request_id), service.service_id);
     for (;;) {
         if (InterlockedCompareExchange(&g_dispatch_response_pending, 0, 0) != 0) {
             Sleep(1);
@@ -390,8 +399,14 @@ uint32_t __cdecl WorkerInvokeHostService(
             guard.unlock();
             continue;
         }
+        if (sequence <= 8)
+            WorkerLog("Host-service request %llu acquired writer.",
+                static_cast<unsigned long long>(header.request_id));
         sent = WriteExact(&header, sizeof(header)) &&
             WriteExact(payload.data(), static_cast<DWORD>(payload.size()));
+        if (sequence <= 8)
+            WorkerLog("Host-service request %llu write completed=%u.",
+                static_cast<unsigned long long>(header.request_id), sent ? 1u : 0u);
         break;
     }
     if (!sent) {

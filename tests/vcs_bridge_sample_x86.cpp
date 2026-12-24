@@ -7,6 +7,7 @@
 #include <modloader/vcs_bridge/entity_api.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <cstddef>
+#include <cmath>
 #include <cstdio>
 #include <fcntl.h>
 #include <cstring>
@@ -1803,15 +1804,42 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
             // profile is active. A stale generation handle may also disappear
             // between independent RPCs, so do not fail plugin startup here.
             if (position_available && transform_available) {
-                if (entity_position.x != 12.5f ||
-                    entity_position.y != -34.25f ||
-                    entity_position.z != 56.75f ||
-                    entity_transform.basis_right.x != 1.0f ||
-                    entity_transform.basis_up.y != 1.0f ||
-                    entity_transform.basis_at.z != 1.0f ||
-                    entity_transform.position.x != 12.5f ||
-                    entity_transform.position.y != -34.25f ||
-                    entity_transform.position.z != 56.75f)
+                const float values[15] = {
+                    entity_position.x, entity_position.y, entity_position.z,
+                    entity_transform.basis_right.x,
+                    entity_transform.basis_right.y,
+                    entity_transform.basis_right.z,
+                    entity_transform.basis_up.x,
+                    entity_transform.basis_up.y,
+                    entity_transform.basis_up.z,
+                    entity_transform.basis_at.x,
+                    entity_transform.basis_at.y,
+                    entity_transform.basis_at.z,
+                    entity_transform.position.x,
+                    entity_transform.position.y,
+                    entity_transform.position.z
+                };
+                for (float value : values) {
+                    if (!std::isfinite(value))
+                        return 169;
+                }
+
+                // The IPC host fixture uses two fixed opaque handles and
+                // deterministic values. Real target handles must only be
+                // checked for finite, successfully decoded matrix values.
+                const bool fixture_entity =
+                    entities[i].handle == 0x1122334455667788ull ||
+                    entities[i].handle == 0x8877665544332211ull;
+                if (fixture_entity &&
+                    (entity_position.x != 12.5f ||
+                     entity_position.y != -34.25f ||
+                     entity_position.z != 56.75f ||
+                     entity_transform.basis_right.x != 1.0f ||
+                     entity_transform.basis_up.y != 1.0f ||
+                     entity_transform.basis_at.z != 1.0f ||
+                     entity_transform.position.x != 12.5f ||
+                     entity_transform.position.y != -34.25f ||
+                     entity_transform.position.z != 56.75f))
                     return 169;
             } else {
                 g_host->log("bridge sample: entity position/transform services are unavailable for this target session or handle; skipped optional semantic reads");

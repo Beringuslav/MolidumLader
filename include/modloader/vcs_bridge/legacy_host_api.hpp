@@ -13,6 +13,9 @@
 #define VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE 0x4C4F0000u
 #define VCSML_LEGACY_HOST_SERVICE_OVERLAY(service_id) \
     (VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE | ((uint32_t)(service_id) & 0xFFFFu))
+#define VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE 0x4C450000u
+#define VCSML_LEGACY_HOST_SERVICE_ENTITY(service_id) \
+    (VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE | ((uint32_t)(service_id) & 0xFFFFu))
 #define VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED 0x4C4FFFFFu
 
 // Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields

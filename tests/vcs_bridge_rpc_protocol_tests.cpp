@@ -1,6 +1,7 @@
 #include <modloader/vcs_bridge/rpc_protocol.hpp>
 #include <modloader/vcs_bridge/entity_api.hpp>
 #include <modloader/vcs_bridge/legacy_overlay_api.hpp>
+#include <modloader/vcs_bridge/legacy_entity_api.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -806,7 +807,14 @@ bool TestServiceSchemas() {
             IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
             IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
             IsOverlayServiceMethod(ServiceOverlayDestroyTexture) &&
-            !IsOverlayServiceMethod(ServiceEntitySnapshot),
+            !IsOverlayServiceMethod(ServiceEntitySnapshot) &&
+            IsEntityServiceMethod(ServiceEntitySnapshot) &&
+            IsEntityServiceMethod(ServiceEntityGetBasicInfo) &&
+            IsEntityServiceMethod(ServiceEntityGetPosition) &&
+            IsEntityServiceMethod(ServiceEntityGetTransform) &&
+            !IsEntityServiceMethod(ServiceOverlayRegister) &&
+            VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntitySnapshot) ==
+                (VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE | ServiceEntitySnapshot),
             "service method range must match the declared service registry"))
         return false;
     if (!Check(FindServiceSchema(ServiceOverlayRegister) != nullptr &&

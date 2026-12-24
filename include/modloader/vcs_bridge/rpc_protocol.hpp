@@ -140,6 +140,13 @@ inline bool IsOverlayServiceMethod(uint32_t method_id) {
             method_id <= ServiceOverlayDestroyTexture);
 }
 
+inline bool IsEntityServiceMethod(uint32_t method_id) {
+    return method_id == ServiceEntitySnapshot ||
+        method_id == ServiceEntityGetBasicInfo ||
+        method_id == ServiceEntityGetPosition ||
+        method_id == ServiceEntityGetTransform;
+}
+
 enum HookMethod : uint32_t {
     MethodRegisterHook = 0x1100u,
     MethodUnregisterHook = 0x1101u

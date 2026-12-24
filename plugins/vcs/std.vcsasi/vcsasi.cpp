@@ -6169,7 +6169,7 @@ void RemoveLegacyOverlayOwner(uint64_t plugin_id) {
     g_overlay_registry.UnregisterOwner(owner.owner_id, owner.generation);
 }
 
-uint32_t __cdecl LegacyOverlayHostService(
+uint32_t __cdecl LegacyBridgeHostService(
     uint64_t plugin_id, uint32_t service_id, const void* input,
     uint32_t input_size, void* output, uint32_t* inout_output_size,
     void*) {
@@ -6184,14 +6184,22 @@ uint32_t __cdecl LegacyOverlayHostService(
         RemoveLegacyOverlayOwner(plugin_id);
         return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
     }
-    if ((service_id & 0xFFFF0000u) !=
-            VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE ||
-        (input_size && !input))
+    if (input_size && !input)
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+
+    const uint32_t service_namespace = service_id & 0xFFFF0000u;
+    const uint32_t bridge_service_id = service_id & 0xFFFFu;
+    const bool overlay_service =
+        service_namespace == VCSML_LEGACY_HOST_SERVICE_OVERLAY_BASE;
+    const bool entity_service =
+        service_namespace == VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE;
+    if ((!overlay_service && !entity_service) ||
+        (overlay_service &&
+            !vcsml_bridge::rpc::IsOverlayServiceMethod(bridge_service_id)) ||
+        (entity_service &&
+            !vcsml_bridge::rpc::IsEntityServiceMethod(bridge_service_id)))
         return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
 
-    const uint32_t bridge_service_id = service_id & 0xFFFFu;
-    if (!vcsml_bridge::rpc::IsOverlayServiceMethod(bridge_service_id))
-        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
     const BridgeRpcServiceDescriptor* descriptor =
         FindBridgeRpcServiceDescriptor(bridge_service_id);
     const vcsml_bridge::rpc::ServiceSchemaDescriptor* schema =
@@ -6205,22 +6213,30 @@ uint32_t __cdecl LegacyOverlayHostService(
             bridge_service_id, input, input_size))
         return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
 
-    // Dispatch under the owner registry lock. Retire() uses the same lock,
-    // so an in-flight operation finishes before cleanup and no late operation
-    // can recreate the owner after unload.
     std::vector<unsigned char> result;
     uint32_t rpc_status = vcsml_bridge::rpc::StatusSuccess;
     bool handled = false;
     bool dispatched = false;
     try {
-        dispatched = g_legacy_overlay_owners.WithActiveOwner(
-            plugin_id, [&](const LegacyOverlayOwnerState& owner) {
-                BridgeWorker worker{};
-                worker.overlay_owner_id = owner.owner_id;
-                worker.overlay_owner_generation = owner.generation;
-                handled = descriptor->handler(
-                    &worker, input, input_size, result, rpc_status);
-            });
+        if (overlay_service) {
+            // Overlay resources are plugin-owned. Retire() uses the same
+            // registry lock, so in-flight operations finish before cleanup.
+            dispatched = g_legacy_overlay_owners.WithActiveOwner(
+                plugin_id, [&](const LegacyOverlayOwnerState& owner) {
+                    BridgeWorker worker{};
+                    worker.overlay_owner_id = owner.owner_id;
+                    worker.overlay_owner_generation = owner.generation;
+                    handled = descriptor->handler(
+                        &worker, input, input_size, result, rpc_status);
+                });
+        } else {
+            // Entity services are read-only and resolve generation-checked
+            // handles on the game thread. They own no persistent overlay state.
+            BridgeWorker worker{};
+            dispatched = true;
+            handled = descriptor->handler(
+                &worker, input, input_size, result, rpc_status);
+        }
     } catch (...) {
         return VCSML_LEGACY_HOST_SERVICE_FAILED;
     }
@@ -6252,7 +6268,7 @@ uint32_t __cdecl LegacyOverlayHostService(
     return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
 }
 
-bool RegisterLegacyOverlayHostServices(const char* registry_data) {
+bool RegisterLegacyBridgeHostServices(const char* registry_data) {
     if (g_legacy_host_services_registered) return true;
     const auto* registry =
         reinterpret_cast<const VCSML_LegacyHostRegistryAPI*>(registry_data);
@@ -6275,12 +6291,16 @@ bool RegisterLegacyOverlayHostServices(const char* registry_data) {
         VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayCreateTexture),
         VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayWriteTexture),
         VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayDestroyTexture),
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntitySnapshot),
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetBasicInfo),
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetPosition),
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetTransform),
         VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED
     };
     std::size_t registered = 0;
     for (; registered < sizeof(service_ids) / sizeof(service_ids[0]); ++registered) {
         if (!registry->register_service(
-                service_ids[registered], &LegacyOverlayHostService, nullptr))
+                service_ids[registered], &LegacyBridgeHostService, nullptr))
             break;
     }
     if (registered != sizeof(service_ids) / sizeof(service_ids[0])) {
@@ -7560,7 +7580,7 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
-    if (!RegisterLegacyOverlayHostServices(data->loader->_rsvc))
+    if (!RegisterLegacyBridgeHostServices(data->loader->_rsvc))
         Log("legacy x86 adapter overlay services could not be registered; legacy adapters retain their original host API only.");
 
     Log("native x64 ASI/DLL handler initialized; main executable path translation installed; "

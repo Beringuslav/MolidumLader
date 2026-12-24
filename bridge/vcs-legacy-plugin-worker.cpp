@@ -28,6 +28,7 @@ namespace {
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 HANDLE g_log_file = INVALID_HANDLE_VALUE;
 bool g_log_enabled = false;
+SRWLOCK g_worker_log_lock = SRWLOCK_INIT;
 modloader_t g_loader{};
 struct PluginInstance {
     HMODULE module = nullptr;
@@ -142,9 +143,9 @@ bool WriteExact(const void* data, DWORD size) {
 }
 void AppendWorkerLogLine(const char* message) {
     if (!g_log_enabled || g_log_file == INVALID_HANDLE_VALUE || !message) return;
-    OVERLAPPED lock{};
-    if (!LockFileEx(g_log_file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &lock))
-        return;
+    // This log is private to the worker process. Serialize threads in-process
+    // instead of using byte-range file locks on a synchronous file handle.
+    AcquireSRWLockExclusive(&g_worker_log_lock);
     LARGE_INTEGER end{};
     bool okay = SetFilePointerEx(g_log_file, end, nullptr, FILE_END) != FALSE;
     auto write_all = [&](const char* data, DWORD size) {
@@ -162,7 +163,7 @@ void AppendWorkerLogLine(const char* message) {
     write_all(message, static_cast<DWORD>(std::strlen(message)));
     static const char newline[] = "\r\n";
     write_all(newline, sizeof(newline) - 1);
-    UnlockFileEx(g_log_file, 0, 1, 0, &lock);
+    ReleaseSRWLockExclusive(&g_worker_log_lock);
 }
 void WorkerVLog(const char* format, va_list args) {
     char buffer[2048]{};
@@ -986,10 +987,16 @@ int Run(const std::string& pipe_name, const std::string& game_root,
             static_cast<unsigned long long>(request.plugin_id));
 
         if (request.operation == OperationLoadPlugin) {
+            WorkerLog("LoadPlugin dispatch entered (id=%llu trailing=%u payload=%u).",
+                static_cast<unsigned long long>(header.request_id),
+                request.trailing_data_size, header.payload_size);
+            const std::string module_path(
+                reinterpret_cast<const char*>(trailing),
+                static_cast<size_t>(request.trailing_data_size));
+            WorkerLog("LoadPlugin module path decoded (%llu bytes).",
+                static_cast<unsigned long long>(module_path.size()));
             const uint64_t previous_plugin_id = g_active_plugin_id;
             g_active_plugin_id = header.request_id;
-            const std::string module_path(
-                reinterpret_cast<const char*>(trailing), request.trailing_data_size);
             uint32_t status = StatusSuccess;
             std::vector<unsigned char> info;
             WorkerLog("Loading original Mod Loader plugin id=%llu path=%s.",

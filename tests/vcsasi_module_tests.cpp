@@ -336,6 +336,16 @@ void TestMalformedOptionalHeaderRejected() {
 }
 
 void TestCleoModuleBehaviour() {
+    char temporary_root[MAX_PATH]{};
+    Require(GetTempPathA(MAX_PATH, temporary_root) != 0,
+        "Could not resolve a temporary game root for CLEO module tests.");
+    const std::string previous_game_root = g_game_root;
+    g_game_root = temporary_root;
+    struct RestoreGameRoot {
+        std::string previous;
+        ~RestoreGameRoot() { g_game_root = previous; }
+    } restore_game_root{previous_game_root};
+
     const auto make_module_file = [](const std::string& path, std::uint32_t hash) {
         modloader_file_t file{};
         file.buffer = path.c_str();

@@ -414,11 +414,11 @@ void TestCleoScriptRegistrationAndTranslation() {
     } restore_game_root{previous_root};
 
     const std::string modloader_dir = g_game_root + "modloader";
-    const std::string mods_dir = modloader_dir + "\\\\mods";
-    const std::string pack_dir = mods_dir + "\\\\cleo-pack";
-    const std::string scripts_dir = pack_dir + "\\\\scripts";
-    const std::string cleo_dir = pack_dir + "\\\\CLEO";
-    const std::string nested_cleo_dir = cleo_dir + "\\\\subfolder";
+    const std::string mods_dir = modloader_dir + "\\mods";
+    const std::string pack_dir = mods_dir + "\\cleo-pack";
+    const std::string scripts_dir = pack_dir + "\\scripts";
+    const std::string cleo_dir = pack_dir + "\\CLEO";
+    const std::string nested_cleo_dir = cleo_dir + "\\subfolder";
     Require(CreateDirectoryA(modloader_dir.c_str(), nullptr) != FALSE &&
         CreateDirectoryA(mods_dir.c_str(), nullptr) != FALSE &&
         CreateDirectoryA(pack_dir.c_str(), nullptr) != FALSE &&
@@ -427,10 +427,10 @@ void TestCleoScriptRegistrationAndTranslation() {
         CreateDirectoryA(nested_cleo_dir.c_str(), nullptr) != FALSE,
         "Could not create the CLEO script fixture directory hierarchy.");
 
-    const std::string script_path = scripts_dir + "\\\\example.cs";
-    const std::string resource_path = scripts_dir + "\\\\support.ini";
-    const std::string mission_path = nested_cleo_dir + "\\\\mission.cs";
-    const std::string custom_mission_path = pack_dir + "\\\\custom.cm";
+    const std::string script_path = scripts_dir + "\\example.cs";
+    const std::string resource_path = scripts_dir + "\\support.ini";
+    const std::string mission_path = nested_cleo_dir + "\\mission.cs";
+    const std::string custom_mission_path = pack_dir + "\\custom.cm";
     const auto write_fixture = [](const std::string& path) {
         HANDLE output = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr,
             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -446,22 +446,22 @@ void TestCleoScriptRegistrationAndTranslation() {
         "Could not create the CLEO script/resource fixture files.");
 
     char version = 0;
-    Require(GetCleoScriptVersionFromExtension("scripts\\\\example.cs", version) && version == 0,
+    Require(GetCleoScriptVersionFromExtension("scripts\\example.cs", version) && version == 0,
         "The unversioned .cs script extension was not recognized.");
     for (char expected : {'3', '4', '5'}) {
         const std::string extension = std::string("cs") + expected;
-        Require(GetCleoScriptVersionFromExtension("scripts\\\\example." + extension, version) &&
+        Require(GetCleoScriptVersionFromExtension("scripts\\example." + extension, version) &&
                 version == expected,
             "A versioned CLEO script extension was not mapped to its original compatibility version.");
     }
-    Require(IsCleoScriptExtension("missions\\\\custom.cm"),
+    Require(IsCleoScriptExtension("missions\\custom.cm"),
         "The original .cm custom-mission extension was not recognized.");
 
     modloader_file_t script_file{};
-    script_file.buffer = "modloader\\\\mods\\\\cleo-pack\\\\scripts\\\\example.cs";
+    script_file.buffer = "modloader\\mods\\cleo-pack\\scripts\\example.cs";
     script_file.pos_eos = static_cast<std::uint8_t>(std::strlen(script_file.buffer));
     script_file.pos_filedir = static_cast<std::uint8_t>(
-        std::strlen("modloader\\\\mods\\\\cleo-pack\\\\"));
+        std::strlen("modloader\\mods\\cleo-pack\\"));
     script_file.hash = 0x87654321u;
     script_file.size = 1;
     Require(GetBehaviour(nullptr, &script_file) == MODLOADER_BEHAVIOUR_YES &&
@@ -483,25 +483,25 @@ void TestCleoScriptRegistrationAndTranslation() {
         "A CLEO caller did not search registered script directories before ASI directories.");
 
     modloader_file_t mission_file{};
-    mission_file.buffer = "modloader\\\\mods\\\\cleo-pack\\\\CLEO\\\\subfolder\\\\mission.cs";
+    mission_file.buffer = "modloader\\mods\\cleo-pack\\CLEO\\subfolder\\mission.cs";
     mission_file.pos_eos = static_cast<std::uint8_t>(std::strlen(mission_file.buffer));
     mission_file.pos_filedir = static_cast<std::uint8_t>(
-        std::strlen("modloader\\\\mods\\\\cleo-pack\\\\"));
+        std::strlen("modloader\\mods\\cleo-pack\\"));
     mission_file.hash = 0x87654322u;
     Require(GetBehaviour(nullptr, &mission_file) == MODLOADER_BEHAVIOUR_YES,
         "A nested CLEO mission script was not accepted as a script resource.");
     CleoScriptInfo mission_info;
     Require(BuildCleoScriptInfo(&mission_file,
-                "CLEO\\\\subfolder\\\\mission.cs", mission_info) &&
+                "CLEO\\subfolder\\mission.cs", mission_info) &&
             mission_info.is_mission &&
             _stricmp(mission_info.translation_directory.c_str(), pack_dir.c_str()) == 0,
         "A script nested below the CLEO folder was not classified as a mission/resource.");
 
     modloader_file_t custom_mission_file{};
-    custom_mission_file.buffer = "modloader\\\\mods\\\\cleo-pack\\\\custom.cm";
+    custom_mission_file.buffer = "modloader\\mods\\cleo-pack\\custom.cm";
     custom_mission_file.pos_eos = static_cast<std::uint8_t>(std::strlen(custom_mission_file.buffer));
     custom_mission_file.pos_filedir = static_cast<std::uint8_t>(
-        std::strlen("modloader\\\\mods\\\\cleo-pack\\\\"));
+        std::strlen("modloader\\mods\\cleo-pack\\"));
     custom_mission_file.hash = 0x87654323u;
     Require(GetBehaviour(nullptr, &custom_mission_file) == MODLOADER_BEHAVIOUR_YES,
         "A .cm custom mission was not accepted as a script resource.");

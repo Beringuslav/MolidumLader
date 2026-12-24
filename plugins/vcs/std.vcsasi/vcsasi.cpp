@@ -88,6 +88,7 @@ struct ModulePathContext {
     volatile LONG loading = 1;
     bool imports_patched = false;
     bool main_executable = false;
+    bool cleo_module = false;
     std::vector<vcsml_iat::Patch> patches;
     SRWLOCK patches_lock = SRWLOCK_INIT;
     std::vector<DynamicImport> dynamic_imports;
@@ -129,6 +130,17 @@ struct LoadedModule {
     ModulePathContext* path_context = nullptr;
     bool pinned_until_process_exit = false;
     bool initialization_completed = true;
+};
+
+struct CleoScriptInfo {
+    std::string identity;
+    std::string relative_game_path;
+    std::string full_path;
+    std::string translation_directory;
+    char version = 0;
+    bool is_mission = false;
+    std::uint64_t size = 0;
+    std::uint64_t time = 0;
 };
 
 struct BridgeCallbackRegistration {
@@ -222,6 +234,8 @@ modloader::vcs_x64::overlay::WindowInputSubclass g_overlay_window_subclass(
 std::string g_game_root;
 std::string g_worker_path;
 std::vector<LoadedModule> g_loaded_modules;
+std::vector<CleoScriptInfo> g_cleo_scripts;
+SRWLOCK g_cleo_scripts_lock = SRWLOCK_INIT;
 std::vector<ModulePathContext*> g_orphaned_module_path_contexts;
 SRWLOCK g_orphaned_module_path_contexts_lock = SRWLOCK_INIT;
 struct AsiSearchDirectory { std::string identity; std::string translation_directory; };
@@ -243,8 +257,9 @@ void __cdecl NotifyRemoteHookCallback(
     void* context, uint32_t callback_id, uint64_t callback_token,
     uint16_t policy, uint32_t phase, uint32_t original_result);
 
-const char* g_module_extensions[] = {"asi", "dll", "cleo"};
+const char* g_module_extensions[] = {"asi", "dll", "cleo", "cm", "cs", "cs3", "cs4", "cs5"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
+constexpr std::uint64_t kCleoScriptBehaviourMask = 0x0000000200000000ull;
 
 void Log(const char* format, ...) {
     if (!g_plugin || !g_plugin->loader || !g_plugin->loader->vLog) {
@@ -465,6 +480,123 @@ bool IsCleoModule(const std::string& key) {
     return dot != std::string::npos &&
         (slash == std::string::npos || dot > slash) &&
         key.substr(dot + 1) == "cleo";
+}
+
+std::string MakeIdentity(const modloader_file_t* file, const std::string& key);
+
+bool GetCleoScriptVersionFromExtension(const std::string& key, char& version) {
+    version = 0;
+    const std::size_t slash = key.find_last_of('\\');
+    const std::size_t dot = key.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+        return false;
+    const std::string extension = LowerAscii(key.substr(dot + 1));
+    if (extension == "cs") return true;
+    if (extension.size() == 3 && extension.compare(0, 2, "cs") == 0 &&
+        extension[2] >= '3' && extension[2] <= '5') {
+        version = extension[2];
+        return true;
+    }
+    return false;
+}
+
+bool IsCleoScriptExtension(const std::string& key) {
+    char version = 0;
+    if (GetCleoScriptVersionFromExtension(key, version)) return true;
+    const std::size_t slash = key.find_last_of('\\');
+    const std::size_t dot = key.find_last_of('.');
+    return dot != std::string::npos &&
+        (slash == std::string::npos || dot > slash) &&
+        LowerAscii(key.substr(dot + 1)) == "cm";
+}
+
+bool BuildCleoScriptInfo(
+    const modloader_file_t* file, const std::string& key, CleoScriptInfo& info) {
+    if (!file || !IsCleoScriptExtension(key)) return false;
+    std::string absolute_path;
+    std::string root;
+    if (!BuildAbsoluteModPath(file, absolute_path) ||
+        !vcsml_module_path::FullPathA(absolute_path, info.full_path) ||
+        !vcsml_module_path::FullPathA(g_game_root, root))
+        return false;
+    while (root.size() > 3 && root.back() == '\\') root.pop_back();
+    std::replace(info.full_path.begin(), info.full_path.end(), '/', '\\');
+    std::replace(root.begin(), root.end(), '/', '\\');
+    if (!vcsml_module_path::IsWithinRoot(info.full_path, root)) return false;
+    info.relative_game_path = info.full_path.substr(root.size() + 1);
+    info.identity = MakeIdentity(file, key);
+    info.size = file->size;
+    info.time = file->time;
+    GetCleoScriptVersionFromExtension(key, info.version);
+
+    const std::string normalized = LowerAscii(info.relative_game_path);
+    std::size_t cleo_component = std::string::npos;
+    std::size_t component_start = 0;
+    while (component_start < normalized.size()) {
+        const std::size_t component_end = normalized.find('\\', component_start);
+        const std::size_t end = component_end == std::string::npos
+            ? normalized.size() : component_end;
+        if (normalized.compare(component_start, end - component_start, "cleo") == 0) {
+            cleo_component = component_start;
+            break;
+        }
+        if (component_end == std::string::npos) break;
+        component_start = component_end + 1;
+    }
+
+    const std::size_t dot = key.find_last_of('.');
+    const std::string extension = dot == std::string::npos
+        ? std::string() : LowerAscii(key.substr(dot + 1));
+    info.is_mission = extension == "cm";
+    if (cleo_component != std::string::npos) {
+        std::string prefix = info.relative_game_path.substr(0, cleo_component);
+        while (!prefix.empty() && prefix.back() == '\\') prefix.pop_back();
+        info.translation_directory = prefix.empty()
+            ? root : root + "\\" + prefix;
+        std::string below_cleo = info.relative_game_path.substr(cleo_component + 4);
+        if (!below_cleo.empty() && below_cleo.front() == '\\')
+            below_cleo.erase(below_cleo.begin());
+        if (below_cleo.find('\\') != std::string::npos)
+            info.is_mission = true;
+    } else {
+        info.translation_directory = vcsml_module_path::ParentDirectory(info.full_path);
+    }
+    return !info.identity.empty() && !info.translation_directory.empty();
+}
+
+bool RegisterCleoScript(const CleoScriptInfo& info) {
+    if (info.identity.empty()) return false;
+    AcquireSRWLockExclusive(&g_cleo_scripts_lock);
+    try {
+        const auto found = std::find_if(g_cleo_scripts.begin(), g_cleo_scripts.end(),
+            [&info](const CleoScriptInfo& entry) { return entry.identity == info.identity; });
+        if (found != g_cleo_scripts.end()) *found = info;
+        else g_cleo_scripts.push_back(info);
+    } catch (...) {
+        ReleaseSRWLockExclusive(&g_cleo_scripts_lock);
+        return false;
+    }
+    ReleaseSRWLockExclusive(&g_cleo_scripts_lock);
+    return true;
+}
+
+bool UnregisterCleoScript(const std::string& identity) {
+    AcquireSRWLockExclusive(&g_cleo_scripts_lock);
+    const auto found = std::find_if(g_cleo_scripts.begin(), g_cleo_scripts.end(),
+        [&identity](const CleoScriptInfo& entry) { return entry.identity == identity; });
+    const bool removed = found != g_cleo_scripts.end();
+    if (removed) g_cleo_scripts.erase(found);
+    ReleaseSRWLockExclusive(&g_cleo_scripts_lock);
+    return removed;
+}
+
+std::vector<CleoScriptInfo> SnapshotCleoScripts() {
+    std::vector<CleoScriptInfo> scripts;
+    AcquireSRWLockShared(&g_cleo_scripts_lock);
+    try { scripts = g_cleo_scripts; }
+    catch (...) { scripts.clear(); }
+    ReleaseSRWLockShared(&g_cleo_scripts_lock);
+    return scripts;
 }
 
 bool IsReservedLoaderModule(const std::string& key) {
@@ -702,32 +834,82 @@ std::vector<std::string> SnapshotAsiSearchDirectories() {
     return directories;
 }
 
+bool ResolveExistingCleoScriptPathA(
+    const std::string& game_root, LPCSTR requested, std::string& resolved) {
+    if (!requested || !requested[0]) return false;
+    const std::vector<CleoScriptInfo> scripts = SnapshotCleoScripts();
+    for (const CleoScriptInfo& script : scripts) {
+        std::string candidate;
+        if (vcsml_module_path::ResolveExistingA(
+                game_root, script.translation_directory, requested, candidate)) {
+            resolved = std::move(candidate);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ResolveExistingCleoScriptPathW(
+    const std::string& game_root, LPCWSTR requested, std::wstring& resolved) {
+    if (!requested || !requested[0]) return false;
+    const std::vector<CleoScriptInfo> scripts = SnapshotCleoScripts();
+    for (const CleoScriptInfo& script : scripts) {
+        std::wstring candidate;
+        if (vcsml_module_path::ResolveExistingW(
+                game_root, script.translation_directory, requested, candidate)) {
+            resolved = std::move(candidate);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ResolveExistingPathA(
     const ModulePathContext* context, LPCSTR requested, std::string& resolved) {
     if (!context || !requested || !requested[0]) return false;
-    if (!context->main_executable)
+    if (!context->main_executable) {
+        if (context->cleo_module) {
+            if (ResolveExistingCleoScriptPathA(context->game_root, requested, resolved))
+                return true;
+            const std::vector<std::string> directories = SnapshotAsiSearchDirectories();
+            return vcsml_module_path::ResolveExistingInSearchOrderA(
+                context->game_root, directories, requested, resolved);
+        }
         return vcsml_module_path::ResolveExistingA(
             context->game_root, context->translation_directory, requested, resolved);
+    }
     if (vcsml_module_path::ResolveExistingA(
             context->game_root, context->game_root, requested, resolved))
         return true;
     const std::vector<std::string> directories = SnapshotAsiSearchDirectories();
-    return vcsml_module_path::ResolveExistingInSearchOrderA(
-        context->game_root, directories, requested, resolved);
+    if (vcsml_module_path::ResolveExistingInSearchOrderA(
+            context->game_root, directories, requested, resolved))
+        return true;
+    return ResolveExistingCleoScriptPathA(context->game_root, requested, resolved);
 }
 
 bool ResolveExistingPathW(
     const ModulePathContext* context, LPCWSTR requested, std::wstring& resolved) {
     if (!context || !requested || !requested[0]) return false;
-    if (!context->main_executable)
+    if (!context->main_executable) {
+        if (context->cleo_module) {
+            if (ResolveExistingCleoScriptPathW(context->game_root, requested, resolved))
+                return true;
+            const std::vector<std::string> directories = SnapshotAsiSearchDirectories();
+            return vcsml_module_path::ResolveExistingInSearchOrderW(
+                context->game_root, directories, requested, resolved);
+        }
         return vcsml_module_path::ResolveExistingW(
             context->game_root, context->translation_directory, requested, resolved);
+    }
     if (vcsml_module_path::ResolveExistingW(
             context->game_root, context->game_root, requested, resolved))
         return true;
     const std::vector<std::string> directories = SnapshotAsiSearchDirectories();
-    return vcsml_module_path::ResolveExistingInSearchOrderW(
-        context->game_root, directories, requested, resolved);
+    if (vcsml_module_path::ResolveExistingInSearchOrderW(
+            context->game_root, directories, requested, resolved))
+        return true;
+    return ResolveExistingCleoScriptPathW(context->game_root, requested, resolved);
 }
 
 bool ShouldUseCallerModuleForGetModuleFileName(
@@ -7618,6 +7800,9 @@ int OnShutdown(modloader_plugin_t*) {
         }
     }
     g_loaded_modules.clear();
+    AcquireSRWLockExclusive(&g_cleo_scripts_lock);
+    g_cleo_scripts.clear();
+    ReleaseSRWLockExclusive(&g_cleo_scripts_lock);
     if (g_main_exe_context && !keep_process_resident) {
         RestoreModulePathImports(g_main_exe_context);
         UnregisterModulePathContext(g_main_exe_context);
@@ -7645,11 +7830,14 @@ int OnShutdown(modloader_plugin_t*) {
 int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
     std::string key;
     std::string module_path;
-    if (!GetRelativeKey(file, key) ||
-        !IsModuleExtension(key) ||
-        IsReservedLoaderModule(key)) {
-        return MODLOADER_BEHAVIOUR_NO;
+    if (!GetRelativeKey(file, key)) return MODLOADER_BEHAVIOUR_NO;
+    if (IsCleoScriptExtension(key)) {
+        file->behaviour = static_cast<std::uint64_t>(file->hash) |
+            kCleoScriptBehaviourMask;
+        return MODLOADER_BEHAVIOUR_YES;
     }
+    if (!IsModuleExtension(key) || IsReservedLoaderModule(key))
+        return MODLOADER_BEHAVIOUR_NO;
     if (IsIncompatibleModule(key, file->size)) {
         Log("incompatible legacy ASI binary skipped by the original std.asi compatibility rule: %s",
             key.c_str());
@@ -7890,10 +8078,20 @@ bool StopVcsPluginLoaderThread() {
 
 int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
+    if (!GetRelativeKey(file, key)) return 1;
+    if (file && (file->behaviour & kCleoScriptBehaviourMask) != 0) {
+        CleoScriptInfo script;
+        if (!BuildCleoScriptInfo(file, key, script) || !RegisterCleoScript(script)) {
+            Log("failed to register CLEO script search/path entry: %s", key.c_str());
+            return 1;
+        }
+        Log("registered CLEO script candidate: %s%s",
+            script.relative_game_path.c_str(),
+            script.is_mission ? " (mission/resource only)" : "");
+        return 0;
+    }
     std::string full_path;
-    if (!GetRelativeKey(file, key) ||
-        !IsModuleExtension(key) ||
-        IsReservedLoaderModule(key) ||
+    if (!IsModuleExtension(key) || IsReservedLoaderModule(key) ||
         !BuildAbsoluteModPath(file, full_path)) {
         return 1;
     }
@@ -7961,6 +8159,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
         return 1;
     }
     path_context->module_name = LowerAscii(module_name);
+    path_context->cleo_module = IsCleoModule(key);
     path_context->translation_directory =
         vcsml_module_path::TranslationDirectory(full_path, !IsCleoModule(key));
     if (path_context->translation_directory.empty())
@@ -8072,8 +8271,13 @@ int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
 
 int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     std::string key;
-    if (!GetRelativeKey(file, key)) {
-        return 1;
+    if (!GetRelativeKey(file, key)) return 1;
+    if (IsCleoScriptExtension(key) ||
+        (file && (file->behaviour & kCleoScriptBehaviourMask) != 0)) {
+        const std::string script_identity = MakeIdentity(file, key);
+        UnregisterCleoScript(script_identity);
+        Log("unregistered CLEO script candidate: %s", key.c_str());
+        return 0;
     }
 
     const std::string identity = MakeIdentity(file, key);

@@ -13,6 +13,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace modloader {
@@ -207,41 +208,49 @@ public:
         State* state = nullptr;
         Subscriber* subscriber = nullptr;
 
+        // Find and mark the subscriber in one state-lock transaction. This
+        // prevents concurrent Remove calls from racing a reused subscriber slot.
         AcquireSRWLockShared(&states_lock_);
         for (const auto& candidate : states_) {
             if (!candidate) continue;
-            AcquireSRWLockShared(&candidate->lock);
+            AcquireSRWLockExclusive(&candidate->lock);
             for (Subscriber& item : candidate->subscribers) {
-                if (item.occupied && item.context == context &&
-                    item.hook_id == hook_id && item.hook_token == hook_token) {
-                    state = candidate.get();
-                    subscriber = &item;
-                    break;
+                if (!item.occupied || item.context != context ||
+                    item.hook_id != hook_id || item.hook_token != hook_token)
+                    continue;
+                if (item.removing || ActiveDispatchState() == candidate.get()) {
+                    ReleaseSRWLockExclusive(&candidate->lock);
+                    ReleaseSRWLockShared(&states_lock_);
+                    return false;
                 }
+                item.active = false;
+                item.removing = true;
+                candidate->active = HasActiveSubscribersLocked(*candidate);
+                state = candidate.get();
+                subscriber = &item;
+                break;
             }
-            ReleaseSRWLockShared(&candidate->lock);
+            ReleaseSRWLockExclusive(&candidate->lock);
             if (state) break;
         }
         ReleaseSRWLockShared(&states_lock_);
-        if (!state || !subscriber || ActiveDispatchState() == state)
-            return false;
+        if (!state || !subscriber) return false;
 
-        AcquireSRWLockExclusive(&state->lock);
-        if (!subscriber->occupied || subscriber->context != context ||
-            subscriber->hook_id != hook_id || subscriber->hook_token != hook_token) {
+        if (!subscriber->idle_event ||
+            WaitForSingleObject(subscriber->idle_event, 30000) != WAIT_OBJECT_0) {
+            AcquireSRWLockExclusive(&state->lock);
+            if (subscriber->occupied && subscriber->context == context &&
+                subscriber->hook_id == hook_id && subscriber->hook_token == hook_token)
+                subscriber->removing = false;
             ReleaseSRWLockExclusive(&state->lock);
             return false;
         }
-        subscriber->active = false;
-        state->active = HasActiveSubscribersLocked(*state);
-        ReleaseSRWLockExclusive(&state->lock);
-
-        if (!subscriber->idle_event ||
-            WaitForSingleObject(subscriber->idle_event, 30000) != WAIT_OBJECT_0)
-            return false;
 
         AcquireSRWLockExclusive(&state->lock);
-        if (InterlockedCompareExchange(&subscriber->active_calls, 0, 0) != 0) {
+        if (!subscriber->occupied || !subscriber->removing ||
+            subscriber->context != context || subscriber->hook_id != hook_id ||
+            subscriber->hook_token != hook_token ||
+            InterlockedCompareExchange(&subscriber->active_calls, 0, 0) != 0) {
             ReleaseSRWLockExclusive(&state->lock);
             return false;
         }
@@ -358,6 +367,7 @@ private:
         volatile LONG active_calls = 0;
         bool occupied = false;
         bool active = false;
+        bool removing = false;
     };
 
     struct State {
@@ -411,6 +421,7 @@ private:
         subscriber.callback = nullptr;
         subscriber.occupied = false;
         subscriber.active = false;
+        subscriber.removing = false;
         InterlockedExchange(&subscriber.active_calls, 0);
         if (subscriber.idle_event) SetEvent(subscriber.idle_event);
     }

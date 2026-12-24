@@ -53,6 +53,24 @@ static_assert(sizeof(VCSML_LegacyScmArgument) == 72,
 static_assert(sizeof(VCSML_LegacyScmCommandRequest) == 1156,
     "VCSML SCM command request layout mismatch");
 
+// Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields
+// and callbacks retain their original layout and meaning.
+typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceFn)(
+    uint32_t service_id, const void* input, uint32_t input_size,
+    void* output, uint32_t* inout_output_size);
+typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceForPluginFn)(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size);
+typedef struct VCSML_LegacyHostAPI {
+    uint32_t magic;
+    uint32_t struct_size;
+    uint32_t abi_version;
+    VCSML_LegacyInvokeHostServiceFn invoke_service;
+    // Optional append-only extension for calls made by plugin-created threads.
+    // The worker rejects requests after the owning plugin starts unloading.
+    VCSML_LegacyInvokeHostServiceForPluginFn invoke_service_for_plugin;
+} VCSML_LegacyHostAPI;
+
 static inline uint32_t VCSML_LegacyScmExecute(
     const VCSML_LegacyHostAPI* api,
     const VCSML_LegacyScmCommandRequest* request) {
@@ -81,23 +99,6 @@ static inline uint32_t VCSML_LegacyScmExecuteForPlugin(
         request, static_cast<uint32_t>(sizeof(*request)), nullptr, &output_size);
 }
 
-// Optional VCS extension in modloader_t::_rsvc. Existing Mod Loader fields
-// and callbacks retain their original layout and meaning.
-typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceFn)(
-    uint32_t service_id, const void* input, uint32_t input_size,
-    void* output, uint32_t* inout_output_size);
-typedef uint32_t (__cdecl *VCSML_LegacyInvokeHostServiceForPluginFn)(
-    uint64_t plugin_id, uint32_t service_id, const void* input,
-    uint32_t input_size, void* output, uint32_t* inout_output_size);
-typedef struct VCSML_LegacyHostAPI {
-    uint32_t magic;
-    uint32_t struct_size;
-    uint32_t abi_version;
-    VCSML_LegacyInvokeHostServiceFn invoke_service;
-    // Optional append-only extension for calls made by plugin-created threads.
-    // The worker rejects requests after the owning plugin starts unloading.
-    VCSML_LegacyInvokeHostServiceForPluginFn invoke_service_for_plugin;
-} VCSML_LegacyHostAPI;
 
 typedef uint32_t (__cdecl *VCSML_LegacyHostServiceHandler)(
     uint64_t plugin_id, uint32_t service_id, const void* input,

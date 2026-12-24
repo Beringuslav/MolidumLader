@@ -547,6 +547,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
     bool overlay_draw_submitted = false;
     bool entity_snapshot_requested = false;
     uint32_t entity_basic_info_requests = 0;
+    uint32_t entity_position_requests = 0;
+    uint32_t entity_transform_requests = 0;
     const uint64_t overlay_test_token = 0x0A11CE5500000001ull;
     const uint32_t overlay_test_generation = 3;
     const uint64_t overlay_test_texture_token = 0x0A11CE5500000002ull;
@@ -979,6 +981,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         &position[i], sizeof(position[i]), response))
                     return false;
             }
+            ++entity_position_requests;
             break;
         }
 
@@ -1005,6 +1008,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         &transform[i], sizeof(transform[i]), response))
                     return false;
             }
+            ++entity_transform_requests;
             break;
         }
 
@@ -1749,7 +1753,8 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                 if (using_rpc_v2 && (!overlay_draw_submitted ||
                         !overlay_registered || !overlay_visible ||
                         !overlay_texture_created || !overlay_texture_written ||
-                        !entity_snapshot_requested || entity_basic_info_requests != 2)) {
+                        !entity_snapshot_requested || entity_basic_info_requests != 2 ||
+                        entity_position_requests != 2 || entity_transform_requests != 2)) {
                     std::fprintf(stderr,
                         "Bridge sample reached Ready with an incomplete overlay RPC lifecycle.\\n");
                     return false;

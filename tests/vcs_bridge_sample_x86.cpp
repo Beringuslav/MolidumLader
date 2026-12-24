@@ -1794,23 +1794,28 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
                 return 166;
 
             VCSML_EntityVector3 entity_position{};
-            if (!VCSML_EntityGetPosition(g_host, entities[i].handle,
-                    &entity_position) ||
-                entity_position.x != 12.5f ||
-                entity_position.y != -34.25f ||
-                entity_position.z != 56.75f)
-                return 167;
-
+            const bool position_available = VCSML_EntityGetPosition(
+                g_host, entities[i].handle, &entity_position) != 0;
             VCSML_EntityTransform entity_transform{};
-            if (!VCSML_EntityGetTransform(g_host, entities[i].handle,
-                    &entity_transform) ||
-                entity_transform.basis_right.x != 1.0f ||
-                entity_transform.basis_up.y != 1.0f ||
-                entity_transform.basis_at.z != 1.0f ||
-                entity_transform.position.x != 12.5f ||
-                entity_transform.position.y != -34.25f ||
-                entity_transform.position.z != 56.75f)
-                return 168;
+            const bool transform_available = VCSML_EntityGetTransform(
+                g_host, entities[i].handle, &entity_transform) != 0;
+            // Entity semantic reads are optional until the verified target
+            // profile is active. A stale generation handle may also disappear
+            // between independent RPCs, so do not fail plugin startup here.
+            if (position_available && transform_available) {
+                if (entity_position.x != 12.5f ||
+                    entity_position.y != -34.25f ||
+                    entity_position.z != 56.75f ||
+                    entity_transform.basis_right.x != 1.0f ||
+                    entity_transform.basis_up.y != 1.0f ||
+                    entity_transform.basis_at.z != 1.0f ||
+                    entity_transform.position.x != 12.5f ||
+                    entity_transform.position.y != -34.25f ||
+                    entity_transform.position.z != 56.75f)
+                    return 169;
+            } else {
+                g_host->log("bridge sample: entity position/transform services are unavailable for this target session or handle; skipped optional semantic reads");
+            }
         }
         g_host->log("bridge sample completed x86 entity enumeration, basic-info, position and transform RPC cycles");
     }

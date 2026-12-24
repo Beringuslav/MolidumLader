@@ -478,6 +478,7 @@ private:
                 static_cast<DWORD>(path->size()))))
             return false;
 
+        unsigned debug_message_count = 0;
         for (;;) {
             MessageHeader reply{};
             if (!ReadExactHandle(pipe_, &reply, sizeof(reply))) {
@@ -485,6 +486,11 @@ private:
                     static_cast<unsigned long>(GetLastError()));
                 return false;
             }
+            if (debug_message_count++ < 12)
+                std::fprintf(stderr,
+                    "legacy worker IPC host received kind=%u request=%llu payload=%u (outer=%llu).\\n",
+                    reply.kind, static_cast<unsigned long long>(reply.request_id),
+                    reply.payload_size, static_cast<unsigned long long>(header.request_id));
             if (!ValidateHeader(reply) || reply.payload_size > kMaxPayloadBytes) {
                 std::fprintf(stderr, "legacy worker IPC received an invalid response header.\\n");
                 SetLastError(ERROR_INVALID_DATA);
@@ -493,13 +499,21 @@ private:
             if (reply.kind == MessageRequest) {
                 std::vector<unsigned char> nested_request(reply.payload_size);
                 if (!nested_request.empty() &&
-                    !ReadExactHandle(pipe_, nested_request.data(), reply.payload_size))
+                    !ReadExactHandle(pipe_, nested_request.data(), reply.payload_size)) {
+                    std::fprintf(stderr,
+                        "legacy worker IPC nested request payload read failed (error=%lu).\\n",
+                        static_cast<unsigned long>(GetLastError()));
                     return false;
+                }
                 if (!HandleWorkerHostServiceRequest(pipe_, reply, nested_request)) {
                     std::fprintf(stderr, "legacy worker IPC nested host-service request failed (request=%llu).\\n",
                         static_cast<unsigned long long>(reply.request_id));
                     return false;
                 }
+                if (debug_message_count <= 12)
+                    std::fprintf(stderr,
+                        "legacy worker IPC host service request %llu handled.\\n",
+                        static_cast<unsigned long long>(reply.request_id));
                 continue;
             }
             if (reply.kind != MessageResponse || reply.request_id != header.request_id) {

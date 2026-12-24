@@ -3,12 +3,25 @@
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <modloader/vcs_bridge/legacy_overlay_api.hpp>
 #include <map>
+#include <new>
 
 namespace {
+constexpr uint32_t kBackgroundServiceId = 0x4D4C0004u;
 const VCSML_LegacyHostAPI* g_host_api = nullptr;
 const VCSML_BridgeHostAPI* g_overlay_host_api = nullptr;
 std::map<uint64_t, VCSML_OverlayHandle> g_plugin_overlay_handles;
 uint64_t g_auto_cleanup_plugin_id = 0;
+
+struct AdapterBackgroundServiceThread {
+    const VCSML_LegacyHostAPI* host_api = nullptr;
+    uint64_t plugin_id = 0;
+    HANDLE thread = nullptr;
+    volatile LONG stop_requested = 0;
+    volatile LONG successful_calls = 0;
+    volatile LONG terminal_status =
+        static_cast<LONG>(VCSML_LEGACY_HOST_SERVICE_FAILED);
+};
+std::map<uint64_t, AdapterBackgroundServiceThread*> g_plugin_service_threads;
 }
 
 extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
@@ -33,6 +46,38 @@ extern "C" __declspec(dllexport) int __cdecl VCSML_LegacyAdapterInitialize(
 }
 
 namespace {
+DWORD WINAPI InvokeAdapterBackgroundServiceThread(void* context) {
+    auto* call = static_cast<AdapterBackgroundServiceThread*>(context);
+    if (!call || !call->host_api ||
+        !call->host_api->invoke_service_for_plugin)
+        return ERROR_INVALID_PARAMETER;
+
+    const uint32_t input = 0xA5A5A5A5u;
+    for (;;) {
+        if (InterlockedCompareExchange(&call->stop_requested, 0, 0))
+            return ERROR_CANCELLED;
+
+        uint32_t output = 0;
+        uint32_t output_size = sizeof(output);
+        const uint32_t status = call->host_api->invoke_service_for_plugin(
+            call->plugin_id, kBackgroundServiceId, &input, sizeof(input),
+            &output, &output_size);
+        if (status != VCSML_LEGACY_HOST_SERVICE_SUCCESS) {
+            InterlockedExchange(&call->terminal_status,
+                static_cast<LONG>(status));
+            return status == VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE
+                ? ERROR_SUCCESS : ERROR_GEN_FAILURE;
+        }
+        if (output_size != sizeof(output) || output != 0x5A5A5A5Au) {
+            InterlockedExchange(&call->terminal_status,
+                static_cast<LONG>(VCSML_LEGACY_HOST_SERVICE_FAILED));
+            return ERROR_INVALID_DATA;
+        }
+        InterlockedIncrement(&call->successful_calls);
+        Sleep(1);
+    }
+}
+
 struct AdapterHostServiceThreadCall {
     const VCSML_LegacyHostAPI* host_api = nullptr;
     uint64_t plugin_id = 0;
@@ -66,6 +111,49 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
     g_plugin_overlay_handles[plugin_id] = overlay_handle;
     if (!g_auto_cleanup_plugin_id)
         g_auto_cleanup_plugin_id = plugin_id;
+
+    // Keep a plugin-scoped host call active across the lifetime of the plugin.
+    // Unload must drain the current call, reject the next one, and let this
+    // thread exit before the adapter reports its unload callback complete.
+    auto* background = new (std::nothrow) AdapterBackgroundServiceThread();
+    if (!background) return;
+    background->host_api = g_host_api;
+    background->plugin_id = plugin_id;
+    background->thread = CreateThread(nullptr, 0,
+        &InvokeAdapterBackgroundServiceThread, background, 0, nullptr);
+    if (!background->thread) {
+        delete background;
+        return;
+    }
+    bool registered_thread = false;
+    try {
+        registered_thread =
+            g_plugin_service_threads.emplace(plugin_id, background).second;
+    } catch (...) {
+        registered_thread = false;
+    }
+    if (!registered_thread) {
+        InterlockedExchange(&background->stop_requested, 1);
+        WaitForSingleObject(background->thread, 5000);
+        CloseHandle(background->thread);
+        delete background;
+        return;
+    }
+    for (unsigned attempt = 0; attempt < 5000 &&
+            InterlockedCompareExchange(&background->successful_calls, 0, 0) == 0 &&
+            WaitForSingleObject(background->thread, 0) == WAIT_TIMEOUT;
+            ++attempt)
+        Sleep(1);
+    if (InterlockedCompareExchange(&background->successful_calls, 0, 0) == 0) {
+        InterlockedExchange(&background->stop_requested, 1);
+        const DWORD wait = WaitForSingleObject(background->thread, 5000);
+        if (wait == WAIT_OBJECT_0) {
+            CloseHandle(background->thread);
+            delete background;
+            g_plugin_service_threads.erase(plugin_id);
+        }
+        return;
+    }
     char payload[sizeof(uint32_t) + MAX_PATH] = {};
     const uint32_t event = 0xAABBCCDDu;
     const size_t path_size = std::strlen(module_path) + 1;
@@ -94,6 +182,29 @@ VCSML_LegacyAdapterPluginUnload(uint64_t plugin_id) {
     if (!g_host_api || !g_host_api->invoke_service ||
         !g_overlay_host_api || !plugin_id)
         return;
+    bool background_service_rejected = false;
+    const auto background = g_plugin_service_threads.find(plugin_id);
+    if (background != g_plugin_service_threads.end()) {
+        AdapterBackgroundServiceThread* state = background->second;
+        DWORD wait = state && state->thread
+            ? WaitForSingleObject(state->thread, 5000) : WAIT_FAILED;
+        if (wait != WAIT_OBJECT_0 && state) {
+            InterlockedExchange(&state->stop_requested, 1);
+            wait = state->thread
+                ? WaitForSingleObject(state->thread, 5000) : WAIT_FAILED;
+        }
+        background_service_rejected =
+            wait == WAIT_OBJECT_0 &&
+            InterlockedCompareExchange(&state->terminal_status, 0, 0) ==
+                static_cast<LONG>(VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE) &&
+            InterlockedCompareExchange(&state->successful_calls, 0, 0) > 0;
+        if (wait == WAIT_OBJECT_0) {
+            if (state->thread) CloseHandle(state->thread);
+            delete state;
+            g_plugin_service_threads.erase(background);
+        }
+    }
+
     const auto overlay = g_plugin_overlay_handles.find(plugin_id);
     if (overlay == g_plugin_overlay_handles.end())
         return;
@@ -103,10 +214,12 @@ VCSML_LegacyAdapterPluginUnload(uint64_t plugin_id) {
         !VCSML_OverlayUnregister(g_overlay_host_api, overlay->second))
         return;
     g_plugin_overlay_handles.erase(overlay);
-    const uint32_t event = 0xDDCCBBAAu;
+    const uint32_t payload[2] = {
+        0xDDCCBBAAu, background_service_rejected ? 1u : 0u
+    };
     uint32_t output = 0;
     uint32_t output_size = sizeof(output);
-    g_host_api->invoke_service(0x4D4C0003u, &event, sizeof(event),
+    g_host_api->invoke_service(0x4D4C0003u, payload, sizeof(payload),
         &output, &output_size);
 }
 

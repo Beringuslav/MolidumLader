@@ -28,6 +28,7 @@ namespace {
 constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
 constexpr uint32_t kLegacyHostAdapterServiceId = 0x4D4C0002u;
 constexpr uint32_t kLegacyHostAdapterLifecycleServiceId = 0x4D4C0003u;
+constexpr uint32_t kLegacyHostAdapterBackgroundServiceId = 0x4D4C0004u;
 constexpr uint32_t kLegacyHostPluginUnloadedServiceId =
     VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED;
 constexpr uint32_t kAdapterPluginLoadEvent = 0xAABBCCDDu;
@@ -38,6 +39,8 @@ struct LegacyAdapterLifecycleProbe {
     std::vector<uint64_t> loaded_plugin_ids;
     std::vector<uint64_t> unloaded_plugin_ids;
     std::vector<uint64_t> cleaned_plugin_ids;
+    std::vector<uint64_t> background_service_plugin_ids;
+    std::vector<uint64_t> background_service_rejected_plugin_ids;
     std::vector<uint64_t> overlay_registered_plugin_ids;
     std::vector<uint64_t> overlay_unregistered_plugin_ids;
     std::vector<uint64_t> overlay_auto_cleaned_plugin_ids;
@@ -201,16 +204,47 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
             probe->loaded_plugin_ids.push_back(plugin_id);
             probe->loaded_module_paths.emplace_back(module_path);
         } else if (event == kAdapterPluginUnloadEvent) {
-            if (input_size != sizeof(event))
+            if (input_size != sizeof(event) + sizeof(uint32_t))
                 return HostServiceStatusInvalidArgument;
+            uint32_t background_rejected = 0;
+            std::memcpy(&background_rejected,
+                static_cast<const unsigned char*>(input) + sizeof(event),
+                sizeof(background_rejected));
+            if (background_rejected != 1)
+                return HostServiceStatusFailed;
             result = 0x0C0D0E0Fu;
             auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
             if (!probe) return HostServiceStatusInvalidArgument;
             std::lock_guard<std::mutex> guard(probe->mutex);
             probe->unloaded_plugin_ids.push_back(plugin_id);
+            probe->background_service_rejected_plugin_ids.push_back(plugin_id);
         } else {
             return HostServiceStatusInvalidArgument;
         }
+        if (*inout_output_size < sizeof(result)) {
+            *inout_output_size = sizeof(result);
+            return HostServiceStatusBufferTooSmall;
+        }
+        if (!output) return HostServiceStatusInvalidArgument;
+        std::memcpy(output, &result, sizeof(result));
+        *inout_output_size = sizeof(result);
+        return HostServiceStatusSuccess;
+    }
+
+    if (service_id == kLegacyHostAdapterBackgroundServiceId) {
+        if (!plugin_id || input_size != sizeof(uint32_t) || !input)
+            return HostServiceStatusInvalidArgument;
+        uint32_t value = 0;
+        std::memcpy(&value, input, sizeof(value));
+        if (value != 0xA5A5A5A5u)
+            return HostServiceStatusFailed;
+        auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
+        if (!probe) return HostServiceStatusInvalidArgument;
+        {
+            std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->background_service_plugin_ids.push_back(plugin_id);
+        }
+        const uint32_t result = 0x5A5A5A5Au;
         if (*inout_output_size < sizeof(result)) {
             *inout_output_size = sizeof(result);
             return HostServiceStatusBufferTooSmall;
@@ -425,6 +459,10 @@ int main(int argc, char** argv) {
             &g_adapter_lifecycle_probe),
             "could not register legacy plugin-unloaded cleanup service") ||
         !Check(registry_api->register_service(
+            kLegacyHostAdapterBackgroundServiceId, &LegacyHostServiceProbe,
+            &g_adapter_lifecycle_probe),
+            "could not register legacy background plugin-scoped host service") ||
+        !Check(registry_api->register_service(
             VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayRegister),
             &LegacyHostServiceProbe, &g_adapter_lifecycle_probe),
             "could not register legacy overlay registration test service") ||
@@ -622,6 +660,22 @@ int main(int argc, char** argv) {
             "legacy adapter plugin load/unload callbacks were not paired by plugin ID") && okay;
         okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 3,
             "legacy adapter load callback did not receive every plugin module path") && okay;
+        okay = Check(!g_adapter_lifecycle_probe.background_service_plugin_ids.empty() &&
+                g_adapter_lifecycle_probe.background_service_rejected_plugin_ids.size() == 3,
+            "plugin-scoped background host calls were not drained and rejected on unload") && okay;
+        for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
+            bool background_call_seen = false;
+            bool background_call_rejected = false;
+            for (uint64_t call_id : g_adapter_lifecycle_probe.background_service_plugin_ids)
+                if (call_id == loaded_id) background_call_seen = true;
+            for (uint64_t rejected_id :
+                    g_adapter_lifecycle_probe.background_service_rejected_plugin_ids)
+                if (rejected_id == loaded_id) background_call_rejected = true;
+            if (!background_call_seen || !background_call_rejected)
+                lifecycle_ids_match = false;
+        }
+        okay = Check(lifecycle_ids_match,
+            "background plugin-scoped service calls were not isolated by plugin ID") && okay;
         okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 3,
             "legacy worker did not notify the host after each plugin unload") && okay;
         okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 3 &&

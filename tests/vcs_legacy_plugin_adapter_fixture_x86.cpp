@@ -1,12 +1,14 @@
 #include <windows.h>
 #include <cstring>
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
+#include <modloader/vcs_bridge/legacy_entity_api.hpp>
 #include <modloader/vcs_bridge/legacy_overlay_api.hpp>
 #include <map>
 #include <new>
 
 namespace {
 constexpr uint32_t kBackgroundServiceId = 0x4D4C0004u;
+constexpr uint64_t kLegacyEntityProbeHandle = 0xE123456789ABCDEFull;
 const VCSML_LegacyHostAPI* g_host_api = nullptr;
 const VCSML_BridgeHostAPI* g_overlay_host_api = nullptr;
 std::map<uint64_t, VCSML_OverlayHandle> g_plugin_overlay_handles;
@@ -154,6 +156,13 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
         }
         return;
     }
+    VCSML_EntityVector3 entity_position{};
+    if (!VCSML_LegacyEntityGetPosition(g_host_api, plugin_id,
+            kLegacyEntityProbeHandle, &entity_position) ||
+        entity_position.x != 321.25f || entity_position.y != -45.5f ||
+        entity_position.z != 6.75f)
+        return;
+
     char payload[sizeof(uint32_t) + MAX_PATH] = {};
     const uint32_t event = 0xAABBCCDDu;
     const size_t path_size = std::strlen(module_path) + 1;

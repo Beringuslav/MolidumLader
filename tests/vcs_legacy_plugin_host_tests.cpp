@@ -29,6 +29,7 @@ constexpr uint32_t kLegacyHostServiceId = 0x4D4C0001u;
 constexpr uint32_t kLegacyHostAdapterServiceId = 0x4D4C0002u;
 constexpr uint32_t kLegacyHostAdapterLifecycleServiceId = 0x4D4C0003u;
 constexpr uint32_t kLegacyHostAdapterBackgroundServiceId = 0x4D4C0004u;
+constexpr uint64_t kLegacyEntityProbeHandle = 0xE123456789ABCDEFull;
 constexpr uint32_t kLegacyHostPluginUnloadedServiceId =
     VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED;
 constexpr uint32_t kAdapterPluginLoadEvent = 0xAABBCCDDu;
@@ -41,6 +42,8 @@ struct LegacyAdapterLifecycleProbe {
     std::vector<uint64_t> cleaned_plugin_ids;
     std::vector<uint64_t> background_service_plugin_ids;
     std::vector<uint64_t> background_service_rejected_plugin_ids;
+    std::vector<uint64_t> entity_position_plugin_ids;
+    std::vector<uint64_t> entity_position_handles;
     std::vector<uint64_t> overlay_registered_plugin_ids;
     std::vector<uint64_t> overlay_unregistered_plugin_ids;
     std::vector<uint64_t> overlay_auto_cleaned_plugin_ids;
@@ -78,6 +81,58 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         return HostServiceStatusSuccess;
     }
     if (!input) return HostServiceStatusInvalidArgument;
+
+    if (service_id == VCSML_LEGACY_HOST_SERVICE_ENTITY(
+            vcsml_bridge::rpc::ServiceEntityGetPosition)) {
+        if (!plugin_id || !input ||
+            !vcsml_bridge::rpc::ValidateServiceArguments(
+                vcsml_bridge::rpc::ServiceEntityGetPosition, input, input_size))
+            return HostServiceStatusInvalidArgument;
+        vcsml_bridge::rpc::ValueHeader argument{};
+        std::memcpy(&argument, input, sizeof(argument));
+        if (argument.field_id != 1 ||
+            argument.value_type != vcsml_bridge::rpc::ValueUInt64 ||
+            argument.value_size != sizeof(uint64_t))
+            return HostServiceStatusInvalidArgument;
+        uint64_t handle = 0;
+        std::memcpy(&handle,
+            static_cast<const unsigned char*>(input) + sizeof(argument),
+            sizeof(handle));
+        if (handle != kLegacyEntityProbeHandle)
+            return HostServiceStatusFailed;
+        const float values[3] = {321.25f, -45.5f, 6.75f};
+        unsigned char encoded[
+            3 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
+        uint32_t encoded_size = 0;
+        auto append_value = [&](uint32_t field_id, const float& value) {
+            vcsml_bridge::rpc::ValueHeader header{};
+            header.field_id = field_id;
+            header.value_type = vcsml_bridge::rpc::ValueFloat32;
+            header.value_size = static_cast<uint32_t>(sizeof(value));
+            std::memcpy(encoded + encoded_size, &header, sizeof(header));
+            encoded_size += static_cast<uint32_t>(sizeof(header));
+            std::memcpy(encoded + encoded_size, &value, sizeof(value));
+            encoded_size += static_cast<uint32_t>(sizeof(value));
+        };
+        append_value(1, values[0]);
+        append_value(2, values[1]);
+        append_value(3, values[2]);
+        if (*inout_output_size < encoded_size) {
+            *inout_output_size = encoded_size;
+            return HostServiceStatusBufferTooSmall;
+        }
+        if (!output) return HostServiceStatusInvalidArgument;
+        std::memcpy(output, encoded, encoded_size);
+        *inout_output_size = encoded_size;
+        auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
+        if (!probe) return HostServiceStatusInvalidArgument;
+        {
+            std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->entity_position_plugin_ids.push_back(plugin_id);
+            probe->entity_position_handles.push_back(handle);
+        }
+        return HostServiceStatusSuccess;
+    }
 
     if (service_id == VCSML_LEGACY_HOST_SERVICE_OVERLAY(
             vcsml_bridge::rpc::ServiceOverlayRegister)) {
@@ -463,6 +518,10 @@ int main(int argc, char** argv) {
             &g_adapter_lifecycle_probe),
             "could not register legacy background plugin-scoped host service") ||
         !Check(registry_api->register_service(
+            VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetPosition),
+            &LegacyHostServiceProbe, &g_adapter_lifecycle_probe),
+            "could not register legacy entity-position test service") ||
+        !Check(registry_api->register_service(
             VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayRegister),
             &LegacyHostServiceProbe, &g_adapter_lifecycle_probe),
             "could not register legacy overlay registration test service") ||
@@ -678,6 +737,21 @@ int main(int argc, char** argv) {
             "background plugin-scoped service calls were not isolated by plugin ID") && okay;
         okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 3,
             "legacy worker did not notify the host after each plugin unload") && okay;
+        okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 3 &&
+                g_adapter_lifecycle_probe.entity_position_handles.size() == 3,
+            "legacy x86 adapter did not complete all plugin-scoped entity-position RPC calls") && okay;
+        for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
+            bool found_entity_read = false;
+            for (uint64_t entity_id :
+                    g_adapter_lifecycle_probe.entity_position_plugin_ids)
+                if (entity_id == loaded_id) found_entity_read = true;
+            if (!found_entity_read) lifecycle_ids_match = false;
+        }
+        okay = Check(lifecycle_ids_match,
+            "legacy entity reads were not isolated by plugin ID") && okay;
+        for (uint64_t handle : g_adapter_lifecycle_probe.entity_position_handles)
+            okay = Check(handle == kLegacyEntityProbeHandle,
+                "legacy entity adapter changed the opaque entity handle") && okay;
         okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 3 &&
                 g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 2 &&
                 g_adapter_lifecycle_probe.overlay_auto_cleaned_plugin_ids.size() == 1 &&
@@ -728,6 +802,8 @@ int main(int argc, char** argv) {
     RemoveDirectoryA(adapter_directory.c_str());
     RemoveDirectoryA(adapter_root.c_str());
 
+    registry_api->unregister_service(
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetPosition));
     registry_api->unregister_service(
         VCSML_LEGACY_HOST_SERVICE_OVERLAY(vcsml_bridge::rpc::ServiceOverlayUnregister));
     registry_api->unregister_service(

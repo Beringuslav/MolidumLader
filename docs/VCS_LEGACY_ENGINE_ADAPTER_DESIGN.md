@@ -279,3 +279,87 @@ The base `CEntity` vtable slot 1 is at RVA `0x3B121D` and jumps to RVA `0x69FFB0
 At runtime, `std.vcsasi` pins itself before installing the constructor hook, base-destructor fallback hook and per-vtable deleting-destructor detours. The base constructor hook records a pending object; the render-thread registry may initially publish it as the profiled base `Entity` type, then refresh the stable handle's kind when the derived vtable becomes visible. Unknown worker-thread vtables remain pending for a bounded grace period. Basic-info, kind and snapshot queries refresh base-`Entity` entries against the current profiled vtable. Scalar-deleting-destructor detours invalidate the handle before derived destruction starts; the base-destructor hook is an idempotent fallback. The registry never returns raw object pointers through its public handle/snapshot interface.
 
 The registry finalizes pending objects on the confirmed game window/Present thread even when the base constructor ran on a worker thread. If a worker-created object's vtable is temporarily unknown, its pending entry is retained for up to 120 render frames; same-thread unknown objects are rejected immediately. Because the hooked constructor is the base `CEntity` constructor, a worker-created object may first be classified as the base `Entity` type and later receive its derived vtable. Basic-info, kind and snapshot queries reclassify base-`Entity` handles and refresh their stored kind when a verified derived vtable appears. The base constructor initializes the model-index field to `-1`, so an early read is a valid base value rather than an uninitialized derived field. Destructor hooks remove pending or active entries before teardown. The registry exposes local handle, kind, model-index and snapshot primitives. The x86 bridge exposes paged enumeration, basic-info, position and transform reads through typed RPC and opaque generation handles; raw engine pointers are never transferred. Position and transform services are guarded by the active target profile, generation-checked handles and readable-memory checks; transform values must be finite. Physical, ped, vehicle-specific and mutation services remain unimplemented. Objects that already existed before the hooks were installed are not discovered by this lifecycle path, so complete world coverage still requires a validated pool/enumeration source or proof that installation precedes entity creation. The bridge RPC tests exercise the typed x86 client, paging, basic-info, position and transform decoding against deterministic host fixtures. The target's actual thread relationship, entity coverage and hook behavior still require the later in-game acceptance test.
+
+
+## Original Mod Loader parity audit — CLEO scripts and plugins
+
+This section records a source-level comparison against the original LINK/2012
+`std.asi`. It is a compatibility requirement, not a claim that CLEO script
+execution is already available in VCS 20th Anniversary Edition.
+
+### Original behavior that must be preserved where the target runtime exists
+
+The original `src/plugins/gta3/std.asi/asi.cpp` declares these file extensions:
+`asi`, `dll`, `cleo`, `cm`, `cs`, `cs3`, `cs4`, and `cs5`.
+
+Its behavior is split into two distinct categories:
+
+- Native modules (`.asi`, `.cleo`, and the special `d3d9.dll` case) use the
+  module behavior mask and the `ModuleInfo` lifecycle. The loader discovers
+  the main CLEO ASI and already-loaded `.cleo` modules, then applies the
+  original per-module import/path translators.
+- CLEO scripts (`.cs`, `.cs3`, `.cs4`, `.cs5`, and `.cm`) use a
+  separate script behavior mask and `CsInfo` registry. `CsInfo` records the
+  compatibility version, mission classification and path-translation base.
+  Install adds the file to the script registry; uninstall removes it; a
+  rescan/reinstall does not load it as a native DLL.
+
+The original `args_translator/hacks/FindCleoScripts.hpp` is a separate,
+essential part of this behavior. It intercepts CLEO's `FindFirstFileA`,
+`FindNextFileA`, and `FindClose` search sequence for versioned `*.cs*`
+patterns. It preserves real filesystem results and appends eligible scripts
+from the Mod Loader registry through tracked pseudo-search handles. It filters
+scripts by requested CLEO compatibility version and excludes custom missions
+from ordinary script enumeration. `.cm` and scripts classified as missions
+remain distinct from ordinary CLEO scripts. This is not equivalent to merely
+redirecting `FindFirstFile` paths.
+
+### Current VCS implementation gap
+
+At the audited branch head, `plugins/vcs/std.vcsasi/vcsasi.cpp` exposes only
+`asi`, `dll`, and `cleo` in `g_module_extensions`. It has no equivalent
+`CsInfo` registry, no script behavior mask or install/uninstall lifecycle,
+and no equivalent of the original CLEO search-injection hook. Its current
+`FindFirstFileA/W` redirects resolve module-local and registered mod search
+directories; they do not merge registered CLEO script entries into a CLEO
+runtime's search results.
+
+There is an additional architecture boundary: the current x86 module path
+requires explicit VCSML bridge exports. A conventional PE32 `.cleo` module
+without those exports is therefore not made executable merely because the
+extension is recognized. The original implementation loaded `.cleo` modules
+inside a 32-bit game process and also discovered modules already loaded by
+CLEO. That lifecycle cannot be copied literally into the x64 process.
+
+### Required adaptation before claiming parity
+
+1. Keep native-module handling and CLEO script handling separate. Do not send
+   `.cs*` or `.cm` files through PE architecture checks or `LoadLibrary`.
+2. Reproduce the original script metadata semantics: `.cs` version none,
+   `.cs3`, `.cs4`, and `.cs5` version filtering, `.cm` custom missions,
+   CLEO-folder path rules, and mission/subfolder classification.
+3. Implement a bounded, thread-safe search-session abstraction for the
+   target CLEO runtime. It must merge physical search results with eligible
+   VFS/Mod Loader script entries, preserve Win32 enumeration semantics and
+   close/retire every search session safely. Do not reuse the original
+   pointer-as-HANDLE pseudo-handle technique without a 64-bit-safe handle
+   registry and collision protection.
+4. Identify and validate whether the VCS target has a compatible CLEO runtime
+   and which exact search APIs/ABI it uses. If no such runtime is present,
+   retain script files as discoverable resources but report script execution
+   as unsupported; do not claim that they ran.
+5. For `.cleo` native plugins, provide a real x86 compatibility route or a
+   native x64 port/adapter that implements the required CLEO/plugin contract.
+   Do not treat the presence of VCSML bridge exports as equivalent to general
+   legacy CLEO compatibility.
+6. Add tests for extension classification, script metadata, version filtering,
+   mission exclusion, mixed physical/VFS enumeration, duplicate names,
+   concurrent searches, early `FindClose`, refresh/uninstall during an open
+   search, and x86/x64 ABI boundaries. Live-game testing must then verify the
+   actual target CLEO runtime and script execution.
+
+The uploaded RagDoll sample is a GTA San Andreas compatibility reference only.
+Its presence does not establish that the VCS target has a CLEO runtime, and it
+must not be used to infer or copy a third-party implementation. The correct
+project requirement is to preserve the original Mod Loader's script and module
+semantics and adapt them to a verified VCS runtime contract.

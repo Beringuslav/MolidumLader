@@ -175,14 +175,17 @@ enum HookCallingConvention : uint16_t {
 enum HookSignature : uint32_t {
     HookSignatureInvalid = 0u,
     // Win64 function with no arguments and a uint32_t return value (e.g. GetTickCount).
-    HookSignatureWin64UInt32NoArgs = 1u
+    HookSignatureWin64UInt32NoArgs = 1u,
+    // Win64 function with one uint32_t argument and a uint32_t return value.
+    HookSignatureWin64UInt32OneUInt32Arg = 2u
 };
 
 static const uint16_t kHookSignatureVersion = 1u;
 
 inline bool IsSupportedHookSignature(uint32_t signature_id,
                                      uint16_t signature_version) {
-    return signature_id == HookSignatureWin64UInt32NoArgs &&
+    return (signature_id == HookSignatureWin64UInt32NoArgs ||
+        signature_id == HookSignatureWin64UInt32OneUInt32Arg) &&
         signature_version == kHookSignatureVersion;
 }
 
@@ -191,6 +194,12 @@ inline bool IsSupportedHookPolicy(uint32_t signature_id,
                                   uint16_t policy) {
     return IsSupportedHookSignature(signature_id, signature_version) &&
         (policy == HookPolicyBefore || policy == HookPolicyAfter);
+}
+
+inline uint32_t HookSignatureArgumentCount(uint32_t signature_id) {
+    if (signature_id == HookSignatureWin64UInt32NoArgs) return 0u;
+    if (signature_id == HookSignatureWin64UInt32OneUInt32Arg) return 1u;
+    return 0xFFFFFFFFu;
 }
 
 static const uint16_t kHookDescriptorVersion = 1u;
@@ -508,10 +517,16 @@ inline bool ValidateHookRegistration(
         static_cast<uint32_t>(request.target_module_size) +
         static_cast<uint32_t>(request.import_module_size) +
         static_cast<uint32_t>(request.symbol_size);
+    const uint32_t hook_argument_count =
+        HookSignatureArgumentCount(request.signature_id);
+    const uint32_t callback_value_count = 1u + hook_argument_count +
+        (request.policy == HookPolicyAfter ? 1u : 0u);
+    const uint32_t minimum_callback_size = callback_value_count *
+        (static_cast<uint32_t>(sizeof(ValueHeader)) +
+            static_cast<uint32_t>(sizeof(uint32_t)));
     if (request.hook_id == 0 ||
         request.descriptor_version != kHookDescriptorVersion ||
-        (request.hook_kind != HookKindIat &&
-            request.hook_kind != HookKindInline) ||
+        request.hook_kind != HookKindIat ||
         !IsSupportedHookPolicy(request.signature_id,
             request.signature_version, request.policy) ||
         request.calling_convention != HookCallingConventionWin64 ||
@@ -519,22 +534,18 @@ inline bool ValidateHookRegistration(
         request.callback_registration_token == 0 ||
         request.target_module_size == 0 ||
         request.target_module_size > kMaxHookModuleName ||
+        request.import_module_size == 0 ||
         request.import_module_size > kMaxHookModuleName ||
         request.symbol_size == 0 ||
         request.symbol_size > kMaxHookSymbolName ||
         request.flags != 0 || request.reserved != 0 ||
-        (request.hook_kind == HookKindIat && request.import_module_size == 0) ||
-        (request.hook_kind == HookKindInline && request.import_module_size != 0) ||
         expected_size != trailing_size ||
         trailing_size > kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(HookRegistrationRequest)) ||
         request.max_argument_size > kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(CallbackEventPrefix)) ||
-        request.max_argument_size < (request.policy == HookPolicyAfter
-            ? 2u * (static_cast<uint32_t>(sizeof(ValueHeader)) +
-                static_cast<uint32_t>(sizeof(uint32_t)))
-            : static_cast<uint32_t>(sizeof(ValueHeader)) +
-                static_cast<uint32_t>(sizeof(uint32_t))) ||
+        hook_argument_count == 0xFFFFFFFFu ||
+        request.max_argument_size < minimum_callback_size ||
         request.max_result_size != 0)
         return false;
     if (!trailing_names) return false;
@@ -928,43 +939,66 @@ inline bool ValidateCallbackEventFrame(
         ValidateCallbackEvent(event, arguments, argument_payload_size);
 }
 
-// HookSignatureWin64UInt32NoArgs callback arguments are typed values:
-// field 1 is the phase (Before or After); After additionally carries the
-// original uint32_t return value in field 2. Replace is deliberately not
-// accepted for this signature until a synchronous return-value adapter exists.
+// Hook callbacks use a typed value sequence: field 1 is the phase,
+// fields 2..N are captured uint32 arguments, and the final field on After
+// carries the original uint32 result. Replace remains unsupported.
 inline bool ValidateHookCallbackArguments(
     uint32_t signature_id, uint16_t signature_version, uint16_t policy,
     const void* arguments, uint32_t argument_size) {
     if (!IsSupportedHookPolicy(signature_id, signature_version, policy) ||
         !arguments)
         return false;
-    const uint16_t expected_count = policy == HookPolicyBefore ? 1u : 2u;
+    const uint32_t hook_argument_count =
+        HookSignatureArgumentCount(signature_id);
+    if (hook_argument_count == 0xFFFFFFFFu) return false;
+    const uint16_t expected_count = static_cast<uint16_t>(
+        1u + hook_argument_count + (policy == HookPolicyAfter ? 1u : 0u));
     if (!ValidateValueSequence(arguments, argument_size, expected_count))
         return false;
+
     const unsigned char* bytes = static_cast<const unsigned char*>(arguments);
+    uint32_t offset = 0;
     ValueHeader phase_header{};
-    std::memcpy(&phase_header, bytes, sizeof(phase_header));
+    std::memcpy(&phase_header, bytes + offset, sizeof(phase_header));
+    offset += static_cast<uint32_t>(sizeof(phase_header));
     if (phase_header.field_id != 1 ||
         phase_header.value_type != ValueUInt32 ||
         phase_header.flags != ValueFlagNone ||
         phase_header.value_size != sizeof(uint32_t))
         return false;
+
     uint32_t phase = 0;
-    std::memcpy(&phase, bytes + sizeof(phase_header), sizeof(phase));
+    std::memcpy(&phase, bytes + offset, sizeof(phase));
+    offset += sizeof(phase);
     const uint32_t expected_phase = policy == HookPolicyBefore
         ? HookCallbackPhaseBefore : HookCallbackPhaseAfter;
     if (phase != expected_phase) return false;
+
+    for (uint32_t i = 0; i < hook_argument_count; ++i) {
+        ValueHeader argument_header{};
+        std::memcpy(&argument_header, bytes + offset, sizeof(argument_header));
+        offset += static_cast<uint32_t>(sizeof(argument_header));
+        if (argument_header.field_id != i + 2u ||
+            argument_header.value_type != ValueUInt32 ||
+            argument_header.flags != ValueFlagNone ||
+            argument_header.value_size != sizeof(uint32_t))
+            return false;
+        offset += sizeof(uint32_t);
+    }
+
     if (policy == HookPolicyBefore)
-        return argument_size == sizeof(ValueHeader) + sizeof(uint32_t);
-    if (argument_size != 2u * (sizeof(ValueHeader) + sizeof(uint32_t)))
-        return false;
+        return offset == argument_size;
+
     ValueHeader result_header{};
-    std::memcpy(&result_header,
-        bytes + sizeof(phase_header) + sizeof(phase), sizeof(result_header));
-    return result_header.field_id == 2 &&
-        result_header.value_type == ValueUInt32 &&
-        result_header.flags == ValueFlagNone &&
-        result_header.value_size == sizeof(uint32_t);
+    std::memcpy(&result_header, bytes + offset, sizeof(result_header));
+    offset += static_cast<uint32_t>(sizeof(result_header));
+    if (result_header.field_id != hook_argument_count + 2u ||
+        result_header.value_type != ValueUInt32 ||
+        result_header.flags != ValueFlagNone ||
+        result_header.value_size != sizeof(uint32_t))
+        return false;
+    offset += sizeof(uint32_t);
+    return offset == argument_size;
 }
 
 } // namespace rpc

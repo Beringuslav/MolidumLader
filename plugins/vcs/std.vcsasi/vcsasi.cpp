@@ -154,6 +154,7 @@ struct BridgeCallbackRegistration {
 
 struct BridgeHookCallbackNotification {
     BridgeCallbackRegistration registration;
+    uint32_t signature_id = vcsml_bridge::rpc::HookSignatureInvalid;
     uint16_t argument_count = 0;
     std::vector<unsigned char> arguments;
 };
@@ -265,7 +266,8 @@ bool StopVcsPluginLoaderThread();
 bool PinStdVcsasiUntilProcessExit();
 void __cdecl NotifyRemoteHookCallback(
     void* context, uint32_t callback_id, uint64_t callback_token,
-    uint16_t policy, uint32_t phase, uint32_t original_result);
+    uint16_t policy,
+    const modloader::vcs_x64::HookCallbackEvent* event);
 
 const char* g_module_extensions[] = {"asi", "dll", "cleo", "cm", "cs", "cs3", "cs4", "cs5"};
 constexpr std::uint64_t kModuleBehaviourMask = 0x0000000100000000ull;
@@ -7074,6 +7076,7 @@ bool ProcessBridgeRpcRequest(
                                         symbol.c_str(), hook_request.hook_id,
                                         hook_token, hook_request.callback_id,
                                         hook_request.callback_registration_token,
+                                        hook_request.signature_id,
                                         hook_request.policy, worker,
                                         &NotifyRemoteHookCallback,
                                         &hook_failure_reason)) {
@@ -7323,10 +7326,26 @@ bool NotifyBridgeCallback(
 
 void __cdecl NotifyRemoteHookCallback(
     void* context, uint32_t callback_id, uint64_t callback_token,
-    uint16_t policy, uint32_t phase, uint32_t original_result) {
+    uint16_t policy,
+    const modloader::vcs_x64::HookCallbackEvent* event) {
     auto* worker = static_cast<BridgeWorker*>(context);
-    if (!worker || callback_id == 0 || callback_token == 0)
+    if (!worker || callback_id == 0 || callback_token == 0 || !event)
         return;
+
+    const uint32_t hook_argument_count =
+        vcsml_bridge::rpc::HookSignatureArgumentCount(event->signature_id);
+    if (hook_argument_count == 0xFFFFFFFFu ||
+        event->argument_count != hook_argument_count ||
+        (hook_argument_count != 0 && !event->arguments) ||
+        !vcsml_bridge::rpc::IsSupportedHookPolicy(
+            event->signature_id, vcsml_bridge::rpc::kHookSignatureVersion, policy))
+        return;
+
+    const uint32_t expected_phase =
+        policy == vcsml_bridge::rpc::HookPolicyBefore
+        ? vcsml_bridge::rpc::HookCallbackPhaseBefore
+        : vcsml_bridge::rpc::HookCallbackPhaseAfter;
+    if (event->phase != expected_phase) return;
 
     BridgeCallbackRegistration registration{};
     bool found = false;
@@ -7346,45 +7365,41 @@ void __cdecl NotifyRemoteHookCallback(
             vcsml_bridge::rpc::CallbackFlagDropIfBusy) == 0)
         return;
 
-    const uint32_t expected_phase =
-        policy == vcsml_bridge::rpc::HookPolicyBefore
-        ? vcsml_bridge::rpc::HookCallbackPhaseBefore
-        : vcsml_bridge::rpc::HookCallbackPhaseAfter;
-    if (phase != expected_phase) return;
-
     BridgeHookCallbackNotification notification{};
     notification.registration = registration;
-    notification.argument_count =
-        policy == vcsml_bridge::rpc::HookPolicyBefore ? 1u : 2u;
-    const vcsml_bridge::rpc::ValueHeader phase_header{
-        1, vcsml_bridge::rpc::ValueUInt32,
-        vcsml_bridge::rpc::ValueFlagNone, sizeof(phase)};
-    const vcsml_bridge::rpc::ValueHeader result_header{
-        2, vcsml_bridge::rpc::ValueUInt32,
-        vcsml_bridge::rpc::ValueFlagNone, sizeof(original_result)};
-    const uint32_t argument_size = notification.argument_count == 1
-        ? static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase))
-        : static_cast<uint32_t>(sizeof(phase_header) + sizeof(phase) +
-            sizeof(result_header) + sizeof(original_result));
+    notification.signature_id = event->signature_id;
+    notification.argument_count = static_cast<uint16_t>(
+        1u + hook_argument_count + (policy == vcsml_bridge::rpc::HookPolicyAfter ? 1u : 0u));
+    const uint32_t value_size = static_cast<uint32_t>(
+        sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t));
+    const uint32_t argument_size = notification.argument_count * value_size;
     try {
         notification.arguments.resize(argument_size);
     } catch (...) {
         InterlockedIncrement64(&worker->hook_notifications_dropped);
         return;
     }
-    std::memcpy(notification.arguments.data(), &phase_header, sizeof(phase_header));
-    std::memcpy(notification.arguments.data() + sizeof(phase_header),
-        &phase, sizeof(phase));
-    if (notification.argument_count == 2) {
-        const std::size_t result_offset = sizeof(phase_header) + sizeof(phase);
-        std::memcpy(notification.arguments.data() + result_offset,
-            &result_header, sizeof(result_header));
-        std::memcpy(notification.arguments.data() + result_offset + sizeof(result_header),
-            &original_result, sizeof(original_result));
-    }
-    if (!vcsml_bridge::rpc::ValidateHookCallbackArguments(
-            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
-            vcsml_bridge::rpc::kHookSignatureVersion,
+
+    uint32_t offset = 0;
+    const auto append_uint32 = [&](uint32_t field_id, uint32_t value) {
+        const vcsml_bridge::rpc::ValueHeader header{
+            field_id, vcsml_bridge::rpc::ValueUInt32,
+            vcsml_bridge::rpc::ValueFlagNone, sizeof(value)};
+        std::memcpy(notification.arguments.data() + offset, &header, sizeof(header));
+        offset += static_cast<uint32_t>(sizeof(header));
+        std::memcpy(notification.arguments.data() + offset, &value, sizeof(value));
+        offset += sizeof(value);
+    };
+
+    append_uint32(1, event->phase);
+    for (uint32_t i = 0; i < hook_argument_count; ++i)
+        append_uint32(i + 2u, event->arguments[i]);
+    if (policy == vcsml_bridge::rpc::HookPolicyAfter)
+        append_uint32(hook_argument_count + 2u, event->original_result);
+
+    if (offset != argument_size ||
+        !vcsml_bridge::rpc::ValidateHookCallbackArguments(
+            event->signature_id, vcsml_bridge::rpc::kHookSignatureVersion,
             policy, notification.arguments.data(), argument_size))
         return;
 

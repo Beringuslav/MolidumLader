@@ -411,9 +411,16 @@ bool TestHookWireContract() {
     inline_request.target_module_size = 7;
     inline_request.symbol_size = 12;
     const char inline_names[] = "vcs.exe" "GetTickCount";
-    if (!Check(ValidateHookRegistration(inline_request, inline_names,
+    if (!Check(!ValidateHookRegistration(inline_request, inline_names,
             static_cast<uint32_t>(sizeof(inline_names) - 1)),
-            "valid inline hook descriptor should pass")) return false;
+            "inline hooks must be rejected until a safe instruction relocator exists"))
+        return false;
+
+    HookRegistrationRequest one_argument_request = request;
+    one_argument_request.signature_id = HookSignatureWin64UInt32OneUInt32Arg;
+    if (!Check(ValidateHookRegistration(one_argument_request, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "valid one-argument Win64 hook descriptor should pass")) return false;
 
     HookRegistrationRequest replace_request = request;
     replace_request.policy = HookPolicyReplace;
@@ -463,11 +470,71 @@ bool TestHookWireContract() {
             "after hook callback must carry phase and original uint32 result"))
         return false;
 
+    unsigned char one_argument_before[
+        2u * (sizeof(ValueHeader) + sizeof(uint32_t))] = {};
+    ValueHeader one_argument_phase = before_phase;
+    ValueHeader one_argument_value{};
+    one_argument_value.field_id = 2;
+    one_argument_value.value_type = ValueUInt32;
+    one_argument_value.value_size = sizeof(uint32_t);
+    std::memcpy(one_argument_before, &one_argument_phase,
+        sizeof(one_argument_phase));
+    const uint32_t one_argument_before_phase = HookCallbackPhaseBefore;
+    std::memcpy(one_argument_before + sizeof(one_argument_phase),
+        &one_argument_before_phase, sizeof(one_argument_before_phase));
+    std::memcpy(one_argument_before + sizeof(one_argument_phase) +
+        sizeof(one_argument_before_phase), &one_argument_value,
+        sizeof(one_argument_value));
+    const uint32_t captured_argument = 42;
+    std::memcpy(one_argument_before + 2u * sizeof(ValueHeader) +
+        sizeof(one_argument_before_phase), &captured_argument,
+        sizeof(captured_argument));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32OneUInt32Arg, 1, HookPolicyBefore,
+            one_argument_before, sizeof(one_argument_before)),
+            "one-argument before callback must carry its uint32 argument"))
+        return false;
+    if (!Check(!ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32OneUInt32Arg, 1, HookPolicyBefore,
+            before_arguments, sizeof(before_arguments)),
+            "one-argument before callback must reject a missing argument"))
+        return false;
+
+    unsigned char one_argument_after[
+        3u * (sizeof(ValueHeader) + sizeof(uint32_t))] = {};
+    ValueHeader one_argument_after_phase = before_phase;
+    ValueHeader one_argument_result{};
+    one_argument_result.field_id = 3;
+    one_argument_result.value_type = ValueUInt32;
+    one_argument_result.value_size = sizeof(uint32_t);
+    std::memcpy(one_argument_after, &one_argument_after_phase,
+        sizeof(one_argument_after_phase));
+    const uint32_t one_argument_after_phase_value = HookCallbackPhaseAfter;
+    std::memcpy(one_argument_after + sizeof(one_argument_after_phase),
+        &one_argument_after_phase_value, sizeof(one_argument_after_phase_value));
+    std::memcpy(one_argument_after + sizeof(one_argument_after_phase) +
+        sizeof(one_argument_after_phase_value), &one_argument_value,
+        sizeof(one_argument_value));
+    std::memcpy(one_argument_after + 2u * sizeof(ValueHeader) +
+        sizeof(one_argument_after_phase_value), &captured_argument,
+        sizeof(captured_argument));
+    std::memcpy(one_argument_after + 2u * (sizeof(ValueHeader) + sizeof(uint32_t)),
+        &one_argument_result, sizeof(one_argument_result));
+    const uint32_t one_argument_original_result = 9876;
+    std::memcpy(one_argument_after + 3u * sizeof(ValueHeader) +
+        2u * sizeof(uint32_t), &one_argument_original_result,
+        sizeof(one_argument_original_result));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64UInt32OneUInt32Arg, 1, HookPolicyAfter,
+            one_argument_after, sizeof(one_argument_after)),
+            "one-argument after callback must carry argument and result"))
+        return false;
+
     HookRegistrationRequest invalid = request;
     invalid.hook_kind = HookKindInline;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,
             static_cast<uint32_t>(sizeof(iat_names) - 1)),
-            "inline hook must not carry an imported-module name")) return false;
+            "inline hooks must remain unsupported")) return false;
     invalid = request;
     invalid.calling_convention = 2;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,

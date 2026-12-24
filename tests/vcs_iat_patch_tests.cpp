@@ -39,6 +39,9 @@ struct RemoteHookCapture {
     LONG before_calls = 0;
     LONG after_calls = 0;
     DWORD last_result = 0;
+    DWORD last_argument = 0;
+    uint32_t last_signature_id = vcsml_bridge::rpc::HookSignatureInvalid;
+    uint16_t last_argument_count = 0;
     modloader::vcs_x64::RemoteHookManager* manager = nullptr;
     uint32_t hook_id = 0;
     uint64_t hook_token = 0;
@@ -50,13 +53,17 @@ struct RemoteHookCapture {
 
 void __cdecl CaptureRemoteHook(
     void* context, uint32_t hook_id, uint64_t hook_token,
-    uint16_t, uint32_t phase, uint32_t original_result) {
+    uint16_t, const modloader::vcs_x64::HookCallbackEvent* event) {
     auto* capture = static_cast<RemoteHookCapture*>(context);
-    if (!capture) return;
-    if (phase == vcsml_bridge::rpc::HookCallbackPhaseBefore)
+    if (!capture || !event) return;
+    capture->last_signature_id = event->signature_id;
+    capture->last_argument_count = event->argument_count;
+    if (event->argument_count && event->arguments)
+        capture->last_argument = event->arguments[0];
+    if (event->phase == vcsml_bridge::rpc::HookCallbackPhaseBefore)
         InterlockedIncrement(&capture->before_calls);
-    else if (phase == vcsml_bridge::rpc::HookCallbackPhaseAfter) {
-        capture->last_result = original_result;
+    else if (event->phase == vcsml_bridge::rpc::HookCallbackPhaseAfter) {
+        capture->last_result = event->original_result;
         InterlockedIncrement(&capture->after_calls);
     }
     if (capture->attempt_self_remove && capture->manager) {
@@ -100,7 +107,8 @@ void TestRemoteGetTickCountHook() {
     before.manager = &manager;
     before.attempt_self_remove = true;
     Require(manager.Install(target, "kernel32.dll", "GetTickCount",
-            11, 101, 12, 202, vcsml_bridge::rpc::HookPolicyBefore,
+            11, 101, 12, 202, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyBefore,
             &before, &CaptureRemoteHook),
         "Could not install the GetTickCount before-hook.");
 
@@ -115,7 +123,8 @@ void TestRemoteGetTickCountHook() {
     const std::vector<vcsml_iat::Patch> external_patch_snapshot = external_patches;
     RemoteHookCapture external_conflict{};
     Require(!manager.Install(target, "KERNEL32.dll", "GetTickCount",
-            13, 103, 14, 204, vcsml_bridge::rpc::HookPolicyBefore,
+            13, 103, 14, 204, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyBefore,
             &external_conflict, &CaptureRemoteHook),
         "Remote hook manager accepted a subscriber after an external hook replaced its IAT slot.");
     vcsml_iat::Restore(external_patches);
@@ -126,7 +135,8 @@ void TestRemoteGetTickCountHook() {
 
     RemoteHookCapture duplicate{};
     Require(manager.Install(target, "KERNEL32.dll", "GetTickCount",
-            13, 103, 14, 204, vcsml_bridge::rpc::HookPolicyBefore,
+            13, 103, 14, 204, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyBefore,
             &duplicate, &CaptureRemoteHook),
         "A second plugin could not subscribe to the same IAT import.");
     Require(manager.ActiveCount() == 2,
@@ -156,7 +166,8 @@ void TestRemoteGetTickCountHook() {
     RemoteHookCapture after{};
     after.manager = &manager;
     Require(manager.Install(target, "kernel32.dll", "GetTickCount",
-            21, 303, 22, 404, vcsml_bridge::rpc::HookPolicyAfter,
+            21, 303, 22, 404, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyAfter,
             &after, &CaptureRemoteHook),
         "Could not install the GetTickCount after-hook.");
     const DWORD returned = GetTickCount();
@@ -164,8 +175,33 @@ void TestRemoteGetTickCountHook() {
         "After-hook callback was not invoked exactly once.");
     Require(after.last_result == returned,
         "After-hook callback did not receive the original API result.");
+    Require(after.last_signature_id ==
+            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs &&
+            after.last_argument_count == 0,
+        "No-argument hook callback reported an incorrect signature.");
     Require(manager.HasCallback(&after, 22, 404),
         "An active remote hook did not retain its callback registration.");
+
+    RemoteHookCapture one_argument{};
+    Require(manager.Install(target, "kernel32.dll", "GetProcessVersion",
+            41, 707, 42, 808,
+            vcsml_bridge::rpc::HookSignatureWin64UInt32OneUInt32Arg,
+            vcsml_bridge::rpc::HookPolicyAfter,
+            &one_argument, &CaptureRemoteHook),
+        "Could not install the one-argument GetProcessVersion hook.");
+    const DWORD process_id = GetCurrentProcessId();
+    const DWORD process_version = GetProcessVersion(process_id);
+    Require(one_argument.after_calls == 1 && one_argument.before_calls == 0,
+        "One-argument hook callback was not invoked exactly once.");
+    Require(one_argument.last_signature_id ==
+            vcsml_bridge::rpc::HookSignatureWin64UInt32OneUInt32Arg &&
+            one_argument.last_argument_count == 1 &&
+            one_argument.last_argument == process_id,
+        "One-argument hook callback did not preserve the original uint32 argument.");
+    Require(one_argument.last_result == process_version,
+        "One-argument after-hook did not preserve the original uint32 result.");
+    Require(manager.Remove(41, 707, &one_argument),
+        "Could not remove the one-argument GetProcessVersion hook.");
 
     Require(manager.RemoveAll(&after),
         "RemoveAll did not drain the worker's remote hooks.");
@@ -183,7 +219,8 @@ void TestRemoteGetTickCountHook() {
     Require(concurrent.callback_entered && concurrent.callback_release,
         "Could not create concurrent hook-removal test events.");
     Require(manager.Install(target, "kernel32.dll", "GetTickCount",
-            31, 505, 32, 606, vcsml_bridge::rpc::HookPolicyAfter,
+            31, 505, 32, 606, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyAfter,
             &concurrent, &CaptureRemoteHook),
         "Could not install the concurrent hook-removal fixture.");
 

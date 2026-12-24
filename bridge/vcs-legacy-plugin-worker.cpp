@@ -88,24 +88,54 @@ std::vector<HMODULE> g_legacy_adapter_modules;
 using GetLoaderVersionFn = modloader_fGetLoaderVersion;
 using GetPluginDataFn = modloader_fGetPluginData;
 
+// Match the x64 host's named-pipe policy. The server endpoint is created
+// with PIPE_NOWAIT while ConnectNamedPipe is polled; either side may briefly
+// report no data while its peer is scheduling the next IPC message.
+constexpr DWORD kPipeIoTimeoutMs = 230000;
+
+bool IsTransientPipeIoError(DWORD error) {
+    return error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING;
+}
+
 bool ReadExact(void* data, DWORD size) {
     auto* out = static_cast<unsigned char*>(data);
+    const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
         DWORD read = 0;
-        if (!ReadFile(g_pipe, out + total, size - total, &read, nullptr) || read == 0)
-            return false;
+        if (!ReadFile(g_pipe, out + total, size - total, &read, nullptr)) {
+            const DWORD error = GetLastError();
+            if (!IsTransientPipeIoError(error)) return false;
+            if (GetTickCount() - started >= kPipeIoTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        if (read == 0) return false;
         total += read;
     }
     return true;
 }
+
 bool WriteExact(const void* data, DWORD size) {
     const auto* in = static_cast<const unsigned char*>(data);
+    const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
         DWORD written = 0;
-        if (!WriteFile(g_pipe, in + total, size - total, &written, nullptr) || written == 0)
-            return false;
+        if (!WriteFile(g_pipe, in + total, size - total, &written, nullptr)) {
+            const DWORD error = GetLastError();
+            if (!IsTransientPipeIoError(error)) return false;
+            if (GetTickCount() - started >= kPipeIoTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        if (written == 0) return false;
         total += written;
     }
     return true;

@@ -57,6 +57,7 @@ static_assert(VCSML_ENTITY_KIND_TRAIN ==
 #include <cstdio>
 #include <cwchar>
 #include <limits>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -251,6 +252,7 @@ volatile LONG g_cleo_runtime_available = 0;
 volatile LONG g_cleo_runtime_version = 0;
 volatile LONG g_cleo_has_no_folder = 1;
 volatile LONG g_cleo_scan_pending = 1;
+void Update(modloader_plugin_t* data);
 SRWLOCK g_module_path_context_lock = SRWLOCK_INIT;
 std::vector<BridgeWorker*> g_bridge_workers;
 volatile LONG g_bridge_counter = 0;

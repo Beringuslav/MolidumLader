@@ -28,10 +28,16 @@ DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
 
 const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
 const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
+int StartupFailure(modloader_plugin_t* data, int code, const char* reason) {
+    if (data && data->loader && data->loader->Log)
+        data->loader->Log("legacy x86 fixture startup failure %d: %s", code, reason);
+    return code;
+}
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath ||
         !data->loader->CreateSharedData ||
-        !data->loader->has_game_started || !data->loader->has_game_loaded) return 1;
+        !data->loader->has_game_started || !data->loader->has_game_loaded)
+        return StartupFailure(data, 101, "required original Mod Loader fields or game-state flags are unavailable");
 
     const auto* host_api = reinterpret_cast<const VCSML_LegacyHostAPI*>(
         data->loader->_rsvc);
@@ -46,7 +52,7 @@ int OnStartup(modloader_plugin_t* data) {
             sizeof(service_input), &service_output, &service_output_size) !=
             VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL ||
         service_output_size != sizeof(service_output))
-        return 1;
+        return StartupFailure(data, 102, "host service API validation or buffer-size negotiation failed");
 
     service_output_size = sizeof(service_output);
     if (host_api->invoke_service(0x4D4C0001u, &service_input,
@@ -54,7 +60,7 @@ int OnStartup(modloader_plugin_t* data) {
             VCSML_LEGACY_HOST_SERVICE_SUCCESS ||
         service_output_size != sizeof(service_output) ||
         service_output != 0x24681357u)
-        return 1;
+        return StartupFailure(data, 103, "basic host service round trip failed");
 
     HMODULE adapter_module = GetModuleHandleA(
         "vcs_legacy_plugin_adapter_fixture.asi");
@@ -64,7 +70,7 @@ int OnStartup(modloader_plugin_t* data) {
             GetProcAddress(adapter_module, "VcsLegacyAdapterValue"))
         : nullptr;
     if (!adapter_value || adapter_value() != 0x55667788u)
-        return 1;
+        return StartupFailure(data, 104, "legacy adapter lookup or adapter host-service round trip failed");
 
     // A plugin-created thread must not inherit the callback thread's active
     // plugin identity. Otherwise a late adapter call could be charged to a
@@ -72,23 +78,25 @@ int OnStartup(modloader_plugin_t* data) {
     HostServiceThreadProbe thread_probe{host_api};
     HANDLE service_thread = CreateThread(nullptr, 0,
         &InvokeHostServiceFromPluginThread, &thread_probe, 0, nullptr);
-    if (!service_thread) return 1;
+    if (!service_thread)
+        return StartupFailure(data, 105, "could not create plugin-owned host-service thread");
     const DWORD thread_wait = WaitForSingleObject(service_thread, 5000);
     CloseHandle(service_thread);
     if (thread_wait != WAIT_OBJECT_0 ||
         thread_probe.status != VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE)
-        return 1;
+        return StartupFailure(data, 106, "plugin-owned thread inherited callback host-service identity");
 
     char dependency_path[MAX_PATH]{};
     const DWORD dependency_path_length = GetEnvironmentVariableA(
         "VCSML_LEGACY_DEPENDENCY_PATH", dependency_path, MAX_PATH);
-    if (!dependency_path_length || dependency_path_length >= MAX_PATH) return 1;
+    if (!dependency_path_length || dependency_path_length >= MAX_PATH)
+        return StartupFailure(data, 107, "legacy dependency path environment variable is unavailable");
     g_dependency_module = LoadLibraryA(dependency_path);
     if (!g_dependency_module || GetModuleHandleA(
             "vcs_legacy_plugin_dependency_x86.dll") != g_dependency_module) {
         if (g_dependency_module) FreeLibrary(g_dependency_module);
         g_dependency_module = nullptr;
-        return 1;
+        return StartupFailure(data, 108, "legacy plugin dependency could not be loaded or resolved by module name");
     }
     using DependencyValueFn = int (__cdecl*)();
     const auto dependency_value = reinterpret_cast<DependencyValueFn>(
@@ -96,11 +104,11 @@ int OnStartup(modloader_plugin_t* data) {
     if (!dependency_value || dependency_value() != 0x24681357) {
         FreeLibrary(g_dependency_module);
         g_dependency_module = nullptr;
-        return 1;
+        return StartupFailure(data, 109, "legacy plugin dependency export returned an invalid value");
     }
     modloader_shdata_t* shared =
         data->loader->CreateSharedData("MolidumLader.LegacyWorker.SharedData");
-    if (!shared) return 1;
+    if (!shared) return StartupFailure(data, 110, "original Mod Loader shared-data creation failed");
     shared->type = MODLOADER_SHDATA_INT;
     shared->i = 0x13572468;
     if (data->loader->Log) data->loader->Log("legacy x86 fixture startup log marker");

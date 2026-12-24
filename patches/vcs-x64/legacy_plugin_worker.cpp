@@ -333,11 +333,28 @@ public:
         const std::string payload(reinterpret_cast<const char*>(&state), sizeof(state));
         std::vector<unsigned char> response;
         if (!ExchangeLocked(OperationSetGameState, plugin_id, nullptr, &payload,
-                response, nullptr) || response.size() != sizeof(CallbackResult))
+                response, nullptr)) {
+            std::fprintf(stderr,
+                "legacy worker SetGameState transport failed (plugin=%llu, error=%lu).\\n",
+                static_cast<unsigned long long>(plugin_id),
+                static_cast<unsigned long>(GetLastError()));
             return false;
+        }
+        if (response.size() != sizeof(CallbackResult)) {
+            std::fprintf(stderr,
+                "legacy worker SetGameState returned %zu bytes; expected %zu (plugin=%llu).\\n",
+                response.size(), sizeof(CallbackResult),
+                static_cast<unsigned long long>(plugin_id));
+            return false;
+        }
         CallbackResult result{};
         std::memcpy(&result, response.data(), sizeof(result));
-        if (result.status != StatusSuccess) return false;
+        if (result.status != StatusSuccess) {
+            std::fprintf(stderr,
+                "legacy worker SetGameState rejected (plugin=%llu, status=%u).\\n",
+                static_cast<unsigned long long>(plugin_id), result.status);
+            return false;
+        }
         last_game_started_ = started;
         last_game_loaded_ = loaded;
         game_state_initialized_ = true;
@@ -418,7 +435,7 @@ private:
             Stop();
             return false;
         }
-        DWORD mode = PIPE_READMODE_BYTE | PIPE_WAIT;
+        DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
         if (!SetNamedPipeHandleState(pipe_, &mode, nullptr, nullptr)) {
             error = "could not set x86 plugin worker pipe to blocking byte mode";
             Stop();
@@ -463,23 +480,44 @@ private:
 
         for (;;) {
             MessageHeader reply{};
-            if (!ReadExactHandle(pipe_, &reply, sizeof(reply)) ||
-                !ValidateHeader(reply) || reply.payload_size > kMaxPayloadBytes)
+            if (!ReadExactHandle(pipe_, &reply, sizeof(reply))) {
+                std::fprintf(stderr, "legacy worker IPC response header read failed (error=%lu).\\n",
+                    static_cast<unsigned long>(GetLastError()));
                 return false;
+            }
+            if (!ValidateHeader(reply) || reply.payload_size > kMaxPayloadBytes) {
+                std::fprintf(stderr, "legacy worker IPC received an invalid response header.\\n");
+                SetLastError(ERROR_INVALID_DATA);
+                return false;
+            }
             if (reply.kind == MessageRequest) {
                 std::vector<unsigned char> nested_request(reply.payload_size);
                 if (!nested_request.empty() &&
                     !ReadExactHandle(pipe_, nested_request.data(), reply.payload_size))
                     return false;
-                if (!HandleWorkerHostServiceRequest(pipe_, reply, nested_request))
+                if (!HandleWorkerHostServiceRequest(pipe_, reply, nested_request)) {
+                    std::fprintf(stderr, "legacy worker IPC nested host-service request failed (request=%llu).\\n",
+                        static_cast<unsigned long long>(reply.request_id));
                     return false;
+                }
                 continue;
             }
-            if (reply.kind != MessageResponse || reply.request_id != header.request_id)
+            if (reply.kind != MessageResponse || reply.request_id != header.request_id) {
+                std::fprintf(stderr,
+                    "legacy worker IPC response mismatch (kind=%u, got=%llu, expected=%llu).\\n",
+                    reply.kind, static_cast<unsigned long long>(reply.request_id),
+                    static_cast<unsigned long long>(header.request_id));
+                SetLastError(ERROR_INVALID_DATA);
                 return false;
+            }
             response.resize(reply.payload_size);
-            return response.empty() ||
-                ReadExactHandle(pipe_, response.data(), reply.payload_size);
+            if (!response.empty() &&
+                !ReadExactHandle(pipe_, response.data(), reply.payload_size)) {
+                std::fprintf(stderr, "legacy worker IPC response payload read failed (error=%lu).\\n",
+                    static_cast<unsigned long>(GetLastError()));
+                return false;
+            }
+            return true;
         }
     }
 

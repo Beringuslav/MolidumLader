@@ -540,6 +540,8 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     result.status = StatusSuccess;
     auto it = g_plugins.find(request.plugin_id);
     if (it == g_plugins.end()) {
+        WorkerLog("RPC operation %u referenced unknown plugin ID %llu.",
+            request.operation, static_cast<unsigned long long>(request.plugin_id));
         result.status = StatusPluginLoadFailed;
         return result;
     }
@@ -573,13 +575,17 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
         return result;
     }
     if (request.operation == OperationSetGameState) {
-        if (!trailing) {
+        if (!trailing || request.trailing_data_size != sizeof(GameStateRecord)) {
+            WorkerLog("SetGameState rejected: invalid payload size %u.",
+                request.trailing_data_size);
             result.status = StatusInvalidMessage;
             return result;
         }
         GameStateRecord state{};
         std::memcpy(&state, trailing, sizeof(state));
         if (state.has_game_started > 1 || state.has_game_loaded > 1) {
+            WorkerLog("SetGameState rejected: invalid state values %u/%u.",
+                state.has_game_started, state.has_game_loaded);
             result.status = StatusInvalidMessage;
             return result;
         }

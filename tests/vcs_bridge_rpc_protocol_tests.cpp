@@ -605,6 +605,174 @@ uint32_t __cdecl FakeLegacyOverlayInvokeService(
     return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
 }
 
+
+struct LegacyEntityInvokeProbe {
+    uint32_t calls = 0;
+    uint64_t plugin_id = 0;
+    uint32_t service_id = 0;
+    uint64_t entity_handle = 0;
+};
+LegacyEntityInvokeProbe g_legacy_entity_probe{};
+
+uint32_t __cdecl FakeLegacyEntityInvokeService(
+    uint64_t plugin_id, uint32_t service_id, const void* input,
+    uint32_t input_size, void* output, uint32_t* inout_output_size) {
+    if (!inout_output_size) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    const uint32_t output_capacity = *inout_output_size;
+    *inout_output_size = 0;
+    if (!plugin_id ||
+        (service_id & 0xFFFF0000u) != VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE)
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+
+    const uint32_t method = service_id & 0xFFFFu;
+    if (!IsEntityServiceMethod(method) ||
+        !ValidateServiceArguments(method, input, input_size))
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+
+    g_legacy_entity_probe.plugin_id = plugin_id;
+    g_legacy_entity_probe.service_id = service_id;
+    ++g_legacy_entity_probe.calls;
+
+    unsigned char encoded[3 * sizeof(ValueHeader) +
+        kMaxEntitySnapshotBytes + 2 * sizeof(uint32_t)] = {};
+    uint32_t encoded_size = 0;
+    if (method == ServiceEntitySnapshot) {
+        const uint32_t next_cursor = 0;
+        const uint32_t count = 1;
+        const VCSML_EntitySnapshotEntry entry = {
+            0x123456789ABCDEFull, VCSML_ENTITY_KIND_VEHICLE
+        };
+        AppendSchemaTestValue(encoded, encoded_size, 1, ValueUInt32,
+            &next_cursor, sizeof(next_cursor));
+        AppendSchemaTestValue(encoded, encoded_size, 2, ValueUInt32,
+            &count, sizeof(count));
+        AppendSchemaTestValue(encoded, encoded_size, 3, ValueBytes,
+            &entry, sizeof(entry));
+    } else {
+        ValueHeader argument{};
+        std::memcpy(&argument, input, sizeof(argument));
+        if (argument.field_id != 1 || argument.value_type != ValueUInt64 ||
+            argument.value_size != sizeof(uint64_t))
+            return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+        std::memcpy(&g_legacy_entity_probe.entity_handle,
+            static_cast<const unsigned char*>(input) + sizeof(argument),
+            sizeof(g_legacy_entity_probe.entity_handle));
+
+        if (method == ServiceEntityGetBasicInfo) {
+            const uint32_t kind = VCSML_ENTITY_KIND_VEHICLE;
+            const int32_t model_index = 417;
+            AppendSchemaTestValue(encoded, encoded_size, 1, ValueUInt32,
+                &kind, sizeof(kind));
+            AppendSchemaTestValue(encoded, encoded_size, 2, ValueInt32,
+                &model_index, sizeof(model_index));
+        } else if (method == ServiceEntityGetPosition) {
+            const float values[3] = {12.5f, -3.25f, 99.0f};
+            for (uint32_t i = 0; i < 3; ++i)
+                AppendSchemaTestValue(encoded, encoded_size, i + 1,
+                    ValueFloat32, &values[i], sizeof(values[i]));
+        } else if (method == ServiceEntityGetTransform) {
+            const float values[12] = {
+                1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 12.5f, -3.25f, 99.0f
+            };
+            for (uint32_t i = 0; i < 12; ++i)
+                AppendSchemaTestValue(encoded, encoded_size, i + 1,
+                    ValueFloat32, &values[i], sizeof(values[i]));
+        } else {
+            return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
+        }
+    }
+
+    if (encoded_size > output_capacity) {
+        *inout_output_size = encoded_size;
+        return VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL;
+    }
+    if (encoded_size && !output)
+        return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+    std::memcpy(output, encoded, encoded_size);
+    *inout_output_size = encoded_size;
+    return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
+}
+
+bool TestLegacyEntityHostAdapter() {
+    VCSML_LegacyHostAPI legacy{};
+    legacy.magic = VCSML_LEGACY_HOST_API_MAGIC;
+    legacy.struct_size = static_cast<uint32_t>(sizeof(legacy));
+    legacy.abi_version = VCSML_LEGACY_HOST_API_VERSION;
+    legacy.invoke_service_for_plugin = &FakeLegacyEntityInvokeService;
+    const uint64_t plugin_id = 0x123456789ABCull;
+    const uint64_t entity_handle = 0xFEDCBA987654ull;
+    g_legacy_entity_probe = {};
+
+    VCSML_EntityVector3 position{};
+    if (!Check(VCSML_LegacyEntityGetPosition(
+            &legacy, plugin_id, entity_handle, &position) != 0,
+            "legacy x86 adapter should read entity position through plugin-scoped host service") ||
+        !Check(position.x == 12.5f && position.y == -3.25f &&
+            position.z == 99.0f,
+            "legacy entity position should decode typed values") ||
+        !Check(g_legacy_entity_probe.plugin_id == plugin_id &&
+            g_legacy_entity_probe.service_id ==
+                VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntityGetPosition) &&
+            g_legacy_entity_probe.entity_handle == entity_handle,
+            "legacy entity position call must preserve plugin identity and opaque handle"))
+        return false;
+
+    VCSML_EntityTransform transform{};
+    if (!Check(VCSML_LegacyEntityGetTransform(
+            &legacy, plugin_id, entity_handle, &transform) != 0,
+            "legacy x86 adapter should read entity transform") ||
+        !Check(transform.basis_right.x == 1.0f &&
+            transform.basis_up.y == 1.0f && transform.basis_at.z == 1.0f &&
+            transform.position.x == 12.5f &&
+            transform.position.y == -3.25f && transform.position.z == 99.0f,
+            "legacy entity transform should decode all twelve components"))
+        return false;
+
+    VCSML_EntityKind kind = VCSML_ENTITY_KIND_UNKNOWN;
+    int32_t model_index = -1;
+    if (!Check(VCSML_LegacyEntityGetBasicInfo(
+            &legacy, plugin_id, entity_handle, &kind, &model_index) != 0,
+            "legacy x86 adapter should read entity kind and model index") ||
+        !Check(kind == VCSML_ENTITY_KIND_VEHICLE && model_index == 417,
+            "legacy entity basic-info should preserve kind and model index"))
+        return false;
+
+    VCSML_EntitySnapshotEntry entries[2]{};
+    uint32_t entries_written = 0, next_cursor = 99;
+    if (!Check(VCSML_LegacyEntityEnumerate(
+            &legacy, plugin_id, 0, 2, entries, 2,
+            &entries_written, &next_cursor) != 0,
+            "legacy x86 adapter should enumerate a page of entities") ||
+        !Check(entries_written == 1 && next_cursor == 0 &&
+            entries[0].handle == 0x123456789ABCDEFull &&
+            entries[0].kind == VCSML_ENTITY_KIND_VEHICLE,
+            "legacy entity enumeration should decode opaque handles and kinds"))
+        return false;
+
+    const uint32_t calls_before_invalid = g_legacy_entity_probe.calls;
+    position = VCSML_EntityVector3{1.0f, 2.0f, 3.0f};
+    if (!Check(!VCSML_LegacyEntityGetPosition(
+            &legacy, 0, entity_handle, &position) &&
+            position.x == 0.0f && position.y == 0.0f && position.z == 0.0f &&
+            g_legacy_entity_probe.calls == calls_before_invalid,
+            "legacy entity API must reject missing plugin identity and clear output"))
+        return false;
+
+    VCSML_LegacyHostAPI old_host{};
+    old_host.magic = VCSML_LEGACY_HOST_API_MAGIC;
+    old_host.struct_size = static_cast<uint32_t>(
+        offsetof(VCSML_LegacyHostAPI, invoke_service_for_plugin));
+    old_host.abi_version = VCSML_LEGACY_HOST_API_VERSION;
+    position = VCSML_EntityVector3{1.0f, 2.0f, 3.0f};
+    if (!Check(!VCSML_LegacyEntityGetPosition(
+            &old_host, plugin_id, entity_handle, &position) &&
+            position.x == 0.0f && position.y == 0.0f && position.z == 0.0f,
+            "legacy entity API must reject host APIs without plugin-scoped calls"))
+        return false;
+    return true;
+}
+
 bool TestLegacyOverlayHostAdapter() {
     VCSML_LegacyHostAPI legacy{};
     legacy.magic = VCSML_LEGACY_HOST_API_MAGIC;
@@ -1131,7 +1299,7 @@ int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
         !TestTypedValues() || !TestEntityGetPositionApi() ||
         !TestEntityGetTransformApi() || !TestLegacyOverlayHostAdapter() ||
-        !TestServiceSchemas() ||
+        !TestLegacyEntityHostAdapter() || !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||
         !TestCallbackWireContract() || !TestHookWireContract())
         return 1;

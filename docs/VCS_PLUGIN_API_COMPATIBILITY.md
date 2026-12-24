@@ -53,6 +53,8 @@ The original `has_game_started` and `has_game_loaded` fields are synchronized fr
 
 This preserves the original plugin API within the legacy x86 plugin group. It does not make an x86 plugin able to inspect arbitrary modules or pointers in the separate x64 game process; those dependencies still require a declared host adapter or a native x64 implementation.
 
+The VCS host adapter additionally exposes read-only entity services to explicit legacy x86 adapters through `vcs_bridge/legacy_entity_api.hpp`: paged entity enumeration, entity kind/model-index lookup, position and transform reads. Each call supplies its plugin ID and uses generation-checked opaque entity handles; the x64 side validates the typed request and performs engine reads through the game-thread dispatcher. No x64 object pointers cross the process boundary. This does not add vehicle/physics mutation or make an unadapted classic ASI automatically compatible.
+
 ## Legacy x86 module adapters
 
 The original plugin API worker can load explicit adapter modules from

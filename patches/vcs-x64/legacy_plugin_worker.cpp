@@ -652,6 +652,7 @@ bool LegacyPluginWorker::BroadcastGameState(bool has_game_started, bool has_game
         if (entry.second) workers.push_back(entry.second);
     ReleaseSRWLockShared(&g_bound_workers_lock);
 
+    bool success = true;
     std::vector<LegacyPluginWorkerSession*> notified_sessions;
     for (const auto& worker : workers) {
         if (!worker || !worker->session_) continue;
@@ -660,8 +661,10 @@ bool LegacyPluginWorker::BroadcastGameState(bool has_game_started, bool has_game
             notified_sessions.end())
             continue;
         notified_sessions.push_back(session);
-        worker->SetGameState(has_game_started, has_game_loaded);
+        if (!worker->SetGameState(has_game_started, has_game_loaded))
+            success = false;
     }
+    return success;
 }
 
 void LegacyPluginWorker::Bind(modloader_plugin_t* plugin,

@@ -39,7 +39,8 @@ struct RemoteHookCapture {
     LONG before_calls = 0;
     LONG after_calls = 0;
     DWORD last_result = 0;
-    DWORD last_argument = 0;
+    uint64_t last_arguments[4]{};
+    uint16_t last_argument_types[4]{};
     uint32_t last_signature_id = vcsml_bridge::rpc::HookSignatureInvalid;
     uint16_t last_argument_count = 0;
     modloader::vcs_x64::RemoteHookManager* manager = nullptr;
@@ -58,8 +59,14 @@ void __cdecl CaptureRemoteHook(
     if (!capture || !event) return;
     capture->last_signature_id = event->signature_id;
     capture->last_argument_count = event->argument_count;
-    if (event->argument_count && event->arguments)
-        capture->last_argument = event->arguments[0];
+    if (event->arguments) {
+        const uint16_t count = event->argument_count < 4
+            ? event->argument_count : 4;
+        for (uint16_t i = 0; i < count; ++i) {
+            capture->last_argument_types[i] = event->arguments[i].value_type;
+            capture->last_arguments[i] = event->arguments[i].value;
+        }
+    }
     if (event->phase == vcsml_bridge::rpc::HookCallbackPhaseBefore)
         InterlockedIncrement(&capture->before_calls);
     else if (event->phase == vcsml_bridge::rpc::HookCallbackPhaseAfter) {
@@ -196,12 +203,40 @@ void TestRemoteGetTickCountHook() {
     Require(one_argument.last_signature_id ==
             vcsml_bridge::rpc::HookSignatureWin64UInt32OneUInt32Arg &&
             one_argument.last_argument_count == 1 &&
-            one_argument.last_argument == process_id,
+            one_argument.last_argument_types[0] == vcsml_bridge::rpc::ValueUInt32 &&
+            one_argument.last_arguments[0] == process_id,
         "One-argument hook callback did not preserve the original uint32 argument.");
     Require(one_argument.last_result == process_version,
         "One-argument after-hook did not preserve the original uint32 result.");
     Require(manager.Remove(41, 707, &one_argument),
         "Could not remove the one-argument GetProcessVersion hook.");
+
+    RemoteHookCapture pointer_and_size{};
+    Require(manager.Install(target, "kernel32.dll", "GetConsoleTitleA",
+            51, 909, 52, 1010,
+            vcsml_bridge::rpc::HookSignatureWin64PointerUInt32Args,
+            vcsml_bridge::rpc::HookPolicyAfter,
+            &pointer_and_size, &CaptureRemoteHook),
+        "Could not install the pointer-plus-uint32 GetConsoleTitleA hook.");
+    char console_title[128]{};
+    const DWORD console_title_length =
+        GetConsoleTitleA(console_title, static_cast<DWORD>(sizeof(console_title)));
+    Require(pointer_and_size.after_calls == 1 &&
+            pointer_and_size.before_calls == 0,
+        "Pointer-plus-uint32 hook callback was not invoked exactly once.");
+    Require(pointer_and_size.last_signature_id ==
+            vcsml_bridge::rpc::HookSignatureWin64PointerUInt32Args &&
+            pointer_and_size.last_argument_count == 2 &&
+            pointer_and_size.last_argument_types[0] == vcsml_bridge::rpc::ValueUInt64 &&
+            pointer_and_size.last_arguments[0] ==
+                reinterpret_cast<uint64_t>(console_title) &&
+            pointer_and_size.last_argument_types[1] == vcsml_bridge::rpc::ValueUInt32 &&
+            pointer_and_size.last_arguments[1] == sizeof(console_title),
+        "Pointer-plus-uint32 hook callback did not preserve typed arguments.");
+    Require(pointer_and_size.last_result == console_title_length,
+        "Pointer-plus-uint32 after-hook did not preserve the original result.");
+    Require(manager.Remove(51, 909, &pointer_and_size),
+        "Could not remove the pointer-plus-uint32 GetConsoleTitleA hook.");
 
     Require(manager.RemoveAll(&after),
         "RemoveAll did not drain the worker's remote hooks.");

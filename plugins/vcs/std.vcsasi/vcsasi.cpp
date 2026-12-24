@@ -7370,9 +7370,23 @@ void __cdecl NotifyRemoteHookCallback(
     notification.signature_id = event->signature_id;
     notification.argument_count = static_cast<uint16_t>(
         1u + hook_argument_count + (policy == vcsml_bridge::rpc::HookPolicyAfter ? 1u : 0u));
-    const uint32_t value_size = static_cast<uint32_t>(
+    uint32_t argument_size = static_cast<uint32_t>(
         sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t));
-    const uint32_t argument_size = notification.argument_count * value_size;
+    for (uint32_t i = 0; i < hook_argument_count; ++i) {
+        const uint16_t expected_type =
+            vcsml_bridge::rpc::HookSignatureArgumentType(event->signature_id, i);
+        const uint32_t expected_size =
+            vcsml_bridge::rpc::HookSignatureArgumentSize(event->signature_id, i);
+        if (event->arguments[i].value_type != expected_type ||
+            expected_type == vcsml_bridge::rpc::ValueInvalid ||
+            expected_size == 0)
+            return;
+        argument_size += static_cast<uint32_t>(
+            sizeof(vcsml_bridge::rpc::ValueHeader)) + expected_size;
+    }
+    if (policy == vcsml_bridge::rpc::HookPolicyAfter)
+        argument_size += static_cast<uint32_t>(
+            sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint32_t));
     try {
         notification.arguments.resize(argument_size);
     } catch (...) {
@@ -7381,21 +7395,35 @@ void __cdecl NotifyRemoteHookCallback(
     }
 
     uint32_t offset = 0;
-    const auto append_uint32 = [&](uint32_t field_id, uint32_t value) {
+    const auto append_value = [&](uint32_t field_id, uint16_t value_type,
+                                  uint64_t value) {
+        const uint32_t value_size =
+            value_type == vcsml_bridge::rpc::ValueUInt64
+            ? static_cast<uint32_t>(sizeof(uint64_t))
+            : static_cast<uint32_t>(sizeof(uint32_t));
         const vcsml_bridge::rpc::ValueHeader header{
-            field_id, vcsml_bridge::rpc::ValueUInt32,
-            vcsml_bridge::rpc::ValueFlagNone, sizeof(value)};
+            field_id, value_type, vcsml_bridge::rpc::ValueFlagNone, value_size};
         std::memcpy(notification.arguments.data() + offset, &header, sizeof(header));
         offset += static_cast<uint32_t>(sizeof(header));
-        std::memcpy(notification.arguments.data() + offset, &value, sizeof(value));
-        offset += sizeof(value);
+        if (value_type == vcsml_bridge::rpc::ValueUInt64) {
+            std::memcpy(notification.arguments.data() + offset, &value,
+                sizeof(value));
+            offset += sizeof(value);
+        } else {
+            const uint32_t value32 = static_cast<uint32_t>(value);
+            std::memcpy(notification.arguments.data() + offset, &value32,
+                sizeof(value32));
+            offset += sizeof(value32);
+        }
     };
 
-    append_uint32(1, event->phase);
+    append_value(1, vcsml_bridge::rpc::ValueUInt32, event->phase);
     for (uint32_t i = 0; i < hook_argument_count; ++i)
-        append_uint32(i + 2u, event->arguments[i]);
+        append_value(i + 2u, event->arguments[i].value_type,
+            event->arguments[i].value);
     if (policy == vcsml_bridge::rpc::HookPolicyAfter)
-        append_uint32(hook_argument_count + 2u, event->original_result);
+        append_value(hook_argument_count + 2u,
+            vcsml_bridge::rpc::ValueUInt32, event->original_result);
 
     if (offset != argument_size ||
         !vcsml_bridge::rpc::ValidateHookCallbackArguments(

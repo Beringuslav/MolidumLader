@@ -177,7 +177,9 @@ enum HookSignature : uint32_t {
     // Win64 function with no arguments and a uint32_t return value (e.g. GetTickCount).
     HookSignatureWin64UInt32NoArgs = 1u,
     // Win64 function with one uint32_t argument and a uint32_t return value.
-    HookSignatureWin64UInt32OneUInt32Arg = 2u
+    HookSignatureWin64UInt32OneUInt32Arg = 2u,
+    // Win64 function with a pointer-sized argument and a uint32_t argument.
+    HookSignatureWin64PointerUInt32Args = 3u
 };
 
 static const uint16_t kHookSignatureVersion = 1u;
@@ -185,7 +187,8 @@ static const uint16_t kHookSignatureVersion = 1u;
 inline bool IsSupportedHookSignature(uint32_t signature_id,
                                      uint16_t signature_version) {
     return (signature_id == HookSignatureWin64UInt32NoArgs ||
-        signature_id == HookSignatureWin64UInt32OneUInt32Arg) &&
+        signature_id == HookSignatureWin64UInt32OneUInt32Arg ||
+        signature_id == HookSignatureWin64PointerUInt32Args) &&
         signature_version == kHookSignatureVersion;
 }
 
@@ -199,7 +202,29 @@ inline bool IsSupportedHookPolicy(uint32_t signature_id,
 inline uint32_t HookSignatureArgumentCount(uint32_t signature_id) {
     if (signature_id == HookSignatureWin64UInt32NoArgs) return 0u;
     if (signature_id == HookSignatureWin64UInt32OneUInt32Arg) return 1u;
+    if (signature_id == HookSignatureWin64PointerUInt32Args) return 2u;
     return 0xFFFFFFFFu;
+}
+
+inline uint16_t HookSignatureArgumentType(uint32_t signature_id,
+                                          uint32_t argument_index) {
+    if (signature_id == HookSignatureWin64UInt32OneUInt32Arg &&
+        argument_index == 0)
+        return ValueUInt32;
+    if (signature_id == HookSignatureWin64PointerUInt32Args) {
+        if (argument_index == 0) return ValueUInt64;
+        if (argument_index == 1) return ValueUInt32;
+    }
+    return ValueInvalid;
+}
+
+inline uint32_t HookSignatureArgumentSize(uint32_t signature_id,
+                                          uint32_t argument_index) {
+    const uint16_t type = HookSignatureArgumentType(
+        signature_id, argument_index);
+    if (type == ValueUInt32) return sizeof(uint32_t);
+    if (type == ValueUInt64) return sizeof(uint64_t);
+    return 0u;
 }
 
 static const uint16_t kHookDescriptorVersion = 1u;
@@ -519,11 +544,19 @@ inline bool ValidateHookRegistration(
         static_cast<uint32_t>(request.symbol_size);
     const uint32_t hook_argument_count =
         HookSignatureArgumentCount(request.signature_id);
-    const uint32_t callback_value_count = 1u + hook_argument_count +
-        (request.policy == HookPolicyAfter ? 1u : 0u);
-    const uint32_t minimum_callback_size = callback_value_count *
-        (static_cast<uint32_t>(sizeof(ValueHeader)) +
-            static_cast<uint32_t>(sizeof(uint32_t)));
+    if (hook_argument_count == 0xFFFFFFFFu) return false;
+    uint32_t minimum_callback_size =
+        static_cast<uint32_t>(sizeof(ValueHeader) + sizeof(uint32_t));
+    for (uint32_t i = 0; i < hook_argument_count; ++i) {
+        const uint32_t value_size =
+            HookSignatureArgumentSize(request.signature_id, i);
+        if (value_size == 0) return false;
+        minimum_callback_size += static_cast<uint32_t>(sizeof(ValueHeader)) +
+            value_size;
+    }
+    if (request.policy == HookPolicyAfter)
+        minimum_callback_size += static_cast<uint32_t>(
+            sizeof(ValueHeader) + sizeof(uint32_t));
     if (request.hook_id == 0 ||
         request.descriptor_version != kHookDescriptorVersion ||
         request.hook_kind != HookKindIat ||
@@ -544,7 +577,6 @@ inline bool ValidateHookRegistration(
             static_cast<uint32_t>(sizeof(HookRegistrationRequest)) ||
         request.max_argument_size > kDefaultMaxPayload -
             static_cast<uint32_t>(sizeof(CallbackEventPrefix)) ||
-        hook_argument_count == 0xFFFFFFFFu ||
         request.max_argument_size < minimum_callback_size ||
         request.max_result_size != 0)
         return false;
@@ -939,9 +971,9 @@ inline bool ValidateCallbackEventFrame(
         ValidateCallbackEvent(event, arguments, argument_payload_size);
 }
 
-// Hook callbacks use a typed value sequence: field 1 is the phase,
-// fields 2..N are captured uint32 arguments, and the final field on After
-// carries the original uint32 result. Replace remains unsupported.
+// Hook callbacks use typed values: field 1 is the phase, fields 2..N
+// are signature-defined arguments, and the final field on After carries the
+// original uint32 result. Replace remains unsupported.
 inline bool ValidateHookCallbackArguments(
     uint32_t signature_id, uint16_t signature_version, uint16_t policy,
     const void* arguments, uint32_t argument_size) {
@@ -975,15 +1007,20 @@ inline bool ValidateHookCallbackArguments(
     if (phase != expected_phase) return false;
 
     for (uint32_t i = 0; i < hook_argument_count; ++i) {
+        const uint16_t expected_type =
+            HookSignatureArgumentType(signature_id, i);
+        const uint32_t expected_size =
+            HookSignatureArgumentSize(signature_id, i);
         ValueHeader argument_header{};
         std::memcpy(&argument_header, bytes + offset, sizeof(argument_header));
         offset += static_cast<uint32_t>(sizeof(argument_header));
-        if (argument_header.field_id != i + 2u ||
-            argument_header.value_type != ValueUInt32 ||
+        if (expected_type == ValueInvalid || expected_size == 0 ||
+            argument_header.field_id != i + 2u ||
+            argument_header.value_type != expected_type ||
             argument_header.flags != ValueFlagNone ||
-            argument_header.value_size != sizeof(uint32_t))
+            argument_header.value_size != expected_size)
             return false;
-        offset += sizeof(uint32_t);
+        offset += expected_size;
     }
 
     if (policy == HookPolicyBefore)

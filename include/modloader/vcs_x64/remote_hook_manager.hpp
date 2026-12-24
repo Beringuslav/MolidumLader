@@ -22,10 +22,15 @@ namespace vcs_x64 {
 // Remote callbacks are notifications, not synchronous replacements. One IAT
 // thunk owns an import slot and fans events out to independent subscribers.
 // Inline hooks remain unsupported until an instruction decoder/relocator exists.
+struct HookCallbackArgument {
+    uint16_t value_type = vcsml_bridge::rpc::ValueInvalid;
+    uint64_t value = 0;
+};
+
 struct HookCallbackEvent {
     uint32_t signature_id = vcsml_bridge::rpc::HookSignatureInvalid;
     uint16_t argument_count = 0;
-    const uint32_t* arguments = nullptr;
+    const HookCallbackArgument* arguments = nullptr;
     uint32_t phase = 0;
     uint32_t original_result = 0;
 };
@@ -365,6 +370,7 @@ public:
 private:
     using Function = DWORD (WINAPI *)();
     using FunctionOne = DWORD (WINAPI *)(DWORD);
+    using FunctionPointerUInt32 = DWORD (WINAPI *)(std::uintptr_t, DWORD);
 
     static constexpr std::size_t kMaxRetainedStates = 256;
     static constexpr std::size_t kMaxSubscribersPerHook = 32;
@@ -503,7 +509,7 @@ private:
 
     static void* CreateThunk(State* state) {
         if (!state) return nullptr;
-        unsigned char code[25]{};
+        unsigned char code[28]{};
         std::size_t code_size = 0;
         const std::uintptr_t state_address =
             reinterpret_cast<std::uintptr_t>(state);
@@ -540,6 +546,26 @@ private:
                 sizeof(dispatch_address));
             std::memcpy(code, one_argument, sizeof(one_argument));
             code_size = sizeof(one_argument);
+        } else if (state->signature_id ==
+                vcsml_bridge::rpc::HookSignatureWin64PointerUInt32Args) {
+            // Preserve the pointer in RDX and the uint32 argument in R8.
+            unsigned char pointer_uint32[28] = {
+                0x4C, 0x8B, 0xC2,             // mov r8, rdx
+                0x48, 0x89, 0xCA,             // mov rdx, rcx
+                0x48, 0xB9,                   // mov rcx, imm64
+                0, 0, 0, 0, 0, 0, 0, 0,
+                0x48, 0xB8,                   // mov rax, imm64
+                0, 0, 0, 0, 0, 0, 0, 0,
+                0xFF, 0xE0                    // jmp rax
+            };
+            dispatch_address =
+                reinterpret_cast<std::uintptr_t>(&DispatchPointerUInt32);
+            std::memcpy(pointer_uint32 + 8, &state_address,
+                sizeof(state_address));
+            std::memcpy(pointer_uint32 + 18, &dispatch_address,
+                sizeof(dispatch_address));
+            std::memcpy(code, pointer_uint32, sizeof(pointer_uint32));
+            code_size = sizeof(pointer_uint32);
         } else {
             return nullptr;
         }
@@ -639,7 +665,8 @@ private:
 
         State* previous_dispatch = ActiveDispatchState();
         ActiveDispatchState() = state;
-        const uint32_t arguments[1] = {argument};
+        const HookCallbackArgument arguments[1] = {{
+            vcsml_bridge::rpc::ValueUInt32, argument}};
         const HookCallbackEvent before_event{
             state->signature_id, 1, arguments,
             vcsml_bridge::rpc::HookCallbackPhaseBefore, 0};
@@ -673,6 +700,68 @@ private:
     static State*& ActiveDispatchState() {
         static thread_local State* current = nullptr;
         return current;
+    }
+
+    static DWORD WINAPI DispatchPointerUInt32(
+        State* state, std::uintptr_t pointer_argument, DWORD uint32_argument) {
+        if (!state || !state->original) return 0;
+        DispatchSubscriber snapshot[kMaxSubscribersPerHook]{};
+        std::size_t count = 0;
+
+        AcquireSRWLockExclusive(&state->lock);
+        if (state->active) {
+            for (Subscriber& subscriber : state->subscribers) {
+                if (!subscriber.occupied || !subscriber.active ||
+                    !subscriber.context || !subscriber.callback)
+                    continue;
+                if (InterlockedIncrement(&subscriber.active_calls) == 1)
+                    ResetEvent(subscriber.idle_event);
+                snapshot[count++] = DispatchSubscriber{
+                    &subscriber, subscriber.callback, subscriber.context,
+                    subscriber.callback_id, subscriber.callback_token,
+                    subscriber.policy};
+            }
+        }
+        ReleaseSRWLockExclusive(&state->lock);
+
+        const FunctionPointerUInt32 original =
+            reinterpret_cast<FunctionPointerUInt32>(state->original);
+        if (count == 0) return original(pointer_argument, uint32_argument);
+
+        State* previous_dispatch = ActiveDispatchState();
+        ActiveDispatchState() = state;
+        const HookCallbackArgument arguments[2] = {
+            {vcsml_bridge::rpc::ValueUInt64,
+                static_cast<uint64_t>(pointer_argument)},
+            {vcsml_bridge::rpc::ValueUInt32, uint32_argument}};
+        const HookCallbackEvent before_event{
+            state->signature_id, 2, arguments,
+            vcsml_bridge::rpc::HookCallbackPhaseBefore, 0};
+        for (std::size_t i = 0; i < count; ++i) {
+            const DispatchSubscriber& item = snapshot[i];
+            if (item.policy == vcsml_bridge::rpc::HookPolicyBefore)
+                InvokeCallback(item.callback, item.context, item.callback_id,
+                    item.callback_token, item.policy, before_event);
+        }
+
+        const DWORD result = original(pointer_argument, uint32_argument);
+        const HookCallbackEvent after_event{
+            state->signature_id, 2, arguments,
+            vcsml_bridge::rpc::HookCallbackPhaseAfter, result};
+        for (std::size_t i = 0; i < count; ++i) {
+            const DispatchSubscriber& item = snapshot[i];
+            if (item.policy == vcsml_bridge::rpc::HookPolicyAfter)
+                InvokeCallback(item.callback, item.context, item.callback_id,
+                    item.callback_token, item.policy, after_event);
+        }
+        ActiveDispatchState() = previous_dispatch;
+
+        for (std::size_t i = 0; i < count; ++i) {
+            Subscriber* subscriber = snapshot[i].subscriber;
+            if (InterlockedDecrement(&subscriber->active_calls) == 0)
+                SetEvent(subscriber->idle_event);
+        }
+        return result;
     }
 
     static void InvokeCallback(

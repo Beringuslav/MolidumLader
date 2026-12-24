@@ -530,6 +530,64 @@ bool TestHookWireContract() {
             "one-argument after callback must carry argument and result"))
         return false;
 
+    HookRegistrationRequest pointer_argument_request = request;
+    pointer_argument_request.signature_id = HookSignatureWin64PointerUInt32Args;
+    if (!Check(ValidateHookRegistration(pointer_argument_request, iat_names,
+            static_cast<uint32_t>(sizeof(iat_names) - 1)),
+            "valid pointer-plus-uint32 hook descriptor should pass")) return false;
+
+    unsigned char pointer_argument_before[
+        sizeof(ValueHeader) + sizeof(uint32_t) +
+        sizeof(ValueHeader) + sizeof(uint64_t) +
+        sizeof(ValueHeader) + sizeof(uint32_t)] = {};
+    uint32_t pointer_offset = 0;
+    const auto append_test_value = [&](unsigned char* target, uint32_t& offset,
+                                       uint32_t field_id, uint16_t type,
+                                       const void* value, uint32_t value_size) {
+        ValueHeader header{};
+        header.field_id = field_id;
+        header.value_type = type;
+        header.value_size = value_size;
+        std::memcpy(target + offset, &header, sizeof(header));
+        offset += static_cast<uint32_t>(sizeof(header));
+        std::memcpy(target + offset, value, value_size);
+        offset += value_size;
+    };
+    const uint32_t pointer_before_phase = HookCallbackPhaseBefore;
+    const uint64_t pointer_value = 0x1122334455667788ull;
+    const uint32_t pointer_size_value = 128u;
+    append_test_value(pointer_argument_before, pointer_offset, 1, ValueUInt32,
+        &pointer_before_phase, sizeof(pointer_before_phase));
+    append_test_value(pointer_argument_before, pointer_offset, 2, ValueUInt64,
+        &pointer_value, sizeof(pointer_value));
+    append_test_value(pointer_argument_before, pointer_offset, 3, ValueUInt32,
+        &pointer_size_value, sizeof(pointer_size_value));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64PointerUInt32Args, 1, HookPolicyBefore,
+            pointer_argument_before, sizeof(pointer_argument_before)),
+            "pointer-plus-uint32 before callback must carry both typed arguments"))
+        return false;
+
+    unsigned char pointer_argument_after[
+        sizeof(pointer_argument_before) +
+        sizeof(ValueHeader) + sizeof(uint32_t)] = {};
+    pointer_offset = 0;
+    const uint32_t pointer_after_phase = HookCallbackPhaseAfter;
+    const uint32_t pointer_original_result = 1u;
+    append_test_value(pointer_argument_after, pointer_offset, 1, ValueUInt32,
+        &pointer_after_phase, sizeof(pointer_after_phase));
+    append_test_value(pointer_argument_after, pointer_offset, 2, ValueUInt64,
+        &pointer_value, sizeof(pointer_value));
+    append_test_value(pointer_argument_after, pointer_offset, 3, ValueUInt32,
+        &pointer_size_value, sizeof(pointer_size_value));
+    append_test_value(pointer_argument_after, pointer_offset, 4, ValueUInt32,
+        &pointer_original_result, sizeof(pointer_original_result));
+    if (!Check(ValidateHookCallbackArguments(
+            HookSignatureWin64PointerUInt32Args, 1, HookPolicyAfter,
+            pointer_argument_after, sizeof(pointer_argument_after)),
+            "pointer-plus-uint32 after callback must carry typed arguments and result"))
+        return false;
+
     HookRegistrationRequest invalid = request;
     invalid.hook_kind = HookKindInline;
     if (!Check(!ValidateHookRegistration(invalid, iat_names,

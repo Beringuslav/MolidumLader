@@ -336,26 +336,68 @@ void TestMalformedOptionalHeaderRejected() {
 }
 
 void TestCleoModuleBehaviour() {
-    const std::string cleo_path = "modloader\\mods\\cleo-pack\\scripts\\example.cleo";
-    modloader_file_t cleo_file{};
-    cleo_file.buffer = cleo_path.c_str();
-    cleo_file.pos_eos = static_cast<std::uint8_t>(cleo_path.size());
-    cleo_file.pos_filedir = static_cast<std::uint8_t>(cleo_path.find("example.cleo"));
-    cleo_file.hash = 0x87654321u;
+    const auto make_module_file = [](const std::string& path, std::uint64_t hash) {
+        modloader_file_t file{};
+        file.buffer = path.c_str();
+        file.pos_eos = static_cast<std::uint8_t>(path.size());
+        file.pos_filedir = static_cast<std::uint8_t>(
+            path.find_last_of("\\\\/") + 1);
+        file.hash = hash;
+        file.size = 512;
+        return file;
+    };
 
-    Require(GetBehaviour(nullptr, &cleo_file) == MODLOADER_BEHAVIOUR_YES,
-        "A .cleo module was not claimed by std.vcsasi.");
-    Require(cleo_file.behaviour == (0x87654321ull | kModuleBehaviourMask),
-        "A .cleo module did not use the original std.asi module behaviour mask.");
+    // A real x86 .cleo image without the VCS bridge ABI must not be reported
+    // as supported merely because its extension is recognized.
+    const std::string x86_fixture = CreatePeFixture(
+        IMAGE_FILE_MACHINE_I386,
+        sizeof(IMAGE_OPTIONAL_HEADER32),
+        IMAGE_NT_OPTIONAL_HDR32_MAGIC);
+    const std::size_t x86_extension = x86_fixture.find_last_of('.');
+    Require(x86_extension != std::string::npos,
+        "The x86 CLEO fixture has no extension.");
+    const std::string x86_cleo = x86_fixture.substr(0, x86_extension) + ".cleo";
+    Require(MoveFileA(x86_fixture.c_str(), x86_cleo.c_str()) != FALSE,
+        "Could not rename the x86 PE fixture to a .cleo module.");
+    modloader_file_t x86_file = make_module_file(x86_cleo, 0x87654321u);
+    Require(GetBehaviour(nullptr, &x86_file) == MODLOADER_BEHAVIOUR_NO,
+        "A conventional x86 .cleo module without bridge exports was incorrectly claimed.");
+    DeleteFileA(x86_cleo.c_str());
 
-    const std::string script_path = "modloader\\mods\\cleo-pack\\scripts\\example.cs";
-    modloader_file_t script_file{};
-    script_file.buffer = script_path.c_str();
-    script_file.pos_eos = static_cast<std::uint8_t>(script_path.size());
-    script_file.pos_filedir = static_cast<std::uint8_t>(script_path.find("example.cs"));
-    script_file.hash = 0x87654321u;
-    Require(GetBehaviour(nullptr, &script_file) == MODLOADER_BEHAVIOUR_NO,
-        "A CLEO script was incorrectly treated as a loadable native module without a VCS script runtime.");
+    // Native x64 .cleo modules remain valid native module candidates.
+    const std::string x64_fixture = CreatePeFixture(
+        IMAGE_FILE_MACHINE_AMD64,
+        sizeof(IMAGE_OPTIONAL_HEADER64),
+        IMAGE_NT_OPTIONAL_HDR64_MAGIC);
+    const std::size_t x64_extension = x64_fixture.find_last_of('.');
+    Require(x64_extension != std::string::npos,
+        "The x64 CLEO fixture has no extension.");
+    const std::string x64_cleo = x64_fixture.substr(0, x64_extension) + ".cleo";
+    Require(MoveFileA(x64_fixture.c_str(), x64_cleo.c_str()) != FALSE,
+        "Could not rename the x64 PE fixture to a .cleo module.");
+    modloader_file_t x64_file = make_module_file(x64_cleo, 0x87654321u);
+    Require(GetBehaviour(nullptr, &x64_file) == MODLOADER_BEHAVIOUR_YES,
+        "A valid native x64 .cleo module was not claimed by std.vcsasi.");
+    Require(x64_file.behaviour == (0x87654321ull | kModuleBehaviourMask),
+        "A native x64 .cleo module did not use the original std.asi module behaviour mask.");
+    DeleteFileA(x64_cleo.c_str());
+
+    // CLEO script files are not native PE modules. They must not be silently
+    // routed through LoadLibrary while a compatible script runtime is absent.
+    const char* script_extensions[] = {"cs", "cs3", "cs4", "cs5", "cm"};
+    for (const char* extension : script_extensions) {
+        const std::string script_path =
+            std::string("modloader\\\\mods\\\\cleo-pack\\\\scripts\\\\example.") +
+            extension;
+        modloader_file_t script_file{};
+        script_file.buffer = script_path.c_str();
+        script_file.pos_eos = static_cast<std::uint8_t>(script_path.size());
+        script_file.pos_filedir = static_cast<std::uint8_t>(
+            script_path.find_last_of("\\\\/") + 1);
+        script_file.hash = 0x87654321u;
+        Require(GetBehaviour(nullptr, &script_file) == MODLOADER_BEHAVIOUR_NO,
+            "A CLEO script was incorrectly claimed as a native module without a script runtime.");
+    }
 }
 
 void TestLoadLibraryFallbackPathRules() {

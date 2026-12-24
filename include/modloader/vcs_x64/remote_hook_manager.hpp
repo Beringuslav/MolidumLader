@@ -18,9 +18,9 @@
 namespace modloader {
 namespace vcs_x64 {
 
-// The first production adapter intentionally supports only IAT hooks using
-// the explicitly defined Win64 no-argument uint32_t signature. Inline hooks
-// remain unsupported until an instruction decoder/relocator is available.
+// Remote callbacks are notifications, not synchronous replacements. One IAT
+// thunk owns an import slot and fans events out to independent subscribers.
+// Inline hooks remain unsupported until an instruction decoder/relocator exists.
 class RemoteHookManager {
 public:
     using Callback = void (__cdecl *)(
@@ -67,60 +67,101 @@ public:
             return false;
         }
 
-        std::unique_ptr<State> state(new (std::nothrow) State());
-        if (!state) {
-            FreeLibrary(pinned_import);
-            FreeLibrary(pinned_target);
-            return false;
-        }
-        state->target_module = pinned_target;
-        state->import_module = pinned_import;
-        state->import_name = import_module;
-        state->symbol = symbol;
-        state->hook_id = hook_id;
-        state->hook_token = hook_token;
-        state->callback_id = callback_id;
-        state->callback_token = callback_token;
-        state->policy = policy;
-        state->context = context;
-        state->callback = callback;
-        state->original = reinterpret_cast<Function>(original);
-        state->idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
-        if (!state->idle_event) return false;
-        state->thunk = CreateThunk(state.get());
-        if (!state->thunk) return false;
-
-        State* raw_state = state.get();
         AcquireSRWLockExclusive(&states_lock_);
-        bool duplicate = false;
-        for (const auto& existing : states_) {
-            if (!existing || existing->target_module != pinned_target ||
-                _stricmp(existing->import_name.c_str(), import_module) != 0 ||
-                existing->symbol != symbol)
+        State* matching = nullptr;
+        bool unrestored_conflict = false;
+        for (const auto& candidate : states_) {
+            if (!candidate || candidate->target_module != pinned_target ||
+                _stricmp(candidate->import_name.c_str(), import_module) != 0 ||
+                candidate->symbol != symbol)
                 continue;
-            AcquireSRWLockShared(&existing->lock);
-            const bool existing_active = existing->active;
-            ReleaseSRWLockShared(&existing->lock);
-            if (existing_active) {
-                duplicate = true;
+
+            AcquireSRWLockShared(&candidate->lock);
+            const bool active = candidate->active;
+            const bool installed = candidate->installed;
+            const bool original_matches =
+                candidate->original == reinterpret_cast<Function>(original);
+            ReleaseSRWLockShared(&candidate->lock);
+
+            if (active && installed && original_matches) {
+                matching = candidate.get();
+                break;
+            }
+            if (installed) {
+                unrestored_conflict = true;
                 break;
             }
         }
-        bool stored = false;
-        if (!duplicate && states_.size() < kMaxRetainedStates) {
-            AcquireSRWLockExclusive(&raw_state->lock);
-            raw_state->active = true;
-            ReleaseSRWLockExclusive(&raw_state->lock);
-            try {
-                states_.reserve(states_.size() + 1);
-                states_.push_back(std::move(state));
-                stored = true;
-            } catch (...) {
-                stored = false;
-            }
+
+        if (matching) {
+            const bool added = AddSubscriber(*matching, hook_id, hook_token,
+                callback_id, callback_token, policy, context, callback);
+            ReleaseSRWLockExclusive(&states_lock_);
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
+            if (!added && failure_reason)
+                *failure_reason = "matching IAT hook is active but has no free subscriber slot or the registration is duplicated";
+            return added;
         }
-        ReleaseSRWLockExclusive(&states_lock_);
-        if (!stored) return false;
+
+        if (unrestored_conflict) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
+            if (failure_reason)
+                *failure_reason = "an earlier hook on this import could not be fully restored; refusing to stack another thunk";
+            return false;
+        }
+
+        if (states_.size() >= kMaxRetainedStates) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
+            if (failure_reason) *failure_reason = "remote hook state retention limit reached";
+            return false;
+        }
+
+        std::unique_ptr<State> state(new (std::nothrow) State());
+        if (!state) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            FreeLibrary(pinned_import);
+            FreeLibrary(pinned_target);
+            if (failure_reason) *failure_reason = "could not allocate remote hook state";
+            return false;
+        }
+
+        state->target_module = pinned_target;
+        state->import_module = pinned_import;
+        pinned_target = nullptr;
+        pinned_import = nullptr;
+        try {
+            state->import_name = import_module;
+            state->symbol = symbol;
+        } catch (...) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            if (failure_reason) *failure_reason = "could not allocate remote hook identity";
+            return false;
+        }
+        state->original = reinterpret_cast<Function>(original);
+        state->thunk = CreateThunk(state.get());
+        if (!state->thunk ||
+            !AddSubscriber(*state, hook_id, hook_token, callback_id,
+                callback_token, policy, context, callback)) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            if (failure_reason) *failure_reason = "could not create the shared hook thunk or first subscriber";
+            return false;
+        }
+
+        State* raw_state = state.get();
+        try {
+            states_.reserve(states_.size() + 1);
+            states_.push_back(std::move(state));
+        } catch (...) {
+            ReleaseSRWLockExclusive(&states_lock_);
+            if (failure_reason) *failure_reason = "could not retain remote hook state";
+            return false;
+        }
+
         const bool applied = vcsml_iat::Apply(
             raw_state->target_module, raw_state->import_name.c_str(),
             raw_state->symbol.c_str(),
@@ -133,75 +174,107 @@ public:
             }
         }
         if (!applied || !original_matches) {
+            const bool restored = RestorePatches(*raw_state);
+            AcquireSRWLockExclusive(&raw_state->lock);
+            raw_state->active = false;
+            raw_state->installed = !restored;
+            for (Subscriber& subscriber : raw_state->subscribers)
+                subscriber.active = false;
+            ReleaseSRWLockExclusive(&raw_state->lock);
+            ReleaseSRWLockExclusive(&states_lock_);
             if (failure_reason) {
                 *failure_reason = !applied
                     ? (raw_state->patches.empty()
                         ? "IAT import scan/patch failed before a slot was recorded"
-                        : "IAT slot patching failed")
-                    : (raw_state->patches.empty()
-                        ? "target module has no matching IAT slot for the requested import"
-                        : "patched IAT slot did not contain the expected original function");
+                        : (restored ? "IAT slot patching failed"
+                                    : "IAT slot patching failed and rollback was incomplete"))
+                    : (restored
+                        ? "patched IAT slot did not contain the expected original function"
+                        : "IAT original mismatch and rollback was incomplete");
             }
-            AcquireSRWLockExclusive(&raw_state->lock);
-            raw_state->active = false;
-            ReleaseSRWLockExclusive(&raw_state->lock);
-            RestorePatches(*raw_state);
-            WaitForSingleObject(raw_state->idle_event, 30000);
-            raw_state->context = nullptr;
-            raw_state->callback = nullptr;
             return false;
         }
+
+        AcquireSRWLockExclusive(&raw_state->lock);
         raw_state->installed = true;
+        ReleaseSRWLockExclusive(&raw_state->lock);
+        ReleaseSRWLockExclusive(&states_lock_);
         return true;
     }
 
     bool Remove(uint32_t hook_id, uint64_t hook_token, void* context) {
         if (hook_id == 0 || hook_token == 0 || !context) return false;
         State* state = nullptr;
+        Subscriber* subscriber = nullptr;
+
         AcquireSRWLockShared(&states_lock_);
         for (const auto& candidate : states_) {
-            if (candidate && candidate->hook_id == hook_id &&
-                candidate->hook_token == hook_token) {
-                AcquireSRWLockShared(&candidate->lock);
-                const bool context_matches = candidate->context == context;
-                ReleaseSRWLockShared(&candidate->lock);
-                if (context_matches) {
+            if (!candidate) continue;
+            AcquireSRWLockShared(&candidate->lock);
+            for (Subscriber& item : candidate->subscribers) {
+                if (item.occupied && item.context == context &&
+                    item.hook_id == hook_id && item.hook_token == hook_token) {
                     state = candidate.get();
+                    subscriber = &item;
                     break;
                 }
             }
+            ReleaseSRWLockShared(&candidate->lock);
+            if (state) break;
         }
         ReleaseSRWLockShared(&states_lock_);
-        if (!state || ActiveDispatchState() == state) return false;
-
-        AcquireSRWLockExclusive(&state->lock);
-        state->active = false;
-        ReleaseSRWLockExclusive(&state->lock);
-
-        if (!RestorePatches(*state))
-            return false;
-        if (WaitForSingleObject(state->idle_event, 30000) != WAIT_OBJECT_0)
+        if (!state || !subscriber || ActiveDispatchState() == state)
             return false;
 
         AcquireSRWLockExclusive(&state->lock);
-        state->context = nullptr;
-        state->callback = nullptr;
-        state->installed = false;
+        if (!subscriber->occupied || subscriber->context != context ||
+            subscriber->hook_id != hook_id || subscriber->hook_token != hook_token) {
+            ReleaseSRWLockExclusive(&state->lock);
+            return false;
+        }
+        subscriber->active = false;
+        state->active = HasActiveSubscribersLocked(*state);
         ReleaseSRWLockExclusive(&state->lock);
+
+        if (!subscriber->idle_event ||
+            WaitForSingleObject(subscriber->idle_event, 30000) != WAIT_OBJECT_0)
+            return false;
+
+        AcquireSRWLockExclusive(&state->lock);
+        if (InterlockedCompareExchange(&subscriber->active_calls, 0, 0) != 0) {
+            ReleaseSRWLockExclusive(&state->lock);
+            return false;
+        }
+        ClearSubscriber(*subscriber);
+        state->active = HasActiveSubscribersLocked(*state);
+        const bool remove_group = !state->active && state->installed;
+        ReleaseSRWLockExclusive(&state->lock);
+
+        if (remove_group) {
+            if (!RestorePatches(*state))
+                return false;
+            AcquireSRWLockExclusive(&states_lock_);
+            AcquireSRWLockExclusive(&state->lock);
+            state->installed = false;
+            ReleaseSRWLockExclusive(&state->lock);
+            ReleaseSRWLockExclusive(&states_lock_);
+        }
         return true;
     }
 
     bool RemoveAll(void* context) {
         if (!context) return false;
-        std::vector<State*> pending;
+        std::vector<std::pair<uint32_t, uint64_t>> pending;
         AcquireSRWLockShared(&states_lock_);
         try {
             for (const auto& state : states_) {
                 if (!state) continue;
                 AcquireSRWLockShared(&state->lock);
-                const bool matches = state->context == context;
+                for (const Subscriber& subscriber : state->subscribers) {
+                    if (subscriber.occupied && subscriber.context == context)
+                        pending.emplace_back(subscriber.hook_id, subscriber.hook_token);
+                }
                 ReleaseSRWLockShared(&state->lock);
-                if (matches) pending.push_back(state.get());
             }
         } catch (...) {
             ReleaseSRWLockShared(&states_lock_);
@@ -210,8 +283,8 @@ public:
         ReleaseSRWLockShared(&states_lock_);
 
         bool success = true;
-        for (State* state : pending) {
-            if (!Remove(state->hook_id, state->hook_token, context))
+        for (const auto& item : pending) {
+            if (!Remove(item.first, item.second, context))
                 success = false;
         }
         return success;
@@ -223,7 +296,8 @@ public:
         for (const auto& state : states_) {
             if (!state) continue;
             AcquireSRWLockShared(&state->lock);
-            if (state->active) ++count;
+            for (const Subscriber& subscriber : state->subscribers)
+                if (subscriber.occupied && subscriber.active) ++count;
             ReleaseSRWLockShared(&state->lock);
         }
         ReleaseSRWLockShared(&states_lock_);
@@ -239,9 +313,15 @@ public:
         for (const auto& state : states_) {
             if (!state) continue;
             AcquireSRWLockShared(&state->lock);
-            found = state->active && state->context == context &&
-                state->callback_id == callback_id &&
-                state->callback_token == callback_token;
+            for (const Subscriber& subscriber : state->subscribers) {
+                if (subscriber.occupied && subscriber.active &&
+                    subscriber.context == context &&
+                    subscriber.callback_id == callback_id &&
+                    subscriber.callback_token == callback_token) {
+                    found = true;
+                    break;
+                }
+            }
             ReleaseSRWLockShared(&state->lock);
             if (found) break;
         }
@@ -263,12 +343,10 @@ public:
 private:
     using Function = DWORD (WINAPI *)();
 
-    struct State {
-        SRWLOCK lock = SRWLOCK_INIT;
-        HMODULE target_module = nullptr;
-        HMODULE import_module = nullptr;
-        std::string import_name;
-        std::string symbol;
+    static constexpr std::size_t kMaxRetainedStates = 256;
+    static constexpr std::size_t kMaxSubscribersPerHook = 32;
+
+    struct Subscriber {
         uint32_t hook_id = 0;
         uint64_t hook_token = 0;
         uint32_t callback_id = 0;
@@ -276,23 +354,107 @@ private:
         uint16_t policy = 0;
         void* context = nullptr;
         Callback callback = nullptr;
+        HANDLE idle_event = nullptr;
+        volatile LONG active_calls = 0;
+        bool occupied = false;
+        bool active = false;
+    };
+
+    struct State {
+        SRWLOCK lock = SRWLOCK_INIT;
+        HMODULE target_module = nullptr;
+        HMODULE import_module = nullptr;
+        std::string import_name;
+        std::string symbol;
         Function original = nullptr;
         void* thunk = nullptr;
         HANDLE idle_event = nullptr;
         std::vector<vcsml_iat::Patch> patches;
-        uint32_t active_calls = 0;
         bool active = false;
         bool installed = false;
+        Subscriber subscribers[kMaxSubscribersPerHook]{};
 
         ~State() {
             if (idle_event) CloseHandle(idle_event);
+            for (Subscriber& subscriber : subscribers) {
+                if (subscriber.idle_event) CloseHandle(subscriber.idle_event);
+            }
             if (thunk) VirtualFree(thunk, 0, MEM_RELEASE);
             if (import_module) FreeLibrary(import_module);
             if (target_module) FreeLibrary(target_module);
         }
     };
 
-    static constexpr std::size_t kMaxRetainedStates = 256;
+    struct DispatchSubscriber {
+        Subscriber* subscriber = nullptr;
+        Callback callback = nullptr;
+        void* context = nullptr;
+        uint32_t callback_id = 0;
+        uint64_t callback_token = 0;
+        uint16_t policy = 0;
+    };
+
+    static bool HasActiveSubscribersLocked(const State& state) {
+        for (const Subscriber& subscriber : state.subscribers)
+            if (subscriber.occupied && subscriber.active)
+                return true;
+        return false;
+    }
+
+    static void ClearSubscriber(Subscriber& subscriber) {
+        subscriber.hook_id = 0;
+        subscriber.hook_token = 0;
+        subscriber.callback_id = 0;
+        subscriber.callback_token = 0;
+        subscriber.policy = 0;
+        subscriber.context = nullptr;
+        subscriber.callback = nullptr;
+        subscriber.occupied = false;
+        subscriber.active = false;
+        InterlockedExchange(&subscriber.active_calls, 0);
+        if (subscriber.idle_event) SetEvent(subscriber.idle_event);
+    }
+
+    static bool AddSubscriber(
+        State& state, uint32_t hook_id, uint64_t hook_token,
+        uint32_t callback_id, uint64_t callback_token, uint16_t policy,
+        void* context, Callback callback) {
+        AcquireSRWLockExclusive(&state.lock);
+        for (const Subscriber& existing : state.subscribers) {
+            if (existing.occupied && existing.context == context &&
+                existing.hook_id == hook_id && existing.hook_token == hook_token) {
+                ReleaseSRWLockExclusive(&state.lock);
+                return false;
+            }
+        }
+
+        for (Subscriber& subscriber : state.subscribers) {
+            if (subscriber.occupied) continue;
+            if (!subscriber.idle_event) {
+                subscriber.idle_event = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+                if (!subscriber.idle_event) {
+                    ReleaseSRWLockExclusive(&state.lock);
+                    return false;
+                }
+            }
+            subscriber.hook_id = hook_id;
+            subscriber.hook_token = hook_token;
+            subscriber.callback_id = callback_id;
+            subscriber.callback_token = callback_token;
+            subscriber.policy = policy;
+            subscriber.context = context;
+            subscriber.callback = callback;
+            InterlockedExchange(&subscriber.active_calls, 0);
+            SetEvent(subscriber.idle_event);
+            subscriber.occupied = true;
+            subscriber.active = true;
+            state.active = true;
+            ReleaseSRWLockExclusive(&state.lock);
+            return true;
+        }
+        ReleaseSRWLockExclusive(&state.lock);
+        return false;
+    }
 
     static std::string BaseName(HMODULE module) {
         char path[MAX_PATH] = {};
@@ -333,44 +495,53 @@ private:
 
     static DWORD WINAPI Dispatch(State* state) {
         if (!state || !state->original) return 0;
-        Callback callback = nullptr;
-        void* context = nullptr;
-        uint32_t callback_id = 0;
-        uint64_t callback_token = 0;
-        uint16_t policy = 0;
+        DispatchSubscriber snapshot[kMaxSubscribersPerHook]{};
+        std::size_t count = 0;
 
         AcquireSRWLockExclusive(&state->lock);
-        if (state->active && state->context && state->callback) {
-            if (state->active_calls++ == 0)
-                ResetEvent(state->idle_event);
-            callback = state->callback;
-            context = state->context;
-            callback_id = state->callback_id;
-            callback_token = state->callback_token;
-            policy = state->policy;
+        if (state->active) {
+            for (Subscriber& subscriber : state->subscribers) {
+                if (!subscriber.occupied || !subscriber.active ||
+                    !subscriber.context || !subscriber.callback)
+                    continue;
+                if (InterlockedIncrement(&subscriber.active_calls) == 1)
+                    ResetEvent(subscriber.idle_event);
+                snapshot[count++] = DispatchSubscriber{
+                    &subscriber, subscriber.callback, subscriber.context,
+                    subscriber.callback_id, subscriber.callback_token,
+                    subscriber.policy};
+            }
         }
         ReleaseSRWLockExclusive(&state->lock);
 
-        if (!callback) return state->original();
+        if (count == 0) return state->original();
 
         State* previous_dispatch = ActiveDispatchState();
         ActiveDispatchState() = state;
-        if (policy == vcsml_bridge::rpc::HookPolicyBefore)
-            InvokeCallback(callback, context, callback_id, callback_token,
-                policy, vcsml_bridge::rpc::HookCallbackPhaseBefore, 0);
+        for (std::size_t i = 0; i < count; ++i) {
+            const DispatchSubscriber& item = snapshot[i];
+            if (item.policy == vcsml_bridge::rpc::HookPolicyBefore)
+                InvokeCallback(item.callback, item.context, item.callback_id,
+                    item.callback_token, item.policy,
+                    vcsml_bridge::rpc::HookCallbackPhaseBefore, 0);
+        }
 
         const DWORD result = state->original();
 
-        if (policy == vcsml_bridge::rpc::HookPolicyAfter)
-            InvokeCallback(callback, context, callback_id, callback_token,
-                policy, vcsml_bridge::rpc::HookCallbackPhaseAfter, result);
+        for (std::size_t i = 0; i < count; ++i) {
+            const DispatchSubscriber& item = snapshot[i];
+            if (item.policy == vcsml_bridge::rpc::HookPolicyAfter)
+                InvokeCallback(item.callback, item.context, item.callback_id,
+                    item.callback_token, item.policy,
+                    vcsml_bridge::rpc::HookCallbackPhaseAfter, result);
+        }
         ActiveDispatchState() = previous_dispatch;
 
-        AcquireSRWLockExclusive(&state->lock);
-        if (state->active_calls) --state->active_calls;
-        if (state->active_calls == 0)
-            SetEvent(state->idle_event);
-        ReleaseSRWLockExclusive(&state->lock);
+        for (std::size_t i = 0; i < count; ++i) {
+            Subscriber* subscriber = snapshot[i].subscriber;
+            if (InterlockedDecrement(&subscriber->active_calls) == 0)
+                SetEvent(subscriber->idle_event);
+        }
         return result;
     }
 

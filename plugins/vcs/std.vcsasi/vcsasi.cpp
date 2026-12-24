@@ -7769,6 +7769,7 @@ bool StopBridgeWorker(BridgeWorker* worker) {
 }
 
 bool StartX86Bridge(const std::string& identity, const std::string& module_path) {
+    const bool has_bridge_abi = HasX86BridgeExports(module_path);
     if (g_worker_path.empty() || GetFileAttributesA(vcsml_module_path::ExtendedLengthPathA(g_worker_path).c_str()) == INVALID_FILE_ATTRIBUTES) {
         Log("x86 bridge worker executable is missing: %s", g_worker_path.c_str());
         return false;
@@ -7905,10 +7906,9 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
 
     if (worker->ready_status != 0) {
         if (worker->ready_status == ERROR_PROC_NOT_FOUND) {
-            Log("x86 module rejected: it does not export the VCS-ModLoader bridge ABI "
-                "(VCSML_BridgeInitialize/Tick/Shutdown). A legacy GTA III/VC/SA ASI "
-                "cannot be hosted transparently in a separate x86 process; it needs "
-                "a VCS x64 port or a dedicated x64 adapter: %s", module_path.c_str());
+            Log("x86 module exports an incomplete VCSML bridge ABI; provide all three "
+                "VCSML_BridgeInitialize/Tick/Shutdown exports or none for legacy "
+                "isolated loading: %s", module_path.c_str());
         } else {
             Log("x86 bridge module initialization failed (Win32/status 0x%08lX): %s",
                 static_cast<unsigned long>(worker->ready_status), module_path.c_str());
@@ -7922,7 +7922,12 @@ bool StartX86Bridge(const std::string& identity, const std::string& module_path)
     if (!RegisterAsiSearchDirectory(identity,
             vcsml_module_path::TranslationDirectory(module_path, true)))
         Log("could not register x86 ASI resource-search directory: %s", module_path.c_str());
-    Log("started x86 bridge module: %s", module_path.c_str());
+    if (has_bridge_abi) {
+        Log("started VCSML x86 bridge module: %s", module_path.c_str());
+    } else {
+        Log("loaded legacy x86 ASI/DLL in isolated mode: DllMain and Mod Loader path translation are active; direct VCS engine calls still require semantic adapters: %s",
+            module_path.c_str());
+    }
     return true;
 }
 
@@ -8242,9 +8247,8 @@ int GetBehaviour(modloader_plugin_t*, modloader_file_t* file) {
                 Log("malformed x86 PE module skipped: %s", key.c_str());
                 return MODLOADER_BEHAVIOUR_NO;
             }
-            if (!HasX86BridgeExports(module_path)) {
-                Log("legacy x86 ASI/DLL skipped: no VCS-ModLoader bridge ABI exports; "
-                    "a VCS x64 adapter or native x64 port is required: %s",
+            if (IsCleoModule(key)) {
+                Log("x86 CLEO PE module skipped: a compatible x86 CLEO runtime is not available: %s",
                     key.c_str());
                 return MODLOADER_BEHAVIOUR_NO;
             }
@@ -8501,8 +8505,9 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
                 Log("skipping malformed or non-PE32 x86 module: %s", full_path.c_str());
                 return 1;
             }
-            if (!HasX86BridgeExports(full_path)) {
-                Log("skipping x86 module without the explicit bridge ABI: %s", full_path.c_str());
+            if (IsCleoModule(key)) {
+                Log("skipping x86 CLEO PE module: a compatible x86 CLEO runtime is not available: %s",
+                    full_path.c_str());
                 return 1;
             }
             if (!StartX86Bridge(identity, full_path)) {

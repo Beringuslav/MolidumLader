@@ -4503,19 +4503,25 @@ void InvokeBridgeShutdown() {
     g_in_shutdown_callback = false;
 }
 
-bool ProbeBridgeExports(const char* path) {
+bool ProbeBridgeExports(const char* path, bool& has_bridge_exports) {
+    has_bridge_exports = false;
     const std::string extended_path =
         vcsml_module_path::ExtendedLengthPathA(path ? path : "");
     HMODULE probe = LoadLibraryExA(
         extended_path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
-    if (!probe) {
-        return false;
-    }
+    if (!probe) return false;
 
-    const bool valid =
-        FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_INITIALIZE) != nullptr &&
-        FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_TICK) != nullptr &&
+    const bool has_initialize =
+        FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_INITIALIZE) != nullptr;
+    const bool has_tick =
+        FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_TICK) != nullptr;
+    const bool has_shutdown =
         FindBridgeExport(probe, VCSML_BRIDGE_EXPORT_SHUTDOWN) != nullptr;
+    const bool any_bridge_export =
+        has_initialize || has_tick || has_shutdown;
+    has_bridge_exports =
+        has_initialize && has_tick && has_shutdown;
+    const bool valid = !any_bridge_export || has_bridge_exports;
 
     FreeLibrary(probe);
     return valid;
@@ -4614,7 +4620,8 @@ int Run(const char* pipe_name, const char* module_path) {
         return SendMessage(Ready, &error, sizeof(error), ignored);
     };
 
-    if (!ProbeBridgeExports(module_path)) {
+    bool has_bridge_exports = false;
+    if (!ProbeBridgeExports(module_path, has_bridge_exports)) {
         send_ready_error(ERROR_PROC_NOT_FOUND);
         StopRpcReader();
         CloseHandle(g_pipe);
@@ -4713,8 +4720,15 @@ int Run(const char* pipe_name, const char* module_path) {
         init_result = static_cast<int>(error ? error : ERROR_PATH_NOT_FOUND);
     } else {
         PatchLoadedGameModules();
-        initialize_called = true;
-        init_result = initialize(&host);
+        if (has_bridge_exports && initialize) {
+            initialize_called = true;
+            init_result = initialize(&host);
+        } else {
+            // Ordinary legacy ASI/DLL modules keep their native x86 DllMain
+            // lifecycle and Mod Loader path translation. They do not receive
+            // engine callbacks unless a semantic VCSML adapter is present.
+            HostLog("legacy x86 module loaded without VCSML exports; DllMain and path translation are active, but direct VCS engine access is unavailable.");
+        }
     }
     const uint32_t ready_payload = static_cast<uint32_t>(init_result);
     if (!SendMessage(Ready, &ready_payload, sizeof(ready_payload), ignored) ||

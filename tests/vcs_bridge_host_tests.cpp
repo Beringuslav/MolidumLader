@@ -528,7 +528,8 @@ bool HandleTypedServiceRequest(
 
 bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                      const std::string& module_path, bool& rpc_v2_active,
-                     bool expect_rpc_cancel, bool& rpc_cancel_observed) {
+                     bool expect_rpc_cancel, bool& rpc_cancel_observed,
+                     bool expect_legacy_module) {
     bool got_ready = false;
     bool shutdown_injected = false;
     bool callback_registered = false;
@@ -1745,6 +1746,21 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                         status);
                     return false;
                 }
+                if (expect_legacy_module) {
+                    const std::size_t slash = module_path.find_last_of("\\\\/");
+                    if (slash == std::string::npos) return false;
+                    const std::string marker_path =
+                        module_path.substr(0, slash + 1) +
+                        "legacy_dllmain_attach.marker";
+                    if (GetFileAttributesA(marker_path.c_str()) ==
+                            INVALID_FILE_ATTRIBUTES) {
+                        std::fprintf(stderr,
+                            "Generic x86 module reached Ready without running DllMain.\\n");
+                        return false;
+                    }
+                    got_ready = true;
+                    return true;
+                }
                 if (!shutdown_injected) {
                     std::fprintf(stderr,
                         "Bridge sample reached Ready without the expected shutdown injection.\n");
@@ -1793,7 +1809,7 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
 
 int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_arg,
         const char* dependency_arg, bool offer_rpc_v2,
-        bool expect_rpc_cancel = false) {
+        bool expect_rpc_cancel = false, bool expect_legacy_module = false) {
     const std::string worker = FullPath(worker_arg);
     const std::string sample_source = FullPath(sample_arg);
     const std::string path_stubs_source = FullPath(path_stubs_arg);
@@ -2156,7 +2172,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         (offer_rpc_v2 &&
             !WriteExact(pipe, &host_rpc_offer, sizeof(host_rpc_offer))) ||
         !ServiceRequests(pipe, game_root, module_path, rpc_v2_active,
-            expect_rpc_cancel, rpc_cancel_observed) ||
+            expect_rpc_cancel, rpc_cancel_observed, expect_legacy_module) ||
         rpc_v2_active != offer_rpc_v2) {
         std::fprintf(stderr, "Bridge IPC service phase failed.\n");
         TerminateProcess(process.hProcess, 13);
@@ -2189,6 +2205,14 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         std::fprintf(stderr, "Could not send bridge worker shutdown request.\\n");
     }
     const DWORD wait = WaitForSingleObject(process.hProcess, 5000);
+    const std::string legacy_attach_marker_path =
+        module_directory + "\\\\legacy_dllmain_attach.marker";
+    const std::string legacy_detach_marker_path =
+        module_directory + "\\\\legacy_dllmain_detach.marker";
+    const bool legacy_attach_marker_ok =
+        GetFileAttributesA(legacy_attach_marker_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool legacy_detach_marker_ok =
+        GetFileAttributesA(legacy_detach_marker_path.c_str()) != INVALID_FILE_ATTRIBUTES;
     DisconnectNamedPipe(pipe);
     CloseHandle(pipe);
     DWORD exit_code = STILL_ACTIVE;
@@ -2263,6 +2287,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     }
     DeleteFileA(write_probe_path.c_str());
     DeleteFileA((module_directory + "\\bridge_typed_write_probe.txt").c_str());
+    DeleteFileA(legacy_attach_marker_path.c_str());
+    DeleteFileA(legacy_detach_marker_path.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_path.c_str());
     DeleteFileA(module_dependency_path.c_str());
@@ -2271,6 +2297,20 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     RemoveDirectoryA(dependency_directory);
     RemoveDirectoryA(game_root);
 
+    if (expect_legacy_module) {
+        if (wait != WAIT_OBJECT_0 || exit_code != 0 ||
+            !legacy_attach_marker_ok || !legacy_detach_marker_ok) {
+            std::fprintf(stderr,
+                "Generic x86 ASI lifecycle failed: wait=0x%08lX exit=%lu attach=%u detach=%u\\n",
+                static_cast<unsigned long>(wait),
+                static_cast<unsigned long>(exit_code),
+                legacy_attach_marker_ok ? 1u : 0u,
+                legacy_detach_marker_ok ? 1u : 0u);
+            return 40;
+        }
+        std::puts("VCS x86 generic legacy ASI DllMain/path lifecycle test passed.");
+        return 0;
+    }
     if (wait != WAIT_OBJECT_0 || exit_code != 0) {
         std::fprintf(stderr,
             "Bridge worker process did not exit cleanly: wait=0x%08lX exit=%lu shutdown_marker=%u\\n",
@@ -2299,111 +2339,6 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
 
 } // namespace
 
-bool RunLegacyX86Rejection(const char* worker, const char* legacy_module_source) {
-    char temp_path[MAX_PATH] = {};
-    char temp_name[MAX_PATH] = {};
-    if (!GetTempPathA(MAX_PATH, temp_path) ||
-        !GetTempFileNameA(temp_path, "vcs", 0, temp_name))
-        return false;
-    DeleteFileA(temp_name);
-    if (!CreateDirectoryA(temp_name, nullptr)) return false;
-
-    const std::string module_directory = std::string(temp_name) + "\\module";
-    if (!CreateDirectoryA(module_directory.c_str(), nullptr)) {
-        RemoveDirectoryA(temp_name);
-        return false;
-    }
-    const std::string module_path = module_directory + "\\legacy_x86.dll";
-    if (!CopyFileA(legacy_module_source, module_path.c_str(), FALSE)) {
-        RemoveDirectoryA(module_directory.c_str());
-        RemoveDirectoryA(temp_name);
-        return false;
-    }
-
-    const std::string pipe_name = std::string(VCSML_BRIDGE_PIPE_PREFIX) +
-        "_legacy_test_" + std::to_string(GetCurrentProcessId());
-    HANDLE pipe = CreateNamedPipeA(pipe_name.c_str(), PIPE_ACCESS_DUPLEX,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1,
-        VCSML_BRIDGE_MAX_MESSAGE, VCSML_BRIDGE_MAX_MESSAGE, 5000, nullptr);
-    if (pipe == INVALID_HANDLE_VALUE) {
-        DeleteFileA(module_path.c_str());
-        RemoveDirectoryA(module_directory.c_str());
-        RemoveDirectoryA(temp_name);
-        return false;
-    }
-
-    const std::string full_worker = FullPath(worker);
-    const std::string full_module = FullPath(module_path.c_str());
-    std::string command = Quote(full_worker) + " --pipe " + Quote(pipe_name) +
-        " --module " + Quote(full_module);
-    std::vector<char> command_line(command.begin(), command.end());
-    command_line.push_back(0);
-
-    STARTUPINFOA startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessA(full_worker.c_str(), command_line.data(), nullptr, nullptr,
-        FALSE, CREATE_NO_WINDOW, nullptr, module_directory.c_str(), &startup, &process)) {
-        CloseHandle(pipe);
-        DeleteFileA(module_path.c_str());
-        RemoveDirectoryA(module_directory.c_str());
-        RemoveDirectoryA(temp_name);
-        return false;
-    }
-    CloseHandle(process.hThread);
-
-    bool okay = false;
-    const BOOL connected = ConnectNamedPipe(pipe, nullptr);
-    if (connected || GetLastError() == ERROR_PIPE_CONNECTED) {
-        MessageHeader hello{};
-        if (ReadExact(pipe, &hello, sizeof(hello)) &&
-            hello.magic == kMagic && hello.version == kVersion &&
-            hello.type == Hello && hello.payload_size <= 4096) {
-            std::vector<unsigned char> payload(hello.payload_size);
-            if (!hello.payload_size || ReadExact(pipe, payload.data(), hello.payload_size)) {
-                MessageHeader hello_response{};
-                hello_response.magic = kMagic;
-                hello_response.version = kVersion;
-                hello_response.type = Hello | kResponseBit;
-                hello_response.request_id = hello.request_id;
-                if (WriteExact(pipe, &hello_response, sizeof(hello_response))) {
-                    MessageHeader ready{};
-                    if (ReadExact(pipe, &ready, sizeof(ready)) &&
-                        ready.magic == kMagic && ready.version == kVersion &&
-                        ready.type == Ready && ready.payload_size == sizeof(uint32_t)) {
-                        uint32_t status = 0;
-                        if (ReadExact(pipe, &status, sizeof(status)) &&
-                            status == ERROR_PROC_NOT_FOUND) {
-                            MessageHeader ready_response{};
-                            ready_response.magic = kMagic;
-                            ready_response.version = kVersion;
-                            ready_response.type = Ready | kResponseBit;
-                            ready_response.request_id = ready.request_id;
-                            okay = WriteExact(pipe, &ready_response, sizeof(ready_response));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    const DWORD wait = WaitForSingleObject(process.hProcess, 5000);
-    DWORD exit_code = STILL_ACTIVE;
-    if (wait == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &exit_code);
-    if (wait != WAIT_OBJECT_0) TerminateProcess(process.hProcess, ERROR_TIMEOUT);
-    CloseHandle(process.hProcess);
-    DisconnectNamedPipe(pipe);
-    CloseHandle(pipe);
-
-    const std::string marker = module_directory + "\\legacy_dllmain_should_not_run.marker";
-    const bool dllmain_not_called = GetFileAttributesA(marker.c_str()) == INVALID_FILE_ATTRIBUTES;
-    DeleteFileA(marker.c_str());
-    DeleteFileA(module_path.c_str());
-    RemoveDirectoryA(module_directory.c_str());
-    RemoveDirectoryA(temp_name);
-    return okay && wait == WAIT_OBJECT_0 && exit_code == 13 && dllmain_not_called;
-}
-
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -2429,11 +2364,13 @@ int main(int argc, char** argv) {
         return 22;
     }
     std::puts("VCS x86 bridge legacy-host fallback test passed.");
-    if (!RunLegacyX86Rejection(argv[1], argv[3])) {
+    const int generic_legacy_result =
+        Run(argv[1], argv[3], argv[4], argv[5], true, false, true);
+    if (generic_legacy_result != 0) {
         std::fprintf(stderr,
-            "A legacy x86 DLL without bridge exports was not safely rejected before DllMain.\\n");
+            "A plain x86 ASI without VCSML exports failed its DllMain/path lifecycle test; result=%d\\n",
+            generic_legacy_result);
         return 21;
     }
-    std::puts("VCS legacy x86 rejection test passed.");
     return 0;
 }

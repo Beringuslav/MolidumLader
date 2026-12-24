@@ -2,9 +2,14 @@
 #include <Windows.h>
 
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        HANDLE marker = CreateFileA("legacy_dllmain_should_not_run.marker",
-            GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const char* marker_name = nullptr;
+    if (reason == DLL_PROCESS_ATTACH)
+        marker_name = "legacy_dllmain_attach.marker";
+    else if (reason == DLL_PROCESS_DETACH)
+        marker_name = "legacy_dllmain_detach.marker";
+    if (marker_name) {
+        HANDLE marker = CreateFileA(marker_name, GENERIC_WRITE, 0, nullptr,
+            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (marker != INVALID_HANDLE_VALUE) CloseHandle(marker);
     }
     return TRUE;

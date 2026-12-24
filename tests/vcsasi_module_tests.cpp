@@ -277,7 +277,7 @@ void TestX86BridgeExportDetection(const char* bridge_sample_path) {
         "The bridge-aware x86 sample DLL was not recognized by the PE export preflight.");
 }
 
-void TestGetBehaviourRejectsLegacyX86WithoutBridge() {
+void TestGetBehaviourAcceptsLegacyX86WithoutBridge() {
     char temp_path[MAX_PATH] = {};
     Require(GetTempPathA(MAX_PATH, temp_path) != 0,
         "Could not obtain a temporary directory for the legacy x86 module test.");
@@ -303,8 +303,10 @@ void TestGetBehaviourRejectsLegacyX86WithoutBridge() {
     file.hash = 0xA51A51A5u;
     file.size = 512;
 
-    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_NO,
-        "A legacy x86 ASI without VCS bridge exports was incorrectly claimed by std.vcsasi.");
+    Require(GetBehaviour(nullptr, &file) == MODLOADER_BEHAVIOUR_YES,
+        "A valid legacy x86 ASI without VCSML exports was not claimed by std.vcsasi.");
+    Require(file.behaviour == (0xA51A51A5ull | kModuleBehaviourMask),
+        "A legacy x86 ASI did not retain the original std.asi behaviour mask.");
     g_game_root = previous_root;
     DeleteFileA(legacy_path.c_str());
 }
@@ -357,8 +359,8 @@ void TestCleoModuleBehaviour() {
         return file;
     };
 
-    // A real x86 .cleo image without the VCS bridge ABI must not be reported
-    // as supported merely because its extension is recognized.
+    // An x86 .cleo PE image remains unsupported until a compatible x86
+    // CLEO runtime can execute it; the generic ASI worker is not a CLEO runtime.
     const std::string x86_fixture = CreatePeFixture(
         IMAGE_FILE_MACHINE_I386,
         sizeof(IMAGE_OPTIONAL_HEADER32),
@@ -4094,8 +4096,8 @@ int main(int argc, char** argv) {
         TestX86PeAcceptedByBridgeClassifier();
         std::cout << "[native module tests] TestX86BridgeExportDetection(argv[3]);" << std::endl;
         TestX86BridgeExportDetection(argv[3]);
-        std::cout << "[native module tests] TestGetBehaviourRejectsLegacyX86WithoutBridge();" << std::endl;
-        TestGetBehaviourRejectsLegacyX86WithoutBridge();
+        std::cout << "[native module tests] TestGetBehaviourAcceptsLegacyX86WithoutBridge();" << std::endl;
+        TestGetBehaviourAcceptsLegacyX86WithoutBridge();
         std::cout << "[native module tests] TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);" << std::endl;
         TestInstallAndUninstallX86BridgeModule(argv[3], argv[4], argv[5]);
         std::cout << "[native module tests] TestMalformedOptionalHeaderRejected();" << std::endl;

@@ -45,6 +45,9 @@ struct PluginInstance {
 std::map<uint64_t, PluginInstance> g_plugins;
 std::map<std::string, modloader_shdata_t> g_shared_data;
 std::mutex g_pipe_write_mutex;
+// Main worker responses must not be starved by plugin-created threads that
+// continuously issue host-service RPCs over the same duplex pipe.
+volatile LONG g_dispatch_response_pending = 0;
 std::mutex g_pipe_dispatch_mutex;
 std::condition_variable g_pipe_request_available;
 struct PendingHostServiceResponse {
@@ -307,16 +310,25 @@ std::string WideToAnsi(const wchar_t* value) {
     return result;
 }
 bool SendResponse(const MessageHeader& request, const void* payload, uint32_t size) {
-    std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
-    MessageHeader response{};
-    response.magic = kMagic;
-    response.major = kMajorVersion;
-    response.minor = kMinorVersion;
-    response.kind = MessageResponse;
-    response.header_size = sizeof(response);
-    response.payload_size = size;
-    response.request_id = request.request_id;
-    return WriteExact(&response, sizeof(response)) && (!size || WriteExact(payload, size));
+    // Publish response intent before taking the shared writer lock. Background
+    // plugin threads pause new host-service writes until this response is sent.
+    InterlockedExchange(&g_dispatch_response_pending, 1);
+    bool sent = false;
+    {
+        std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
+        MessageHeader response{};
+        response.magic = kMagic;
+        response.major = kMajorVersion;
+        response.minor = kMinorVersion;
+        response.kind = MessageResponse;
+        response.header_size = sizeof(response);
+        response.payload_size = size;
+        response.request_id = request.request_id;
+        sent = WriteExact(&response, sizeof(response)) &&
+            (!size || WriteExact(payload, size));
+    }
+    InterlockedExchange(&g_dispatch_response_pending, 0);
+    return sent;
 }
 uint32_t __cdecl WorkerInvokeHostService(
     uint32_t service_id, const void* input, uint32_t input_size,
@@ -366,10 +378,21 @@ uint32_t __cdecl WorkerInvokeHostService(
     }
 
     bool sent = false;
-    {
-        std::lock_guard<std::mutex> guard(g_pipe_write_mutex);
+    for (;;) {
+        if (InterlockedCompareExchange(&g_dispatch_response_pending, 0, 0) != 0) {
+            Sleep(1);
+            continue;
+        }
+        std::unique_lock<std::mutex> guard(g_pipe_write_mutex);
+        // Recheck after acquiring the lock: SendResponse may have announced
+        // priority while this thread was waiting for the writer mutex.
+        if (InterlockedCompareExchange(&g_dispatch_response_pending, 0, 0) != 0) {
+            guard.unlock();
+            continue;
+        }
         sent = WriteExact(&header, sizeof(header)) &&
             WriteExact(payload.data(), static_cast<DWORD>(payload.size()));
+        break;
     }
     if (!sent) {
         std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);

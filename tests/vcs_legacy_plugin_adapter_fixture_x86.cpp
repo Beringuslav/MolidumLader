@@ -157,18 +157,21 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
         return;
     }
     VCSML_EntityVector3 entity_position{};
-    if (!VCSML_LegacyEntityGetPosition(g_host_api, plugin_id,
-            kLegacyEntityProbeHandle, &entity_position) ||
-        entity_position.x != 321.25f || entity_position.y != -45.5f ||
-        entity_position.z != 6.75f)
-        return;
+    const uint32_t entity_api_succeeded =
+        VCSML_LegacyEntityGetPosition(g_host_api, plugin_id,
+            kLegacyEntityProbeHandle, &entity_position) &&
+        entity_position.x == 321.25f && entity_position.y == -45.5f &&
+        entity_position.z == 6.75f ? 1u : 0u;
 
-    char payload[sizeof(uint32_t) + MAX_PATH] = {};
+    char payload[2 * sizeof(uint32_t) + MAX_PATH] = {};
     const uint32_t event = 0xAABBCCDDu;
     const size_t path_size = std::strlen(module_path) + 1;
     if (path_size > MAX_PATH) return;
     std::memcpy(payload, &event, sizeof(event));
-    std::memcpy(payload + sizeof(event), module_path, path_size);
+    std::memcpy(payload + sizeof(event), &entity_api_succeeded,
+        sizeof(entity_api_succeeded));
+    std::memcpy(payload + sizeof(event) + sizeof(entity_api_succeeded),
+        module_path, path_size);
     AdapterHostServiceThreadCall call{};
     call.host_api = g_host_api;
     call.plugin_id = plugin_id;

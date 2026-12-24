@@ -42,8 +42,12 @@ struct LegacyAdapterLifecycleProbe {
     std::vector<uint64_t> cleaned_plugin_ids;
     std::vector<uint64_t> background_service_plugin_ids;
     std::vector<uint64_t> background_service_rejected_plugin_ids;
+    std::vector<uint64_t> entity_position_attempt_plugin_ids;
+    std::vector<uint32_t> entity_position_service_statuses;
     std::vector<uint64_t> entity_position_plugin_ids;
     std::vector<uint64_t> entity_position_handles;
+    std::vector<uint64_t> entity_position_api_success_plugin_ids;
+    std::vector<uint64_t> entity_position_api_failed_plugin_ids;
     std::vector<uint64_t> overlay_registered_plugin_ids;
     std::vector<uint64_t> overlay_unregistered_plugin_ids;
     std::vector<uint64_t> overlay_auto_cleaned_plugin_ids;
@@ -84,22 +88,30 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
 
     if (service_id == VCSML_LEGACY_HOST_SERVICE_ENTITY(
             vcsml_bridge::rpc::ServiceEntityGetPosition)) {
+        auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
+        if (!probe) return HostServiceStatusInvalidArgument;
+        auto record_status = [&](uint32_t status) {
+            std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->entity_position_attempt_plugin_ids.push_back(plugin_id);
+            probe->entity_position_service_statuses.push_back(status);
+            return status;
+        };
         if (!plugin_id || !input ||
             !vcsml_bridge::rpc::ValidateServiceArguments(
                 vcsml_bridge::rpc::ServiceEntityGetPosition, input, input_size))
-            return HostServiceStatusInvalidArgument;
+            return record_status(HostServiceStatusInvalidArgument);
         vcsml_bridge::rpc::ValueHeader argument{};
         std::memcpy(&argument, input, sizeof(argument));
         if (argument.field_id != 1 ||
             argument.value_type != vcsml_bridge::rpc::ValueUInt64 ||
             argument.value_size != sizeof(uint64_t))
-            return HostServiceStatusInvalidArgument;
+            return record_status(HostServiceStatusInvalidArgument);
         uint64_t handle = 0;
         std::memcpy(&handle,
             static_cast<const unsigned char*>(input) + sizeof(argument),
             sizeof(handle));
         if (handle != kLegacyEntityProbeHandle)
-            return HostServiceStatusFailed;
+            return record_status(HostServiceStatusFailed);
         const float values[3] = {321.25f, -45.5f, 6.75f};
         unsigned char encoded[
             3 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float))] = {};
@@ -119,15 +131,16 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         append_value(3, values[2]);
         if (*inout_output_size < encoded_size) {
             *inout_output_size = encoded_size;
-            return HostServiceStatusBufferTooSmall;
+            return record_status(HostServiceStatusBufferTooSmall);
         }
-        if (!output) return HostServiceStatusInvalidArgument;
+        if (!output) return record_status(HostServiceStatusInvalidArgument);
         std::memcpy(output, encoded, encoded_size);
         *inout_output_size = encoded_size;
-        auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
-        if (!probe) return HostServiceStatusInvalidArgument;
         {
             std::lock_guard<std::mutex> guard(probe->mutex);
+            probe->entity_position_attempt_plugin_ids.push_back(plugin_id);
+            probe->entity_position_service_statuses.push_back(
+                HostServiceStatusSuccess);
             probe->entity_position_plugin_ids.push_back(plugin_id);
             probe->entity_position_handles.push_back(handle);
         }
@@ -243,14 +256,20 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
         std::memcpy(&event, input, sizeof(event));
         uint32_t result = 0;
         if (event == kAdapterPluginLoadEvent) {
-            if (input_size <= sizeof(event) ||
+            if (input_size <= sizeof(event) + sizeof(uint32_t) ||
                 static_cast<const char*>(input)[input_size - 1] != '\0')
                 return HostServiceStatusInvalidArgument;
-            const char* module_path =
-                reinterpret_cast<const char*>(input) + sizeof(event);
+            uint32_t entity_api_succeeded = 0;
+            std::memcpy(&entity_api_succeeded,
+                static_cast<const unsigned char*>(input) + sizeof(event),
+                sizeof(entity_api_succeeded));
+            if (entity_api_succeeded > 1)
+                return HostServiceStatusInvalidArgument;
+            const char* module_path = reinterpret_cast<const char*>(input) +
+                sizeof(event) + sizeof(entity_api_succeeded);
             if (!module_path[0] ||
                 std::memchr(module_path, '\0',
-                    input_size - sizeof(event) - 1) != nullptr)
+                    input_size - sizeof(event) - sizeof(entity_api_succeeded) - 1) != nullptr)
                 return HostServiceStatusInvalidArgument;
             result = 0x0F0E0D0Cu;
             auto* probe = static_cast<LegacyAdapterLifecycleProbe*>(context);
@@ -258,6 +277,10 @@ uint32_t __cdecl LegacyHostServiceProbe(uint64_t plugin_id, uint32_t service_id,
             std::lock_guard<std::mutex> guard(probe->mutex);
             probe->loaded_plugin_ids.push_back(plugin_id);
             probe->loaded_module_paths.emplace_back(module_path);
+            if (entity_api_succeeded)
+                probe->entity_position_api_success_plugin_ids.push_back(plugin_id);
+            else
+                probe->entity_position_api_failed_plugin_ids.push_back(plugin_id);
         } else if (event == kAdapterPluginUnloadEvent) {
             if (input_size != sizeof(event) + sizeof(uint32_t))
                 return HostServiceStatusInvalidArgument;
@@ -737,9 +760,18 @@ int main(int argc, char** argv) {
             "background plugin-scoped service calls were not isolated by plugin ID") && okay;
         okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 3,
             "legacy worker did not notify the host after each plugin unload") && okay;
+        okay = Check(g_adapter_lifecycle_probe.entity_position_attempt_plugin_ids.size() == 3 &&
+                g_adapter_lifecycle_probe.entity_position_service_statuses.size() == 3,
+            "legacy x86 adapter entity-position calls did not reach the host service handler") && okay;
         okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 3 &&
                 g_adapter_lifecycle_probe.entity_position_handles.size() == 3,
-            "legacy x86 adapter did not complete all plugin-scoped entity-position RPC calls") && okay;
+            "legacy x86 adapter host service did not accept all entity-position requests") && okay;
+        okay = Check(g_adapter_lifecycle_probe.entity_position_api_success_plugin_ids.size() == 3 &&
+                g_adapter_lifecycle_probe.entity_position_api_failed_plugin_ids.empty(),
+            "legacy x86 entity API failed to decode the host's typed position response") && okay;
+        for (uint32_t status : g_adapter_lifecycle_probe.entity_position_service_statuses)
+            okay = Check(status == HostServiceStatusSuccess,
+                "legacy entity-position host service returned a non-success status") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool found_entity_read = false;
             for (uint64_t entity_id :

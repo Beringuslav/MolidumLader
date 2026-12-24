@@ -5567,6 +5567,8 @@ bool ReadEntityTransformOnGameThread(void* context) {
     return true;
 }
 
+constexpr DWORD kBridgeServiceDispatchTimeoutMs = 25000;
+
 bool InvokeEntityReadOnGameThread(
     modloader::vcs_x64::EngineDispatcher::TaskCallback callback,
     void* context, uint32_t& status) {
@@ -5574,10 +5576,68 @@ bool InvokeEntityReadOnGameThread(
         status = vcsml_bridge::rpc::StatusUnsupportedFeature;
         return false;
     }
-    if (!g_engine_dispatcher.Invoke(callback, context)) {
+    if (!g_engine_dispatcher.Invoke(
+            callback, context, kBridgeServiceDispatchTimeoutMs)) {
         status = vcsml_bridge::rpc::StatusTimeout;
         return false;
     }
+    return true;
+}
+
+struct MemoryWriteDispatchContext {
+    uint64_t address = 0;
+    uint32_t size = 0;
+    const void* contents = nullptr;
+    bool succeeded = false;
+    uint32_t status = vcsml_bridge::rpc::StatusSuccess;
+};
+
+bool WriteMemoryOnGameThread(void* context) {
+    auto* request = static_cast<MemoryWriteDispatchContext*>(context);
+    if (!request || !IsCommittedMemoryRange(
+            request->address, request->size, true)) {
+        if (request) request->status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+
+    void* destination = reinterpret_cast<void*>(
+        static_cast<std::uintptr_t>(request->address));
+    DWORD old_protection = 0;
+    if (!VirtualProtect(destination, request->size,
+            PAGE_EXECUTE_READWRITE, &old_protection)) {
+        request->status = vcsml_bridge::rpc::StatusAccessDenied;
+        return true;
+    }
+    std::memcpy(destination, request->contents, request->size);
+    FlushInstructionCache(GetCurrentProcess(), destination, request->size);
+    DWORD ignored_protection = 0;
+    if (!VirtualProtect(destination, request->size,
+            old_protection, &ignored_protection)) {
+        request->status = vcsml_bridge::rpc::StatusHostFailure;
+        return true;
+    }
+
+    request->succeeded = true;
+    request->status = vcsml_bridge::rpc::StatusSuccess;
+    return true;
+}
+
+bool InvokeMemoryWriteOnGameThread(
+    MemoryWriteDispatchContext& request, uint32_t& status) {
+    if (g_engine_dispatcher.OwnerThreadId() == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return false;
+    }
+    if (!g_engine_dispatcher.Invoke(&WriteMemoryOnGameThread,
+            &request, kBridgeServiceDispatchTimeoutMs)) {
+        status = vcsml_bridge::rpc::StatusTimeout;
+        return false;
+    }
+    if (!request.succeeded) {
+        status = request.status;
+        return false;
+    }
+    status = vcsml_bridge::rpc::StatusSuccess;
     return true;
 }
 
@@ -6263,20 +6323,12 @@ bool BridgeRpcServiceWriteProcessMemory(
         status = vcsml_bridge::rpc::StatusOutOfRange;
         return true;
     }
-    void* destination = reinterpret_cast<void*>(
-        static_cast<std::uintptr_t>(address));
-    DWORD old_protection = 0;
-    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
-        status = vcsml_bridge::rpc::StatusAccessDenied;
+    MemoryWriteDispatchContext dispatch{};
+    dispatch.address = address;
+    dispatch.size = size;
+    dispatch.contents = contents;
+    if (!InvokeMemoryWriteOnGameThread(dispatch, status))
         return true;
-    }
-    std::memcpy(destination, contents, size);
-    FlushInstructionCache(GetCurrentProcess(), destination, size);
-    DWORD ignored_protection = 0;
-    if (!VirtualProtect(destination, size, old_protection, &ignored_protection)) {
-        status = vcsml_bridge::rpc::StatusHostFailure;
-        return true;
-    }
     if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
             &size, sizeof(size), result)) {
         status = vcsml_bridge::rpc::StatusOutOfRange;
@@ -6349,20 +6401,12 @@ bool BridgeRpcServiceWriteMainMemory(
         status = vcsml_bridge::rpc::StatusOutOfRange;
         return true;
     }
-    void* destination = reinterpret_cast<void*>(
-        static_cast<std::uintptr_t>(address));
-    DWORD old_protection = 0;
-    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
-        status = vcsml_bridge::rpc::StatusAccessDenied;
+    MemoryWriteDispatchContext dispatch{};
+    dispatch.address = address;
+    dispatch.size = size;
+    dispatch.contents = contents;
+    if (!InvokeMemoryWriteOnGameThread(dispatch, status))
         return true;
-    }
-    std::memcpy(destination, contents, size);
-    FlushInstructionCache(GetCurrentProcess(), destination, size);
-    DWORD ignored_protection = 0;
-    if (!VirtualProtect(destination, size, old_protection, &ignored_protection)) {
-        status = vcsml_bridge::rpc::StatusHostFailure;
-        return true;
-    }
     if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
             &size, sizeof(size), result)) {
         status = vcsml_bridge::rpc::StatusOutOfRange;
@@ -6453,24 +6497,13 @@ bool BridgeRpcServiceWriteModuleMemory(
         status = vcsml_bridge::rpc::StatusOutOfRange;
         return true;
     }
-    void* destination = reinterpret_cast<void*>(
-        static_cast<std::uintptr_t>(address));
-    DWORD old_protection = 0;
-    if (!VirtualProtect(destination, size, PAGE_EXECUTE_READWRITE, &old_protection)) {
-        FreeLibrary(pinned_module);
-        status = vcsml_bridge::rpc::StatusAccessDenied;
-        return true;
-    }
-    std::memcpy(destination, contents, size);
-    FlushInstructionCache(GetCurrentProcess(), destination, size);
-    DWORD ignored_protection = 0;
-    const bool restored = VirtualProtect(destination, size,
-        old_protection, &ignored_protection) != FALSE;
+    MemoryWriteDispatchContext dispatch{};
+    dispatch.address = address;
+    dispatch.size = size;
+    dispatch.contents = contents;
+    const bool write_ok = InvokeMemoryWriteOnGameThread(dispatch, status);
     FreeLibrary(pinned_module);
-    if (!restored) {
-        status = vcsml_bridge::rpc::StatusHostFailure;
-        return true;
-    }
+    if (!write_ok) return true;
     if (!AppendBridgeTypedValue(1, vcsml_bridge::rpc::ValueUInt32,
             &size, sizeof(size), result)) {
         status = vcsml_bridge::rpc::StatusOutOfRange;

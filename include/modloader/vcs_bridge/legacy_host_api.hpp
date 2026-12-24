@@ -36,34 +36,6 @@ typedef struct VCSML_LegacyHostAPI {
     VCSML_LegacyInvokeHostServiceForPluginFn invoke_service_for_plugin;
 } VCSML_LegacyHostAPI;
 
-static inline uint32_t VCSML_LegacyScmExecute(
-    const VCSML_LegacyHostAPI* api,
-    const VCSML_LegacyScmCommandRequest* request) {
-    if (!api || api->magic != VCSML_LEGACY_HOST_API_MAGIC ||
-        api->struct_size < offsetof(VCSML_LegacyHostAPI, invoke_service) +
-            sizeof(api->invoke_service) ||
-        !api->invoke_service || !request)
-        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
-    uint32_t output_size = 0;
-    return api->invoke_service(
-        VCSML_LEGACY_HOST_SERVICE_SCM(VCSML_LEGACY_SCM_SERVICE_EXECUTE),
-        request, static_cast<uint32_t>(sizeof(*request)), nullptr, &output_size);
-}
-
-static inline uint32_t VCSML_LegacyScmExecuteForPlugin(
-    const VCSML_LegacyHostAPI* api, uint64_t plugin_id,
-    const VCSML_LegacyScmCommandRequest* request) {
-    if (!api || api->magic != VCSML_LEGACY_HOST_API_MAGIC ||
-        api->struct_size < offsetof(VCSML_LegacyHostAPI, invoke_service_for_plugin) +
-            sizeof(api->invoke_service_for_plugin) ||
-        !api->invoke_service_for_plugin || !plugin_id || !request)
-        return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
-    uint32_t output_size = 0;
-    return api->invoke_service_for_plugin(
-        plugin_id, VCSML_LEGACY_HOST_SERVICE_SCM(VCSML_LEGACY_SCM_SERVICE_EXECUTE),
-        request, static_cast<uint32_t>(sizeof(*request)), nullptr, &output_size);
-}
-
 
 typedef uint32_t (__cdecl *VCSML_LegacyHostServiceHandler)(
     uint64_t plugin_id, uint32_t service_id, const void* input,

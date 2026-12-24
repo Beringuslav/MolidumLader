@@ -31,7 +31,8 @@ const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture";
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader || !data->loader->gamepath ||
         !data->loader->CreateSharedData ||
-        !data->loader->has_game_started || !data->loader->has_game_loaded) return 1;
+        data->loader->has_game_started > 1 ||
+        data->loader->has_game_loaded > 1) return 1;
 
     const auto* host_api = reinterpret_cast<const VCSML_LegacyHostAPI*>(
         data->loader->_rsvc);

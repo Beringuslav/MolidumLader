@@ -961,6 +961,53 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
             break;
         }
 
+        case vcsml_bridge::rpc::ServiceEntityGetPosition: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint64_t handle = 0;
+            if (!using_rpc_v2 ||
+                !GetTypedServiceArguments(request.type, payload, 1,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 1, 1, handle) ||
+                (handle != 0x1122334455667788ull &&
+                    handle != 0x8877665544332211ull))
+                return false;
+            const float position[3] = {12.5f, -34.25f, 56.75f};
+            for (uint32_t i = 0; i < 3; ++i) {
+                if (!AppendTypedServiceValue(i + 1,
+                        vcsml_bridge::rpc::ValueFloat32,
+                        &position[i], sizeof(position[i]), response))
+                    return false;
+            }
+            break;
+        }
+
+        case vcsml_bridge::rpc::ServiceEntityGetTransform: {
+            const unsigned char* arguments = nullptr;
+            uint32_t argument_size = 0;
+            uint64_t handle = 0;
+            if (!using_rpc_v2 ||
+                !GetTypedServiceArguments(request.type, payload, 1,
+                    arguments, argument_size) ||
+                !ReadTypedServiceUInt64(arguments, argument_size, 1, 1, handle) ||
+                (handle != 0x1122334455667788ull &&
+                    handle != 0x8877665544332211ull))
+                return false;
+            const float transform[12] = {
+                1.0f, 0.0f, 0.0f,
+                0.0f, 1.0f, 0.0f,
+                0.0f, 0.0f, 1.0f,
+                12.5f, -34.25f, 56.75f
+            };
+            for (uint32_t i = 0; i < 12; ++i) {
+                if (!AppendTypedServiceValue(i + 1,
+                        vcsml_bridge::rpc::ValueFloat32,
+                        &transform[i], sizeof(transform[i]), response))
+                    return false;
+            }
+            break;
+        }
+
         case vcsml_bridge::rpc::ServiceOverlayRegister: {
             const unsigned char* arguments = nullptr;
             uint32_t argument_size = 0;

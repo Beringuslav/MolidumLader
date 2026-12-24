@@ -1792,8 +1792,27 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
                 entity_kind != entities[i].kind ||
                 entity_model_index < 0)
                 return 166;
+
+            VCSML_EntityVector3 entity_position{};
+            if (!VCSML_EntityGetPosition(g_host, entities[i].handle,
+                    &entity_position) ||
+                entity_position.x != 12.5f ||
+                entity_position.y != -34.25f ||
+                entity_position.z != 56.75f)
+                return 167;
+
+            VCSML_EntityTransform entity_transform{};
+            if (!VCSML_EntityGetTransform(g_host, entities[i].handle,
+                    &entity_transform) ||
+                entity_transform.basis_right.x != 1.0f ||
+                entity_transform.basis_up.y != 1.0f ||
+                entity_transform.basis_at.z != 1.0f ||
+                entity_transform.position.x != 12.5f ||
+                entity_transform.position.y != -34.25f ||
+                entity_transform.position.z != 56.75f)
+                return 168;
         }
-        g_host->log("bridge sample completed x86 entity enumeration and generation-handle query RPC cycle");
+        g_host->log("bridge sample completed x86 entity enumeration, basic-info, position and transform RPC cycles");
     }
 
     g_host->log("bridge ABI sample read game files and accessed the x64 main image");

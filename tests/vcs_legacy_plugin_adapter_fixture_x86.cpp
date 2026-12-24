@@ -176,7 +176,8 @@ VCSML_LegacyAdapterPluginLoad(uint64_t plugin_id, const char* module_path) {
     call.host_api = g_host_api;
     call.plugin_id = plugin_id;
     call.input = payload;
-    call.input_size = static_cast<uint32_t>(sizeof(event) + path_size);
+    call.input_size = static_cast<uint32_t>(
+        sizeof(event) + sizeof(entity_api_succeeded) + path_size);
     HANDLE thread = CreateThread(nullptr, 0,
         &InvokeAdapterHostServiceThread, &call, 0, nullptr);
     if (!thread) return;

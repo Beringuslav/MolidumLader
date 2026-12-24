@@ -44,6 +44,8 @@ struct RemoteHookCapture {
     uint64_t hook_token = 0;
     bool attempt_self_remove = false;
     bool self_remove_succeeded = true;
+    HANDLE callback_entered = nullptr;
+    HANDLE callback_release = nullptr;
 };
 
 void __cdecl CaptureRemoteHook(
@@ -62,6 +64,31 @@ void __cdecl CaptureRemoteHook(
         capture->self_remove_succeeded =
             capture->manager->Remove(hook_id, hook_token, capture);
     }
+    if (capture->callback_entered && capture->callback_release) {
+        SetEvent(capture->callback_entered);
+        WaitForSingleObject(capture->callback_release, 5000);
+    }
+}
+
+DWORD WINAPI ExternalGetTickCountStub() {
+    return 0x13572468u;
+}
+
+DWORD WINAPI InvokeImportedGetTickCount(LPVOID) {
+    return GetTickCount();
+}
+
+struct RemoteHookRemoveAttempt {
+    modloader::vcs_x64::RemoteHookManager* manager = nullptr;
+    RemoteHookCapture* capture = nullptr;
+    volatile LONG result = -1;
+};
+
+DWORD WINAPI RemoveRemoteHookThread(LPVOID parameter) {
+    auto* attempt = static_cast<RemoteHookRemoveAttempt*>(parameter);
+    const bool removed = attempt->manager->Remove(31, 505, attempt->capture);
+    InterlockedExchange(&attempt->result, removed ? 1 : 0);
+    return 0;
 }
 
 void TestRemoteGetTickCountHook() {
@@ -76,6 +103,26 @@ void TestRemoteGetTickCountHook() {
             11, 101, 12, 202, vcsml_bridge::rpc::HookPolicyBefore,
             &before, &CaptureRemoteHook),
         "Could not install the GetTickCount before-hook.");
+
+    std::vector<vcsml_iat::Patch> external_patches;
+    const bool external_applied = vcsml_iat::Apply(target, "KERNEL32.dll",
+        "GetTickCount", reinterpret_cast<ULONG_PTR>(&ExternalGetTickCountStub),
+        external_patches);
+    if (!external_applied || external_patches.empty()) {
+        vcsml_iat::Restore(external_patches);
+        Require(false, "Could not install a synthetic external IAT hook for conflict testing.");
+    }
+    const std::vector<vcsml_iat::Patch> external_patch_snapshot = external_patches;
+    RemoteHookCapture external_conflict{};
+    Require(!manager.Install(target, "KERNEL32.dll", "GetTickCount",
+            13, 103, 14, 204, vcsml_bridge::rpc::HookPolicyBefore,
+            &external_conflict, &CaptureRemoteHook),
+        "Remote hook manager accepted a subscriber after an external hook replaced its IAT slot.");
+    vcsml_iat::Restore(external_patches);
+    for (const vcsml_iat::Patch& patch : external_patch_snapshot) {
+        if (!patch.slot || *patch.slot != patch.original)
+            ExitProcess(1);
+    }
 
     RemoteHookCapture duplicate{};
     Require(manager.Install(target, "KERNEL32.dll", "GetTickCount",
@@ -129,6 +176,64 @@ void TestRemoteGetTickCountHook() {
     (void)GetTickCount();
     Require(after.after_calls == after_removed,
         "An after-hook callback ran after RemoveAll restored the IAT.");
+
+    RemoteHookCapture concurrent{};
+    concurrent.callback_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    concurrent.callback_release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    Require(concurrent.callback_entered && concurrent.callback_release,
+        "Could not create concurrent hook-removal test events.");
+    Require(manager.Install(target, "kernel32.dll", "GetTickCount",
+            31, 505, 32, 606, vcsml_bridge::rpc::HookPolicyAfter,
+            &concurrent, &CaptureRemoteHook),
+        "Could not install the concurrent hook-removal fixture.");
+
+    HANDLE call_thread = CreateThread(nullptr, 0,
+        &InvokeImportedGetTickCount, nullptr, 0, nullptr);
+    if (!call_thread) ExitProcess(1);
+    if (WaitForSingleObject(concurrent.callback_entered, 5000) != WAIT_OBJECT_0) {
+        SetEvent(concurrent.callback_release);
+        WaitForSingleObject(call_thread, 5000);
+        manager.Remove(31, 505, &concurrent);
+        CloseHandle(call_thread);
+        CloseHandle(concurrent.callback_entered);
+        CloseHandle(concurrent.callback_release);
+        Require(false, "Concurrent hook-removal callback did not enter.");
+    }
+
+    RemoteHookRemoveAttempt first_remove{&manager, &concurrent, -1};
+    RemoteHookRemoveAttempt second_remove{&manager, &concurrent, -1};
+    HANDLE first_remove_thread = CreateThread(nullptr, 0,
+        &RemoveRemoteHookThread, &first_remove, 0, nullptr);
+    if (!first_remove_thread) ExitProcess(1);
+    Sleep(50);
+    HANDLE second_remove_thread = CreateThread(nullptr, 0,
+        &RemoveRemoteHookThread, &second_remove, 0, nullptr);
+    if (!second_remove_thread) ExitProcess(1);
+
+    SetEvent(concurrent.callback_release);
+    HANDLE concurrent_threads[] = {
+        call_thread, first_remove_thread, second_remove_thread};
+    if (WaitForMultipleObjects(3, concurrent_threads, TRUE, 5000) != WAIT_OBJECT_0)
+        ExitProcess(1);
+
+    const LONG first_result =
+        InterlockedCompareExchange(&first_remove.result, 0, 0);
+    const LONG second_result =
+        InterlockedCompareExchange(&second_remove.result, 0, 0);
+    CloseHandle(call_thread);
+    CloseHandle(first_remove_thread);
+    CloseHandle(second_remove_thread);
+    CloseHandle(concurrent.callback_entered);
+    CloseHandle(concurrent.callback_release);
+
+    Require((first_result == 1) != (second_result == 1),
+        "Concurrent Remove calls did not produce exactly one successful unregister.");
+    Require(manager.ActiveCount() == 0,
+        "Concurrent hook removal left an active remote subscriber.");
+    const LONG concurrent_removed = concurrent.after_calls;
+    (void)GetTickCount();
+    Require(concurrent.after_calls == concurrent_removed,
+        "A callback ran after concurrent removal completed.");
 }
 #endif
 

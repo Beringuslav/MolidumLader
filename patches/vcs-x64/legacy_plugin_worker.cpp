@@ -26,21 +26,40 @@ std::mutex g_host_services_mutex;
 bool HandleWorkerHostServiceRequest(
     HANDLE pipe, const MessageHeader& header,
     const std::vector<unsigned char>& payload) {
-    if (header.kind != MessageRequest || payload.size() < sizeof(RequestPayload))
+    std::fprintf(stderr,
+        "legacy host received nested IPC request kind=%u id=%llu payload=%zu.\\n",
+        header.kind, static_cast<unsigned long long>(header.request_id), payload.size());
+    if (header.kind != MessageRequest || payload.size() < sizeof(RequestPayload)) {
+        std::fprintf(stderr, "legacy host rejected nested request envelope.\\n");
         return false;
+    }
     RequestPayload request{};
     std::memcpy(&request, payload.data(), sizeof(request));
     if (!ValidateRequest(request, static_cast<uint32_t>(payload.size())) ||
-        request.operation != OperationInvokeHostService)
+        request.operation != OperationInvokeHostService) {
+        std::fprintf(stderr,
+            "legacy host rejected nested request payload (operation=%u plugin=%llu file=%u trailing=%u).\\n",
+            request.operation, static_cast<unsigned long long>(request.plugin_id),
+            request.file_record_size, request.trailing_data_size);
         return false;
+    }
 
     const unsigned char* trailing = payload.data() + sizeof(RequestPayload);
     HostServiceRequest service{};
     std::memcpy(&service, trailing, sizeof(service));
     if (service.service_id == 0 || service.reserved != 0 ||
         service.input_size != request.trailing_data_size - sizeof(service) ||
-        service.output_capacity > kMaxPayloadBytes - sizeof(HostServiceResponse))
+        service.output_capacity > kMaxPayloadBytes - sizeof(HostServiceResponse)) {
+        std::fprintf(stderr,
+            "legacy host rejected service payload (service=%u input=%u trailing=%u output=%u reserved=%u).\\n",
+            service.service_id, service.input_size, request.trailing_data_size,
+            service.output_capacity, service.reserved);
         return false;
+    }
+    std::fprintf(stderr,
+        "legacy host dispatching nested service=%u plugin=%llu input=%u output_capacity=%u.\\n",
+        service.service_id, static_cast<unsigned long long>(request.plugin_id),
+        service.input_size, service.output_capacity);
 
     HostServiceEntry entry{};
     {
@@ -91,10 +110,21 @@ bool HandleWorkerHostServiceRequest(
     response.header_size = sizeof(response);
     response.payload_size = sizeof(result) + static_cast<uint32_t>(output.size());
     response.request_id = header.request_id;
-    return WriteExactHandle(pipe, &response, sizeof(response)) &&
-        WriteExactHandle(pipe, &result, sizeof(result)) &&
+    const bool header_written =
+        WriteExactHandle(pipe, &response, sizeof(response));
+    const bool result_written = header_written &&
+        WriteExactHandle(pipe, &result, sizeof(result));
+    const bool output_written = result_written &&
         (output.empty() || WriteExactHandle(pipe, output.data(),
             static_cast<DWORD>(output.size())));
+    std::fprintf(stderr,
+        "legacy host service reply id=%llu status=%u output=%u handler=%u writes=%u/%u/%u error=%lu.\\n",
+        static_cast<unsigned long long>(header.request_id), result.status,
+        result.output_size, entry.handler ? 1u : 0u,
+        header_written ? 1u : 0u, result_written ? 1u : 0u,
+        output_written ? 1u : 0u,
+        output_written ? 0ul : static_cast<unsigned long>(GetLastError()));
+    return header_written && result_written && output_written;
 }
 
 std::string FullPath(const std::string& path) {
@@ -509,8 +539,10 @@ private:
                     return false;
                 }
                 if (!HandleWorkerHostServiceRequest(pipe_, reply, nested_request)) {
-                    std::fprintf(stderr, "legacy worker IPC nested host-service request failed (request=%llu).\\n",
-                        static_cast<unsigned long long>(reply.request_id));
+                    std::fprintf(stderr,
+                        "legacy worker IPC nested host-service request failed (request=%llu, error=%lu).\\n",
+                        static_cast<unsigned long long>(reply.request_id),
+                        static_cast<unsigned long>(GetLastError()));
                     return false;
                 }
                 if (debug_message_count <= 12)

@@ -65,6 +65,7 @@ struct IncomingPipeRequest {
 std::map<uint64_t, std::shared_ptr<PendingHostServiceResponse>> g_pending_host_responses;
 std::deque<IncomingPipeRequest> g_incoming_pipe_requests;
 bool g_pipe_reader_stopped = false;
+volatile LONG g_pipe_reader_stop_requested = 0;
 HANDLE g_pipe_reader_thread = nullptr;
 // Host-service identity is callback-thread scoped. A process-wide ID could
 // misattribute an adapter call from a plugin-created thread to another plugin.
@@ -106,6 +107,10 @@ bool ReadExact(void* data, DWORD size) {
     const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
+        if (InterlockedCompareExchange(&g_pipe_reader_stop_requested, 0, 0) != 0) {
+            SetLastError(ERROR_OPERATION_ABORTED);
+            return false;
+        }
         DWORD available = 0;
         if (!PeekNamedPipe(g_pipe, nullptr, 0, nullptr, &available, nullptr))
             return false;
@@ -143,6 +148,10 @@ bool WriteExact(const void* data, DWORD size) {
     const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
+        if (InterlockedCompareExchange(&g_pipe_reader_stop_requested, 0, 0) != 0) {
+            SetLastError(ERROR_OPERATION_ABORTED);
+            return false;
+        }
         DWORD written = 0;
         if (!WriteFile(g_pipe, in + total, size - total, &written, nullptr)) {
             const DWORD error = GetLastError();
@@ -203,8 +212,9 @@ DWORD WINAPI PipeReaderThread(void*) {
         IncomingPipeRequest message{};
         if (!ReadExact(&message.header, sizeof(message.header))) {
             reader_error = GetLastError();
-            WorkerLog("IPC reader could not read a message header (error=%lu).",
-                reader_error);
+            if (InterlockedCompareExchange(&g_pipe_reader_stop_requested, 0, 0) == 0)
+                WorkerLog("IPC reader could not read a message header (error=%lu).",
+                    reader_error);
             break;
         }
         if (!ValidateHeader(message.header) ||
@@ -220,9 +230,10 @@ DWORD WINAPI PipeReaderThread(void*) {
         if (!message.payload.empty() &&
             !ReadExact(message.payload.data(), message.header.payload_size)) {
             reader_error = GetLastError();
-            WorkerLog("IPC reader could not read payload (request=%llu size=%u error=%lu).",
-                static_cast<unsigned long long>(message.header.request_id),
-                message.header.payload_size, reader_error);
+            if (InterlockedCompareExchange(&g_pipe_reader_stop_requested, 0, 0) == 0)
+                WorkerLog("IPC reader could not read payload (request=%llu size=%u error=%lu).",
+                    static_cast<unsigned long long>(message.header.request_id),
+                    message.header.payload_size, reader_error);
             break;
         }
 
@@ -993,6 +1004,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     {
         std::lock_guard<std::mutex> guard(g_pipe_dispatch_mutex);
         g_pipe_reader_stopped = false;
+        InterlockedExchange(&g_pipe_reader_stop_requested, 0);
         g_incoming_pipe_requests.clear();
         g_pending_host_responses.clear();
     }
@@ -1093,8 +1105,18 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     UnloadAllPlugins();
     UnloadLegacyAdapters();
     if (g_pipe_reader_thread) {
+        // Stop the reader cooperatively before cancelling synchronous I/O.
+        // ReadExact/WriteExact observe this flag between nonblocking pipe polls,
+        // so the thread must exit before its shared pipe/log state is released.
+        InterlockedExchange(&g_pipe_reader_stop_requested, 1);
         CancelSynchronousIo(g_pipe_reader_thread);
-        WaitForSingleObject(g_pipe_reader_thread, 5000);
+        const DWORD reader_wait = WaitForSingleObject(g_pipe_reader_thread, 5000);
+        if (reader_wait != WAIT_OBJECT_0) {
+            WorkerLog("IPC reader did not terminate after cancellation (wait=0x%08lX); terminating the isolated worker without releasing shared state.",
+                static_cast<unsigned long>(reader_wait));
+            TerminateProcess(GetCurrentProcess(), ERROR_TIMEOUT);
+            return static_cast<int>(ERROR_TIMEOUT);
+        }
         CloseHandle(g_pipe_reader_thread);
         g_pipe_reader_thread = nullptr;
     }

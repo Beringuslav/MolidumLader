@@ -78,24 +78,33 @@ void TestRemoteGetTickCountHook() {
         "Could not install the GetTickCount before-hook.");
 
     RemoteHookCapture duplicate{};
-    Require(!manager.Install(target, "KERNEL32.dll", "GetTickCount",
+    Require(manager.Install(target, "KERNEL32.dll", "GetTickCount",
             13, 103, 14, 204, vcsml_bridge::rpc::HookPolicyBefore,
             &duplicate, &CaptureRemoteHook),
-        "A second active hook for the same IAT import was not rejected.");
-    Require(manager.ActiveCount() == 1,
-        "Rejecting a duplicate IAT hook changed the active hook count.");
+        "A second plugin could not subscribe to the same IAT import.");
+    Require(manager.ActiveCount() == 2,
+        "The shared IAT hook did not retain both active subscribers.");
 
     (void)GetTickCount();
-    Require(before.before_calls == 1 && before.after_calls == 0,
-        "Before-hook callback was not invoked exactly once.");
+    Require(before.before_calls == 1 && before.after_calls == 0 &&
+            duplicate.before_calls == 1 && duplicate.after_calls == 0,
+        "The shared IAT thunk did not notify both before-hook subscribers.");
     Require(!before.self_remove_succeeded,
         "A hook must not synchronously unregister itself from its callback.");
     Require(manager.Remove(11, 101, &before),
-        "Could not remove the GetTickCount before-hook.");
+        "Could not remove the first GetTickCount before-hook subscriber.");
     const LONG before_removed = before.before_calls;
+    const LONG duplicate_before_removed = duplicate.before_calls;
     (void)GetTickCount();
-    Require(before.before_calls == before_removed,
-        "Before-hook callback ran after the IAT was restored.");
+    Require(before.before_calls == before_removed &&
+            duplicate.before_calls == duplicate_before_removed + 1,
+        "Removing one subscriber disrupted or retained the wrong hook callback.");
+    Require(manager.Remove(13, 103, &duplicate),
+        "Could not remove the second GetTickCount before-hook subscriber.");
+    const LONG duplicate_removed = duplicate.before_calls;
+    (void)GetTickCount();
+    Require(duplicate.before_calls == duplicate_removed,
+        "The shared IAT hook remained active after its final subscriber was removed.");
 
     RemoteHookCapture after{};
     after.manager = &manager;

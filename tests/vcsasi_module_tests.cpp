@@ -3986,18 +3986,26 @@ struct RemoteHookManagerProbe {
     volatile LONG calls = 0;
     volatile LONG last_phase = 0;
     volatile LONG last_result = 0;
+    volatile LONG last_signature_id = 0;
+    volatile LONG last_argument_count = 0;
 };
 
 void __cdecl TestRemoteHookManagerCallback(
     void* context, uint32_t callback_id, uint64_t callback_token,
-    uint16_t policy, uint32_t phase, uint32_t original_result) {
+    uint16_t policy,
+    const modloader::vcs_x64::HookCallbackEvent* event) {
     auto* probe = static_cast<RemoteHookManagerProbe*>(context);
-    if (!probe || callback_id != 0xD4D4u || callback_token != 0xD4D4000000000001ull ||
+    if (!probe || !event ||
+        callback_id != 0xD4D4u || callback_token != 0xD4D4000000000001ull ||
         policy != vcsml_bridge::rpc::HookPolicyAfter ||
-        phase != vcsml_bridge::rpc::HookCallbackPhaseAfter)
+        event->phase != vcsml_bridge::rpc::HookCallbackPhaseAfter)
         return;
-    InterlockedExchange(&probe->last_phase, static_cast<LONG>(phase));
-    InterlockedExchange(&probe->last_result, static_cast<LONG>(original_result));
+    InterlockedExchange(&probe->last_phase, static_cast<LONG>(event->phase));
+    InterlockedExchange(&probe->last_result, static_cast<LONG>(event->original_result));
+    InterlockedExchange(&probe->last_signature_id,
+        static_cast<LONG>(event->signature_id));
+    InterlockedExchange(&probe->last_argument_count,
+        static_cast<LONG>(event->argument_count));
     InterlockedIncrement(&probe->calls);
 }
 
@@ -4011,7 +4019,8 @@ void TestProductionRemoteHookManagerIatLifecycle() {
 
     Require(manager.Install(GetModuleHandleA(nullptr), "kernel32.dll",
             "GetTickCount", hook_id, hook_token, callback_id,
-            callback_token, vcsml_bridge::rpc::HookPolicyAfter,
+            callback_token, vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs,
+            vcsml_bridge::rpc::HookPolicyAfter,
             &probe, &TestRemoteHookManagerCallback),
         "The production remote-hook manager could not install an IAT hook in the test executable.");
     Require(manager.ActiveCount() == 1 &&
@@ -4026,6 +4035,10 @@ void TestProductionRemoteHookManagerIatLifecycle() {
             InterlockedCompareExchange(&probe.last_phase, 0, 0) ==
                 vcsml_bridge::rpc::HookCallbackPhaseAfter,
         "The production IAT thunk did not preserve the original result and after-phase metadata.");
+    Require(InterlockedCompareExchange(&probe.last_signature_id, 0, 0) ==
+            vcsml_bridge::rpc::HookSignatureWin64UInt32NoArgs &&
+            InterlockedCompareExchange(&probe.last_argument_count, 0, 0) == 0,
+        "The production IAT thunk reported incorrect no-argument signature metadata.");
 
     Require(manager.Remove(hook_id, hook_token, &probe),
         "The production remote-hook manager could not restore the original IAT slot.");

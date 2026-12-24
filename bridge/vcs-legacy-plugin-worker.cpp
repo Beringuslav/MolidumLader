@@ -543,6 +543,18 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
         result.status = StatusPluginLoadFailed;
         return result;
     }
+    // Legacy host services invoked through the original Mod Loader API are
+    // scoped to the plugin whose callback is currently executing. Keep this
+    // identity thread-local: plugin-created threads must not inherit it.
+    struct ActivePluginScope {
+        uint64_t previous;
+        explicit ActivePluginScope(uint64_t plugin_id)
+            : previous(g_active_plugin_id) {
+            g_active_plugin_id = plugin_id;
+        }
+        ~ActivePluginScope() { g_active_plugin_id = previous; }
+    } active_plugin_scope(request.plugin_id);
+
     modloader_plugin_t& plugin = it->second.plugin;
     if (request.operation == OperationUnloadPlugin) return UnloadPlugin(request.plugin_id);
     if (request.operation == OperationStartup) {

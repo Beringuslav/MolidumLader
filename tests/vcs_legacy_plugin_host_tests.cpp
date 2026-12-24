@@ -593,15 +593,11 @@ int main(int argc, char** argv) {
     proxy.extable = worker->ExtensionTable();
     proxy.extable_len = worker->ExtensionCount();
 
-    const int startup_result = proxy.OnStartup(&proxy);
-    const std::string startup_error =
-        "OnStartup proxy failed with fixture diagnostic code " +
-        std::to_string(startup_result);
     okay = okay && Check(std::strcmp(proxy.GetAuthor(&proxy), info.author.c_str()) == 0,
         "author proxy failed") &&
         Check(std::strcmp(proxy.GetVersion(&proxy), info.version.c_str()) == 0,
             "version proxy failed") &&
-        Check(startup_result == 0, startup_error.c_str());
+        Check(proxy.OnStartup(&proxy) == 0, "OnStartup proxy failed");
 
 
     std::shared_ptr<LegacyPluginWorker> peerWorker;

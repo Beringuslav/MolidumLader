@@ -336,7 +336,7 @@ void TestMalformedOptionalHeaderRejected() {
 }
 
 void TestCleoModuleBehaviour() {
-    const auto make_module_file = [](const std::string& path, std::uint64_t hash) {
+    const auto make_module_file = [](const std::string& path, std::uint32_t hash) {
         modloader_file_t file{};
         file.buffer = path.c_str();
         file.pos_eos = static_cast<std::uint8_t>(path.size());

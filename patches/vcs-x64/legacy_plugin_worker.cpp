@@ -122,24 +122,54 @@ std::string QuoteArgument(const std::string& value) {
     result.push_back('"');
     return result;
 }
+// The server endpoint is initially created with PIPE_NOWAIT so ConnectNamedPipe
+// can be polled. Keep exact reads/writes resilient to transient no-data states
+// even after switching to PIPE_WAIT; a peer may still be scheduling its reply.
+constexpr DWORD kLegacyPluginIpcTimeoutMs = 230000;
+
+bool IsTransientPipeIoError(DWORD error) {
+    return error == ERROR_NO_DATA || error == ERROR_PIPE_LISTENING;
+}
+
 bool ReadExactHandle(HANDLE handle, void* data, DWORD size) {
     auto* bytes = static_cast<unsigned char*>(data);
+    const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
         DWORD read = 0;
-        if (!ReadFile(handle, bytes + total, size - total, &read, nullptr) || read == 0)
-            return false;
+        if (!ReadFile(handle, bytes + total, size - total, &read, nullptr)) {
+            const DWORD error = GetLastError();
+            if (!IsTransientPipeIoError(error)) return false;
+            if (GetTickCount() - started >= kLegacyPluginIpcTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        if (read == 0) return false;
         total += read;
     }
     return true;
 }
+
 bool WriteExactHandle(HANDLE handle, const void* data, DWORD size) {
     const auto* bytes = static_cast<const unsigned char*>(data);
+    const DWORD started = GetTickCount();
     DWORD total = 0;
     while (total < size) {
         DWORD written = 0;
-        if (!WriteFile(handle, bytes + total, size - total, &written, nullptr) || written == 0)
-            return false;
+        if (!WriteFile(handle, bytes + total, size - total, &written, nullptr)) {
+            const DWORD error = GetLastError();
+            if (!IsTransientPipeIoError(error)) return false;
+            if (GetTickCount() - started >= kLegacyPluginIpcTimeoutMs) {
+                SetLastError(ERROR_TIMEOUT);
+                return false;
+            }
+            Sleep(1);
+            continue;
+        }
+        if (written == 0) return false;
         total += written;
     }
     return true;

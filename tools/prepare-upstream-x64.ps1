@@ -143,6 +143,10 @@ $loaderHpp = Replace-Once $loaderHpp @'
                     if (it != ::loader.plugins_priority.end()) {
                         Log("\tOverriding priority, from %d to %d", priority, it->second);
                         this->priority = it->second;
+                        if (!worker->SetPriority(this->priority)) {
+                            Log("\tFailed to synchronize legacy x86 plugin priority for \"%s\".", identifier.c_str());
+                            this->priority = 0;
+                        }
                     }
                 }
 #endif
@@ -219,6 +223,11 @@ $newLegacyLoadAnchor = @'
         this->plugins.emplace_back(legacyWorker, modulename);
         PluginInformation& data = this->plugins.back();
         if (ValidatePlugin(data)) {
+            if (!LegacyPluginWorker::FinalizeMetadataForPlugin(&data)) {
+                Log("\tFailed to finalize legacy x86 plugin metadata for \"%s\".", data.identifier.c_str());
+                this->UnloadPlugin(data);
+                return false;
+            }
             data.version = data.GetVersion ? data.GetVersion(&data) : "";
             data.author = data.GetAuthor ? data.GetAuthor(&data) : "";
             Log("Plugin module \"%s\" loaded through the original x86 plugin API as %s %s %s %s",

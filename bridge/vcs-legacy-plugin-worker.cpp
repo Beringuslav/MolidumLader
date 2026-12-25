@@ -41,6 +41,9 @@ struct PluginInstance {
     std::string identifier;
     std::string author;
     std::string version;
+    bool metadata_loaded = false;
+    bool version_is_null = false;
+    bool author_is_null = false;
     // Keep the exact original C++ wrapper type at a stable map address:
     // basic_plugin::RegisterPluginData stores pointers into this object.
     modloader::plugin plugin{};
@@ -586,12 +589,10 @@ std::string BuildPluginIdentifier(const std::string& module_path) {
 }
 bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& output) {
     const std::string name = CopyPluginString(plugin.name, kMaxTextBytes);
-    // LoadPlugin has already invoked GetAuthor/GetVersion once and stored
-    // their values in the stable PluginInstance strings, matching the
-    // original Mod Loader's metadata initialization. Do not call these
-    // plugin callbacks again while serializing the host-side metadata.
-    const std::string author = CopyPluginString(plugin.author, kMaxTextBytes);
-    const std::string version = CopyPluginString(plugin.version, kMaxTextBytes);
+    // The original core calls GetVersion/GetAuthor only after ValidatePlugin.
+    // The initial load response therefore contains no version/author strings.
+    const std::string author;
+    const std::string version;
 
     PluginInfoPrefix info{};
     info.major = plugin.major;
@@ -645,6 +646,56 @@ bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& out
     }
     return true;
 }
+bool BuildPluginMetadataResponse(uint64_t plugin_id,
+    std::vector<unsigned char>& output, uint32_t& status) {
+    auto it = g_plugins.find(plugin_id);
+    if (it == g_plugins.end()) {
+        status = StatusPluginLoadFailed;
+        return false;
+    }
+    PluginInstance& instance = it->second;
+    modloader_plugin_t& plugin = instance.plugin;
+    if (!instance.metadata_loaded) {
+        const char* version = plugin.GetVersion
+            ? plugin.GetVersion(&plugin) : nullptr;
+        const char* author = plugin.GetAuthor
+            ? plugin.GetAuthor(&plugin) : nullptr;
+        instance.version_is_null = plugin.GetVersion && version == nullptr;
+        instance.author_is_null = plugin.GetAuthor && author == nullptr;
+        instance.version = version ? CopyPluginString(version, kMaxTextBytes) : std::string();
+        instance.author = author ? CopyPluginString(author, kMaxTextBytes) : std::string();
+        plugin.version = plugin.GetVersion
+            ? (instance.version_is_null ? nullptr : instance.version.c_str()) : "";
+        plugin.author = plugin.GetAuthor
+            ? (instance.author_is_null ? nullptr : instance.author.c_str()) : "";
+        instance.metadata_loaded = true;
+        WorkerLog("Original Mod Loader GetVersion/GetAuthor callbacks completed for %s (priority=%d).",
+            instance.identifier.c_str(), plugin.priority);
+    }
+    PluginMetadataPrefix metadata{};
+    metadata.priority = plugin.priority;
+    metadata.version_size = static_cast<uint32_t>(instance.version.size());
+    metadata.author_size = static_cast<uint32_t>(instance.author.size());
+    if (instance.version_is_null) metadata.flags |= PluginMetadataFlagVersionIsNull;
+    if (instance.author_is_null) metadata.flags |= PluginMetadataFlagAuthorIsNull;
+    const size_t total = sizeof(metadata) + instance.version.size() + instance.author.size();
+    if (total > kMaxPayloadBytes) {
+        status = StatusOutOfMemory;
+        return false;
+    }
+    output.resize(total);
+    std::memcpy(output.data(), &metadata, sizeof(metadata));
+    size_t offset = sizeof(metadata);
+    if (!instance.version.empty()) {
+        std::memcpy(output.data() + offset, instance.version.data(), instance.version.size());
+        offset += instance.version.size();
+    }
+    if (!instance.author.empty())
+        std::memcpy(output.data() + offset, instance.author.data(), instance.author.size());
+    status = StatusSuccess;
+    return true;
+}
+
 bool BuildFile(const RequestPayload& request, const unsigned char* payload,
     modloader::file& file, modloader::mod& parent, std::string& path) {
     if (request.file_record_size != sizeof(FileRecord) || !payload) return false;
@@ -777,21 +828,13 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     // after constructing PluginInformation, exactly as in the original core.
     // The original PluginInformation constructor calls GetPluginData first;
     // Loader::LoadPlugin sets loader-version fields immediately afterwards.
+    // GetVersion/GetAuthor are deferred until the x64 core has validated the
+    // plugin and synchronized any plugins.ini priority override.
     instance.plugin.major = major;
     instance.plugin.minor = minor;
     instance.plugin.revision = revision;
-    instance.version = instance.plugin.GetVersion
-        ? CopyPluginString(instance.plugin.GetVersion(&instance.plugin), kMaxTextBytes)
-        : std::string();
-    instance.author = instance.plugin.GetAuthor
-        ? CopyPluginString(instance.plugin.GetAuthor(&instance.plugin), kMaxTextBytes)
-        : std::string();
-    instance.plugin.version = instance.version.c_str();
-    instance.plugin.author = instance.author.c_str();
-    WorkerLog("Original Mod Loader plugin metadata resolved: module=%s identifier=%s priority=%d version=%s author=%s.",
-        module_path.c_str(), instance.identifier.c_str(), instance.plugin.priority,
-        instance.plugin.version ? instance.plugin.version : "",
-        instance.plugin.author ? instance.plugin.author : "");
+    WorkerLog("Original Mod Loader plugin registration metadata resolved: module=%s identifier=%s priority=%d.",
+        module_path.c_str(), instance.identifier.c_str(), instance.plugin.priority);
 
     if (!BuildPluginInfo(instance.plugin, info)) {
         WorkerLog("Original Mod Loader plugin metadata rejected for %s (identifier=%s).",
@@ -924,6 +967,19 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     }
     if (request.operation == OperationUpdate) {
         if (plugin.Update) plugin.Update(&plugin);
+        return result;
+    }
+    if (request.operation == OperationSetPriority) {
+        if (!trailing || request.trailing_data_size != sizeof(int32_t)) {
+            result.status = StatusInvalidMessage;
+            return result;
+        }
+        int32_t priority = 0;
+        std::memcpy(&priority, trailing, sizeof(priority));
+        const int32_t previous_priority = plugin.priority;
+        plugin.priority = priority;
+        WorkerLog("Original Mod Loader host synchronized plugin priority %d -> %d for %s.",
+            previous_priority, plugin.priority, it->second.identifier.c_str());
         return result;
     }
     if (request.operation == OperationSetGameState) {
@@ -1199,6 +1255,25 @@ int Run(const std::string& pipe_name, const std::string& game_root,
                     ? StatusInvalidMessage : status;
                 if (!SendResponse(header, &failure, sizeof(failure))) break;
             } else if (!SendResponse(header, info.data(), static_cast<uint32_t>(info.size()))) {
+                break;
+            }
+            continue;
+        }
+
+        if (request.operation == OperationGetMetadata) {
+            const uint64_t previous_plugin_id = g_active_plugin_id;
+            g_active_plugin_id = request.plugin_id;
+            uint32_t status = StatusSuccess;
+            std::vector<unsigned char> metadata;
+            const bool metadata_succeeded = BuildPluginMetadataResponse(
+                request.plugin_id, metadata, status);
+            g_active_plugin_id = previous_plugin_id;
+            if (!metadata_succeeded) {
+                CallbackResult failure{};
+                failure.status = status;
+                if (!SendResponse(header, &failure, sizeof(failure))) break;
+            } else if (!SendResponse(header, metadata.data(),
+                    static_cast<uint32_t>(metadata.size()))) {
                 break;
             }
             continue;

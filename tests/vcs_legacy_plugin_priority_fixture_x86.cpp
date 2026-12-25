@@ -4,15 +4,15 @@
 namespace {
 const char* GetVersion(modloader_plugin_t* data) {
     if (data && data->loader && data->loader->Log)
-        data->loader->Log("priority fixture GetVersion called for %s",
-            data->name ? data->name : "(unnamed)");
+        data->loader->Log("priority fixture GetVersion called for %s with priority %d",
+            data->name ? data->name : "(unnamed)", data->priority);
     return "1.0";
 }
 
 const char* GetAuthor(modloader_plugin_t* data) {
     if (data && data->loader && data->loader->Log)
-        data->loader->Log("priority fixture GetAuthor called for %s",
-            data->name ? data->name : "(unnamed)");
+        data->loader->Log("priority fixture GetAuthor called for %s with priority %d",
+            data->name ? data->name : "(unnamed)", data->priority);
     return "MolidumLader priority fixture";
 }
 

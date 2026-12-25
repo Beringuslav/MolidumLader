@@ -349,6 +349,51 @@ public:
         return true;
     }
 
+    bool GetMetadata(uint64_t plugin_id,
+        LegacyPluginWorker::PluginInfo& info, std::string& error) {
+        if (!plugin_id) {
+            error = "original x86 plugin metadata request has no plugin ID";
+            return false;
+        }
+        std::lock_guard<std::mutex> guard(io_mutex_);
+        std::vector<unsigned char> response;
+        if (!ExchangeLocked(OperationGetMetadata, plugin_id, nullptr, nullptr,
+                response, nullptr)) {
+            error = "x86 worker metadata callback request failed";
+            return false;
+        }
+        if (response.size() == sizeof(CallbackResult)) {
+            CallbackResult failure{};
+            std::memcpy(&failure, response.data(), sizeof(failure));
+            error = "x86 worker metadata callback failed (status " +
+                std::to_string(failure.status) + ")";
+            return false;
+        }
+        if (response.size() < sizeof(PluginMetadataPrefix)) {
+            error = "x86 worker returned a truncated plugin metadata callback response";
+            return false;
+        }
+        PluginMetadataPrefix prefix{};
+        std::memcpy(&prefix, response.data(), sizeof(prefix));
+        const size_t expected_size = sizeof(prefix) +
+            prefix.version_size + prefix.author_size;
+        if (!ValidatePluginMetadata(prefix) || expected_size != response.size()) {
+            error = "original plugin metadata callback response failed protocol validation";
+            return false;
+        }
+        size_t offset = sizeof(prefix);
+        info.priority = prefix.priority;
+        info.version.assign(reinterpret_cast<const char*>(response.data() + offset),
+            prefix.version_size);
+        offset += prefix.version_size;
+        info.author.assign(reinterpret_cast<const char*>(response.data() + offset),
+            prefix.author_size);
+        info.version_is_null = (prefix.flags & PluginMetadataFlagVersionIsNull) != 0;
+        info.author_is_null = (prefix.flags & PluginMetadataFlagAuthorIsNull) != 0;
+        info.metadata_loaded = true;
+        return true;
+    }
+
     bool Request(uint64_t plugin_id, uint32_t operation,
         const FileRecord* file, const std::string* path, CallbackResult& result) {
         if (!plugin_id) return false;
@@ -702,6 +747,44 @@ bool LegacyPluginWorker::Request(uint32_t operation, const FileRecord* file,
     return session_ && session_->Request(plugin_id_, operation, file, path, result);
 }
 
+bool LegacyPluginWorker::SetPriority(int32_t priority) {
+    std::lock_guard<std::mutex> guard(metadata_mutex_);
+    if (info_.metadata_loaded) return false;
+    const std::string payload(reinterpret_cast<const char*>(&priority), sizeof(priority));
+    CallbackResult result{};
+    if (!Request(OperationSetPriority, nullptr, &payload, result) ||
+        result.callback_result != 0)
+        return false;
+    info_.priority = priority;
+    return true;
+}
+
+bool LegacyPluginWorker::EnsureMetadata() {
+    std::lock_guard<std::mutex> guard(metadata_mutex_);
+    if (info_.metadata_loaded) return true;
+    if (!session_ || !plugin_id_) return false;
+    std::string error;
+    if (!session_->GetMetadata(plugin_id_, info_, error)) {
+        std::fprintf(stderr, "legacy worker metadata request failed: %s\\n", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool LegacyPluginWorker::FinalizeMetadata() {
+    return EnsureMetadata();
+}
+
+const char* LegacyPluginWorker::GetVersion() {
+    if (!EnsureMetadata()) return nullptr;
+    return info_.version_is_null ? nullptr : info_.version.c_str();
+}
+
+const char* LegacyPluginWorker::GetAuthor() {
+    if (!EnsureMetadata()) return nullptr;
+    return info_.author_is_null ? nullptr : info_.author.c_str();
+}
+
 bool LegacyPluginWorker::BuildFileRecord(const modloader_file_t* file,
     FileRecord& record, std::string& path) const {
     if (!file || !file->buffer) return false;
@@ -817,6 +900,13 @@ bool LegacyPluginWorker::IsBound(modloader_plugin_t* plugin) {
     const bool found = g_bound_workers.find(plugin) != g_bound_workers.end();
     ReleaseSRWLockShared(&g_bound_workers_lock);
     return found;
+}
+
+bool LegacyPluginWorker::FinalizeMetadataForPlugin(modloader_plugin_t* plugin) {
+    auto worker = FindWorker(plugin);
+    if (!worker || !worker->FinalizeMetadata()) return false;
+    if (plugin) plugin->priority = worker->GetInfo().priority;
+    return true;
 }
 
 const char* LegacyPluginWorker::ProxyGetAuthor(modloader_plugin_t* plugin) {

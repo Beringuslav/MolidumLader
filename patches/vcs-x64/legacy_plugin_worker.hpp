@@ -4,6 +4,7 @@
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,9 @@ public:
         std::string name;
         std::string author;
         std::string version;
+        bool metadata_loaded = false;
+        bool version_is_null = false;
+        bool author_is_null = false;
         std::vector<std::string> extensions;
         std::vector<const char*> extension_pointers;
     };
@@ -48,8 +52,11 @@ public:
     ~LegacyPluginWorker();
 
     const PluginInfo& GetInfo() const { return info_; }
-    const char* GetAuthor() const { return info_.author.c_str(); }
-    const char* GetVersion() const { return info_.version.c_str(); }
+    const char* GetAuthor();
+    const char* GetVersion();
+    bool SetPriority(int32_t priority);
+    bool FinalizeMetadata();
+    static bool FinalizeMetadataForPlugin(modloader_plugin_t* plugin);
     const char** ExtensionTable() { return info_.extension_pointers.empty() ? nullptr : info_.extension_pointers.data(); }
     size_t ExtensionCount() const { return info_.extension_pointers.size(); }
 
@@ -82,10 +89,12 @@ private:
     LegacyPluginWorker() = default;
     bool Request(uint32_t operation, const FileRecord* file,
         const std::string* path, CallbackResult& result);
+    bool EnsureMetadata();
     bool BuildFileRecord(const modloader_file_t* file, FileRecord& record,
         std::string& path) const;
 
     PluginInfo info_;
+    std::mutex metadata_mutex_;
     std::shared_ptr<LegacyPluginWorkerSession> session_;
     uint64_t plugin_id_ = 0;
 };

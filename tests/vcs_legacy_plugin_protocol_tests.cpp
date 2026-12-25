@@ -78,6 +78,17 @@ int main() {
     if (ValidatePluginInfo(info))
         return Fail("excessive extension count accepted");
 
+    PluginMetadataPrefix pluginMetadata{};
+    pluginMetadata.priority = 50;
+    pluginMetadata.version_size = 3;
+    pluginMetadata.author_size = 4;
+    if (!ValidatePluginMetadata(pluginMetadata))
+        return Fail("valid deferred plugin metadata response rejected");
+    pluginMetadata.flags = 0x80000000u;
+    if (ValidatePluginMetadata(pluginMetadata))
+        return Fail("unknown deferred plugin metadata flags accepted");
+
+
     std::puts("legacy original Mod Loader plugin wire ABI tests passed");
     return 0;
 }

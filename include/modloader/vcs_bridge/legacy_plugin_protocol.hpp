@@ -7,7 +7,7 @@ namespace vcs_legacy_plugin {
 
 static const uint32_t kMagic = 0x31504C4Du;
 static const uint16_t kMajorVersion = 1u;
-static const uint16_t kMinorVersion = 0u;
+static const uint16_t kMinorVersion = 1u;
 static const uint32_t kMaxPayloadBytes = 1024u * 1024u;
 static const uint32_t kMaxPathBytes = 32768u;
 static const uint32_t kMaxTextBytes = 4096u;
@@ -31,7 +31,9 @@ enum Operation : uint32_t {
     OperationUpdate = 9,
     OperationSetGameState = 10,
     // Worker-to-host call used by explicit x86 compatibility adapters.
-    OperationInvokeHostService = 11
+    OperationInvokeHostService = 11,
+    OperationSetPriority = 12,
+    OperationGetMetadata = 13
 };
 
 enum HostServiceStatus : uint32_t {
@@ -62,7 +64,13 @@ enum PluginCallbackFlags : uint32_t {
     CallbackReinstallFile = 1u << 6, CallbackUninstallFile = 1u << 7,
     CallbackUpdate = 1u << 8
 };
+enum PluginMetadataFlags : uint32_t {
+    PluginMetadataFlagVersionIsNull = 1u << 0,
+    PluginMetadataFlagAuthorIsNull = 1u << 1
+};
 static const uint32_t kKnownFileFlags = FileFlagDirectory;
+static const uint32_t kKnownPluginMetadataFlags =
+    PluginMetadataFlagVersionIsNull | PluginMetadataFlagAuthorIsNull;
 
 #pragma pack(push, 1)
 struct MessageHeader {
@@ -142,6 +150,14 @@ struct PluginInfoPrefix {
     uint32_t extension_count;
     uint32_t extension_bytes;
 };
+
+struct PluginMetadataPrefix {
+    int32_t priority;
+    uint32_t version_size;
+    uint32_t author_size;
+    uint32_t flags;
+    uint32_t reserved;
+};
 #pragma pack(pop)
 
 static_assert(sizeof(MessageHeader) == 24, "legacy plugin message header ABI mismatch");
@@ -153,6 +169,7 @@ static_assert(sizeof(GameStateRecord) == 2, "legacy plugin game-state ABI mismat
 static_assert(sizeof(HostServiceRequest) == 16, "legacy host-service request ABI mismatch");
 static_assert(sizeof(HostServiceResponse) == 8, "legacy host-service response ABI mismatch");
 static_assert(sizeof(PluginInfoPrefix) == 32, "legacy plugin info prefix ABI mismatch");
+static_assert(sizeof(PluginMetadataPrefix) == 20, "legacy plugin metadata prefix ABI mismatch");
 
 inline bool IsKnownKind(uint16_t kind) {
     return kind >= MessageHello && kind <= MessageError;
@@ -180,21 +197,32 @@ inline bool ValidateFileRecord(const FileRecord& file, uint32_t trailing_bytes) 
     return true;
 }
 inline bool ValidateRequest(const RequestPayload& request, uint32_t payload_size) {
-    if (request.operation < OperationLoadPlugin || request.operation > OperationInvokeHostService ||
-        request.flags != 0) return false;
+    if (request.operation < OperationLoadPlugin ||
+        request.operation > OperationGetMetadata) return false;
     if (request.operation == OperationLoadPlugin) {
-        return request.plugin_id == 0 && request.file_record_size == 0 &&
-            request.trailing_data_size > 0 && request.trailing_data_size <= kMaxPathBytes &&
+        return request.flags == 0 && request.plugin_id == 0 &&
+            request.file_record_size == 0 && request.trailing_data_size > 0 &&
+            request.trailing_data_size <= kMaxPathBytes &&
             sizeof(RequestPayload) + request.trailing_data_size == payload_size;
     }
     if (request.plugin_id == 0) return false;
+    if (request.operation == OperationSetPriority) {
+        return request.flags == 0 && request.file_record_size == 0 &&
+            request.trailing_data_size == sizeof(int32_t) &&
+            sizeof(RequestPayload) + request.trailing_data_size == payload_size;
+    }
+    if (request.operation == OperationGetMetadata) {
+        return request.flags == 0 && request.file_record_size == 0 &&
+            request.trailing_data_size == 0 && sizeof(RequestPayload) == payload_size;
+    }
+    if (request.flags != 0) return false;
     if (request.operation == OperationSetGameState) {
-        return request.plugin_id != 0 && request.file_record_size == 0 &&
+        return request.file_record_size == 0 &&
             request.trailing_data_size == sizeof(GameStateRecord) &&
             sizeof(RequestPayload) + request.trailing_data_size == payload_size;
     }
     if (request.operation == OperationInvokeHostService) {
-        return request.plugin_id != 0 && request.file_record_size == 0 &&
+        return request.file_record_size == 0 &&
             request.trailing_data_size >= sizeof(HostServiceRequest) &&
             request.trailing_data_size <= kMaxPayloadBytes - sizeof(RequestPayload) &&
             sizeof(RequestPayload) + request.trailing_data_size == payload_size;
@@ -214,6 +242,13 @@ inline bool ValidatePluginInfo(const PluginInfoPrefix& info) {
         info.author_size > kMaxTextBytes || info.version_size > kMaxTextBytes ||
         info.extension_count > kMaxExtensionCount ||
         info.extension_bytes > kMaxExtensionBytes) return false;
+    return true;
+}
+inline bool ValidatePluginMetadata(const PluginMetadataPrefix& metadata) {
+    if (metadata.reserved != 0 ||
+        (metadata.flags & ~kKnownPluginMetadataFlags) != 0 ||
+        metadata.version_size > kMaxTextBytes ||
+        metadata.author_size > kMaxTextBytes) return false;
     return true;
 }
 

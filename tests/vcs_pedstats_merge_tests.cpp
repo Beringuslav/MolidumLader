@@ -36,9 +36,9 @@ int main() {
     assert(male < female && female < cop && cop < gang);
 
     // A missing stock file still occupies the default store slot upstream.
-    // With no default values, two later stores carrying the same value must
-    // outvote the first custom store; cloning that first mod would create a
-    // false tie and select the wrong record.
+    // With no default values, two conflicting custom stores tie and the first
+    // store wins. Cloning the first mod instead would double its count and let
+    // the less-common second value incorrectly win.
     const std::string missing_base = "vcs_pedstats_missing_default_base.tmp";
     const std::string mod_a_path = "vcs_pedstats_missing_default_a.tmp";
     const std::string mod_b1_path = "vcs_pedstats_missing_default_b1.tmp";

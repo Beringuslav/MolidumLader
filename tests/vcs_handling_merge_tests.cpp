@@ -50,8 +50,9 @@ int main() {
     assert(merged.find(";the end", eof + 8) == std::string::npos);
 
     // Missing stock handling data must retain its own default-store slot.
-    // Two later mods with the same complete vehicle record should outvote the
-    // first mod; cloning that first mod would create a false tie.
+    // Two conflicting custom stores tie and the first store wins. Cloning the
+    // first mod instead would double its count and let the less-common second
+    // vehicle record incorrectly win.
     const std::string missing_base = "vcs_handling_missing_default_base.tmp";
     const std::string mod_a_path = "vcs_handling_missing_default_a.tmp";
     const std::string mod_b1_path = "vcs_handling_missing_default_b1.tmp";

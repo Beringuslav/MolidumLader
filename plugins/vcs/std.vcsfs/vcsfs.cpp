@@ -2479,7 +2479,7 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_ide_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
+        readme_source_index, 0);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -2646,7 +2646,7 @@ bool FindCarcolsCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_carcols_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
+        readme_source_index, 0);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -2792,7 +2792,7 @@ bool FindHandlingCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_handling_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
+        readme_source_index, 0);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -3399,7 +3399,7 @@ bool FindWeaponCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_weapon_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
+        readme_source_index, 0);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {

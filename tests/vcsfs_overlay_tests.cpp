@@ -2176,27 +2176,27 @@ void TestVcsExtendedStandardDataMergers() {
     const std::vector<std::string> surface_audio_without_stock = {
         "",
         "ASPHALT 1 0 0 0 0 0 0 0 0\n",
-        "ASPHALT 0 1 0 0 0 0 0 0 0\n",
+        "ASPHALT 1 0 0 0 0 0 0 0 0\n",
         "ASPHALT 0 1 0 0 0 0 0 0 0\n"
     };
     Require(vcs_surfaceaudio_merge::MergeTexts(surface_audio_without_stock, merged),
         "The VCS surface-audio merger rejected custom stores without a stock file.");
     Require(merged.find("0 1 0 0 0 0 0 0 0") != std::string::npos &&
             merged.find("1 0 0 0 0 0 0 0 0") == std::string::npos,
-        "An empty default store was mistaken for the first custom surface-audio store.");
+        "An empty default slot was not preserved for surface-audio dominance.");
 
     const std::string surface_info_a =
         "ASPHALT asphalt 1.0 2.0 a b 1 2 3 4 5 6 7 8 9 0 a b c d e f g h i j k l m n o p q r s c\n";
     const std::string surface_info_b =
         "ASPHALT concrete 3.0 4.0 x y z y x w v u t s r q p o n m l k j i h g f e d c b a 9 8 7 z\n";
     const std::vector<std::string> surface_info_without_stock = {
-        "", surface_info_a, surface_info_b, surface_info_b
+        "", surface_info_a, surface_info_a, surface_info_b
     };
     Require(vcs_surfaceinfo_merge::MergeTexts(surface_info_without_stock, merged),
         "The VCS surface-info merger rejected custom stores without a stock file.");
     Require(merged.find("concrete") != std::string::npos &&
             merged.find("asphalt") == std::string::npos,
-        "An empty default store was mistaken for the first custom surface-info store.");
+        "An empty default slot was not preserved for surface-info dominance.");
 
     const std::vector<std::string> procedural_object_sources = {
         "object_a model_a 1 2 3 4 5 6 7 8 9 10 11 12\n",

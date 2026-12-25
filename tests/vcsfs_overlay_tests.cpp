@@ -3288,10 +3288,10 @@ void TestVcsIdeOverlayMerge() {
     Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The IDE path was not redirected to a merged cache.");
     const std::string first_merged = ReadText(first_cache);
-    Require(first_merged.find("310 stock_model") == std::string::npos &&
-        first_merged.find("310 low_model") == std::string::npos &&
-        first_merged.find("310 high_model") == std::string::npos,
-        "The IDE merge did not remove a default key missing from one of the custom stores.");
+    Require(first_merged.find("310 low_model") != std::string::npos &&
+        first_merged.find("310 high_model") == std::string::npos &&
+        first_merged.find("310 stock_model") == std::string::npos,
+        "The IDE dominance merge did not preserve the first-store tie break for a key present in every custom store.");
     Require(first_merged.find("330 root_model") == std::string::npos &&
         first_merged.find("330 modloader_model") == std::string::npos,
         "The IDE merger incorrectly combined a root-level default.ide with data\\\\default.ide.");
@@ -3323,12 +3323,13 @@ void TestVcsIdeOverlayMerge() {
     Require(refreshed_cache != first_cache,
         "An IDE cache rebuild reused the old path while its previous file could still be open.");
     const std::string refreshed = ReadText(refreshed_cache);
-    Require(refreshed.find("310 stock_model") == std::string::npos &&
-        refreshed.find("310 low_model") == std::string::npos &&
-        refreshed.find("310 high_model") == std::string::npos &&
-        refreshed.find("310 newest_model") == std::string::npos &&
+    Require(refreshed.find("310 low_model") != std::string::npos &&
         refreshed.find("313 newest_unique") != std::string::npos,
-        "The refreshed IDE cache did not preserve original default-key removal while adding the new mod's unique record.");
+        "The refreshed IDE cache did not preserve first-store dominance while adding the new mod's unique record.");
+    Require(refreshed.find("310 stock_model") == std::string::npos &&
+        refreshed.find("310 high_model") == std::string::npos &&
+        refreshed.find("310 newest_model") == std::string::npos,
+        "The refreshed IDE cache retained a non-dominant duplicate entry.");
 
     g_overlay.clear();
     g_ide_cache_paths.clear();

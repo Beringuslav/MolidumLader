@@ -1324,6 +1324,41 @@ void TestArchivePairPathMapping() {
     g_archive_states.clear();
 }
 
+void TestVirtualOverlayFilePathClassification() {
+    std::string data_target;
+    Require(GetDataTargetForPath("data\\gta_vcs.dat", data_target) &&
+            data_target == "gta_vcs" &&
+            IsVirtualOverlayFilePath("data\\gta_vcs.dat"),
+        "The VCS gta_vcs.dat cache was not classified as a virtual file.");
+    Require(GetDataTargetForPath("data\\default.dat", data_target) &&
+            data_target == "default" &&
+            IsVirtualOverlayFilePath("data\\default.dat"),
+        "The default.dat cache was not classified as a virtual file.");
+
+    const char* cache_backed_paths[] = {
+        "models\\gta3.img",
+        "data\\maps\\main.ide",
+        "text\\american.gxt",
+        "text\\custom.fxt",
+        "data\\procobj.dat",
+        "data\\carcols.dat",
+        "data\\handling.cfg",
+        "data\\pedstats.dat",
+        "data\\surface.dat",
+        "data\\ped.dat",
+        "data\\pedgrp.dat",
+        "data\\weapon.dat",
+        "data\\object.dat",
+        "data\\particle.cfg"
+    };
+    for (const char* path : cache_backed_paths) {
+        Require(IsVirtualOverlayFilePath(path),
+            "A cache-backed VCS overlay family was omitted from virtual file enumeration.");
+    }
+    Require(!IsVirtualOverlayFilePath("data\\readme.txt"),
+        "An ordinary loose file was incorrectly classified as a cache-backed virtual file.");
+}
+
 void TestExtendedLengthPathHelpers() {
     const std::string short_path = "C:\\mods\\fronten1.txd";
     Require(ExtendedLengthPathA(short_path) == short_path,
@@ -3297,6 +3332,7 @@ int main() {
         TestVcsCarcolsOverlayMerge();
         TestCustomArchiveAutoRegistration();
         TestReclassifyResourceBackToLooseBeforeDatOpen();
+        TestVirtualOverlayFilePathClassification();
         TestExtendedLengthPathHelpers();
         TestCreateFileOverlayHooks();
         TestFileAttributeOverlayHooks();

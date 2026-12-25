@@ -919,13 +919,18 @@ void TestReadmeDatDirectiveMerge() {
     readme_entry.mod_id = 90;
     readme_entry.priority = 50;
     ReadmeOverlay readme_overlay;
-    Require(ParseReadmeOverlay(readme_path, readme_entry, readme_overlay) &&
-            readme_overlay.dat_directives.size() == 3 &&
-            !readme_overlay.ide_text.empty() &&
-            !readme_overlay.carcols_text.empty() &&
-            readme_overlay.handling_text.find("infernus 100") != std::string::npos &&
-            readme_overlay.weapon_text.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
-        "The original Mod Loader readme readers did not recognize valid DAT, IDE and carcols entries.");
+    Require(ParseReadmeOverlay(readme_path, readme_entry, readme_overlay),
+        "The VCS README parser rejected a file containing supported Mod Loader data entries.");
+    Require(readme_overlay.dat_directives.size() == 3,
+        "The VCS README parser did not normalize comma-separated DAT directives or strip inline comments.");
+    Require(!readme_overlay.ide_text.empty(),
+        "The VCS README parser did not recognize a valid IDE entry.");
+    Require(!readme_overlay.carcols_text.empty(),
+        "The VCS README parser did not recognize a valid carcols entry.");
+    Require(readme_overlay.handling_text.find("infernus 100") != std::string::npos,
+        "The VCS README parser did not normalize the handling entry.");
+    Require(readme_overlay.weapon_text.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
+        "The VCS README parser did not normalize the weapon entry.");
 
     AcquireSRWLockExclusive(&g_readme_lock);
     g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme_overlay;

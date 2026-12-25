@@ -846,6 +846,20 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
                 it->second.identifier.c_str(), it->second.module_path.c_str(),
                 result.callback_result,
                 static_cast<unsigned long>(static_cast<uint32_t>(result.callback_result)));
+
+            // Match Loader::StartupPlugin in the original Mod Loader:
+            // a rejected startup is unloaded immediately. Since has_started
+            // remains false, UnloadPlugin deliberately does not call
+            // OnShutdown, but still notifies adapters and releases the DLL.
+            const CallbackResult unload_result = UnloadPlugin(request.plugin_id);
+            if (unload_result.status != StatusSuccess) {
+                WorkerLog("Original Mod Loader startup-failure cleanup was incomplete for plugin %llu (status=%u).",
+                    static_cast<unsigned long long>(request.plugin_id),
+                    unload_result.status);
+            } else {
+                WorkerLog("Original Mod Loader startup-failure cleanup completed for plugin %llu.",
+                    static_cast<unsigned long long>(request.plugin_id));
+            }
         }
         return result;
     }

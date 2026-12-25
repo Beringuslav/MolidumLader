@@ -101,7 +101,6 @@ $loaderHpp = Replace-Once $loaderHpp @'
                     using modloader::vcs_legacy_plugin::LegacyPluginWorker;
 
                     std::memset(this, 0, sizeof(modloader::plugin));
-                    this->pThis = this;
                     this->pModule = nullptr;
                     this->loader = &::loader;
 

@@ -711,12 +711,18 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         GetProcAddress(module, "GetLoaderVersion"));
     auto get_data = reinterpret_cast<GetPluginDataFn>(
         GetProcAddress(module, "GetPluginData"));
-    if (!get_version || !get_data) {
-        WorkerLog("Original Mod Loader plugin exports incomplete for %s: GetLoaderVersion=%u GetPluginData=%u.",
-            module_path.c_str(), get_version ? 1u : 0u, get_data ? 1u : 0u);
+    if (!get_version) {
+        WorkerLog("Original Mod Loader plugin export missing for %s: GetLoaderVersion=0.",
+            module_path.c_str());
         FreeLibrary(module);
         status = StatusMissingExport;
         return false;
+    }
+    if (!get_data) {
+        // The original PluginInformation constructor treats GetPluginData as
+        // optional. Keep the loader defaults and continue with empty callbacks.
+        WorkerLog("Original Mod Loader plugin %s has no GetPluginData export; continuing with default plugin data.",
+            module_path.c_str());
     }
     uint8_t major = 0, minor = 0, revision = 0;
     get_version(&major, &minor, &revision);
@@ -746,7 +752,7 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.pModule = module;
     instance.plugin.loader = &g_loader;
     instance.plugin.priority = 50;
-    get_data(&instance.plugin);
+    if (get_data) get_data(&instance.plugin);
 
     // Match the original PluginInformation constructor and LoadPlugin order:
     // GetPluginData runs first, then the normalized name and plugins.ini

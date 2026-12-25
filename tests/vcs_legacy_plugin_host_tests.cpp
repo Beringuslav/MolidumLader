@@ -566,7 +566,7 @@ bool TestLegacyOverlayOwnerRegistry() {
 }
 
 int main(int argc, char** argv) {
-    if (!Check(argc == 10, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL, adapter dependency DLL, startup-failure fixture and priority fixture"))
+    if (!Check(argc == 11, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL, adapter dependency DLL, startup-failure fixture, priority fixture and no-GetPluginData fixture"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -586,6 +586,8 @@ int main(int argc, char** argv) {
             "x86 startup-failure fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[9]) == IMAGE_FILE_MACHINE_I386,
             "x86 priority fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[10]) == IMAGE_FILE_MACHINE_I386,
+            "x86 no-GetPluginData fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
@@ -996,6 +998,30 @@ int main(int argc, char** argv) {
                 "legacy adapter load callback received an empty module path") && okay;
     }
 
+    // GetPluginData is optional in the original Mod Loader API. A DLL with
+    // only GetLoaderVersion must load with default priority and no callbacks.
+    const std::string no_data_fixture_path =
+        std::string(cwd) + "\\vcs_legacy_plugin_no_data_fixture_x86.dll";
+    DeleteFileA(no_data_fixture_path.c_str());
+    if (okay) {
+        okay = Check(CopyFileA(argv[10], no_data_fixture_path.c_str(), FALSE) != FALSE,
+            "could not create no-GetPluginData fixture copy") && okay;
+    }
+    std::shared_ptr<LegacyPluginWorker> noDataWorker;
+    if (okay) {
+        noDataWorker = LegacyPluginWorker::Start(
+            argv[1], no_data_fixture_path, cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(noDataWorker),
+            error.empty() ? "worker rejected a plugin without optional GetPluginData" : error.c_str()) &&
+            Check(noDataWorker && noDataWorker->GetInfo().priority == 50 &&
+                    noDataWorker->GetInfo().callback_flags == 0,
+                "plugin without GetPluginData did not retain original default plugin data") &&
+            Check(noDataWorker && noDataWorker->Startup() == 0,
+                "plugin without OnStartup did not follow original no-callback startup semantics") && okay;
+    }
+    noDataWorker.reset();
+    DeleteFileA(no_data_fixture_path.c_str());
+
     std::ifstream logFile(logPath.c_str(), std::ios::binary);
     const std::string logContents((std::istreambuf_iterator<char>(logFile)),
         std::istreambuf_iterator<char>());
@@ -1012,6 +1038,8 @@ int main(int argc, char** argv) {
         logContents.find("priority fixture GetAuthor called for vcs_legacy_plugin_priority_fixture_x86") != std::string::npos &&
         logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_fixture_x86") == std::string::npos,
         "worker did not return priority-zero metadata to the original core without starting the plugin") && okay;
+    okay = Check(logContents.find("has no GetPluginData export; continuing with default plugin data") != std::string::npos,
+        "optional original GetPluginData export was not handled") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());
     DeleteFileA(adapter_dependency_destination.c_str());

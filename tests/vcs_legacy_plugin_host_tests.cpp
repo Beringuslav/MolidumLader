@@ -580,8 +580,8 @@ int main(int argc, char** argv) {
     {
         std::ofstream priority_ini(priority_ini_path.c_str(),
             std::ios::binary | std::ios::trunc);
-        priority_ini << "[Priority]\\r\\n"
-            << "vcs_legacy_plugin_priority_override_x86=50\\r\\n";
+        priority_ini << "[Priority]\r\n"
+            << "vcs_legacy_plugin_priority_override_x86=50\r\n";
         priority_ini.close();
         if (!Check(priority_ini.good(),
                 "could not prepare original Mod Loader plugins.ini before worker startup") ||
@@ -701,6 +701,19 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "legacy x86 worker diagnostic log was not created.\n");
         }
         return 1;
+    }
+
+    // The original loader reads plugins.ini once at plugin-system startup.
+    // Changing the file after the first worker has started must not change the
+    // already-loaded priority table for later plugins in the same session.
+    {
+        std::ofstream changed_priority_ini(priority_ini_path.c_str(),
+            std::ios::binary | std::ios::trunc);
+        changed_priority_ini << "[Priority]\r\n";
+        changed_priority_ini.close();
+        if (!Check(changed_priority_ini.good(),
+                "could not change plugins.ini after worker startup"))
+            return 1;
     }
 
     const LegacyPluginWorker::PluginInfo& info = worker->GetInfo();
@@ -936,7 +949,6 @@ int main(int argc, char** argv) {
         okay = Check(!priorityDisabledWorker,
             "plugin with priority zero and no plugins.ini override was not rejected") && okay;
     }
-    WritePrivateProfileStringA(nullptr, nullptr, nullptr, priority_ini_path.c_str());
     DeleteFileA(priority_ini_path.c_str());
     DeleteFileA(priority_override_path.c_str());
     DeleteFileA(priority_disabled_path.c_str());

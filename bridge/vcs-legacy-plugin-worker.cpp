@@ -6,6 +6,11 @@
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
 #pragma warning(pop)
+#include <modloader/util/path.hpp>
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#include "../src/shared/ini_parser/ini_parser.hpp"
+#pragma warning(pop)
 #include <modloader/vcs_bridge/legacy_plugin_protocol.hpp>
 #include <modloader/vcs_bridge/legacy_host_api.hpp>
 #include <cstdarg>
@@ -44,6 +49,9 @@ struct PluginInstance {
     modloader::plugin plugin{};
 };
 std::map<uint64_t, PluginInstance> g_plugins;
+// Read once per worker session, exactly as Loader::LoadPlugins does before
+// walking the plugin directory. Reuse the original INI parser and key rules.
+std::map<std::string, int> g_plugin_priorities;
 std::map<std::string, modloader_shdata_t> g_shared_data;
 std::mutex g_pipe_write_mutex;
 // Main worker responses must not be starved by plugin-created threads that
@@ -533,25 +541,63 @@ std::string BuildPluginIdentifier(const std::string& module_path) {
         static_cast<DWORD>(sizeof(current_directory)), current_directory);
     if (current_length && current_length < sizeof(current_directory)) {
         std::string prefix(current_directory, current_length);
-        while (!prefix.empty() && (prefix.back() == '\\\\' || prefix.back() == '/'))
+        while (!prefix.empty() && (prefix.back() == '\\' || prefix.back() == '/'))
             prefix.pop_back();
         if (module_path.size() > prefix.size() &&
             _strnicmp(module_path.c_str(), prefix.c_str(), prefix.size()) == 0 &&
-            (module_path[prefix.size()] == '\\\\' || module_path[prefix.size()] == '/')) {
+            (module_path[prefix.size()] == '\\' || module_path[prefix.size()] == '/')) {
             relative = module_path.substr(prefix.size() + 1);
         } else {
-            const size_t separator = module_path.find_last_of("\\\\/");
+            const size_t separator = module_path.find_last_of("\\/");
             if (separator != std::string::npos) relative = module_path.substr(separator + 1);
         }
     }
-    for (char& character : relative) {
-        if (character == '\\\\' || character == '/') character = '.';
-        else character = static_cast<char>(tolower(static_cast<unsigned char>(character)));
-    }
+    relative = modloader::NormalizePath(std::move(relative));
+    std::replace(relative.begin(), relative.end(),
+        modloader::cNormalizedSlash, '.');
     if (relative.size() >= 4 &&
         _stricmp(relative.c_str() + relative.size() - 4, ".dll") == 0)
         relative.resize(relative.size() - 4);
     return relative;
+}
+void LoadPluginPriorities(const std::string& plugin_directory) {
+    g_plugin_priorities.clear();
+
+    // The original loader copies modloader/.data/plugins.ini.0 to
+    // modloader/.data/plugins/plugins.ini only when the latter is absent.
+    if (GetFileAttributesA("plugins.ini") == INVALID_FILE_ATTRIBUTES) {
+        std::string default_config = plugin_directory;
+        while (!default_config.empty() &&
+            (default_config.back() == '\\' || default_config.back() == '/'))
+            default_config.pop_back();
+        const size_t separator = default_config.find_last_of("\\/");
+        if (separator != std::string::npos) {
+            default_config.resize(separator);
+            default_config += "\\plugins.ini.0";
+            if (!CopyFileA(default_config.c_str(), "plugins.ini", TRUE))
+                WorkerLog("Warning: could not copy original Mod Loader default plugin config %s (error=%lu).",
+                    default_config.c_str(), static_cast<unsigned long>(GetLastError()));
+        } else {
+            WorkerLog("Warning: could not derive original Mod Loader default plugin config path from %s.",
+                plugin_directory.c_str());
+        }
+    }
+
+    linb::ini ini;
+    if (!ini.load_file("plugins.ini")) {
+        WorkerLog("Failed to read plugins.ini");
+        return;
+    }
+    WorkerLog("Reading plugins.ini");
+    for (const auto& pair : ini["Priority"]) {
+        const std::string identifier = modloader::NormalizePath(pair.first);
+        try {
+            g_plugin_priorities.emplace(identifier, std::stoi(pair.second));
+        } catch (...) {
+            WorkerLog("Warning: invalid original Mod Loader plugin priority for %s (value=%s).",
+                identifier.c_str(), pair.second.c_str());
+        }
+    }
 }
 bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& output) {
     const std::string name = CopyPluginString(plugin.name, kMaxTextBytes);
@@ -735,32 +781,11 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     }
     instance.plugin.name = instance.identifier.c_str();
 
-    char priority_text[64]{};
-    char priority_ini_path[MAX_PATH]{};
-    const DWORD priority_ini_length = GetFullPathNameA(
-        "plugins.ini", MAX_PATH, priority_ini_path, nullptr);
-    DWORD priority_length = 0;
-    if (priority_ini_length != 0 && priority_ini_length < MAX_PATH) {
-        priority_length = GetPrivateProfileStringA(
-            "Priority", instance.identifier.c_str(), "", priority_text,
-            static_cast<DWORD>(sizeof(priority_text)), priority_ini_path);
-    } else {
-        WorkerLog("Warning: could not resolve the original Mod Loader plugins.ini path for %s (length=%lu).",
-            instance.identifier.c_str(), static_cast<unsigned long>(priority_ini_length));
-    }
-    if (priority_length != 0) {
-        try {
-            instance.plugin.priority = std::stoi(priority_text);
-            WorkerLog("Applied original Mod Loader plugin priority override %s=%d.",
-                instance.identifier.c_str(), instance.plugin.priority);
-        } catch (...) {
-            WorkerLog("Original Mod Loader plugin priority override rejected for %s (value=%s).",
-                instance.identifier.c_str(), priority_text);
-            FreeLibrary(instance.module);
-            g_plugins.erase(inserted.first);
-            status = StatusPluginRejected;
-            return false;
-        }
+    const auto priority_override = g_plugin_priorities.find(instance.identifier);
+    if (priority_override != g_plugin_priorities.end()) {
+        instance.plugin.priority = priority_override->second;
+        WorkerLog("Overriding original Mod Loader plugin priority from %d to %d for %s.",
+            50, instance.plugin.priority, instance.identifier.c_str());
     }
 
     if (instance.plugin.priority == 0) {
@@ -1107,6 +1132,10 @@ int Run(const std::string& pipe_name, const std::string& game_root,
     g_loader.CreateSharedData = &WorkerCreateSharedData;
     g_loader.DeleteSharedData = &WorkerDeleteSharedData;
     g_loader.FindSharedData = &WorkerFindSharedData;
+
+    // Loader::LoadPlugins reads plugins.ini once before it enumerates and
+    // loads any plugin. Preserve that startup-time snapshot for this session.
+    LoadPluginPriorities(plugin_directory);
 
     // Start the single-owner reader before adapter initialization. Adapter
     // Initialize exports may synchronously call host services through the

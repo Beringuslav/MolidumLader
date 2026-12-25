@@ -3384,6 +3384,8 @@ void TestVcsCarcolsOverlayMerge() {
         "end\n"
         "car\n"
         "autogyro, 1,2\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
         "lowcar, 3,4\n"
         "end\n");
     WriteText(high_path,
@@ -3393,14 +3395,26 @@ void TestVcsCarcolsOverlayMerge() {
         "end\n"
         "car\n"
         "autogyro, 5,6\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
         "highcar, 7,8\n"
         "end\n");
     WriteText(root_path,
         "col\n1.1.1\n2.2.2\nend\n"
-        "car\nrootcar, 1,2\nend\n");
+        "car\n"
+        "autogyro, 0,1\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
+        "rootcar, 1,2\n"
+        "end\n");
     WriteText(root_mod_path,
         "col\n3.3.3\n4.4.4\nend\n"
-        "car\nrootcar, 5,6\nend\n");
+        "car\n"
+        "autogyro, 3,4\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
+        "rootcar, 5,6\n"
+        "end\n");
 
     OverlayEntry low;
     low.full_path = low_path;
@@ -3434,18 +3448,19 @@ void TestVcsCarcolsOverlayMerge() {
     Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The carcols path was not redirected to a merged cache.");
     const std::string first_merged = ReadText(first_cache);
-    Require(first_merged.find("7 8 9") != std::string::npos &&
-        first_merged.find("10 11 12") != std::string::npos,
-        "The highest-priority carcols palette rows did not override lower-priority rows.");
-    Require(first_merged.find("15 15 15") == std::string::npos &&
+    Require(first_merged.find("1 1 1") != std::string::npos &&
+        first_merged.find("2 2 2") != std::string::npos,
+        "The first custom carcols store did not dominate later palette rows.");
+    Require(first_merged.find("7 8 9") == std::string::npos &&
         first_merged.find("1 2 3") == std::string::npos,
-        "A lower-priority carcols palette row survived the merge.");
-    Require(first_merged.find("autogyro 5 6") != std::string::npos &&
-        first_merged.find("autogyro 1 2") == std::string::npos,
-        "The highest-priority vehicle colour assignment did not win.");
-    Require(first_merged.find("rootcar 5 6") != std::string::npos &&
-        first_merged.find("rootcar 1 2") == std::string::npos,
-        "The modloader-root carcols overlay did not outrank the executable-root fallback.");
+        "A later carcols palette store overrode the first custom store.");
+    Require(first_merged.find("autogyro 0 1") != std::string::npos &&
+        first_merged.find("autogyro 1 2") == std::string::npos &&
+        first_merged.find("autogyro 5 6") == std::string::npos,
+        "The first custom vehicle-colour store did not win the dominance tie.");
+    Require(first_merged.find("rootcar 1 2") != std::string::npos &&
+        first_merged.find("rootcar 5 6") == std::string::npos,
+        "The first root-level carcols store did not retain upstream first-store dominance.");
     Require(first_merged.find("lowcar 3 4") != std::string::npos &&
         first_merged.find("highcar 7 8") != std::string::npos &&
         first_merged.find("admiral 10 10 74 74") != std::string::npos,
@@ -3464,6 +3479,8 @@ void TestVcsCarcolsOverlayMerge() {
         "end\n"
         "car\n"
         "autogyro, 9,10\n"
+        "admiral, 10,10, 74,74\n"
+        "biplane, -15,-16, -15,-16\n"
         "newestcar, 11,12\n"
         "end\n");
     OverlayEntry newest;
@@ -3480,14 +3497,14 @@ void TestVcsCarcolsOverlayMerge() {
     Require(refreshed_cache != first_cache,
         "A carcols cache rebuild reused the old path while its previous file could still be open.");
     const std::string refreshed = ReadText(refreshed_cache);
-    Require(refreshed.find("13 14 15") != std::string::npos &&
-        refreshed.find("16 17 18") != std::string::npos &&
-        refreshed.find("autogyro 9 10") != std::string::npos &&
+    Require(refreshed.find("1 1 1") != std::string::npos &&
+        refreshed.find("2 2 2") != std::string::npos &&
+        refreshed.find("autogyro 0 1") != std::string::npos &&
         refreshed.find("newestcar 11 12") != std::string::npos,
-        "The refreshed carcols cache did not include the newest higher-priority mod.");
-    Require(refreshed.find("autogyro 5 6") == std::string::npos &&
+        "The refreshed carcols cache did not preserve first-store dominance and the newest unique record.");
+    Require(refreshed.find("autogyro 9 10") == std::string::npos &&
         refreshed.find("biplane -15 -16 -15 -16") != std::string::npos,
-        "The refreshed carcols cache lost priority or signed sentinel semantics.");
+        "The refreshed carcols cache lost first-store or signed-sentinel semantics.");
 
     g_overlay.clear();
     g_carcols_cache_paths.clear();

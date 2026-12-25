@@ -1805,6 +1805,16 @@ void TestStreamFilenamePriorityAcrossPaths() {
 }
 
 void TestLoadedTxdOverlayChangeTracking() {
+    Require(MayAffectLoadedTxd("models\\fronten1.txd"),
+        "A loose TXD change was not classified as affecting loaded dictionaries.");
+    Require(MayAffectLoadedTxd("models\\mainla.img") &&
+            MayAffectLoadedTxd("models\\mainla.dir"),
+        "A stock IMG pair change was not classified as potentially affecting loaded TXDs.");
+    Require(!MayAffectLoadedTxd("models\\vehicle.dff") &&
+            !MayAffectLoadedTxd("data\\gta_vcs.dat") &&
+            !MayAffectLoadedTxd("audio\\radio.mp3"),
+        "An unrelated model, DAT or audio file triggered loaded-TXD rechecks.");
+
     g_overlay.clear();
     g_stream_resource_overlays.clear();
     g_loose_stream_resource_overlays.clear();

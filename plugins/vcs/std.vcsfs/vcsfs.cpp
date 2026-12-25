@@ -1686,27 +1686,24 @@ bool ParseReadmeOverlay(
         line = NormalizeReadmeConfigLine(std::move(line));
         if (line.empty()) continue;
 
-        // Recognize the strict, fixed-layout data records before the more
-        // permissive IDE reader. A comma-normalized handling record can
-        // otherwise resemble a long IDE entry and get consumed too early.
-        if (TryParseReadmeHandlingLine(line)) {
-            handling_lines.push_back(line);
+        if (TryParseReadmeIdeLine(line, "cars")) {
+            ide_cars.push_back(line);
             continue;
         }
-        if (TryParseReadmeWeaponLine(line)) {
-            weapon_lines.push_back(line);
+        if (TryParseReadmeIdeLine(line, "peds")) {
+            ide_peds.push_back(line);
             continue;
         }
         if (TryParseReadmeCarcolsLine(line)) {
             carcols_cars.push_back(line);
             continue;
         }
-        if (TryParseReadmeIdeLine(line, "cars")) {
-            ide_cars.push_back(line);
+        if (TryParseReadmeHandlingLine(line)) {
+            handling_lines.push_back(line);
             continue;
         }
-        if (TryParseReadmeIdeLine(line, "peds"))
-            ide_peds.push_back(line);
+        if (TryParseReadmeWeaponLine(line))
+            weapon_lines.push_back(line);
     }
 
     std::ostringstream ide_source;

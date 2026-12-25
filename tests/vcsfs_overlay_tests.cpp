@@ -927,10 +927,21 @@ void TestReadmeDatDirectiveMerge() {
         "The VCS README parser did not recognize a valid IDE entry.");
     Require(!readme_overlay.carcols_text.empty(),
         "The VCS README parser did not recognize a valid carcols entry.");
-    Require(readme_overlay.handling_text.find("infernus 100") != std::string::npos,
-        "The VCS README parser did not normalize the handling entry.");
-    Require(readme_overlay.weapon_text.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
-        "The VCS README parser did not normalize the weapon entry.");
+    std::istringstream handling_readme_tokens(readme_overlay.handling_text);
+    std::string handling_model;
+    std::string handling_mass;
+    handling_readme_tokens >> handling_model >> handling_mass;
+    Require(handling_model == "infernus" && handling_mass == "100",
+        "The VCS README parser did not preserve the handling entry's first data fields.");
+
+    std::istringstream weapon_readme_tokens(readme_overlay.weapon_text);
+    std::string weapon_name;
+    std::string weapon_fire_type;
+    std::string weapon_range;
+    weapon_readme_tokens >> weapon_name >> weapon_fire_type >> weapon_range;
+    Require(weapon_name == "ReadmeWeapon" && weapon_fire_type == "INSTANT_HIT" &&
+            weapon_range == "30.0",
+        "The VCS README parser did not preserve the weapon entry's first data fields.");
 
     AcquireSRWLockExclusive(&g_readme_lock);
     g_readme_overlays[NormalizeAbsolutePathKey(readme_path)] = readme_overlay;

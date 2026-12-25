@@ -149,6 +149,7 @@ inline bool MergeTexts(
         }
         Store current; std::istringstream input(sources[i]);
         if (!gta3::parse_from_stream()(current, input)) return false;
+        current.set_as_ready(true);
         if (i == default_source_index) compact_default_index = ordinary_stores.size();
         ordinary_stores.push_back(std::move(current));
     }

@@ -86,6 +86,7 @@ inline bool MergeTexts(
         std::istringstream input(source);
         Store current;
         if (!gta3::parse_from_stream()(current, input)) return false;
+        current.set_as_ready(true);
         stores.push_back(std::move(current));
     }
     Store merged;

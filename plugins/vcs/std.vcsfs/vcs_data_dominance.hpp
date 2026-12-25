@@ -26,7 +26,9 @@ void AppendSourceStore(
     std::size_t& compact_default_index) {
     if (source_index == default_source_index)
         compact_default_index = stores.size();
-    if (!parsed)
+    if (parsed)
+        current.set_as_ready(true);
+    else
         current.clear();
     stores.push_back(std::move(current));
 }

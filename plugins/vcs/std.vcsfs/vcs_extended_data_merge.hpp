@@ -94,7 +94,10 @@ inline bool MergeTexts(
             std::istringstream input(sources[i]);
             parsed = gta3::parse_from_stream()(current, input);
         }
-        if (!parsed) current.clear();
+        if (parsed)
+            current.set_as_ready(true);
+        else
+            current.clear();
         stores.push_back(std::move(current));
     }
     Store merged;

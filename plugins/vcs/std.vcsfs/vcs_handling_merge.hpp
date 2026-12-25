@@ -258,6 +258,7 @@ inline bool MergeTexts(
         Store current;
         std::istringstream input(filtered);
         if (!gta3::parse_from_stream()(current, input)) return false;
+        current.set_as_ready(true);
         ordinary_stores.push_back(std::move(current));
     }
 

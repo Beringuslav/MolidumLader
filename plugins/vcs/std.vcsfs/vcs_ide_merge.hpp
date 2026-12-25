@@ -127,6 +127,7 @@ inline bool MergeTexts(
         Store current;
         std::istringstream input(sources[i]);
         if (!gta3::parse_from_stream()(current, input)) return false;
+        current.set_as_ready(true);
 
         if (i == readme_source_index) {
             readme_entries = std::move(current);

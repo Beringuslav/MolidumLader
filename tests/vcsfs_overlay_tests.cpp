@@ -2312,6 +2312,15 @@ void TestGxtAndScmFilenameOverlayLookup() {
     g_named_file_overlays.clear();
 }
 
+std::string g_test_mpg123_open_path;
+void* g_test_mpg123_open_handle = nullptr;
+
+int __cdecl FakeMpg123Open(void* handle, const char* path) {
+    g_test_mpg123_open_handle = handle;
+    g_test_mpg123_open_path = path ? path : "";
+    return 17;
+}
+
 void TestAudioSamplePathSuffixLookup() {
     g_audio_file_overlays.clear();
 
@@ -2368,6 +2377,25 @@ void TestAudioSamplePathSuffixLookup() {
         "The original std.dmaudio MP3 sample extension was not recognized.");
     Require(!GetAudioFileOverlayKey("audio\\sfx\\sample.flac", selected_path),
         "An unsupported audio extension was accepted as an std.dmaudio sample.");
+
+    void* const fake_mpg123_handle =
+        reinterpret_cast<void*>(static_cast<std::uintptr_t>(0x1234));
+    g_mpg123_open_original = &FakeMpg123Open;
+    g_test_mpg123_open_path.clear();
+    g_test_mpg123_open_handle = nullptr;
+    Require(HookMpg123Open(fake_mpg123_handle, "AUDIO\\SFX\\RADIO\\BEEP.WAV") == 17 &&
+            g_test_mpg123_open_handle == fake_mpg123_handle &&
+            g_test_mpg123_open_path == radio.full_path,
+        "mpg123_open did not use the selected std.dmaudio path overlay.");
+
+    const char* unmatched_mpg123_path = "C:\\outside\\track.mp3";
+    Require(HookMpg123Open(fake_mpg123_handle, unmatched_mpg123_path) == 17 &&
+            g_test_mpg123_open_handle == fake_mpg123_handle &&
+            g_test_mpg123_open_path == unmatched_mpg123_path,
+        "mpg123_open changed a path that has no Mod Loader overlay.");
+    g_mpg123_open_original = nullptr;
+    g_test_mpg123_open_path.clear();
+    g_test_mpg123_open_handle = nullptr;
 
     RemoveAudioFileCandidate(g_audio_file_overlays,
         "audio\\sfx\\radio\\beep.wav", radio.mod_id, radio.full_path);

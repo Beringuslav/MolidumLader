@@ -763,8 +763,10 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
     constexpr std::uint32_t txd_load_from_path_rva = 0x87B830;
     if (detail::RvaRangeValid(txd_load_from_path_rva,
             sizeof(txd_load_from_path_signature), image_size)) {
-        const std::uintptr_t address = base + txd_load_from_path_rva;
-        if (std::memcmp(reinterpret_cast<const void*>(address),
+        const std::uintptr_t address =
+            reinterpret_cast<std::uintptr_t>(base) + txd_load_from_path_rva;
+        if (detail::IsExecutableRva(nt, txd_load_from_path_rva) &&
+            std::memcmp(reinterpret_cast<const void*>(address),
                 txd_load_from_path_signature,
                 sizeof(txd_load_from_path_signature)) == 0)
             candidate.txd_load_from_path = address;

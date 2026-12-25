@@ -1705,6 +1705,7 @@ void TestModLoaderPriorityTieOrder() {
         "Equal-priority whole-archive pairs did not follow the original core's mod-name ordering.");
 }
 
+// Keep this fixture above TestStreamFilenamePriorityAcrossPaths, which invokes it.
 int g_test_txd_load_slot = -1;
 std::string g_test_txd_load_path;
 

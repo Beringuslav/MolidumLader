@@ -54,7 +54,7 @@ The pinned upstream `std.stream` source explicitly gates four resource classes b
 
 These are San Andreas streaming behaviours, not universal Mod Loader resource classes. The VCS classifier must not enable them merely because the original enum contains them. In particular, VCS `gta_vcs.dat` is a game data/configuration file handled by the VCS DAT path, not a streamed node file.
 
-Keep the separate mechanisms distinct: the original `std.data` has its own IPL merge behaviour, and `std.scm` provides filename-based SCM overrides. Excluding IPL/SCM from the IMG stream-resource classifier does not mean those independent paths should be disabled.
+Keep the separate mechanisms distinct: the original `std.data` uses an IPL/ZON file overrider to select a matching loose file (its `GetIplFile` helper explicitly does not merge IPL files), and `std.scm` provides filename-based SCM overrides. Excluding IPL/SCM from the IMG stream-resource classifier does not mean those independent paths should be disabled.
 
 The common upstream stream classes are DFF, TXD, COL and IFP. VCS additionally has a standalone `.anim` resource confirmed by GAME.DTZ extraction. The VCS classifier tests explicitly reject SA-only streamed IPL, nodes, RRR and SCM, as well as VCS game DAT files. Any future extension requires evidence of the corresponding VCS x64 engine load path and lifecycle, not just a matching extension.
 

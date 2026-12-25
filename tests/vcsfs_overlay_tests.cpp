@@ -1705,6 +1705,15 @@ void TestModLoaderPriorityTieOrder() {
         "Equal-priority whole-archive pairs did not follow the original core's mod-name ordering.");
 }
 
+int g_test_txd_load_slot = -1;
+std::string g_test_txd_load_path;
+
+bool __fastcall FakeTxdLoadFromPath(int txd_slot, const char* path) {
+    g_test_txd_load_slot = txd_slot;
+    g_test_txd_load_path = path ? path : "";
+    return true;
+}
+
 void TestStreamFilenamePriorityAcrossPaths() {
     g_overlay.clear();
     g_stream_resource_overlays.clear();
@@ -2381,15 +2390,6 @@ int __cdecl FakeMpg123Open(void* handle, const char* path) {
     g_test_mpg123_open_handle = handle;
     g_test_mpg123_open_path = path ? path : "";
     return 17;
-}
-
-int g_test_txd_load_slot = -1;
-std::string g_test_txd_load_path;
-
-bool __fastcall FakeTxdLoadFromPath(int txd_slot, const char* path) {
-    g_test_txd_load_slot = txd_slot;
-    g_test_txd_load_path = path ? path : "";
-    return true;
 }
 
 void TestAudioSamplePathSuffixLookup() {

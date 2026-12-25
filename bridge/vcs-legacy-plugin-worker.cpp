@@ -173,23 +173,19 @@ void AppendWorkerLogLine(const char* message) {
     // This log is private to the worker process. Serialize threads in-process
     // instead of using byte-range file locks on a synchronous file handle.
     AcquireSRWLockExclusive(&g_worker_log_lock);
-    LARGE_INTEGER end{};
-    bool okay = SetFilePointerEx(g_log_file, end, nullptr, FILE_END) != FALSE;
-    auto write_all = [&](const char* data, DWORD size) {
-        DWORD total = 0;
-        while (okay && total < size) {
-            DWORD written = 0;
-            if (!WriteFile(g_log_file, data + total, size - total, &written, nullptr) ||
-                written == 0) {
-                okay = false;
-                break;
-            }
-            total += written;
-        }
-    };
-    write_all(message, static_cast<DWORD>(std::strlen(message)));
-    static const char newline[] = "\r\n";
-    write_all(newline, sizeof(newline) - 1);
+    // The host and the x86 worker append to the same modloader.log from
+    // different processes. A seek-to-end followed by separate writes is not
+    // atomic across those processes: one writer can move the shared file
+    // pointer between another writer's seek and write, losing or overwriting
+    // lifecycle markers. Open with FILE_APPEND_DATA and submit each complete
+    // line in one WriteFile call so Windows appends it at EOF.
+    std::string line(message);
+    line += "\r\n";
+    DWORD written = 0;
+    const BOOL okay = WriteFile(g_log_file, line.data(),
+        static_cast<DWORD>(line.size()), &written, nullptr);
+    if (!okay || written != line.size())
+        OutputDebugStringA("[MolidumLader legacy x86 plugin] Could not append a complete log line.\n");
     ReleaseSRWLockExclusive(&g_worker_log_lock);
 }
 void WorkerVLog(const char* format, va_list args) {
@@ -977,7 +973,7 @@ int Run(const std::string& pipe_name, const std::string& game_root,
 
     g_log_enabled = log_enabled && !log_file.empty();
     if (g_log_enabled) {
-        g_log_file = CreateFileA(log_file.c_str(), GENERIC_READ | GENERIC_WRITE,
+        g_log_file = CreateFileA(log_file.c_str(), FILE_APPEND_DATA,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_log_file == INVALID_HANDLE_VALUE) {

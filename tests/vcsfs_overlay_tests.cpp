@@ -902,7 +902,7 @@ void TestReadmeDatDirectiveMerge() {
     Require(EnsureDirectoryA(g_game_path + "mods\\readme_mod"),
         "Could not create readme DAT fixture folder.");
     const std::string readme_content =
-        "IMG models\\readme_custom.img\r\n"
+        "IMG, models\\readme_custom.img # README comment\r\n"
         "IDE data\\readme.ide\r\n"
         "COLFILE 3 data\\readme.col\r\n"
         "180 readme_ped generic PLAYER1 STAT_PLAYER player 0 anim 9 9\r\n"

@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <limits>
-#include <set>
 #include <vector>
 
 namespace vcs_data_dominance {
@@ -40,7 +39,7 @@ bool SelectDominantMaps(
     for (Map& store : stores) {
         for (const auto& item : store) {
             if (std::find(keys.begin(), keys.end(), item.first) == keys.end())
-                keys.push_back(item.first);
+                keys.push_back(static_cast<const key_type&>(item.first));
         }
     }
 

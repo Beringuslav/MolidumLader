@@ -2579,7 +2579,7 @@ bool FindCarcolsCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -2725,7 +2725,7 @@ bool FindHandlingCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -2872,7 +2872,7 @@ bool FindPedstatsCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -2984,7 +2984,7 @@ bool FindSurfaceCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3096,7 +3096,7 @@ bool FindPedCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3208,7 +3208,7 @@ bool FindPedgrpCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3332,7 +3332,7 @@ bool FindWeaponCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3479,7 +3479,7 @@ bool FindObjectCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3591,7 +3591,7 @@ bool FindParticleCachePathA(
 
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     const std::string base_path = g_game_path + relative_key;
@@ -3975,7 +3975,7 @@ bool FindExtendedDataMergeCachePathA(
     }
     std::sort(overlays.begin(), overlays.end(),
         [](const OverlayEntry& left, const OverlayEntry& right) {
-            return OverlayOutranks(right, left);
+            return OverlayOutranks(left, right);
         });
 
     std::vector<std::string> sources;

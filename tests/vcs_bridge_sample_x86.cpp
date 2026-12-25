@@ -63,6 +63,16 @@ static volatile LONG g_remote_hook_callback_completed = 0;
 static HANDLE g_remote_hook_callback_event = nullptr;
 static uint32_t g_remote_hook_callback_result = 0;
 
+// Typed memory-write services are intentionally dispatched on the confirmed
+// VCS render/game thread. BridgeInitialize runs before the first Present, so
+// retain the validated image identities and run this integration probe from
+// BridgeTick after the host has had time to confirm its dispatcher owner.
+static bool g_typed_memory_validation_pending = false;
+static uint32_t g_typed_memory_validation_attempts = 0;
+static uint64_t g_typed_memory_image_base = 0;
+static uint64_t g_typed_memory_kernel_base = 0;
+static unsigned char g_typed_memory_signature[2] = {};
+
 struct ConcurrentRpcProbe {
     char expected_root[MAX_PATH] = {};
     volatile LONG failures = 0;
@@ -1745,9 +1755,15 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
     if (g_host->write_module_memory(kernel_base, kernel_base, kernel_signature,
             sizeof(kernel_signature)) != sizeof(kernel_signature))
         return 17;
-    if (invoke_service_present &&
-        !TestTypedMemoryServices(g_host, image_base, kernel_base, signature))
-        return 147;
+    if (invoke_service_present) {
+        g_typed_memory_image_base = image_base;
+        g_typed_memory_kernel_base = kernel_base;
+        std::memcpy(g_typed_memory_signature, signature,
+            sizeof(g_typed_memory_signature));
+        g_typed_memory_validation_attempts = 0;
+        g_typed_memory_validation_pending = true;
+        g_host->log("bridge sample: typed memory service validation deferred until the VCS render/game thread is confirmed");
+    }
     if (g_host->read_module_memory(kernel_base, kernel_base + kernel_size,
             kernel_signature, sizeof(kernel_signature)) != 0 ||
         g_host->write_module_memory(kernel_base, kernel_base + kernel_size,
@@ -1887,6 +1903,17 @@ int __cdecl VCSML_BridgeInitialize(const VCSML_BridgeHostAPI* host) {
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeTick(void) {
     ++g_ticks;
+    if (g_typed_memory_validation_pending && (g_ticks % 60u) == 0u) {
+        ++g_typed_memory_validation_attempts;
+        if (TestTypedMemoryServices(g_host, g_typed_memory_image_base,
+                g_typed_memory_kernel_base, g_typed_memory_signature)) {
+            g_typed_memory_validation_pending = false;
+            g_host->log("bridge sample completed typed process, main-image and module memory RPC validation on the confirmed VCS render/game thread");
+        } else if (g_typed_memory_validation_attempts >= 30u) {
+            g_typed_memory_validation_pending = false;
+            g_host->log("bridge sample: typed memory RPC validation failed after 30 deferred attempts; inspect host-service status and game-thread dispatcher diagnostics");
+        }
+    }
     if (g_entity_rpc_validation_pending && (g_ticks % 60u) == 0u) {
         const EntityRpcValidationResult validation =
             ValidateEntitySemanticRpc();
@@ -1901,6 +1928,7 @@ void __cdecl VCSML_BridgeTick(void) {
 
 extern "C" __declspec(dllexport)
 void __cdecl VCSML_BridgeShutdown(void) {
+    g_typed_memory_validation_pending = false;
     g_entity_rpc_validation_pending = false;
     // Do not issue host RPCs from the shutdown callback. The host may already
     // have stopped servicing worker requests; it owns and removes all overlay

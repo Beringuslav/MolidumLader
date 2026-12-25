@@ -33,10 +33,15 @@ bool SelectDominantMaps(
     if (default_source_index < is_default.size())
         is_default[default_source_index] = true;
 
-    std::set<key_type> keys;
+    // Match store_merger's key collection: ordered stores retain first-seen
+    // key order (linear_map traits), while map-backed output stores sort on
+    // insertion themselves. Do not require operator< on opaque linear-map keys.
+    std::vector<key_type> keys;
     for (Map& store : stores) {
-        for (const auto& item : store)
-            keys.insert(item.first);
+        for (const auto& item : store) {
+            if (std::find(keys.begin(), keys.end(), item.first) == keys.end())
+                keys.push_back(item.first);
+        }
     }
 
     output.clear();

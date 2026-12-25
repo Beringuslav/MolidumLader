@@ -725,7 +725,7 @@ uint32_t __cdecl FakeLegacyOverlayInvokeService(
         return VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL;
     }
     if (!output) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
-    std::memcpy(output, encoded, encoded_size);
+    if (encoded_size) std::memcpy(output, encoded, encoded_size);
     *inout_output_size = encoded_size;
     return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
 }
@@ -813,6 +813,7 @@ struct LegacyEntityInvokeProbe {
     uint64_t plugin_id = 0;
     uint32_t service_id = 0;
     uint64_t entity_handle = 0;
+    VCSML_EntityVector3 position{};
     bool malformed_snapshot = false;
 };
 LegacyEntityInvokeProbe g_legacy_entity_probe{};
@@ -881,6 +882,28 @@ uint32_t __cdecl FakeLegacyEntityInvokeService(
             for (uint32_t i = 0; i < 12; ++i)
                 AppendSchemaTestValue(encoded, encoded_size, i + 1,
                     ValueFloat32, &values[i], sizeof(values[i]));
+        } else if (method == ServiceEntitySetPosition) {
+            const unsigned char* bytes =
+                static_cast<const unsigned char*>(input);
+            uint32_t offset = sizeof(ValueHeader) + sizeof(uint64_t);
+            float* values[3] = {
+                &g_legacy_entity_probe.position.x,
+                &g_legacy_entity_probe.position.y,
+                &g_legacy_entity_probe.position.z
+            };
+            for (uint32_t i = 0; i < 3; ++i) {
+                ValueHeader header{};
+                std::memcpy(&header, bytes + offset, sizeof(header));
+                offset += sizeof(header);
+                if (header.field_id != i + 2 ||
+                    header.value_type != ValueFloat32 ||
+                    header.value_size != sizeof(float))
+                    return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+                std::memcpy(values[i], bytes + offset, sizeof(float));
+                offset += sizeof(float);
+            }
+            if (offset != input_size)
+                return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
         } else {
             return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
         }
@@ -919,6 +942,20 @@ bool TestLegacyEntityHostAdapter() {
                 VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntityGetPosition) &&
             g_legacy_entity_probe.entity_handle == entity_handle,
             "legacy entity position call must preserve plugin identity and opaque handle"))
+        return false;
+
+    VCSML_EntityVector3 requested_position{44.5f, -55.25f, 66.75f};
+    if (!Check(VCSML_LegacyEntitySetPosition(
+            &legacy, plugin_id, entity_handle, &requested_position) != 0,
+            "legacy x86 adapter should set entity position through plugin-scoped host service") ||
+        !Check(g_legacy_entity_probe.plugin_id == plugin_id &&
+            g_legacy_entity_probe.service_id ==
+                VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntitySetPosition) &&
+            g_legacy_entity_probe.entity_handle == entity_handle &&
+            g_legacy_entity_probe.position.x == requested_position.x &&
+            g_legacy_entity_probe.position.y == requested_position.y &&
+            g_legacy_entity_probe.position.z == requested_position.z,
+            "legacy entity setter must preserve plugin identity, handle and typed coordinates"))
         return false;
 
     VCSML_EntityTransform transform{};
@@ -1177,6 +1214,82 @@ bool TestEntityGetPositionApi() {
     return true;
 }
 
+struct EntitySetPositionInvokeProbe {
+    uint32_t calls = 0;
+    uint64_t handle = 0;
+    VCSML_EntityVector3 position{};
+};
+
+EntitySetPositionInvokeProbe g_entity_set_position_probe{};
+
+uint32_t __cdecl FakeEntitySetPositionInvokeService(
+    uint32_t service_id, uint16_t descriptor_version,
+    uint16_t argument_count, const void* arguments, uint32_t arguments_size,
+    uint16_t result_count, void* result, uint32_t result_capacity,
+    uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (service_id != ServiceEntitySetPosition ||
+        descriptor_version != kServiceDescriptorVersion ||
+        argument_count != 4 || result_count != 0 ||
+        !arguments || result || result_capacity != 0 || !result_size ||
+        !ValidateServiceArguments(service_id, arguments, arguments_size))
+        return 0;
+
+    const unsigned char* bytes = static_cast<const unsigned char*>(arguments);
+    uint32_t offset = 0;
+    ValueHeader header{};
+    std::memcpy(&header, bytes + offset, sizeof(header));
+    offset += sizeof(header);
+    if (header.field_id != 1 || header.value_type != ValueUInt64 ||
+        header.value_size != sizeof(uint64_t))
+        return 0;
+    std::memcpy(&g_entity_set_position_probe.handle,
+        bytes + offset, sizeof(g_entity_set_position_probe.handle));
+    offset += sizeof(g_entity_set_position_probe.handle);
+    float* values[3] = {
+        &g_entity_set_position_probe.position.x,
+        &g_entity_set_position_probe.position.y,
+        &g_entity_set_position_probe.position.z
+    };
+    for (uint32_t i = 0; i < 3; ++i) {
+        std::memcpy(&header, bytes + offset, sizeof(header));
+        offset += sizeof(header);
+        if (header.field_id != i + 2 ||
+            header.value_type != ValueFloat32 ||
+            header.value_size != sizeof(float))
+            return 0;
+        std::memcpy(values[i], bytes + offset, sizeof(float));
+        offset += sizeof(float);
+    }
+    if (offset != arguments_size || !g_entity_set_position_probe.handle)
+        return 0;
+    ++g_entity_set_position_probe.calls;
+    return 1;
+}
+
+bool TestEntitySetPositionApi() {
+    VCSML_BridgeHostAPI host{};
+    host.size = sizeof(host);
+    host.abi_version = VCSML_BRIDGE_ABI_VERSION;
+    host.invoke_service = &FakeEntitySetPositionInvokeService;
+    const uint64_t handle = 0x1234567800000042ull;
+    const VCSML_EntityVector3 requested{123.5f, -456.25f, 789.75f};
+    g_entity_set_position_probe = {};
+    if (!Check(VCSML_EntitySetPosition(&host, handle, &requested) != 0,
+            "entity setter should send typed coordinates to the host") ||
+        !Check(g_entity_set_position_probe.calls == 1 &&
+            g_entity_set_position_probe.handle == handle &&
+            g_entity_set_position_probe.position.x == requested.x &&
+            g_entity_set_position_probe.position.y == requested.y &&
+            g_entity_set_position_probe.position.z == requested.z,
+            "entity setter should preserve the opaque handle and all coordinates"))
+        return false;
+    if (!Check(!VCSML_EntitySetPosition(&host, 0, &requested),
+            "entity setter must reject a zero handle"))
+        return false;
+    return true;
+}
+
 bool TestServiceSchemas() {
     if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
             IsServiceMethod(ServiceOverlayRegister) &&
@@ -1189,7 +1302,8 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceOverlayDestroyTexture) &&
             IsServiceMethod(ServiceEntityGetPosition) &&
             IsServiceMethod(ServiceEntityGetTransform) &&
-            !IsServiceMethod(ServiceEntityGetTransform + 1) &&
+            IsServiceMethod(ServiceEntitySetPosition) &&
+            !IsServiceMethod(ServiceEntitySetPosition + 1) &&
             IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
             IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
             IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
@@ -1199,6 +1313,7 @@ bool TestServiceSchemas() {
             IsEntityServiceMethod(ServiceEntityGetBasicInfo) &&
             IsEntityServiceMethod(ServiceEntityGetPosition) &&
             IsEntityServiceMethod(ServiceEntityGetTransform) &&
+            IsEntityServiceMethod(ServiceEntitySetPosition) &&
             !IsEntityServiceMethod(ServiceOverlayRegister) &&
             VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntitySnapshot) ==
                 (VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE | ServiceEntitySnapshot),
@@ -1216,7 +1331,8 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceEntitySnapshot) != nullptr &&
             FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr &&
             FindServiceSchema(ServiceEntityGetPosition) != nullptr &&
-            FindServiceSchema(ServiceEntityGetTransform) != nullptr,
+            FindServiceSchema(ServiceEntityGetTransform) != nullptr &&
+            FindServiceSchema(ServiceEntitySetPosition) != nullptr,
             "overlay and entity services must expose typed schemas"))
         return false;
 
@@ -1269,6 +1385,23 @@ bool TestServiceSchemas() {
     if (!Check(ValidateServiceResults(ServiceEntityGetBasicInfo,
             entity_info_results, entity_info_result_size),
             "entity basic-info schema should accept kind and model index"))
+        return false;
+
+    unsigned char set_position_arguments[
+        4 * sizeof(ValueHeader) + sizeof(uint64_t) + 3 * sizeof(float)] = {};
+    uint32_t set_position_argument_size = 0;
+    const uint64_t set_position_handle = 0x1122334455667788ull;
+    const float set_position_values[3] = {1.5f, -2.5f, 3.5f};
+    AppendSchemaTestValue(set_position_arguments, set_position_argument_size, 1,
+        ValueUInt64, &set_position_handle, sizeof(set_position_handle));
+    for (uint32_t i = 0; i < 3; ++i)
+        AppendSchemaTestValue(set_position_arguments, set_position_argument_size,
+            i + 2, ValueFloat32, &set_position_values[i],
+            sizeof(set_position_values[i]));
+    if (!Check(ValidateServiceArguments(ServiceEntitySetPosition,
+            set_position_arguments, set_position_argument_size) &&
+            ValidateServiceResults(ServiceEntitySetPosition, nullptr, 0),
+            "entity set-position schema should accept a handle and three float coordinates with no result payload"))
         return false;
 
     const uint64_t address = 0x123456789ABCDEF0ull;
@@ -1516,7 +1649,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
-        !TestTypedValues() || !TestEntityGetPositionApi() || !TestEntityGetTransformApi() ||
+        !TestTypedValues() || !TestEntityGetPositionApi() ||
+        !TestEntitySetPositionApi() || !TestEntityGetTransformApi() ||
         !TestEntityEnumerateApi() || !TestLegacyOverlayHostAdapter() ||
         !TestLegacyEntityHostAdapter() || !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||

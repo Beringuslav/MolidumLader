@@ -161,6 +161,26 @@ int main() {
     assert(actual_transform.position.y == expected_transform.position.y);
     assert(actual_transform.position.z == expected_transform.position.z);
 
+    const VcsVector3 new_position{21.5f, -32.25f, 43.75f};
+    assert(TrySetProfiledEntityPosition(profile, object, new_position));
+    VcsVector3 actual_position{};
+    assert(TryGetProfiledEntityPosition(profile, object, actual_position));
+    assert(actual_position.x == new_position.x);
+    assert(actual_position.y == new_position.y);
+    assert(actual_position.z == new_position.z);
+    VcsEntityTransform after_position_write{};
+    assert(TryGetProfiledEntityTransform(
+        profile, object, after_position_write));
+    assert(after_position_write.basis_right.x == expected_transform.basis_right.x);
+    assert(after_position_write.basis_up.y == expected_transform.basis_up.y);
+    assert(after_position_write.basis_at.z == expected_transform.basis_at.z);
+
+    const VcsVector3 invalid_position{
+        std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    assert(!TrySetProfiledEntityPosition(profile, object, invalid_position));
+    assert(TryGetProfiledEntityPosition(profile, object, actual_position));
+    assert(actual_position.x == new_position.x);
+
     float invalid_matrix[16];
     std::memcpy(invalid_matrix, matrix, sizeof(matrix));
     invalid_matrix[4] = std::numeric_limits<float>::quiet_NaN();
@@ -190,6 +210,8 @@ int main() {
     assert(ClassifyProfiledEntity(profile, object) ==
         ProfiledEntityKind::Unknown);
     assert(!IsProfiledEntityObject(profile, object));
+    assert(!TrySetProfiledEntityPosition(
+        profile, object, VcsVector3{1.0f, 2.0f, 3.0f}));
     std::int16_t rejected_model_index = -1;
     assert(!TryGetProfiledEntityModelIndex(
         profile, object, rejected_model_index));

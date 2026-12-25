@@ -248,6 +248,33 @@ static inline uint32_t VCSML_EntityGetPosition(
     return 1;
 }
 
+static inline uint32_t VCSML_EntitySetPosition(
+    const VCSML_BridgeHostAPI* host, uint64_t handle,
+    const VCSML_EntityVector3* position) {
+    if (!handle || !position) return 0;
+    uint8_t arguments[
+        4 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(handle) + 3 * sizeof(float)] = {};
+    uint32_t argument_offset = 0;
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 1, vcsml_bridge::rpc::ValueUInt64,
+            &handle, (uint32_t)sizeof(handle)) ||
+        !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 2, vcsml_bridge::rpc::ValueFloat32,
+            &position->x, (uint32_t)sizeof(position->x)) ||
+        !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 3, vcsml_bridge::rpc::ValueFloat32,
+            &position->y, (uint32_t)sizeof(position->y)) ||
+        !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_offset, 4, vcsml_bridge::rpc::ValueFloat32,
+            &position->z, (uint32_t)sizeof(position->z)))
+        return 0;
+    uint32_t result_size = 0;
+    return VCSML_EntityInvoke(host,
+        vcsml_bridge::rpc::ServiceEntitySetPosition,
+        4, arguments, argument_offset, 0, nullptr, 0, &result_size);
+}
+
 static inline uint32_t VCSML_EntityGetTransform(
     const VCSML_BridgeHostAPI* host, uint64_t handle,
     VCSML_EntityTransform* transform) {

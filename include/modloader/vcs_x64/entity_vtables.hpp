@@ -117,6 +117,35 @@ inline bool IsReadableRange(const void* address, std::size_t size) {
     return true;
 }
 
+inline bool IsWritableRange(const void* address, std::size_t size) {
+    if (!address || size == 0) return false;
+    const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(address);
+    const std::uintptr_t max_value = static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (size > max_value - begin) return false;
+    const std::uintptr_t end = begin + size;
+    std::uintptr_t cursor = begin;
+    while (cursor < end) {
+        MEMORY_BASIC_INFORMATION info{};
+        if (VirtualQuery(reinterpret_cast<const void*>(cursor), &info,
+                sizeof(info)) != sizeof(info) ||
+            info.State != MEM_COMMIT ||
+            (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0)
+            return false;
+        const DWORD protection = info.Protect & 0xFFu;
+        if (protection != PAGE_READWRITE && protection != PAGE_WRITECOPY &&
+            protection != PAGE_EXECUTE_READWRITE &&
+            protection != PAGE_EXECUTE_WRITECOPY)
+            return false;
+        const std::uintptr_t region_begin =
+            reinterpret_cast<std::uintptr_t>(info.BaseAddress);
+        if (info.RegionSize > max_value - region_begin) return false;
+        const std::uintptr_t region_end = region_begin + info.RegionSize;
+        if (region_end <= cursor) return false;
+        cursor = region_end < end ? region_end : end;
+    }
+    return true;
+}
+
 constexpr std::size_t kCEntityModelIndexOffset = 0x6C;
 inline bool IsProfiledEntityObject(const TargetProfile& profile, const void* object);
 
@@ -285,6 +314,40 @@ inline bool TryGetProfiledEntityPosition(
         return false;
 
     output = position;
+    return true;
+}
+
+inline bool TrySetProfiledEntityPosition(
+    const TargetProfile& profile, void* object, const VcsVector3& position) {
+    if (!std::isfinite(position.x) ||
+        !std::isfinite(position.y) ||
+        !std::isfinite(position.z) ||
+        !IsReadableRange(object, sizeof(std::uintptr_t)) ||
+        !IsProfiledEntityObject(profile, object))
+        return false;
+
+    const std::uintptr_t object_address =
+        reinterpret_cast<std::uintptr_t>(object);
+    const std::uintptr_t max_value =
+        static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (kCEntityPlaceableOffset > max_value - object_address)
+        return false;
+    const std::uintptr_t placeable_address =
+        object_address + kCEntityPlaceableOffset;
+    if (kCPlaceableMatrixOffset > max_value - placeable_address)
+        return false;
+    void* matrix = reinterpret_cast<void*>(
+        placeable_address + kCPlaceableMatrixOffset);
+    static_assert(kCMatrixPositionOffset + sizeof(VcsVector3) <= kCMatrixSize,
+        "VCS matrix position must fit in the profiled matrix");
+    if (!IsWritableRange(matrix, kCMatrixSize))
+        return false;
+
+    // Mirrors CPlaceable::SetPosition: update only the inline position vector.
+    // Full matrix replacement has different RW-link synchronization semantics.
+    auto* matrix_bytes = static_cast<unsigned char*>(matrix);
+    std::memcpy(matrix_bytes + kCMatrixPositionOffset,
+        &position, sizeof(position));
     return true;
 }
 

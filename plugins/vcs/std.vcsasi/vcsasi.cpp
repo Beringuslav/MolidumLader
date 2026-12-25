@@ -54,6 +54,7 @@ static_assert(VCSML_ENTITY_KIND_TRAIN ==
 #include <io.h>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include <cstdio>
 #include <cwchar>
 #include <limits>
@@ -5485,6 +5486,19 @@ bool ReadBridgeTypedInt32(
     return true;
 }
 
+bool ReadBridgeTypedFloat32(
+    const void* arguments, uint32_t argument_size, uint16_t expected_count,
+    uint32_t field_id, float& value) {
+    const unsigned char* bytes = nullptr;
+    uint32_t size = 0;
+    if (!ReadBridgeTypedField(arguments, argument_size, expected_count,
+            field_id, vcsml_bridge::rpc::ValueFloat32, bytes, size) ||
+        size != sizeof(value))
+        return false;
+    std::memcpy(&value, bytes, sizeof(value));
+    return true;
+}
+
 bool ReadBridgeTypedBool(
     const void* arguments, uint32_t argument_size, uint16_t expected_count,
     uint32_t field_id, bool& value) {
@@ -5555,6 +5569,14 @@ bool ReadEntityPositionOnGameThread(void* context) {
     return true;
 }
 
+bool WriteEntityPositionOnGameThread(void* context) {
+    auto* request = static_cast<EntityPositionDispatchContext*>(context);
+    if (!request) return false;
+    request->found = g_entity_registry.TrySetPosition(
+        g_vcs_target_profile, request->handle, request->position);
+    return true;
+}
+
 struct EntityTransformDispatchContext {
     modloader::vcs_x64::EntityHandle handle = 0;
     modloader::vcs_x64::VcsEntityTransform transform{};
@@ -5571,7 +5593,7 @@ bool ReadEntityTransformOnGameThread(void* context) {
 
 constexpr DWORD kBridgeServiceDispatchTimeoutMs = 25000;
 
-bool InvokeEntityReadOnGameThread(
+bool InvokeEntityOnGameThread(
     modloader::vcs_x64::EngineDispatcher::TaskCallback callback,
     void* context, uint32_t& status) {
     if (g_engine_dispatcher.OwnerThreadId() == 0) {
@@ -5672,7 +5694,7 @@ bool BridgeRpcServiceEntitySnapshot(
     dispatch.output = snapshots;
     dispatch.capacity = max_entries;
     dispatch.cursor = cursor;
-    if (!InvokeEntityReadOnGameThread(
+    if (!InvokeEntityOnGameThread(
             &CopyEntitySnapshotOnGameThread, &dispatch, status))
         return true;
     const std::size_t count = dispatch.count;
@@ -5714,7 +5736,7 @@ bool BridgeRpcServiceEntityGetBasicInfo(
 
     EntityBasicInfoDispatchContext dispatch{};
     dispatch.handle = handle;
-    if (!InvokeEntityReadOnGameThread(
+    if (!InvokeEntityOnGameThread(
             &ReadEntityBasicInfoOnGameThread, &dispatch, status))
         return true;
     if (!dispatch.found) {
@@ -5750,7 +5772,7 @@ bool BridgeRpcServiceEntityGetPosition(
 
     EntityPositionDispatchContext dispatch{};
     dispatch.handle = handle;
-    if (!InvokeEntityReadOnGameThread(
+    if (!InvokeEntityOnGameThread(
             &ReadEntityPositionOnGameThread, &dispatch, status))
         return true;
     if (!dispatch.found) {
@@ -5772,6 +5794,41 @@ bool BridgeRpcServiceEntityGetPosition(
     return true;
 }
 
+bool BridgeRpcServiceEntitySetPosition(
+    BridgeWorker*, const void* arguments, uint32_t argument_size,
+    std::vector<unsigned char>&, uint32_t& status) {
+    uint64_t handle = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    if (!ReadBridgeTypedUInt64(arguments, argument_size, 4, 1, handle) ||
+        !ReadBridgeTypedFloat32(arguments, argument_size, 4, 2, x) ||
+        !ReadBridgeTypedFloat32(arguments, argument_size, 4, 3, y) ||
+        !ReadBridgeTypedFloat32(arguments, argument_size, 4, 4, z)) {
+        status = vcsml_bridge::rpc::StatusInvalidArgument;
+        return true;
+    }
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+        status = vcsml_bridge::rpc::StatusOutOfRange;
+        return true;
+    }
+    if (InterlockedCompareExchange(&g_vcs_target_profile_valid, 0, 0) == 0) {
+        status = vcsml_bridge::rpc::StatusUnsupportedFeature;
+        return true;
+    }
+
+    EntityPositionDispatchContext dispatch{};
+    dispatch.handle = handle;
+    dispatch.position = modloader::vcs_x64::VcsVector3{x, y, z};
+    if (!InvokeEntityOnGameThread(
+            &WriteEntityPositionOnGameThread, &dispatch, status))
+        return true;
+    status = dispatch.found
+        ? vcsml_bridge::rpc::StatusSuccess
+        : vcsml_bridge::rpc::StatusNotFound;
+    return true;
+}
+
 bool BridgeRpcServiceEntityGetTransform(
     BridgeWorker*, const void* arguments, uint32_t argument_size,
     std::vector<unsigned char>& result, uint32_t& status) {
@@ -5786,7 +5843,7 @@ bool BridgeRpcServiceEntityGetTransform(
     }
     EntityTransformDispatchContext dispatch{};
     dispatch.handle = handle;
-    if (!InvokeEntityReadOnGameThread(
+    if (!InvokeEntityOnGameThread(
             &ReadEntityTransformOnGameThread, &dispatch, status))
         return true;
     if (!dispatch.found) {
@@ -6649,7 +6706,12 @@ const BridgeRpcServiceDescriptor kBridgeRpcServices[] = {
         vcsml_bridge::rpc::kServiceDescriptorVersion, 1, 12,
         sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t),
         12 * (sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(float)),
-        &BridgeRpcServiceEntityGetTransform}
+        &BridgeRpcServiceEntityGetTransform},
+    {vcsml_bridge::rpc::ServiceEntitySetPosition,
+        vcsml_bridge::rpc::kServiceDescriptorVersion, 4, 0,
+        4 * sizeof(vcsml_bridge::rpc::ValueHeader) + sizeof(uint64_t) +
+            3 * sizeof(float),
+        0, &BridgeRpcServiceEntitySetPosition}
 };
 
 const BridgeRpcServiceDescriptor* FindBridgeRpcServiceDescriptor(
@@ -6733,8 +6795,8 @@ uint32_t __cdecl LegacyBridgeHostService(
                         &worker, input, input_size, result, rpc_status);
                 });
         } else {
-            // Entity services are read-only and resolve generation-checked
-            // handles on the game thread. They own no persistent overlay state.
+            // Entity services resolve generation-checked handles on the game
+            // thread. They own no persistent overlay state.
             BridgeWorker worker{};
             dispatched = true;
             handled = descriptor->handler(
@@ -6798,6 +6860,7 @@ bool RegisterLegacyBridgeHostServices(const char* registry_data) {
         VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetBasicInfo),
         VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetPosition),
         VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntityGetTransform),
+        VCSML_LEGACY_HOST_SERVICE_ENTITY(vcsml_bridge::rpc::ServiceEntitySetPosition),
         VCSML_LEGACY_HOST_SERVICE_PLUGIN_UNLOADED
     };
     std::size_t registered = 0;

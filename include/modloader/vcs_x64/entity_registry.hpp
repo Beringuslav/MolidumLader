@@ -180,6 +180,21 @@ public:
         return valid;
     }
 
+    bool TrySetPosition(
+        const TargetProfile& profile, EntityHandle handle,
+        const VcsVector3& position) {
+        std::size_t index = 0;
+        std::uint32_t generation = 0;
+        if (!DecodeHandle(handle, index, generation)) return false;
+        AcquireSRWLockExclusive(&lock_);
+        Entry& entry = entries_[index];
+        const bool valid = entry.state == kActive &&
+            entry.generation == generation && entry.object &&
+            TrySetProfiledEntityPosition(profile, entry.object, position);
+        ReleaseSRWLockExclusive(&lock_);
+        return valid;
+    }
+
     bool TryGetTransform(
         const TargetProfile& profile, EntityHandle handle,
         VcsEntityTransform& output) const {

@@ -105,14 +105,20 @@ int main() {
     assert(position.x == expected_transform.position.x);
     assert(position.y == expected_transform.position.y);
     assert(position.z == expected_transform.position.z);
+    const VcsVector3 updated_position{900.5f, -901.25f, 902.75f};
+    assert(registry.TrySetPosition(profile, first_handle, updated_position));
+    assert(registry.TryGetPosition(profile, first_handle, position));
+    assert(position.x == updated_position.x);
+    assert(position.y == updated_position.y);
+    assert(position.z == updated_position.z);
     VcsEntityTransform transform{};
     assert(registry.TryGetTransform(profile, first_handle, transform));
     assert(transform.basis_right.x == expected_transform.basis_right.x);
     assert(transform.basis_up.y == expected_transform.basis_up.y);
     assert(transform.basis_at.z == expected_transform.basis_at.z);
-    assert(transform.position.x == expected_transform.position.x);
-    assert(transform.position.y == expected_transform.position.y);
-    assert(transform.position.z == expected_transform.position.z);
+    assert(transform.position.x == updated_position.x);
+    assert(transform.position.y == updated_position.y);
+    assert(transform.position.z == updated_position.z);
 
     ProfiledEntityKind basic_kind = ProfiledEntityKind::Unknown;
     std::int16_t basic_model_index = -1;
@@ -131,6 +137,7 @@ int main() {
     assert(!registry.TryGetModelIndex(profile, first_handle, model_index));
     assert(!registry.TryGetPosition(profile, first_handle, position));
     assert(position.x == 0.0f && position.y == 0.0f && position.z == 0.0f);
+    assert(!registry.TrySetPosition(profile, first_handle, updated_position));
     assert(!registry.TryGetTransform(profile, first_handle, transform));
     assert(transform.position.x == 0.0f && transform.basis_right.x == 0.0f);
 

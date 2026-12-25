@@ -125,12 +125,13 @@ enum ServiceMethod : uint32_t {
     ServiceOverlayWriteTexture = 0x2019u,
     ServiceOverlayDestroyTexture = 0x201Au,
     ServiceEntityGetPosition = 0x201Bu,
-    ServiceEntityGetTransform = 0x201Cu
+    ServiceEntityGetTransform = 0x201Cu,
+    ServiceEntitySetPosition = 0x201Du
 };
 
 inline bool IsServiceMethod(uint32_t method_id) {
     return method_id >= ServiceGetGameRoot &&
-        method_id <= ServiceEntityGetTransform;
+        method_id <= ServiceEntitySetPosition;
 }
 
 inline bool IsOverlayServiceMethod(uint32_t method_id) {
@@ -144,7 +145,8 @@ inline bool IsEntityServiceMethod(uint32_t method_id) {
     return method_id == ServiceEntitySnapshot ||
         method_id == ServiceEntityGetBasicInfo ||
         method_id == ServiceEntityGetPosition ||
-        method_id == ServiceEntityGetTransform;
+        method_id == ServiceEntityGetTransform ||
+        method_id == ServiceEntitySetPosition;
 }
 
 enum HookMethod : uint32_t {
@@ -819,6 +821,12 @@ static const ValueFieldSchema kServiceEntityGetPositionResults[] = {
     {ValueFloat32, sizeof(float), sizeof(float)},
     {ValueFloat32, sizeof(float), sizeof(float)}
 };
+static const ValueFieldSchema kServiceEntitySetPositionArguments[] = {
+    {ValueUInt64, sizeof(uint64_t), sizeof(uint64_t)},
+    {ValueFloat32, sizeof(float), sizeof(float)},
+    {ValueFloat32, sizeof(float), sizeof(float)},
+    {ValueFloat32, sizeof(float), sizeof(float)}
+};
 static const ValueFieldSchema kServiceEntityGetTransformResults[] = {
     {ValueFloat32, sizeof(float), sizeof(float)},
     {ValueFloat32, sizeof(float), sizeof(float)},
@@ -885,6 +893,8 @@ static const ServiceSchemaDescriptor kServiceSchemas[] = {
         kServiceEntityGetPositionArguments, kServiceEntityGetPositionResults},
     {ServiceEntityGetTransform, kServiceDescriptorVersion, 1, 12,
         kServiceEntityGetPositionArguments, kServiceEntityGetTransformResults},
+    {ServiceEntitySetPosition, kServiceDescriptorVersion, 4, 0,
+        kServiceEntitySetPositionArguments, nullptr},
     {ServiceOverlayCreateTexture, kServiceDescriptorVersion, 4, 2,
         kServiceOverlayCreateTextureArguments, kServiceOverlayCreateTextureResults},
     {ServiceOverlayWriteTexture, kServiceDescriptorVersion, 6, 0,

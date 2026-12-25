@@ -566,7 +566,7 @@ bool TestLegacyOverlayOwnerRegistry() {
 }
 
 int main(int argc, char** argv) {
-    if (!Check(argc == 8, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL and adapter dependency DLL"))
+    if (!Check(argc == 9, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL, adapter dependency DLL and startup-failure fixture"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -582,6 +582,8 @@ int main(int argc, char** argv) {
             "x86 adapter DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[7]) == IMAGE_FILE_MACHINE_I386,
             "x86 adapter dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[8]) == IMAGE_FILE_MACHINE_I386,
+            "x86 startup-failure fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
@@ -847,6 +849,28 @@ int main(int argc, char** argv) {
         cppWorker.reset();
     }
 
+
+    // A nonzero OnStartup result must follow the original Mod Loader lifecycle:
+    // unload immediately, pair adapter load/unload, and never call OnShutdown.
+    std::shared_ptr<LegacyPluginWorker> rejectedWorker;
+    modloader_plugin_t rejectedProxy{};
+    if (okay) {
+        rejectedWorker = LegacyPluginWorker::Start(
+            argv[1], argv[8], cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(rejectedWorker),
+            error.empty() ? "startup-failure fixture failed to load" : error.c_str()) && okay;
+    }
+    if (okay) {
+        rejectedProxy.pThis = &rejectedProxy;
+        LegacyPluginWorker::Bind(&rejectedProxy, rejectedWorker);
+        rejectedProxy.OnStartup = &LegacyPluginWorker::ProxyStartup;
+        rejectedProxy.OnShutdown = &LegacyPluginWorker::ProxyShutdown;
+        okay = Check(rejectedProxy.OnStartup(&rejectedProxy) == 37,
+            "nonzero OnStartup result was not preserved by the legacy worker") && okay;
+        LegacyPluginWorker::Unbind(&rejectedProxy);
+        rejectedWorker.reset();
+    }
+
     LegacyPluginWorker::Unbind(&proxy);
     worker.reset();
 
@@ -859,14 +883,14 @@ int main(int argc, char** argv) {
                 if (unloaded_id == loaded_id) found_unload = true;
             if (!found_unload) lifecycle_ids_match = false;
         }
-        okay = Check(g_adapter_lifecycle_probe.loaded_plugin_ids.size() == 3 &&
-                g_adapter_lifecycle_probe.unloaded_plugin_ids.size() == 3 &&
+        okay = Check(g_adapter_lifecycle_probe.loaded_plugin_ids.size() == 4 &&
+                g_adapter_lifecycle_probe.unloaded_plugin_ids.size() == 4 &&
                 lifecycle_ids_match,
             "legacy adapter plugin load/unload callbacks were not paired by plugin ID") && okay;
-        okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 3,
+        okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 4,
             "legacy adapter load callback did not receive every plugin module path") && okay;
         okay = Check(!g_adapter_lifecycle_probe.background_service_plugin_ids.empty() &&
-                g_adapter_lifecycle_probe.background_service_rejected_plugin_ids.size() == 3,
+                g_adapter_lifecycle_probe.background_service_rejected_plugin_ids.size() == 4,
             "plugin-scoped background host calls were not drained and rejected on unload") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool background_call_seen = false;
@@ -881,15 +905,15 @@ int main(int argc, char** argv) {
         }
         okay = Check(lifecycle_ids_match,
             "background plugin-scoped service calls were not isolated by plugin ID") && okay;
-        okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 3,
+        okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 4,
             "legacy worker did not notify the host after each plugin unload") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_attempt_plugin_ids.size() == 3 &&
-                g_adapter_lifecycle_probe.entity_position_service_statuses.size() == 3,
+        okay = Check(g_adapter_lifecycle_probe.entity_position_attempt_plugin_ids.size() == 4 &&
+                g_adapter_lifecycle_probe.entity_position_service_statuses.size() == 4,
             "legacy x86 adapter entity-position calls did not reach the host service handler") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 3 &&
-                g_adapter_lifecycle_probe.entity_position_handles.size() == 3,
+        okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 4 &&
+                g_adapter_lifecycle_probe.entity_position_handles.size() == 4,
             "legacy x86 adapter host service did not accept all entity-position requests") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_api_success_plugin_ids.size() == 3 &&
+        okay = Check(g_adapter_lifecycle_probe.entity_position_api_success_plugin_ids.size() == 4 &&
                 g_adapter_lifecycle_probe.entity_position_api_failed_plugin_ids.empty(),
             "legacy x86 entity API failed to decode the host's typed position response") && okay;
         for (uint32_t status : g_adapter_lifecycle_probe.entity_position_service_statuses)
@@ -907,11 +931,11 @@ int main(int argc, char** argv) {
         for (uint64_t handle : g_adapter_lifecycle_probe.entity_position_handles)
             okay = Check(handle == kLegacyEntityProbeHandle,
                 "legacy entity adapter changed the opaque entity handle") && okay;
-        okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 3 &&
-                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 2 &&
+        okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 4 &&
+                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 3 &&
                 g_adapter_lifecycle_probe.overlay_auto_cleaned_plugin_ids.size() == 1 &&
                 g_adapter_lifecycle_probe.active_overlay_plugin_ids.empty() &&
-                g_adapter_lifecycle_probe.overlay_z_orders.size() == 3,
+                g_adapter_lifecycle_probe.overlay_z_orders.size() == 4,
             "legacy overlay owner cleanup did not reclaim both explicit and abandoned registrations") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool found_register = false;
@@ -951,6 +975,13 @@ int main(int argc, char** argv) {
         std::istreambuf_iterator<char>());
     okay = Check(logContents.find("legacy x86 fixture startup log marker") != std::string::npos,
         "plugin Log callback was not forwarded to the Mod Loader log file") && okay;
+    okay = Check(logContents.find("legacy startup-failure fixture OnStartup marker: returning 37") != std::string::npos,
+        "startup-failure fixture OnStartup callback did not execute") && okay;
+    okay = Check(logContents.find("Original Mod Loader OnStartup rejected plugin") != std::string::npos &&
+        logContents.find("Original Mod Loader startup-failure cleanup completed") != std::string::npos,
+        "nonzero OnStartup did not trigger immediate original-loader cleanup") && okay;
+    okay = Check(logContents.find("legacy startup-failure fixture OnShutdown SHOULD NOT RUN") == std::string::npos,
+        "OnShutdown was incorrectly called after rejected startup") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());
     DeleteFileA(adapter_dependency_destination.c_str());

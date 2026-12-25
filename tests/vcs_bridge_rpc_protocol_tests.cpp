@@ -725,7 +725,7 @@ uint32_t __cdecl FakeLegacyOverlayInvokeService(
         return VCSML_LEGACY_HOST_SERVICE_BUFFER_TOO_SMALL;
     }
     if (!output) return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
-    if (encoded_size) std::memcpy(output, encoded, encoded_size);
+    std::memcpy(output, encoded, encoded_size);
     *inout_output_size = encoded_size;
     return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
 }
@@ -915,7 +915,7 @@ uint32_t __cdecl FakeLegacyEntityInvokeService(
     }
     if (encoded_size && !output)
         return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
-    std::memcpy(output, encoded, encoded_size);
+    if (encoded_size) std::memcpy(output, encoded, encoded_size);
     *inout_output_size = encoded_size;
     return VCSML_LEGACY_HOST_SERVICE_SUCCESS;
 }

@@ -334,10 +334,8 @@ inline bool TrySetProfiledEntityPosition(
         return false;
     const std::uintptr_t placeable_address =
         object_address + kCEntityPlaceableOffset;
-    if (kCPlaceableMatrixOffset > max_value - placeable_address)
-        return false;
-    void* matrix = reinterpret_cast<void*>(
-        placeable_address + kCPlaceableMatrixOffset);
+    // The profiled CPlaceable stores its inline CMatrix at offset zero.
+    void* matrix = reinterpret_cast<void*>(placeable_address);
     static_assert(kCMatrixPositionOffset + sizeof(VcsVector3) <= kCMatrixSize,
         "VCS matrix position must fit in the profiled matrix");
     if (!IsWritableRange(matrix, kCMatrixSize))

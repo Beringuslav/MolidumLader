@@ -647,11 +647,32 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         status = StatusInvalidMessage;
         return false;
     }
+    WorkerLog("Loading legacy x86 plugin module %s.", module_path.c_str());
+    SetLastError(ERROR_SUCCESS);
     HMODULE module = LoadLibraryExA(module_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!module) {
+        const DWORD load_error = GetLastError();
+        char error_text[512]{};
+        const DWORD error_text_length = load_error
+            ? FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                nullptr, load_error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+                error_text, static_cast<DWORD>(sizeof(error_text)), nullptr)
+            : 0;
+        if (error_text_length != 0) {
+            while (error_text[0] &&
+                (error_text[strlen(error_text) - 1] == '\\r' ||
+                 error_text[strlen(error_text) - 1] == '\\n'))
+                error_text[strlen(error_text) - 1] = '\\0';
+        }
+        WorkerLog("LoadLibraryExA failed for legacy x86 plugin %s (Win32 error %lu / 0x%08lX%s%s).",
+            module_path.c_str(), load_error, load_error,
+            error_text_length ? ": " : "",
+            error_text_length ? error_text : "");
         status = StatusPluginLoadFailed;
         return false;
     }
+    WorkerLog("LoadLibraryExA succeeded for legacy x86 plugin %s (module=%p).",
+        module_path.c_str(), static_cast<void*>(module));
     auto get_version = reinterpret_cast<GetLoaderVersionFn>(
         GetProcAddress(module, "GetLoaderVersion"));
     auto get_data = reinterpret_cast<GetPluginDataFn>(

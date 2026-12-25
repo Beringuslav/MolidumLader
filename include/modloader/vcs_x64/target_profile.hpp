@@ -75,6 +75,7 @@ struct TargetProfile {
     PVOID* bass_stream_create_file_iat = nullptr;
     PVOID* bass_music_load_iat = nullptr;
     PVOID* bass_sample_load_iat = nullptr;
+    PVOID* mpg123_open_iat = nullptr;
 };
 
 namespace detail {
@@ -740,6 +741,13 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         candidate.bass_music_load_iat = nullptr;
     if (candidate.bass_sample_load_iat && !*candidate.bass_sample_load_iat)
         candidate.bass_sample_load_iat = nullptr;
+
+    // VCS 20th AE uses libmpg123 for MP3 file paths; keep this optional for
+    // other verified builds that may not import the same decoder.
+    candidate.mpg123_open_iat =
+        detail::FindImportSlot(base, nt, "libmpg123-0.dll", "mpg123_open");
+    if (candidate.mpg123_open_iat && !*candidate.mpg123_open_iat)
+        candidate.mpg123_open_iat = nullptr;
 
     const std::uint32_t entity_prefix[] = {0x3AA94F, 0x3B121D, 0x3A8965, 0x3A7588};
     const std::uint32_t building_prefix[] = {0x3AA94F, 0x3AF93B, 0x3A8965, 0x3A7588};

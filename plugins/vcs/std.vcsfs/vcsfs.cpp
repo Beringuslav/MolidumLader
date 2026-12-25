@@ -5248,8 +5248,11 @@ void CheckLoadedTxdOverlayChanges() {
         }
         ReleaseSRWLockExclusive(&g_loaded_txd_lock);
         if (should_log) {
-            LogVcsfs("std.vcsfs: TXD slot %d (%s) is already loaded and its selected overlay changed; restart required until a verified VCS live-reload adapter is available.",
-                snapshot.txd_slot, snapshot.entry.logical_path.c_str());
+            const std::string message =
+                "std.vcsfs: TXD slot " + std::to_string(snapshot.txd_slot) +
+                " (" + snapshot.entry.logical_path +
+                ") is already loaded and its selected overlay changed; restart required until a verified VCS live-reload adapter is available.";
+            LogVcsfs(message.c_str());
         }
     }
 }
@@ -5299,8 +5302,11 @@ void MarkLoadedTxdContentChanged(
         }
         ReleaseSRWLockExclusive(&g_loaded_txd_lock);
         if (should_log) {
-            LogVcsfs("std.vcsfs: loaded TXD slot %d (%s) was modified in place; restart required until a verified VCS live-reload adapter is available.",
-                snapshot.txd_slot, snapshot.entry.logical_path.c_str());
+            const std::string message =
+                "std.vcsfs: loaded TXD slot " + std::to_string(snapshot.txd_slot) +
+                " (" + snapshot.entry.logical_path +
+                ") was modified in place; restart required until a verified VCS live-reload adapter is available.";
+            LogVcsfs(message.c_str());
         }
     }
 }

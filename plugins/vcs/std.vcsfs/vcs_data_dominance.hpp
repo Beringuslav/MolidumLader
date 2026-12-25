@@ -110,25 +110,17 @@ bool MergeStores(
             key_missing_in_custom)
             continue;
 
-        // Match the upstream min_element comparator: custom values outrank
-        // the default value; among custom values, the least common wins;
-        // equal weights keep the first value encountered in store order.
-        std::size_t best = 0;
-        for (std::size_t i = 1; i < candidates.size(); ++i) {
-            const Candidate& a = candidates[best];
-            const Candidate& b = candidates[i];
-            // std::min_element calls comp(candidate, current_best).
-            // If the current best is the default value, a custom candidate
-            // precedes it; a default candidate never displaces a custom one.
-            const bool b_precedes =
-                (a.from_default || b.from_default)
-                    ? a.from_default
-                    : b.count < a.count;
-            if (b_precedes)
-                best = i;
-        }
+        // Copy the original datalib::find_dominant_data comparator exactly.
+        // std::min_element keeps the first candidate when dominance weights tie.
+        const auto dominant = std::min_element(
+            candidates.begin(), candidates.end(),
+            [](const Candidate& a, const Candidate& b) {
+                return (a.from_default || b.from_default)
+                    ? b.from_default
+                    : a.count < b.count;
+            });
 
-        output.container().emplace(key, *candidates[best].value);
+        output.container().emplace(key, *dominant->value);
     }
 
     output.set_as_ready(true);

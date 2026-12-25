@@ -32,7 +32,7 @@ int main() {
     assert(merged.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
     const std::string competing_mod =
-        "Colt45 INSTANT_HIT 46.0 260 460 21 31 111.0 0.3 1.6 0.2 0.0 0.0 0.0 pistol 0.4 0.5 0.6 0.7 0.8 0.9 1.0 112 113 9998 6\\n";
+        "Colt45 INSTANT_HIT 46.0 260 460 21 31 111.0 0.3 1.6 0.2 0.0 0.0 0.0 pistol 0.4 0.5 0.6 0.7 0.8 0.9 1.0 112 113 9998 6";
     std::string first_store_wins;
     assert(vcs_weapon_merge::MergeTexts(
         {stock, mod, competing_mod, readme}, first_store_wins, 3));
@@ -54,7 +54,7 @@ int main() {
     assert(readme_only.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
     const std::string later_readme =
-        "ReadmeWeapon INSTANT_HIT 31.0 160 360 11 16 81.0 0.2 0.9 0.0 0.0 0.0 0.0 pistol 0.2 0.3 0.4 0.5 0.6 0.7 0.8 110 111 2469 4\\n";
+        "ReadmeWeapon INSTANT_HIT 31.0 160 360 11 16 81.0 0.2 0.9 0.0 0.0 0.0 0.0 pistol 0.2 0.3 0.4 0.5 0.6 0.7 0.8 110 111 2469 4";
     std::string duplicate_readme;
     assert(vcs_weapon_merge::MergeTexts(
         {stock, readme + later_readme}, duplicate_readme, 1));

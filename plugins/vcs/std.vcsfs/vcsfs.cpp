@@ -10,6 +10,7 @@
 #include <modloader/vcs_x64/target_profile.hpp>
 #include <modloader/vcs_x64/module_path.hpp>
 #include <modloader/vcs_x64/iat_hook.hpp>
+#include <modloader/vcs_x64/inline_hook.hpp>
 #include <modloader/vcs_x64/stream_resource_classification.hpp>
 #include <modloader/vcsfs_shared_api.hpp>
 #include "vcs_ide_merge.hpp"
@@ -1029,11 +1030,14 @@ IatHook g_bass_stream_create_file_hook;
 IatHook g_bass_music_load_hook;
 IatHook g_bass_sample_load_hook;
 IatHook g_mpg123_open_hook;
+modloader::vcs_x64::InlineHook g_txd_load_from_path_hook;
+PVOID volatile g_txd_load_from_path_trampoline = nullptr;
 using BinkOpenFn = void* (__cdecl*)(LPCSTR, unsigned int);
 using BassStreamCreateFileFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
 using BassMusicLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
 using BassSampleLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
 using Mpg123OpenFn = int (__cdecl*)(void*, const char*);
+using TxdLoadFromPathFn = bool (__fastcall*)(int, const char*);
 BinkOpenFn g_bink_open_original = nullptr;
 BassStreamCreateFileFn g_bass_stream_create_file_original = nullptr;
 BassMusicLoadFn g_bass_music_load_original = nullptr;
@@ -5193,6 +5197,21 @@ int __cdecl HookMpg123Open(void* mpg123_handle, const char* path) {
     return original(mpg123_handle, path);
 }
 
+bool __fastcall HookTxdLoadFromPath(int txd_slot, const char* path) {
+    const PVOID trampoline = InterlockedCompareExchangePointer(
+        &g_txd_load_from_path_trampoline, nullptr, nullptr);
+    const TxdLoadFromPathFn original =
+        reinterpret_cast<TxdLoadFromPathFn>(trampoline);
+    if (!original) return false;
+
+    if (path) {
+        std::string redirected_path;
+        if (FindOverlayPathA(path, redirected_path))
+            return original(txd_slot, redirected_path.c_str());
+    }
+    return original(txd_slot, path);
+}
+
 bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     if (creation_disposition != OPEN_EXISTING) return false;
 
@@ -5718,6 +5737,30 @@ int OnStartup(modloader_plugin_t* data) {
         LogVcsfs("std.vcsfs: main executable has no direct mpg123_open import; MP3 path hook is unavailable.");
     }
 
+    if (g_target.txd_load_from_path) {
+        static const std::uint8_t expected_txd_load_from_path[] = {
+            0x48, 0x89, 0x54, 0x24, 0x10,
+            0x89, 0x4C, 0x24, 0x08,
+            0x55, 0x57,
+            0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00
+        };
+        if (modloader::vcs_x64::InstallInlineHook(
+                reinterpret_cast<PVOID>(g_target.txd_load_from_path),
+                reinterpret_cast<PVOID>(&HookTxdLoadFromPath),
+                expected_txd_load_from_path,
+                sizeof(expected_txd_load_from_path),
+                g_txd_load_from_path_hook,
+                sizeof(expected_txd_load_from_path),
+                &::VirtualProtect,
+                &g_txd_load_from_path_trampoline)) {
+            LogVcsfs("std.vcsfs: VCS TXD path-loader hook installed; TXD requests now use the standard overlay priority lookup.");
+        } else {
+            LogVcsfs("std.vcsfs: VCS TXD path-loader hook could not be installed; Win32 path hooks remain active.");
+        }
+    } else {
+        LogVcsfs("std.vcsfs: VCS TXD path-loader signature was not verified; Win32 path hooks remain active.");
+    }
+
     if (!g_target.bink_open_iat)
         LogVcsfs("std.vcsfs: main executable has no direct BinkOpen import; Bink API path hook is unavailable.");
     if (!g_target.bass_stream_create_file_iat &&
@@ -5766,6 +5809,13 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_txd_load_from_path_hook.installed ||
+        g_txd_load_from_path_hook.cleanup_pending)
+        okay = modloader::vcs_x64::RemoveInlineHook(
+            g_txd_load_from_path_hook) && okay;
+    if (!g_txd_load_from_path_hook.installed &&
+        !g_txd_load_from_path_hook.cleanup_pending)
+        InterlockedExchangePointer(&g_txd_load_from_path_trampoline, nullptr);
     if (g_mpg123_open_hook.installed)
         okay = RemoveIatHook(g_mpg123_open_hook) && okay;
     if (!g_mpg123_open_hook.installed)

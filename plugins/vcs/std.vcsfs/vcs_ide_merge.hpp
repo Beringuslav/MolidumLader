@@ -159,8 +159,15 @@ inline bool MergeFiles(
     std::size_t compact_default_index = vcs_data_dominance::kNoSource;
 
     for (std::size_t i = 0; i < source_paths.size(); ++i) {
+        std::ifstream input_file(source_paths[i].c_str(), std::ios::binary);
+        if (!input_file) continue;
+        std::ostringstream source;
+        source << input_file.rdbuf();
+        if (!input_file.good() && !input_file.eof()) continue;
+
         Store current;
-        if (!gta3::parse_from_file()(current, source_paths[i].c_str())) continue;
+        std::istringstream input(source.str());
+        if (!gta3::parse_from_stream()(current, input)) continue;
 
         if (i == readme_source_index) {
             readme_entries = std::move(current);

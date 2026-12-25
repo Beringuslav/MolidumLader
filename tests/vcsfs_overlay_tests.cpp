@@ -908,6 +908,8 @@ void TestReadmeDatDirectiveMerge() {
         "180 readme_ped generic PLAYER1 STAT_PLAYER player 0 anim 9 9\r\n"
         "autogyro  1 2\r\n"
         "IMG readme_custom.img\r\n"
+        "infernus 100 200 0.3 1 2 3 80 0.8 0.9 0.5 5 180 20 1 F P 10 0.5 0 35 1.0 0.1 0.2 0.3 -0.2 0.5 0.4 0.2 1.5 10000 0x1234 1 2\r\n"
+        "ReadmeWeapon INSTANT_HIT 30.0 150 350 10 15 80.0 0.1 0.8 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 108 109 2468 3\r\n"
         "This is not a DAT directive.\r\n";
     WriteText(readme_path, readme_content);
 
@@ -920,7 +922,9 @@ void TestReadmeDatDirectiveMerge() {
     Require(ParseReadmeOverlay(readme_path, readme_entry, readme_overlay) &&
             readme_overlay.dat_directives.size() == 3 &&
             !readme_overlay.ide_text.empty() &&
-            !readme_overlay.carcols_text.empty(),
+            !readme_overlay.carcols_text.empty() &&
+            readme_overlay.handling_text.find("infernus 100") != std::string::npos &&
+            readme_overlay.weapon_text.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
         "The original Mod Loader readme readers did not recognize valid DAT, IDE and carcols entries.");
 
     AcquireSRWLockExclusive(&g_readme_lock);
@@ -972,6 +976,20 @@ void TestReadmeDatDirectiveMerge() {
     const std::string merged_carcols = ReadText(carcols_cache);
     Require(merged_carcols.find("autogyro") != std::string::npos,
         "VCS carcols readme entries were not merged into carcols.dat.");
+
+    std::string handling_cache;
+    Require(FindHandlingCachePathA("data\\handling.cfg", handling_cache),
+        "The VCS handling merger did not build a cache from readme-only entries.");
+    const std::string merged_handling = ReadText(handling_cache);
+    Require(merged_handling.find("infernus 100") != std::string::npos,
+        "VCS handling readme entries were not merged into handling.cfg.");
+
+    std::string weapon_cache;
+    Require(FindWeaponCachePathA("data\\weapon.dat", weapon_cache),
+        "The VCS weapon merger did not build a cache from readme-only entries.");
+    const std::string merged_weapon = ReadText(weapon_cache);
+    Require(merged_weapon.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
+        "VCS weapon readme entries were not merged into weapon.dat.");
 
     Require(RemoveReadmeOverlay(readme_path),
         "Uninstalling a readme file did not remove its cached DAT directives.");

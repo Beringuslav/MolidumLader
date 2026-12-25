@@ -3300,18 +3300,17 @@ void TestVcsIdeOverlayMerge() {
     Require(FindOverlayPathA((g_game_path + key).c_str(), first_cache),
         "The IDE path was not redirected to a merged cache.");
     const std::string first_merged = ReadText(first_cache);
-    Require(first_merged.find("310 high_model") != std::string::npos,
-        "The highest-priority IDE entry did not override the stock and lower-priority entries.");
-    Require(first_merged.find("310 low_model") == std::string::npos &&
+    Require(first_merged.find("310 low_model") != std::string::npos &&
+        first_merged.find("310 high_model") == std::string::npos &&
         first_merged.find("310 stock_model") == std::string::npos,
-        "A lower-priority duplicate IDE entry survived the merge.");
-    Require(first_merged.find("330 modloader_model") != std::string::npos &&
-        first_merged.find("330 root_model") == std::string::npos,
-        "The modloader-root IDE overlay did not outrank the executable-root fallback.");
+        "The IDE dominance merge did not preserve the original first-store tie break.");
+    Require(first_merged.find("330 root_model") != std::string::npos &&
+        first_merged.find("330 modloader_model") == std::string::npos,
+        "The IDE merge did not preserve first-store ordering for the root fallback tie.");
     Require(first_merged.find("311 low_unique") != std::string::npos &&
         first_merged.find("312 high_unique") != std::string::npos &&
-        first_merged.find("320 stock_unique") != std::string::npos,
-        "The IDE merge did not preserve unique entries from stock and all mods.");
+        first_merged.find("320 stock_unique") == std::string::npos,
+        "The IDE merge did not preserve unique mod entries and original default-key removal.");
 
     std::string reused_cache;
     Require(FindIdeCachePathA(key, reused_cache) && reused_cache == first_cache,
@@ -3336,11 +3335,12 @@ void TestVcsIdeOverlayMerge() {
     Require(refreshed_cache != first_cache,
         "An IDE cache rebuild reused the old path while its previous file could still be open.");
     const std::string refreshed = ReadText(refreshed_cache);
-    Require(refreshed.find("310 newest_model") != std::string::npos &&
+    Require(refreshed.find("310 low_model") != std::string::npos &&
         refreshed.find("313 newest_unique") != std::string::npos,
-        "The refreshed IDE cache did not include the newly installed higher-priority mod.");
-    Require(refreshed.find("310 high_model") == std::string::npos,
-        "The refreshed IDE cache retained a superseded duplicate entry.");
+        "The refreshed IDE cache did not preserve original store ordering while adding the new mod's unique record.");
+    Require(refreshed.find("310 high_model") == std::string::npos &&
+        refreshed.find("310 newest_model") == std::string::npos,
+        "The refreshed IDE cache did not preserve the original first-store tie break.");
 
     g_overlay.clear();
     g_ide_cache_paths.clear();

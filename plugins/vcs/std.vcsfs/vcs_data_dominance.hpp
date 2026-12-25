@@ -117,9 +117,12 @@ bool MergeStores(
         for (std::size_t i = 1; i < candidates.size(); ++i) {
             const Candidate& a = candidates[best];
             const Candidate& b = candidates[i];
+            // std::min_element calls comp(candidate, current_best).
+            // If the current best is the default value, a custom candidate
+            // precedes it; a default candidate never displaces a custom one.
             const bool b_precedes =
                 (a.from_default || b.from_default)
-                    ? b.from_default
+                    ? a.from_default
                     : b.count < a.count;
             if (b_precedes)
                 best = i;

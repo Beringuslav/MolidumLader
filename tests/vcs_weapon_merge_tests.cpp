@@ -31,6 +31,20 @@ int main() {
     assert(merged.find("LaserScope PROJECTILE 75") != std::string::npos);
     assert(merged.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
+    const std::string competing_mod =
+        "Colt45 INSTANT_HIT 46.0 260 460 21 31 111.0 0.3 1.6 0.2 0.0 0.0 0.0 pistol 0.4 0.5 0.6 0.7 0.8 0.9 1.0 112 113 9998 6\\n";
+    std::string first_store_wins;
+    assert(vcs_weapon_merge::MergeTexts(
+        {stock, mod, competing_mod, readme}, first_store_wins, 3));
+    assert(first_store_wins.find("Colt45 INSTANT_HIT 45") != std::string::npos);
+    assert(first_store_wins.find("Colt45 INSTANT_HIT 46") == std::string::npos);
+
+    std::string least_common_wins;
+    assert(vcs_weapon_merge::MergeTexts(
+        {stock, mod, mod, competing_mod, readme}, least_common_wins, 4));
+    assert(least_common_wins.find("Colt45 INSTANT_HIT 46") != std::string::npos);
+    assert(least_common_wins.find("Colt45 INSTANT_HIT 45") == std::string::npos);
+
     // The original std.data creates the README store from a copy of the
     // default store. With no ordinary mod file, stock records therefore
     // remain present while README-only records are added.

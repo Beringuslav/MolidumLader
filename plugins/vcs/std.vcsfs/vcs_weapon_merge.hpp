@@ -52,7 +52,7 @@ inline bool ParseReadmeEntries(const std::string& source, Store& entries) {
     while (std::getline(lines, line)) {
         if (line.empty()) continue;
         Store one_line;
-        std::istringstream input(line + "\\n");
+        std::istringstream input(line);
         if (!gta3::parse_from_stream()(one_line, input)) return false;
         entries.force_merge(one_line);
     }
@@ -123,17 +123,17 @@ inline bool MergeTexts(
     bool has_readme_store = false;
 
     for (std::size_t i = 0; i < sources.size(); ++i) {
-        Store current;
         const std::string filtered = WithoutEofMarker(sources[i]);
-        std::istringstream input(filtered);
-        if (!gta3::parse_from_stream()(current, input)) return false;
-
         if (i == readme_source_index) {
             if (!ParseReadmeEntries(filtered, readme_entries)) return false;
             has_readme_store = true;
-        } else {
-            ordinary_stores.push_back(std::move(current));
+            continue;
         }
+
+        Store current;
+        std::istringstream input(filtered);
+        if (!gta3::parse_from_stream()(current, input)) return false;
+        ordinary_stores.push_back(std::move(current));
     }
 
     Store merged;
@@ -172,19 +172,19 @@ inline bool MergeFiles(
         source << input_file.rdbuf();
         if (!input_file.good() && !input_file.eof()) continue;
 
-        Store current;
         const std::string filtered = WithoutEofMarker(source.str());
-        std::istringstream input(filtered);
-        if (!gta3::parse_from_stream()(current, input)) continue;
-
         if (i == readme_source_index) {
             if (!ParseReadmeEntries(filtered, readme_entries)) continue;
             has_readme_store = true;
-        } else {
-            if (i == default_source_index)
-                compact_default_index = ordinary_stores.size();
-            ordinary_stores.push_back(std::move(current));
+            continue;
         }
+
+        Store current;
+        std::istringstream input(filtered);
+        if (!gta3::parse_from_stream()(current, input)) continue;
+        if (i == default_source_index)
+            compact_default_index = ordinary_stores.size();
+        ordinary_stores.push_back(std::move(current));
     }
 
     if (ordinary_stores.empty()) return false;

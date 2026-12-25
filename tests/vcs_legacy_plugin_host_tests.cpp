@@ -691,7 +691,8 @@ int main(int argc, char** argv) {
         Check(info.priority == 37, "plugin priority mismatch") &&
         Check(info.major == MODLOADER_VERSION_MAJOR && info.minor == MODLOADER_VERSION_MINOR,
             "plugin version mismatch") &&
-        Check(info.version == "1.2.3", "plugin version string mismatch") &&
+        Check(info.version == "1.2.3",
+            (std::string("plugin version string mismatch: '") + info.version + "'").c_str()) &&
         Check(info.author == "MolidumLader test fixture", "plugin author mismatch") &&
         Check((info.callback_flags & (CallbackStartup | CallbackShutdown |
             CallbackGetBehaviour | CallbackInstallFile | CallbackReinstallFile |
@@ -878,9 +879,9 @@ int main(int argc, char** argv) {
     // GetPluginData and before the priority-zero rejection.
     const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
     const std::string priority_override_path =
-        std::string(cwd) + "\\build\\vcs_legacy_plugin_priority_override_x86.dll";
+        std::string(cwd) + "\\vcs_legacy_plugin_priority_override_x86.dll";
     const std::string priority_disabled_path =
-        std::string(cwd) + "\\build\\vcs_legacy_plugin_priority_disabled_x86.dll";
+        std::string(cwd) + "\\vcs_legacy_plugin_priority_disabled_x86.dll";
     DeleteFileA(priority_ini_path.c_str());
     DeleteFileA(priority_override_path.c_str());
     DeleteFileA(priority_disabled_path.c_str());
@@ -891,7 +892,7 @@ int main(int argc, char** argv) {
     }
     if (okay) {
         okay = Check(WritePrivateProfileStringA("Priority",
-                "build.vcs_legacy_plugin_priority_override_x86", "50",
+                "vcs_legacy_plugin_priority_override_x86", "50",
                 priority_ini_path.c_str()) != FALSE,
             "could not write original Mod Loader plugins.ini priority override") && okay;
     }
@@ -1042,14 +1043,14 @@ int main(int argc, char** argv) {
         "nonzero OnStartup did not trigger immediate original-loader cleanup") && okay;
     okay = Check(logContents.find("legacy startup-failure fixture OnShutdown SHOULD NOT RUN") == std::string::npos,
         "OnShutdown was incorrectly called after rejected startup") && okay;
-    okay = Check(logContents.find("Applied original Mod Loader plugin priority override build.vcs_legacy_plugin_priority_override_x86=50") != std::string::npos,
+    okay = Check(logContents.find("Applied original Mod Loader plugin priority override vcs_legacy_plugin_priority_override_x86=50") != std::string::npos,
         "original plugins.ini priority override was not applied") && okay;
-    okay = Check(logContents.find("priority fixture OnStartup called for build.vcs_legacy_plugin_priority_override_x86 with priority 50") != std::string::npos &&
-        logContents.find("priority fixture OnShutdown called for build.vcs_legacy_plugin_priority_override_x86") != std::string::npos,
+    okay = Check(logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_override_x86 with priority 50") != std::string::npos &&
+        logContents.find("priority fixture OnShutdown called for vcs_legacy_plugin_priority_override_x86") != std::string::npos,
         "priority-overridden plugin did not complete its lifecycle") && okay;
-    okay = Check(logContents.find("priority fixture GetVersion called for build.vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
-        logContents.find("priority fixture OnStartup called for build.vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
-        logContents.find("Original Mod Loader plugin build.vcs_legacy_plugin_priority_disabled_x86 will not be loaded because its priority is zero") != std::string::npos,
+    okay = Check(logContents.find("priority fixture GetVersion called for vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
+        logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
+        logContents.find("Original Mod Loader plugin vcs_legacy_plugin_priority_disabled_x86 will not be loaded because its priority is zero") != std::string::npos,
         "priority-zero plugin was not rejected before metadata/startup callbacks") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());

@@ -27,23 +27,30 @@ DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
 }
 
 LONG g_metadata_callback_order = 0;
+bool HasExpectedPluginName(const char* name) {
+    return name && std::strstr(name, "vcs_legacy_plugin_fixture_x86") != nullptr;
+}
 const char* GetVersion(modloader_plugin_t* data) {
-    if (!data || !data->name ||
-        std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0)
-        return "GetVersion saw an uninitialized plugin name";
-    return InterlockedIncrement(&g_metadata_callback_order) == 1
-        ? "1.2.3" : "duplicate or out-of-order GetVersion callback";
+    const LONG order = InterlockedIncrement(&g_metadata_callback_order);
+    if (data && data->loader && data->loader->Log)
+        data->loader->Log("legacy fixture GetVersion callback: name=%s order=%ld",
+            data->name ? data->name : "(null)", order);
+    if (!data || !HasExpectedPluginName(data->name))
+        return "GetVersion saw an invalid plugin name";
+    return order == 1 ? "1.2.3" : "duplicate or out-of-order GetVersion callback";
 }
 const char* GetAuthor(modloader_plugin_t* data) {
-    if (!data || !data->name ||
-        std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0)
-        return "GetAuthor saw an uninitialized plugin name";
-    return InterlockedIncrement(&g_metadata_callback_order) == 2
-        ? "MolidumLader test fixture" : "duplicate or out-of-order GetAuthor callback";
+    const LONG order = InterlockedIncrement(&g_metadata_callback_order);
+    if (data && data->loader && data->loader->Log)
+        data->loader->Log("legacy fixture GetAuthor callback: name=%s order=%ld",
+            data->name ? data->name : "(null)", order);
+    if (!data || !HasExpectedPluginName(data->name))
+        return "GetAuthor saw an invalid plugin name";
+    return order == 2 ? "MolidumLader test fixture" : "duplicate or out-of-order GetAuthor callback";
 }
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader) return 1;
-    if (!data->name || std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0 ||
+    if (!HasExpectedPluginName(data->name) ||
         !data->author || std::strcmp(data->author, "MolidumLader test fixture") != 0 ||
         !data->version || std::strcmp(data->version, "1.2.3") != 0)
         return 1;

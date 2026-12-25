@@ -771,6 +771,10 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         : std::string();
     instance.plugin.version = instance.version.c_str();
     instance.plugin.author = instance.author.c_str();
+    WorkerLog("Original Mod Loader plugin metadata resolved: module=%s identifier=%s priority=%d version=%s author=%s.",
+        module_path.c_str(), instance.identifier.c_str(), instance.plugin.priority,
+        instance.plugin.version ? instance.plugin.version : "",
+        instance.plugin.author ? instance.plugin.author : "");
 
     if (!BuildPluginInfo(instance.plugin, info)) {
         WorkerLog("Original Mod Loader plugin metadata rejected for %s (identifier=%s).",

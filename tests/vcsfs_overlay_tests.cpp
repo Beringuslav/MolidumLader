@@ -1023,9 +1023,9 @@ void TestReadmeDatDirectiveMerge() {
     Require(FindHandlingCachePathA("data\\handling.cfg", handling_cache),
         "The VCS handling merger did not build a cache from readme-only entries.");
     const std::string merged_handling = ReadText(handling_cache);
-    Require(merged_handling.find("infernus 100") != std::string::npos &&
-            merged_handling.find("infernus 999") == std::string::npos,
-        "VCS handling README data did not retain original std.data priority over ordinary mod files.");
+    Require(merged_handling.find("infernus 999") != std::string::npos &&
+            merged_handling.find("infernus 100") == std::string::npos,
+        "VCS handling merge did not apply original std.data dominance to the complete vehicle record.");
 
     std::string weapon_cache;
     Require(FindWeaponCachePathA("data\\weapon.dat", weapon_cache),

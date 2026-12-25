@@ -17,45 +17,29 @@ constexpr int kRemoveIfNotExistInOneCustomButInDefault = 0x0001;
 constexpr int kRemoveIfNotExistInAnyCustom = 0x0002;
 constexpr std::size_t kNoSource = (std::numeric_limits<std::size_t>::max)();
 
-template<class Store>
-bool MergeStores(
-    const std::vector<Store>& ordinary_stores,
+template<class Map>
+bool SelectDominantMaps(
+    const std::vector<Map>& stores,
     std::size_t default_source_index,
-    const Store* readme_entries,
-    Store& output,
+    Map& output,
     int flags = kRemoveIfNotExistInOneCustomButInDefault) {
-    using key_type = typename Store::key_type;
-    using mapped_type = typename Store::mapped_type;
+    using key_type = typename Map::key_type;
+    using mapped_type = typename Map::mapped_type;
 
-    if (ordinary_stores.empty())
+    if (stores.empty())
         return false;
 
-    std::vector<Store> stores = ordinary_stores;
     std::vector<bool> is_default(stores.size(), false);
     if (default_source_index < is_default.size())
         is_default[default_source_index] = true;
 
-    if (readme_entries && !readme_entries->container().empty()) {
-        // Upstream caching_stream::MakeReadmeStore() copies store.front(),
-        // merges all README readers into it, then marks the result custom.
-        const std::size_t clone_index =
-            default_source_index < ordinary_stores.size()
-                ? default_source_index : 0;
-        Store readme_store = ordinary_stores[clone_index];
-        readme_store.force_merge(*readme_entries);
-        readme_store.set_as_ready(true);
-        readme_store.set_as_default(false);
-        stores.push_back(std::move(readme_store));
-        is_default.push_back(false);
-    }
-
     std::set<key_type> keys;
-    for (const Store& store : stores) {
-        for (const auto& item : store.container())
+    for (const Map& store : stores) {
+        for (const auto& item : store)
             keys.insert(item.first);
     }
 
-    output.container().clear();
+    output.clear();
 
     struct Candidate {
         const mapped_type* value;
@@ -73,8 +57,8 @@ bool MergeStores(
             const bool is_stock = is_default[i];
             has_any_custom = has_any_custom || !is_stock;
 
-            const auto found = stores[i].container().find(key);
-            if (found == stores[i].container().end()) {
+            const auto found = stores[i].find(key);
+            if (found == stores[i].end()) {
                 if (!is_stock)
                     key_missing_in_custom = true;
                 continue;
@@ -120,8 +104,46 @@ bool MergeStores(
                     : a.count < b.count;
             });
 
-        output.container().emplace(key, *dominant->value);
+        output.emplace(key, *dominant->value);
     }
+
+    return true;
+}
+
+template<class Store>
+bool MergeStores(
+    const std::vector<Store>& ordinary_stores,
+    std::size_t default_source_index,
+    const Store* readme_entries,
+    Store& output,
+    int flags = kRemoveIfNotExistInOneCustomButInDefault) {
+    if (ordinary_stores.empty())
+        return false;
+
+    std::vector<Store> stores = ordinary_stores;
+
+    if (readme_entries && !readme_entries->container().empty()) {
+        // Upstream caching_stream::MakeReadmeStore() copies store.front(),
+        // merges all README readers into it, then marks the result custom.
+        const std::size_t clone_index =
+            default_source_index < ordinary_stores.size()
+                ? default_source_index : 0;
+        Store readme_store = ordinary_stores[clone_index];
+        readme_store.force_merge(*readme_entries);
+        readme_store.set_as_ready(true);
+        readme_store.set_as_default(false);
+        stores.push_back(std::move(readme_store));
+    }
+
+    using map_type = typename Store::container_type;
+    std::vector<map_type> maps;
+    maps.reserve(stores.size());
+    for (const Store& store : stores)
+        maps.push_back(store.container());
+
+    if (!SelectDominantMaps(
+            maps, default_source_index, output.container(), flags))
+        return false;
 
     output.set_as_ready(true);
     output.set_as_default(false);

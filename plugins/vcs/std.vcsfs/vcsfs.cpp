@@ -2784,8 +2784,11 @@ bool FindHandlingCachePathA(
     SetFileAttributesA(ExtendedLengthPathA(temporary_path).c_str(), FILE_ATTRIBUTE_NORMAL);
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
+    const std::size_t readme_source_index = readme_source_path.empty()
+        ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_handling_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {

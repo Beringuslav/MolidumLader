@@ -56,7 +56,7 @@ The `vcs-modloader-x64-package` CI artifact contains a `game-root/` directory an
 4. Merge the packaged `modloader/` directory with any existing one; preserve existing mods and configuration.
 5. Keep `modloader.asi` next to the game executable. Put each mod in its own subfolder inside `modloader/`; do not place loose mod files directly in `modloader/` or inside `modloader/.data/`.
 
-The package includes the original Mod Loader core, the VCS x64 resource and module handlers, and the x86 bridge worker. The worker accepts only modules built for the explicit MolidumLader bridge ABI; it does not make arbitrary legacy x86 ASI/DLL files automatically compatible. CI success confirms compilation, automated tests, and package checks, not every third-party mod's live-game behaviour.
+The package includes the original Mod Loader core, the VCS x64 resource and module handlers, the explicit MolidumLader x86 bridge worker, and the original x86 Mod Loader plugin worker. The original plugin worker hosts modules built against the original Mod Loader plugin callback ABI in an isolated 32-bit process. The separate bridge worker accepts modules built for the explicit MolidumLader bridge ABI. Neither worker alone gives arbitrary legacy ASIs direct access to VCS x64 engine memory or in-process hooks; those require dedicated VCS x64 adapters. CI success confirms compilation, automated tests, and package checks, not every third-party mod's live-game behaviour.
 
 
 ## VCS plugin compatibility credits

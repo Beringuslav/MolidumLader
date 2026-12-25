@@ -636,3 +636,14 @@ jobs:
           name: vcs-x86-bridge-integration-fixture
           path: build/vcs-x86-bridge-integration/**
           if-no-files-found: error
+
+      - name: Package original x86 Mod Loader plugin in-game integration fixture
+        shell: pwsh
+        run: |
+          ./tools/package-vcs-legacy-x86-plugin-fixture.ps1
+      - name: Upload original x86 Mod Loader plugin in-game integration fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: vcs-legacy-x86-plugin-integration-fixture
+          path: build/vcs-legacy-x86-plugin-integration/**
+          if-no-files-found: error

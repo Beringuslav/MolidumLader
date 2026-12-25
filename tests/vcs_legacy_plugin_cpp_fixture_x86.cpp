@@ -27,7 +27,10 @@ public:
         Log("legacy C++ basic_plugin startup marker");
         return true;
     }
-    bool OnShutdown() override { return true; }
+    bool OnShutdown() override {
+        if (Log) Log("legacy C++ basic_plugin shutdown marker");
+        return true;
+    }
     int GetBehaviour(modloader::file& file) override {
         if (_stricmp(file.filext(), "dat") != 0)
             return MODLOADER_BEHAVIOUR_NO;

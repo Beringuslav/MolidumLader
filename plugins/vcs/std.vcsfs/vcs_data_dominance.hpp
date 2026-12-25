@@ -122,14 +122,18 @@ bool MergeStores(
 
     std::vector<Store> stores = ordinary_stores;
 
-    if (readme_entries && !readme_entries->container().empty()) {
-        // Upstream caching_stream::MakeReadmeStore() copies store.front(),
-        // merges all README readers into it, then marks the result custom.
+    // Upstream caching_stream::MakeReadmeStore() always appends a custom
+    // store cloned from store.front() for a real merge (two or more ordinary
+    // files), even when no README records were recognized. If README records
+    // exist, they are force-merged into that clone in reader order.
+    if (ordinary_stores.size() > 1 ||
+        (readme_entries && !readme_entries->container().empty())) {
         const std::size_t clone_index =
             default_source_index < ordinary_stores.size()
                 ? default_source_index : 0;
         Store readme_store = ordinary_stores[clone_index];
-        readme_store.force_merge(*readme_entries);
+        if (readme_entries && !readme_entries->container().empty())
+            readme_store.force_merge(*readme_entries);
         readme_store.set_as_ready(true);
         readme_store.set_as_default(false);
         stores.push_back(std::move(readme_store));
@@ -148,6 +152,20 @@ bool MergeStores(
     output.set_as_ready(true);
     output.set_as_default(false);
     return true;
+}
+
+// Keep nullptr call sites type-safe: the store type is already deduced from
+// ordinary_stores, but template deduction cannot infer it from nullptr_t.
+template<class Store>
+bool MergeStores(
+    const std::vector<Store>& ordinary_stores,
+    std::size_t default_source_index,
+    std::nullptr_t,
+    Store& output,
+    int flags = kRemoveIfNotExistInOneCustomButInDefault) {
+    return MergeStores(
+        ordinary_stores, default_source_index,
+        static_cast<const Store*>(nullptr), output, flags);
 }
 
 } // namespace vcs_data_dominance

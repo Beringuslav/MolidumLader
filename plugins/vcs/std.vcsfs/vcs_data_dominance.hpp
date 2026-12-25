@@ -19,7 +19,7 @@ constexpr std::size_t kNoSource = (std::numeric_limits<std::size_t>::max)();
 
 template<class Map>
 bool SelectDominantMaps(
-    const std::vector<Map>& stores,
+    std::vector<Map>& stores,
     std::size_t default_source_index,
     Map& output,
     int flags = kRemoveIfNotExistInOneCustomButInDefault) {
@@ -34,7 +34,7 @@ bool SelectDominantMaps(
         is_default[default_source_index] = true;
 
     std::set<key_type> keys;
-    for (const Map& store : stores) {
+    for (Map& store : stores) {
         for (const auto& item : store)
             keys.insert(item.first);
     }

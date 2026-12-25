@@ -247,6 +247,9 @@ inline bool IsProfiledEntityObject(
 // target's CPlaceable constructor initializes this matrix, and SetMatrix
 // updates it before synchronizing any external matrix link.
 constexpr std::size_t kCEntityPlaceableOffset = 0x08;
+constexpr std::size_t kCMatrixRightOffset = 0x00;
+constexpr std::size_t kCMatrixForwardOffset = 0x10;
+constexpr std::size_t kCMatrixUpOffset = 0x20;
 constexpr std::size_t kCMatrixPositionOffset = 0x30;
 constexpr std::size_t kCMatrixSize = 0x40;
 
@@ -265,9 +268,12 @@ inline bool TryGetProfiledEntityTransform(
         address + kCEntityPlaceableOffset);
     if (!IsReadableRange(placeable, kCMatrixSize)) return false;
     const auto* bytes = static_cast<const unsigned char*>(placeable);
-    std::memcpy(&output.basis_right, bytes + 0x00, sizeof(VcsVector3));
-    std::memcpy(&output.basis_up, bytes + 0x10, sizeof(VcsVector3));
-    std::memcpy(&output.basis_at, bytes + 0x20, sizeof(VcsVector3));
+    std::memcpy(&output.basis_right,
+        bytes + kCMatrixRightOffset, sizeof(VcsVector3));
+    std::memcpy(&output.basis_up,
+        bytes + kCMatrixForwardOffset, sizeof(VcsVector3));
+    std::memcpy(&output.basis_at,
+        bytes + kCMatrixUpOffset, sizeof(VcsVector3));
     std::memcpy(&output.position, bytes + kCMatrixPositionOffset,
         sizeof(VcsVector3));
     const float values[12] = {
@@ -366,9 +372,9 @@ inline bool TrySetProfiledEntityHeading(
         object_address + kCEntityPlaceableOffset);
     static_assert(kCMatrixRightOffset + sizeof(VcsVector3) <= kCMatrixSize,
         "VCS right vector must fit in the profiled matrix");
-    static_assert(kCMatrixUpOffset + sizeof(VcsVector3) <= kCMatrixSize,
+    static_assert(kCMatrixForwardOffset + sizeof(VcsVector3) <= kCMatrixSize,
         "VCS forward vector must fit in the profiled matrix");
-    static_assert(kCMatrixAtOffset + sizeof(VcsVector3) <= kCMatrixSize,
+    static_assert(kCMatrixUpOffset + sizeof(VcsVector3) <= kCMatrixSize,
         "VCS up vector must fit in the profiled matrix");
     if (!IsWritableRange(matrix, kCMatrixSize))
         return false;
@@ -382,8 +388,8 @@ inline bool TrySetProfiledEntityHeading(
     const VcsVector3 up{0.0f, 0.0f, 1.0f};
     auto* matrix_bytes = static_cast<unsigned char*>(matrix);
     std::memcpy(matrix_bytes + kCMatrixRightOffset, &right, sizeof(right));
-    std::memcpy(matrix_bytes + kCMatrixUpOffset, &forward, sizeof(forward));
-    std::memcpy(matrix_bytes + kCMatrixAtOffset, &up, sizeof(up));
+    std::memcpy(matrix_bytes + kCMatrixForwardOffset, &forward, sizeof(forward));
+    std::memcpy(matrix_bytes + kCMatrixUpOffset, &up, sizeof(up));
     return true;
 }
 

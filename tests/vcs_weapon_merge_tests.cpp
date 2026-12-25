@@ -23,13 +23,21 @@ int main() {
     assert(!vcs_weapon_merge::IsValidReadmeLine("this is not a weapon record"));
 
     std::string merged;
-    assert(vcs_weapon_merge::MergeTexts({stock, readme, mod}, merged));
+    assert(vcs_weapon_merge::MergeTexts({stock, mod, readme}, merged, 2));
 
     assert(merged.find("Colt45 INSTANT_HIT 45") != std::string::npos);
     assert(merged.find("Colt45 INSTANT_HIT 35") == std::string::npos);
-    assert(merged.find("Python INSTANT_HIT 40") != std::string::npos);
+    assert(merged.find("Python INSTANT_HIT 40") == std::string::npos);
     assert(merged.find("LaserScope PROJECTILE 75") != std::string::npos);
     assert(merged.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
+
+    // The original std.data creates the README store from a copy of the
+    // default store. With no ordinary mod file, stock records therefore
+    // remain present while README-only records are added.
+    std::string readme_only;
+    assert(vcs_weapon_merge::MergeTexts({stock, readme}, readme_only, 1));
+    assert(readme_only.find("Python INSTANT_HIT 40") != std::string::npos);
+    assert(readme_only.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
     const std::size_t eof = merged.find("ENDWEAPONDATA");
     assert(eof != std::string::npos);

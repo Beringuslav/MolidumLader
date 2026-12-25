@@ -74,6 +74,8 @@ For every candidate, first establish that the file exists in the target VCS data
 
 BinkOpen and BASS hooks are installed only when the executable profile resolves the relevant imports. CI can compile and test the hook helpers, but it does not prove that every optional import exists or that each audio/movie path works in the live VCS executable.
 
+The pinned upstream audio plugins are also game-gated: `std.dmaudio` installs its SFX/sample path hooks only for GTA III and Vice City; `std.tracks` and `std.bank` initialize only for San Andreas. Their upstream presence therefore does not prove that the same plugin mechanisms are active or appropriate in VCS. The VCS implementation must be justified by VCS executable imports, actual VCS file formats and load paths, rather than by copying the original game's hard-coded hooks. In particular, the `Bank_<X>/sound_<Y>.wav` layout documented by `std.bank` is an SA-specific behaviour until independently confirmed in VCS.
+
 ### Automatic refresh and long paths
 
 The VCS x64 watcher must preserve automatic refresh. Runtime log writes are filtered from content notifications, while add/remove/rename events remain visible. Notification paths must not be truncated at `MAX_PATH`, because the x64 file ABI supports longer mod paths.

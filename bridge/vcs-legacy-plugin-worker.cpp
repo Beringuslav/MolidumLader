@@ -736,9 +736,18 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.name = instance.identifier.c_str();
 
     char priority_text[64]{};
-    const DWORD priority_length = GetPrivateProfileStringA(
-        "Priority", instance.identifier.c_str(), "", priority_text,
-        static_cast<DWORD>(sizeof(priority_text)), "plugins.ini");
+    char priority_ini_path[MAX_PATH]{};
+    const DWORD priority_ini_length = GetFullPathNameA(
+        "plugins.ini", MAX_PATH, priority_ini_path, nullptr);
+    DWORD priority_length = 0;
+    if (priority_ini_length != 0 && priority_ini_length < MAX_PATH) {
+        priority_length = GetPrivateProfileStringA(
+            "Priority", instance.identifier.c_str(), "", priority_text,
+            static_cast<DWORD>(sizeof(priority_text)), priority_ini_path);
+    } else {
+        WorkerLog("Warning: could not resolve the original Mod Loader plugins.ini path for %s (length=%lu).",
+            instance.identifier.c_str(), static_cast<unsigned long>(priority_ini_length));
+    }
     if (priority_length != 0) {
         try {
             instance.plugin.priority = std::stoi(priority_text);

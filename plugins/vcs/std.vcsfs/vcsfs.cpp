@@ -5177,7 +5177,9 @@ bool IsVirtualOverlayFilePath(const std::string& relative_key) {
     // Cache-backed overlays are exposed under their original logical filename.
     // Keep FindFirstFile* consistent with CreateFile/attribute redirection so
     // callers never observe an internal vcsml_*.img/.dat cache basename.
-    return IsArchiveRelativePath(relative_key) ||
+    std::string data_target;
+    return GetDataTargetForPath(relative_key, data_target) ||
+        IsArchiveRelativePath(relative_key) ||
         IsDataRelativePath(relative_key) ||
         IsIdeRelativePath(relative_key) ||
         IsGxtOrFxtRelativePath(relative_key) ||

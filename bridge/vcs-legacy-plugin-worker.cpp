@@ -6,7 +6,8 @@
 #pragma warning(disable: 4201 4706 4996)
 #include <modloader/modloader.hpp>
 #pragma warning(pop)
-#include <modloader/util/path.hpp>
+#include <algorithm>
+#include <cctype>
 #pragma warning(push)
 #pragma warning(disable: 4996)
 #include "../src/shared/ini_parser/ini_parser.hpp"
@@ -534,6 +535,37 @@ std::string CopyPluginString(const char* value, uint32_t maximum) {
     if (length == maximum) return {};
     return std::string(value, length);
 }
+std::string NormalizePluginPath(std::string path) {
+    if (!path.empty()) {
+        std::replace(path.begin(), path.end(), '/', '\\');
+        for (char& character : path)
+            character = static_cast<char>(std::tolower(
+                static_cast<unsigned char>(character)));
+        while (!path.empty() &&
+            (path.back() == '/' || path.back() == '\\'))
+            path.pop_back();
+
+        while (path.size() >= 3 &&
+            static_cast<unsigned char>(path[0]) == 0xEF &&
+            static_cast<unsigned char>(path[1]) == 0xBB &&
+            static_cast<unsigned char>(path[2]) == 0xBF)
+            path.erase(0, 3);
+        const auto is_original_space = [](unsigned char character) {
+            return character == 0x20 || (character >= 0x09 && character <= 0x0D);
+        };
+        const auto first = std::find_if_not(path.begin(), path.end(),
+            [&](char character) {
+                return is_original_space(static_cast<unsigned char>(character));
+            });
+        const auto last = std::find_if_not(path.rbegin(), path.rend(),
+            [&](char character) {
+                return is_original_space(static_cast<unsigned char>(character));
+            }).base();
+        if (first >= last) path.clear();
+        else path = std::string(first, last);
+    }
+    return path;
+}
 std::string BuildPluginIdentifier(const std::string& module_path) {
     char current_directory[MAX_PATH + 1]{};
     std::string relative = module_path;
@@ -552,7 +584,7 @@ std::string BuildPluginIdentifier(const std::string& module_path) {
             if (separator != std::string::npos) relative = module_path.substr(separator + 1);
         }
     }
-    relative = modloader::NormalizePath(std::move(relative));
+    relative = NormalizePluginPath(std::move(relative));
     std::replace(relative.begin(), relative.end(),
         modloader::cNormalizedSlash, '.');
     if (relative.size() >= 4 &&
@@ -590,7 +622,7 @@ void LoadPluginPriorities(const std::string& plugin_directory) {
     }
     WorkerLog("Reading plugins.ini");
     for (const auto& pair : ini["Priority"]) {
-        const std::string identifier = modloader::NormalizePath(pair.first);
+        const std::string identifier = NormalizePluginPath(pair.first);
         try {
             g_plugin_priorities.emplace(identifier, std::stoi(pair.second));
         } catch (...) {
@@ -758,9 +790,6 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.module = module;
     instance.module_path = module_path;
     instance.plugin = {};
-    instance.plugin.major = major;
-    instance.plugin.minor = minor;
-    instance.plugin.revision = revision;
     instance.plugin.pModule = module;
     instance.plugin.loader = &g_loader;
     instance.plugin.priority = 50;
@@ -783,9 +812,10 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
 
     const auto priority_override = g_plugin_priorities.find(instance.identifier);
     if (priority_override != g_plugin_priorities.end()) {
+        const int previous_priority = instance.plugin.priority;
         instance.plugin.priority = priority_override->second;
         WorkerLog("Overriding original Mod Loader plugin priority from %d to %d for %s.",
-            50, instance.plugin.priority, instance.identifier.c_str());
+            previous_priority, instance.plugin.priority, instance.identifier.c_str());
     }
 
     if (instance.plugin.priority == 0) {
@@ -797,6 +827,12 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
         return false;
     }
 
+    // The original PluginInformation constructor calls GetPluginData first.
+    // Loader::LoadPlugin writes the validated loader version fields only after
+    // priority-zero rejection and immediately before GetVersion/GetAuthor.
+    instance.plugin.major = major;
+    instance.plugin.minor = minor;
+    instance.plugin.revision = revision;
     instance.version = instance.plugin.GetVersion
         ? CopyPluginString(instance.plugin.GetVersion(&instance.plugin), kMaxTextBytes)
         : std::string();
@@ -847,6 +883,10 @@ CallbackResult UnloadPlugin(uint64_t plugin_id) {
         return result;
     }
     modloader::plugin& plugin = it->second.plugin;
+    WorkerLog("Unloading original Mod Loader plugin %s (id=%llu, started=%u).",
+        it->second.identifier.c_str(),
+        static_cast<unsigned long long>(plugin_id),
+        plugin.has_started ? 1u : 0u);
     if (plugin.has_started && plugin.OnShutdown)
         result.callback_result = plugin.OnShutdown(&plugin);
     plugin.has_started = 0;
@@ -919,24 +959,13 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
                 it->second.identifier.c_str(), it->second.module_path.c_str(),
                 result.callback_result);
         } else {
-            WorkerLog("Original Mod Loader OnStartup rejected plugin %s (module=%s, result=%d / 0x%08lX).",
+            WorkerLog("Original Mod Loader OnStartup rejected plugin %s (module=%s, result=%d / 0x%08lX); returning failure to the original loader for its normal UnloadPlugin path.",
                 it->second.identifier.c_str(), it->second.module_path.c_str(),
                 result.callback_result,
                 static_cast<unsigned long>(static_cast<uint32_t>(result.callback_result)));
-
-            // Match Loader::StartupPlugin in the original Mod Loader:
-            // a rejected startup is unloaded immediately. Since has_started
-            // remains false, UnloadPlugin deliberately does not call
-            // OnShutdown, but still notifies adapters and releases the DLL.
-            const CallbackResult unload_result = UnloadPlugin(request.plugin_id);
-            if (unload_result.status != StatusSuccess) {
-                WorkerLog("Original Mod Loader startup-failure cleanup was incomplete for plugin %llu (status=%u).",
-                    static_cast<unsigned long long>(request.plugin_id),
-                    unload_result.status);
-            } else {
-                WorkerLog("Original Mod Loader startup-failure cleanup completed for plugin %llu.",
-                    static_cast<unsigned long long>(request.plugin_id));
-            }
+            // Do not unload here. Loader::StartupPlugin owns failure cleanup
+            // and will call Loader::UnloadPlugin on this PluginInformation.
+            // Its destructor then releases this worker plugin exactly once.
         }
         return result;
     }

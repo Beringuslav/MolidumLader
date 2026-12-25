@@ -1060,8 +1060,8 @@ int main(int argc, char** argv) {
     okay = Check(logContents.find("legacy startup-failure fixture OnStartup marker: returning 37") != std::string::npos,
         "startup-failure fixture OnStartup callback did not execute") && okay;
     okay = Check(logContents.find("Original Mod Loader OnStartup rejected plugin") != std::string::npos &&
-        logContents.find("Original Mod Loader startup-failure cleanup completed") != std::string::npos,
-        "nonzero OnStartup did not trigger immediate original-loader cleanup") && okay;
+        logContents.find("Unloading original Mod Loader plugin build.vcs_legacy_plugin_startup_failure_fixture_x86") != std::string::npos,
+        "nonzero OnStartup did not return to the original loader's UnloadPlugin path") && okay;
     okay = Check(logContents.find("legacy startup-failure fixture OnShutdown SHOULD NOT RUN") == std::string::npos,
         "OnShutdown was incorrectly called after rejected startup") && okay;
     okay = Check(logContents.find("Applied original Mod Loader plugin priority override vcs_legacy_plugin_priority_override_x86=50") != std::string::npos,

@@ -2955,6 +2955,7 @@ void TestInstallAndUninstallX86BridgeModule(
     bool legacy_asi_worker_stopped = false;
     bool legacy_asi_attach_marker_exists = false;
     bool legacy_asi_detach_marker_exists = false;
+    bool legacy_asi_dependency_marker_exists = false;
     int legacy_asi_uninstall_result = 1;
     int shutdown_result = 1;
 
@@ -3178,6 +3179,25 @@ void TestInstallAndUninstallX86BridgeModule(
                 legacy_asi_attach_marker_exists = GetFileAttributesA(
                     (module_directory + "\\legacy_dllmain_attach.marker").c_str()) !=
                     INVALID_FILE_ATTRIBUTES;
+                const std::string legacy_dependency_marker_path =
+                    module_directory + "\\legacy_dependency_loaded.marker";
+                for (unsigned int attempt = 0; attempt < 500; ++attempt) {
+                    HANDLE marker = CreateFileA(legacy_dependency_marker_path.c_str(),
+                        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (marker != INVALID_HANDLE_VALUE) {
+                        unsigned char value = 0;
+                        DWORD bytes_read = 0;
+                        const BOOL read_ok = ReadFile(marker, &value,
+                            sizeof(value), &bytes_read, nullptr);
+                        CloseHandle(marker);
+                        legacy_asi_dependency_marker_exists = read_ok &&
+                            bytes_read == 1 && value == static_cast<unsigned char>('m');
+                        break;
+                    }
+                    Sleep(10);
+                }
+                Sleep(50);
                 legacy_asi_uninstall_result = UninstallFile(nullptr, &file);
                 legacy_asi_worker_stopped = g_bridge_workers.empty();
                 legacy_asi_detach_marker_exists = GetFileAttributesA(
@@ -3186,6 +3206,7 @@ void TestInstallAndUninstallX86BridgeModule(
             }
             DeleteFileA((module_directory + "\\legacy_dllmain_attach.marker").c_str());
             DeleteFileA((module_directory + "\\legacy_dllmain_detach.marker").c_str());
+            DeleteFileA((module_directory + "\\legacy_dependency_loaded.marker").c_str());
             DeleteFileA(legacy_module_path.c_str());
         }
         shutdown_result = OnShutdown(&plugin);
@@ -3201,6 +3222,7 @@ void TestInstallAndUninstallX86BridgeModule(
     DeleteFileA((module_directory + "\\bridge_module_probe.txt").c_str());
     DeleteFileA((module_directory + "\\legacy_dllmain_attach.marker").c_str());
     DeleteFileA((module_directory + "\\legacy_dllmain_detach.marker").c_str());
+    DeleteFileA((module_directory + "\\legacy_dependency_loaded.marker").c_str());
     DeleteFileA((root + "bridge_probe.txt").c_str());
     DeleteFileA((root + "bridge_resolve_probe.txt").c_str());
     DeleteFileA((root + "bridge_module_probe.txt").c_str());
@@ -3250,6 +3272,8 @@ void TestInstallAndUninstallX86BridgeModule(
         "std.vcsasi did not install a plain x86 ASI without VCSML exports.");
     Require(legacy_asi_attach_marker_exists,
         "The generic x86 ASI DllMain attach routine did not execute through std.vcsasi.");
+    Require(legacy_asi_dependency_marker_exists,
+        "The generic x86 ASI did not load its dependency using module-local path translation.");
     Require(legacy_asi_uninstall_result == 0 && legacy_asi_worker_stopped,
         "std.vcsasi did not cleanly uninstall the generic x86 ASI worker.");
     Require(legacy_asi_detach_marker_exists,

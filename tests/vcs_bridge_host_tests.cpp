@@ -1758,6 +1758,32 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                             "Generic x86 module reached Ready without running DllMain.\\n");
                         return false;
                     }
+                    const std::string dependency_marker_path =
+                        module_path.substr(0, slash + 1) +
+                        "legacy_dependency_loaded.marker";
+                    bool dependency_probe_ok = false;
+                    for (unsigned int attempt = 0; attempt < 500; ++attempt) {
+                        HANDLE marker = CreateFileA(dependency_marker_path.c_str(),
+                            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+                        if (marker != INVALID_HANDLE_VALUE) {
+                            unsigned char value = 0;
+                            DWORD bytes_read = 0;
+                            const BOOL read_ok = ReadFile(marker, &value,
+                                sizeof(value), &bytes_read, nullptr);
+                            CloseHandle(marker);
+                            dependency_probe_ok = read_ok && bytes_read == 1 &&
+                                value == static_cast<unsigned char>('m');
+                            break;
+                        }
+                        Sleep(10);
+                    }
+                    if (!dependency_probe_ok) {
+                        std::fprintf(stderr,
+                            "Generic x86 module did not load its dependency with module-local path translation.\\n");
+                        return false;
+                    }
+                    Sleep(50);
                     got_ready = true;
                     return true;
                 }
@@ -2209,10 +2235,14 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
         module_directory + "\\\\legacy_dllmain_attach.marker";
     const std::string legacy_detach_marker_path =
         module_directory + "\\\\legacy_dllmain_detach.marker";
+    const std::string legacy_dependency_marker_path =
+        module_directory + "\\\\legacy_dependency_loaded.marker";
     const bool legacy_attach_marker_ok =
         GetFileAttributesA(legacy_attach_marker_path.c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool legacy_detach_marker_ok =
         GetFileAttributesA(legacy_detach_marker_path.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const bool legacy_dependency_marker_ok =
+        GetFileAttributesA(legacy_dependency_marker_path.c_str()) != INVALID_FILE_ATTRIBUTES;
     DisconnectNamedPipe(pipe);
     CloseHandle(pipe);
     DWORD exit_code = STILL_ACTIVE;
@@ -2289,6 +2319,7 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
     DeleteFileA((module_directory + "\\bridge_typed_write_probe.txt").c_str());
     DeleteFileA(legacy_attach_marker_path.c_str());
     DeleteFileA(legacy_detach_marker_path.c_str());
+    DeleteFileA(legacy_dependency_marker_path.c_str());
     DeleteFileA(module_path.c_str());
     DeleteFileA(path_stubs_path.c_str());
     DeleteFileA(module_dependency_path.c_str());
@@ -2299,7 +2330,8 @@ int Run(const char* worker_arg, const char* sample_arg, const char* path_stubs_a
 
     if (expect_legacy_module) {
         if (wait != WAIT_OBJECT_0 || exit_code != 0 ||
-            !legacy_attach_marker_ok || !legacy_detach_marker_ok) {
+            !legacy_attach_marker_ok || !legacy_detach_marker_ok ||
+            !legacy_dependency_marker_ok) {
             std::fprintf(stderr,
                 "Generic x86 ASI lifecycle failed: wait=0x%08lX exit=%lu attach=%u detach=%u\\n",
                 static_cast<unsigned long>(wait),

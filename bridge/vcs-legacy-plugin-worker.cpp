@@ -660,9 +660,9 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
             : 0;
         if (error_text_length != 0) {
             while (error_text[0] &&
-                (error_text[strlen(error_text) - 1] == '\\r' ||
-                 error_text[strlen(error_text) - 1] == '\\n'))
-                error_text[strlen(error_text) - 1] = '\\0';
+                (error_text[strlen(error_text) - 1] == 13 ||
+                 error_text[strlen(error_text) - 1] == 10))
+                error_text[strlen(error_text) - 1] = 0;
         }
         WorkerLog("LoadLibraryExA failed for legacy x86 plugin %s (Win32 error %lu / 0x%08lX%s%s).",
             module_path.c_str(), load_error, load_error,

@@ -1728,11 +1728,33 @@ void TestStreamFilenamePriorityAcrossPaths() {
             selected_path == streamed.full_path,
         "A lower-priority exact-path overlay shadowed a higher-priority filename-based stream resource.");
 
+    InterlockedExchangePointer(&g_txd_load_from_path_trampoline,
+        reinterpret_cast<PVOID>(&FakeTxdLoadFromPath));
+    g_test_txd_load_slot = -1;
+    g_test_txd_load_path.clear();
+    Require(HookTxdLoadFromPath(7, "models\\shared.txd") &&
+            g_test_txd_load_slot == 7 &&
+            g_test_txd_load_path == streamed.full_path,
+        "The VCS TXD loader hook did not use the higher-priority stream overlay.");
+
     exact.priority = 100;
     AddOverlayCandidate(g_overlay, "models\\shared.txd", exact);
     Require(FindOverlayPathA("models\\shared.txd", selected_path) &&
             selected_path == exact.full_path,
         "A higher-priority exact-path overlay did not beat a lower-priority filename-based stream resource.");
+
+    Require(HookTxdLoadFromPath(8, "models\\shared.txd") &&
+            g_test_txd_load_slot == 8 &&
+            g_test_txd_load_path == exact.full_path,
+        "The VCS TXD loader hook did not honor the higher-priority exact-path overlay.");
+
+    Require(HookTxdLoadFromPath(9, "models\\unmodded.txd") &&
+            g_test_txd_load_slot == 9 &&
+            g_test_txd_load_path == "models\\unmodded.txd",
+        "The VCS TXD loader hook changed a path with no matching overlay.");
+    InterlockedExchangePointer(&g_txd_load_from_path_trampoline, nullptr);
+    g_test_txd_load_slot = -1;
+    g_test_txd_load_path.clear();
 
     g_overlay.clear();
     g_stream_resource_overlays.clear();
@@ -2359,6 +2381,15 @@ int __cdecl FakeMpg123Open(void* handle, const char* path) {
     g_test_mpg123_open_handle = handle;
     g_test_mpg123_open_path = path ? path : "";
     return 17;
+}
+
+int g_test_txd_load_slot = -1;
+std::string g_test_txd_load_path;
+
+bool __fastcall FakeTxdLoadFromPath(int txd_slot, const char* path) {
+    g_test_txd_load_slot = txd_slot;
+    g_test_txd_load_path = path ? path : "";
+    return true;
 }
 
 void TestAudioSamplePathSuffixLookup() {

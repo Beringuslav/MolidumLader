@@ -67,6 +67,10 @@ std::deque<IncomingPipeRequest> g_incoming_pipe_requests;
 bool g_pipe_reader_stopped = false;
 volatile LONG g_pipe_reader_stop_requested = 0;
 HANDLE g_pipe_reader_thread = nullptr;
+// Once the host pipe loop ends, teardown is local to this worker. The x64
+// host owns process-exit cleanup for any remaining overlay resources; sending
+// new host-service RPCs after this point can race the host closing the pipe.
+volatile LONG g_worker_session_closing = 0;
 // Host-service identity is callback-thread scoped. A process-wide ID could
 // misattribute an adapter call from a plugin-created thread to another plugin.
 thread_local uint64_t g_active_plugin_id = 0;
@@ -361,6 +365,8 @@ bool SendResponse(const MessageHeader& request, const void* payload, uint32_t si
 uint32_t __cdecl WorkerInvokeHostService(
     uint32_t service_id, const void* input, uint32_t input_size,
     void* output, uint32_t* inout_output_size) {
+    if (InterlockedCompareExchange(&g_worker_session_closing, 0, 0) != 0)
+        return HostServiceStatusUnavailable;
     if (service_id == 0 || !inout_output_size ||
         (input_size != 0 && !input) ||
         input_size > kMaxPayloadBytes - sizeof(RequestPayload) -
@@ -1098,6 +1104,11 @@ int Run(const std::string& pipe_name, const std::string& game_root,
         if (!SendResponse(header, &result, sizeof(result))) break;
     }
 
+    // The host has ended the IPC session (normally after its explicit
+    // OperationShutdown callbacks). Do not issue plugin-unloaded notifications
+    // or adapter cleanup RPCs while unloading modules locally: the host closes
+    // this pipe as part of worker teardown and owns process-exit overlay cleanup.
+    InterlockedExchange(&g_worker_session_closing, 1);
     UnloadAllPlugins();
     UnloadLegacyAdapters();
     if (g_pipe_reader_thread) {

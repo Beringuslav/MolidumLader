@@ -1012,14 +1012,17 @@ IatHook g_bink_open_hook;
 IatHook g_bass_stream_create_file_hook;
 IatHook g_bass_music_load_hook;
 IatHook g_bass_sample_load_hook;
+IatHook g_mpg123_open_hook;
 using BinkOpenFn = void* (__cdecl*)(LPCSTR, unsigned int);
 using BassStreamCreateFileFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
 using BassMusicLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
 using BassSampleLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
+using Mpg123OpenFn = int (__cdecl*)(void*, const char*);
 BinkOpenFn g_bink_open_original = nullptr;
 BassStreamCreateFileFn g_bass_stream_create_file_original = nullptr;
 BassMusicLoadFn g_bass_music_load_original = nullptr;
 BassSampleLoadFn g_bass_sample_load_original = nullptr;
+Mpg123OpenFn g_mpg123_open_original = nullptr;
 
 using FindFirstFileExAFn = HANDLE(WINAPI*)(
     LPCSTR, FINDEX_INFO_LEVELS, LPVOID, FINDEX_SEARCH_OPS, LPVOID, DWORD);
@@ -5163,6 +5166,17 @@ DWORD WINAPI HookBassSampleLoad(
     return original(memory, file, offset, length, max_samples, flags);
 }
 
+int __cdecl HookMpg123Open(void* mpg123_handle, const char* path) {
+    const Mpg123OpenFn original = g_mpg123_open_original;
+    if (!original) return -1;
+    if (path) {
+        std::string redirected_path;
+        if (FindOverlayPathA(path, redirected_path))
+            return original(mpg123_handle, redirected_path.c_str());
+    }
+    return original(mpg123_handle, path);
+}
+
 bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     if (creation_disposition != OPEN_EXISTING) return false;
 
@@ -5672,6 +5686,22 @@ int OnStartup(modloader_plugin_t* data) {
         }
     }
 
+    if (g_target.mpg123_open_iat) {
+        g_mpg123_open_original =
+            reinterpret_cast<Mpg123OpenFn>(*g_target.mpg123_open_iat);
+        if (g_mpg123_open_original &&
+            InstallIatHook(g_target.mpg123_open_iat,
+                reinterpret_cast<PVOID>(&HookMpg123Open), g_mpg123_open_hook)) {
+            ++optional_hooks;
+            LogVcsfs("std.vcsfs: optional mpg123_open hook installed for MP3 file overlays.");
+        } else {
+            g_mpg123_open_original = nullptr;
+            LogVcsfs("std.vcsfs: optional mpg123_open hook could not be installed.");
+        }
+    } else {
+        LogVcsfs("std.vcsfs: main executable has no direct mpg123_open import; MP3 path hook is unavailable.");
+    }
+
     if (!g_target.bink_open_iat)
         LogVcsfs("std.vcsfs: main executable has no direct BinkOpen import; Bink API path hook is unavailable.");
     if (!g_target.bass_stream_create_file_iat &&
@@ -5720,6 +5750,10 @@ int OnShutdown(modloader_plugin_t* data) {
         LogVcsfs(summary.c_str());
     }
     bool okay = true;
+    if (g_mpg123_open_hook.installed)
+        okay = RemoveIatHook(g_mpg123_open_hook) && okay;
+    if (!g_mpg123_open_hook.installed)
+        g_mpg123_open_original = nullptr;
     if (g_bass_sample_load_hook.installed)
         okay = RemoveIatHook(g_bass_sample_load_hook) && okay;
     if (!g_bass_sample_load_hook.installed)

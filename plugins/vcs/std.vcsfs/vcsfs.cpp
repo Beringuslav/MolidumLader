@@ -1569,6 +1569,38 @@ bool ReadReadmeTextFile(const std::string& full_path, std::string& content) {
     return ReadTextFileA(full_path, content, 60000);
 }
 
+// Match the original Mod Loader's datalib::gta3::trim_config_line semantics:
+// leading/trailing whitespace is removed, control characters and commas become
+// spaces, and '#' / ';' start comments. README readers must see the same tokens
+// regardless of how a mod author formats a configuration line.
+std::string NormalizeReadmeConfigLine(std::string line) {
+    bool trim_front = true;
+    std::size_t trim_back = std::string::npos;
+
+    for (std::size_t pos = 0; pos < line.size(); ++pos) {
+        const unsigned char ch = static_cast<unsigned char>(line[pos]);
+        if (ch <= ' ' || ch == ',') {
+            if (trim_back == std::string::npos) trim_back = pos;
+            line[pos] = ' ';
+        } else if (ch == '#' || ch == ';') {
+            if (trim_back == std::string::npos) trim_back = pos;
+            line.erase(pos);
+            break;
+        } else {
+            trim_back = std::string::npos;
+            if (trim_front) {
+                trim_front = false;
+                line.erase(0, pos);
+                pos = 0;
+            }
+        }
+    }
+
+    if (trim_front) line.clear();
+    else if (trim_back != std::string::npos) line.erase(trim_back);
+    return line;
+}
+
 bool ReadExtendedDataTextFile(
     const std::string& full_path, std::string& content) {
     constexpr std::uint64_t kMaximumExtendedDataBytes = 64ull * 1024ull * 1024ull;
@@ -1585,8 +1617,8 @@ bool ParseReadmeDatDirectives(
     std::istringstream lines(content);
     std::string line;
     while (std::getline(lines, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (!std::regex_match(line, readme_dat_line)) continue;
+        line = NormalizeReadmeConfigLine(std::move(line));
+        if (line.empty() || !std::regex_match(line, readme_dat_line)) continue;
 
         DataDirective directive;
         bool ignored_line = false;
@@ -1651,7 +1683,7 @@ bool ParseReadmeOverlay(
     std::istringstream lines(content);
     std::string line;
     while (std::getline(lines, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        line = NormalizeReadmeConfigLine(std::move(line));
         if (line.empty()) continue;
 
         if (TryParseReadmeIdeLine(line, "cars")) {

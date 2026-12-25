@@ -43,9 +43,20 @@ The VCS implementation is different:
 
 A compatible VCS x64 CLEO runtime or a deliberate script-runtime port is required before this feature can be marked supported. Merely adding script extensions to a module list would be incorrect.
 
-### Streamed node files
+### Stream-resource game-specific boundaries
 
-The original `std.stream` documents support for `nodes%d.dat` inside IMG folders. The VCS stream-resource classifier currently handles DFF, TXD, COL, IFP, and the VCS-specific ANIM resource, but not `nodes%d.dat`. Whether VCS uses an equivalent node-resource path must be established before porting it.
+The pinned upstream `std.stream` source explicitly gates four resource classes behind `gvm.IsSA()` in `GetResTypeFromExtension`:
+
+- `IPL` as `StreamedScene`;
+- `DAT` as `Nodes` (the `nodes%d.dat` resource family);
+- `RRR` as `VehRecording`;
+- `SCM` as `StreamedScript`.
+
+These are San Andreas streaming behaviours, not universal Mod Loader resource classes. The VCS classifier must not enable them merely because the original enum contains them. In particular, VCS `gta_vcs.dat` is a game data/configuration file handled by the VCS DAT path, not a streamed node file.
+
+Keep the separate mechanisms distinct: the original `std.data` has its own IPL merge behaviour, and `std.scm` provides filename-based SCM overrides. Excluding IPL/SCM from the IMG stream-resource classifier does not mean those independent paths should be disabled.
+
+The common upstream stream classes are DFF, TXD, COL and IFP. VCS additionally has a standalone `.anim` resource confirmed by GAME.DTZ extraction. The VCS classifier tests explicitly reject SA-only streamed IPL, nodes, RRR and SCM, as well as VCS game DAT files. Any future extension requires evidence of the corresponding VCS x64 engine load path and lifecycle, not just a matching extension.
 
 ### Data merge parity
 

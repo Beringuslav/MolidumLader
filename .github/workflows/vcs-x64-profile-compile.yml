@@ -646,4 +646,5 @@ jobs:
         with:
           name: vcs-legacy-x86-plugin-integration-fixture
           path: build/vcs-legacy-x86-plugin-integration/**
+          include-hidden-files: true
           if-no-files-found: error

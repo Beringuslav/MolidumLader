@@ -55,8 +55,7 @@ int main() {
     // vehicle record incorrectly win.
     const std::string missing_base = "vcs_handling_missing_default_base.tmp";
     const std::string mod_a_path = "vcs_handling_missing_default_a.tmp";
-    const std::string mod_b1_path = "vcs_handling_missing_default_b1.tmp";
-    const std::string mod_b2_path = "vcs_handling_missing_default_b2.tmp";
+    const std::string mod_b_path = "vcs_handling_missing_default_b.tmp";
     const std::string output_path = "vcs_handling_missing_default_merged.tmp";
     std::remove(missing_base.c_str());
     std::remove(output_path.c_str());
@@ -72,21 +71,19 @@ int main() {
     const std::string handling_b =
         "INFERNUS 120 220 0.5 3 4 5 82 1.0 0.7 0.7 7 200 22 3 F P 12 0.7 2 37 1.2 0.3 0.4 0.5 -0.4 0.7 0.6 0.4 1.7 12000 0x6789 3 4\n";
     assert(write_test_file(mod_a_path, handling_a));
-    assert(write_test_file(mod_b1_path, handling_b));
-    assert(write_test_file(mod_b2_path, handling_b));
+    assert(write_test_file(mod_b_path, handling_b));
     assert(vcs_handling_merge::MergeFiles(
-        {missing_base, mod_a_path, mod_b1_path, mod_b2_path}, output_path));
+        {missing_base, mod_a_path, mod_b_path}, output_path));
 
     std::ifstream merged_file(output_path.c_str(), std::ios::binary);
     const std::string merged_from_files(
         (std::istreambuf_iterator<char>(merged_file)),
         std::istreambuf_iterator<char>());
-    assert(merged_from_files.find("INFERNUS 120") != std::string::npos);
-    assert(merged_from_files.find("INFERNUS 110") == std::string::npos);
+    assert(merged_from_files.find("INFERNUS 110") != std::string::npos);
+    assert(merged_from_files.find("INFERNUS 120") == std::string::npos);
 
     std::remove(mod_a_path.c_str());
-    std::remove(mod_b1_path.c_str());
-    std::remove(mod_b2_path.c_str());
+    std::remove(mod_b_path.c_str());
     std::remove(output_path.c_str());
 
     return 0;

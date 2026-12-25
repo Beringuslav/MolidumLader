@@ -16,6 +16,7 @@
 #include <boost/optional.hpp>
 
 #include "vcs_data_common.hpp"
+#include "vcs_data_dominance.hpp"
 
 namespace vcs_ide_merge {
 
@@ -114,15 +115,32 @@ bool WriteStore(const Store& store, Stream& output) {
 }
 
 inline bool MergeTexts(
-    const std::vector<std::string>& sources, std::string& output_text) {
-    Store merged;
+    const std::vector<std::string>& sources,
+    std::string& output_text,
+    std::size_t readme_source_index = vcs_data_dominance::kNoSource,
+    std::size_t default_source_index = 0) {
+    std::vector<Store> ordinary_stores;
+    Store readme_entries;
+    bool has_readme_store = false;
 
-    for (const std::string& source : sources) {
+    for (std::size_t i = 0; i < sources.size(); ++i) {
         Store current;
-        std::istringstream input(source);
+        std::istringstream input(sources[i]);
         if (!gta3::parse_from_stream()(current, input)) return false;
-        merged.force_merge(current);
+
+        if (i == readme_source_index) {
+            readme_entries = std::move(current);
+            has_readme_store = true;
+        } else {
+            ordinary_stores.push_back(std::move(current));
+        }
     }
+
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(
+            ordinary_stores, default_source_index,
+            has_readme_store ? &readme_entries : nullptr, merged))
+        return false;
 
     std::ostringstream output;
     if (!WriteStore(merged, output)) return false;
@@ -132,18 +150,36 @@ inline bool MergeTexts(
 
 inline bool MergeFiles(
     const std::vector<std::string>& source_paths,
-    const std::string& output_path) {
-    Store merged;
-    bool loaded_any = false;
+    const std::string& output_path,
+    std::size_t readme_source_index = vcs_data_dominance::kNoSource,
+    std::size_t default_source_index = 0) {
+    std::vector<Store> ordinary_stores;
+    Store readme_entries;
+    bool has_readme_store = false;
+    std::size_t compact_default_index = vcs_data_dominance::kNoSource;
 
-    for (const std::string& source_path : source_paths) {
+    for (std::size_t i = 0; i < source_paths.size(); ++i) {
         Store current;
-        if (!gta3::parse_from_file()(current, source_path.c_str())) continue;
-        merged.force_merge(current);
-        loaded_any = true;
+        if (!gta3::parse_from_file()(current, source_paths[i].c_str())) continue;
+
+        if (i == readme_source_index) {
+            readme_entries = std::move(current);
+            has_readme_store = true;
+        } else {
+            if (i == default_source_index)
+                compact_default_index = ordinary_stores.size();
+            ordinary_stores.push_back(std::move(current));
+        }
     }
 
-    if (!loaded_any || merged.container().empty()) return false;
+    if (ordinary_stores.empty()) return false;
+
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(
+            ordinary_stores, compact_default_index,
+            has_readme_store ? &readme_entries : nullptr, merged) ||
+        merged.container().empty())
+        return false;
 
     std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
     if (!output) return false;

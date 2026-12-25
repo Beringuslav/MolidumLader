@@ -577,16 +577,18 @@ int main(int argc, char** argv) {
     // INI cache sees the same startup-time configuration as the original loader.
     const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
     DeleteFileA(priority_ini_path.c_str());
-    if (!Check(WritePrivateProfileStringA("Priority",
-            "vcs_legacy_plugin_priority_override_x86", "50",
-            priority_ini_path.c_str()) != FALSE,
-        "could not prepare original Mod Loader plugins.ini before worker startup") ||
-        !Check(WritePrivateProfileStringA(nullptr, nullptr, nullptr,
-            priority_ini_path.c_str()) != FALSE,
-        "could not flush original Mod Loader plugins.ini before worker startup") ||
-        !Check(GetFileAttributesA(priority_ini_path.c_str()) != INVALID_FILE_ATTRIBUTES,
-            "original Mod Loader plugins.ini was not created"))
-        return 1;
+    {
+        std::ofstream priority_ini(priority_ini_path.c_str(),
+            std::ios::binary | std::ios::trunc);
+        priority_ini << "[Priority]\\r\\n"
+            << "vcs_legacy_plugin_priority_override_x86=50\\r\\n";
+        priority_ini.close();
+        if (!Check(priority_ini.good(),
+                "could not prepare original Mod Loader plugins.ini before worker startup") ||
+            !Check(GetFileAttributesA(priority_ini_path.c_str()) != INVALID_FILE_ATTRIBUTES,
+                "original Mod Loader plugins.ini was not created"))
+            return 1;
+    }
 
     // Exercise the same PE-machine detector used by the patched original loader:
     // the plugin fixture must be recognized as x86, while this host test is x64.

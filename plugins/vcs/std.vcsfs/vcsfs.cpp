@@ -5173,6 +5173,26 @@ bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
     return (desired_access & write_access) == 0;
 }
 
+bool IsVirtualOverlayFilePath(const std::string& relative_key) {
+    // Cache-backed overlays are exposed under their original logical filename.
+    // Keep FindFirstFile* consistent with CreateFile/attribute redirection so
+    // callers never observe an internal vcsml_*.img/.dat cache basename.
+    return IsArchiveRelativePath(relative_key) ||
+        IsDataRelativePath(relative_key) ||
+        IsIdeRelativePath(relative_key) ||
+        IsGxtOrFxtRelativePath(relative_key) ||
+        IsExtendedDataMergeRelativePath(relative_key) ||
+        IsCarcolsRelativePath(relative_key) ||
+        IsHandlingRelativePath(relative_key) ||
+        IsPedstatsRelativePath(relative_key) ||
+        IsSurfaceRelativePath(relative_key) ||
+        IsPedRelativePath(relative_key) ||
+        IsPedgrpRelativePath(relative_key) ||
+        IsWeaponRelativePath(relative_key) ||
+        IsObjectRelativePath(relative_key) ||
+        IsParticleRelativePath(relative_key);
+}
+
 HANDLE WINAPI HookFindFirstFileExA(
     LPCSTR file_name, FINDEX_INFO_LEVELS info_level, LPVOID find_data,
     FINDEX_SEARCH_OPS search_op, LPVOID search_filter, DWORD additional_flags) {
@@ -5186,13 +5206,7 @@ HANDLE WINAPI HookFindFirstFileExA(
     std::string relative_key;
     const bool virtual_file_path =
         ResolveGamePathA(file_name, relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
-         IsIdeRelativePath(relative_key) || IsCarcolsRelativePath(relative_key) ||
-         IsHandlingRelativePath(relative_key) ||
-         IsPedstatsRelativePath(relative_key) || IsSurfaceRelativePath(relative_key) ||
-         IsPedRelativePath(relative_key) || IsPedgrpRelativePath(relative_key) ||
-         IsWeaponRelativePath(relative_key) || IsObjectRelativePath(relative_key) ||
-         IsParticleRelativePath(relative_key));
+        IsVirtualOverlayFilePath(relative_key);
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
@@ -5346,8 +5360,7 @@ HANDLE WINAPI HookFindFirstFileA(LPCSTR file_name, LPWIN32_FIND_DATAA find_data)
     std::string relative_key;
     const bool virtual_file_path =
         ResolveGamePathA(file_name, relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
-         IsIdeRelativePath(relative_key) || IsCarcolsRelativePath(relative_key));
+        IsVirtualOverlayFilePath(relative_key);
 
     std::string mod_path;
     if (FindOverlayPathA(file_name, mod_path)) {
@@ -5380,8 +5393,7 @@ HANDLE WINAPI HookFindFirstFileExW(
     std::string relative_key;
     const bool virtual_file_path =
         converted && ResolveGamePathA(ansi_path.c_str(), relative_key) &&
-        (IsArchiveRelativePath(relative_key) || IsDataRelativePath(relative_key) ||
-         IsIdeRelativePath(relative_key) || IsCarcolsRelativePath(relative_key));
+        IsVirtualOverlayFilePath(relative_key);
 
     if (converted && FindOverlayPathA(ansi_path.c_str(), mod_path_a) &&
         AnsiToWide(mod_path_a, mod_path_w)) {

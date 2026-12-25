@@ -734,6 +734,28 @@ void TestGtaDatMerge() {
             IsStandardDataOverrideName("surfaceaudio.dat") &&
             IsStandardDataOverrideName("surfaceinfo.dat"),
         "VCS PC full-name font/surface data files were not recognized as standard data overlays.");
+    Require(IsStandardDataOverrideName("animviewer.dat") &&
+            IsStandardDataOverrideName("caps.dat") &&
+            IsStandardDataOverrideName("carcols_s.dat") &&
+            IsStandardDataOverrideName("chinese.dat") &&
+            IsStandardDataOverrideName("empire.dat") &&
+            IsStandardDataOverrideName("fonts_pes.dat") &&
+            IsStandardDataOverrideName("fonts_pol.dat") &&
+            IsStandardDataOverrideName("fonts_por.dat") &&
+            IsStandardDataOverrideName("fonts_ru.dat") &&
+            IsStandardDataOverrideName("fonts_slk.dat") &&
+            IsStandardDataOverrideName("fonts_ua.dat") &&
+            IsStandardDataOverrideName("movie.dat") &&
+            IsStandardDataOverrideName("pedcols.dat") &&
+            IsStandardDataOverrideName("placgrp.dat") &&
+            IsStandardDataOverrideName("texturefx.dat") &&
+            IsStandardDataOverrideName("timecycpsp.dat"),
+        "VCS executable-backed data filenames were omitted from standard file overrides.");
+    Require(IsStandardDataOverrideName("spath0.dat") &&
+            IsStandardDataOverrideName("spath17.dat") &&
+            !IsStandardDataOverrideName("spathx.dat") &&
+            !IsStandardDataOverrideName("spath0.txt"),
+        "The numbered VCS spathN.dat override pattern was not matched precisely.");
 
     WriteText(g_game_path + "data\\gta_vc.dat",
         "IMG models\\legacy_vcs.img\r\n");
@@ -1804,6 +1826,24 @@ void TestStandardMoviesFxAndSpritesRouting() {
     Require(GetNamedFileOverlayKey("movies\\gtatitlesger.mpg", key) &&
         key == "mpg\\gtatitlesger.mpg",
         "The original std.movies German title movie override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\logow.mpg", key) &&
+        key == "mpg\\logow.mpg",
+        "The VCS wide logo movie override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\gtatitlesw.mpg", key) &&
+        key == "mpg\\gtatitlesw.mpg",
+        "The VCS wide title movie override was not recognized.");
+    Require(GetNamedFileOverlayKey("movies\\gtatitlesgerw.mpg", key) &&
+        key == "mpg\\gtatitlesgerw.mpg",
+        "The VCS wide German title movie override was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\movie.dat", key) &&
+        key == "dat\\movie.dat",
+        "The VCS movie.dat control file was not recognized as a standard data override.");
+    Require(GetNamedFileOverlayKey("data\\fonts_pol.dat", key) &&
+        key == "dat\\fonts_pol.dat",
+        "The VCS localized Polish font data file was not recognized.");
+    Require(GetNamedFileOverlayKey("data\\paths\\spath17.dat", key) &&
+        key == "dat\\spath17.dat",
+        "The numbered VCS path data file was not recognized by filename.");
     Require(GetNamedFileOverlayKey("movies\\custom.bik", key) &&
         key == "bik\\custom.bik",
         "The VCS Bink movie extension was not routed through the movie overlay.");

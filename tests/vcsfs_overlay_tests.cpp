@@ -1706,8 +1706,21 @@ void TestVcsStreamResourceClassification() {
         "An unrelated TXT file was incorrectly classified as a stream resource.");
     Require(ClassifyStreamResourcePath("scripts\\main.scm") == StreamResourceType::None,
         "SCM was incorrectly classified as an IMG stream resource instead of using std.scm filename routing.");
+    // The upstream std.stream recognizes nodes%d.dat, IPL, RRR and streamed
+    // SCM only for San Andreas. Its GetResTypeFromExtension gates those types
+    // behind gvm.IsSA(); they are not generic VCS resources and must stay out
+    // of the VCS x64 classifier unless a VCS-specific engine path is proven.
+    Require(ClassifyStreamResourcePath("data\\nodes0.dat") == StreamResourceType::None &&
+        ClassifyStreamResourcePath("data\\nodes12.dat") == StreamResourceType::None,
+        "San Andreas nodes%d.dat streaming was incorrectly enabled for VCS.");
     Require(ClassifyStreamResourcePath("data\\map.ipl") == StreamResourceType::None,
-        "IPL was enabled without a verified VCS-specific upstream behaviour.");
+        "San Andreas streamed IPL was enabled without a verified VCS-specific behaviour.");
+    Require(ClassifyStreamResourcePath("recordings\\carrec000.rrr") == StreamResourceType::None,
+        "San Andreas vehicle recording streaming was incorrectly enabled for VCS.");
+    Require(ClassifyStreamResourcePath("scripts\\main.scm") == StreamResourceType::None,
+        "SCM was incorrectly classified as an IMG stream resource instead of using std.scm filename routing.");
+    Require(ClassifyStreamResourcePath("data\\gta_vcs.dat") == StreamResourceType::None,
+        "A VCS game DAT was incorrectly classified as a streamed nodes resource.");
 }
 
 void TestCleoScriptsRemainDistinctFromGenericInstallation() {

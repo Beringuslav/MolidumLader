@@ -260,19 +260,32 @@ const OverlayEntry* FindStreamResourceOverlay(
 bool IsStandardDataOverrideName(const std::string& filename) {
     static const char* names[] = {
         "traklkup.dat", "strmpaks.dat", "banklkup.dat", "bankslot.dat",
-        "eventvol.dat", "pakfiles.dat", "timecyc.dat", "popcycle.dat",
-        "cullzone.dat", "furnitur.dat", "clothes.dat", "roadblox.dat",
-        "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat",
-        "animgrp.dat", "ar_stats.dat", "cargrp.dat", "carmods.dat", "chase.dat",
-        "decisions.dat", "fistfite.dat", "fonts.dat", "melee.dat",
-        "plants.dat", "procobj.dat", "shopping.dat", "spath.dat",
-        "statdisp.dat", "surfaud.dat", "surfinfo.dat",
-        "surfaceaudio.dat", "surfaceinfo.dat", "fontspl.dat",
+        "eventvol.dat", "pakfiles.dat", "timecyc.dat", "timecycpsp.dat",
+        "popcycle.dat", "cullzone.dat", "furnitur.dat", "clothes.dat",
+        "roadblox.dat", "flight.dat", "flight2.dat", "flight3.dat", "flight4.dat",
+        "animgrp.dat", "animviewer.dat", "ar_stats.dat", "caps.dat",
+        "carcols_s.dat", "cargrp.dat", "carmods.dat", "chase.dat",
+        "chinese.dat", "decisions.dat", "empire.dat", "fistfite.dat",
+        "fonts.dat", "fonts_pes.dat", "fonts_pol.dat", "fonts_por.dat",
+        "fonts_ru.dat", "fonts_slk.dat", "fonts_ua.dat", "melee.dat",
+        "movie.dat", "pedcols.dat", "placgrp.dat", "plants.dat",
+        "procobj.dat", "shopping.dat", "spath.dat", "statdisp.dat",
+        "surfaud.dat", "surfinfo.dat", "surfaceaudio.dat", "surfaceinfo.dat",
+        "texturefx.dat", "fontspl.dat",
         "tracks.dat", "tracks2.dat", "tracks3.dat", "tracks4.dat", "train.dat",
         "water.dat", "waterpro.dat", "xxxgrp.dat"
     };
     for (const char* name : names)
         if (_stricmp(filename.c_str(), name) == 0) return true;
+
+    // VCS references numbered path data files through the spath%d.dat pattern.
+    const std::size_t extension = filename.find_last_of('.');
+    if (extension != std::string::npos && extension > 5 &&
+        _strnicmp(filename.c_str(), "spath", 5) == 0 &&
+        _stricmp(filename.c_str() + extension, ".dat") == 0 &&
+        std::all_of(filename.begin() + 5, filename.begin() + extension,
+            [](char value) { return value >= '0' && value <= '9'; }))
+        return true;
     return false;
 }
 
@@ -305,8 +318,11 @@ bool GetNamedFileOverlayKey(const std::string& path, std::string& lookup_key) {
     const bool movie =
         _stricmp(extension.c_str(), "mpg") == 0 &&
         (_stricmp(filename.c_str(), "logo.mpg") == 0 ||
+         _stricmp(filename.c_str(), "logow.mpg") == 0 ||
          _stricmp(filename.c_str(), "gtatitles.mpg") == 0 ||
-         _stricmp(filename.c_str(), "gtatitlesger.mpg") == 0);
+         _stricmp(filename.c_str(), "gtatitlesw.mpg") == 0 ||
+         _stricmp(filename.c_str(), "gtatitlesger.mpg") == 0 ||
+         _stricmp(filename.c_str(), "gtatitlesgerw.mpg") == 0);
     // VCS PC builds may use Bink cutscenes instead of the original GTA MPG files.
     const bool bink_movie =
         _stricmp(extension.c_str(), "bik") == 0 ||

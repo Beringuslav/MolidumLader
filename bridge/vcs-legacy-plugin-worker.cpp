@@ -32,6 +32,7 @@ SRWLOCK g_worker_log_lock = SRWLOCK_INIT;
 modloader_t g_loader{};
 struct PluginInstance {
     HMODULE module = nullptr;
+    std::string module_path;
     // The original loader fills these metadata fields after GetPluginData and
     // before OnStartup. Keep their backing strings alive for the plugin's
     // entire lifetime, just like PluginInformation::identifier and metadata.
@@ -678,6 +679,8 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     auto get_data = reinterpret_cast<GetPluginDataFn>(
         GetProcAddress(module, "GetPluginData"));
     if (!get_version || !get_data) {
+        WorkerLog("Original Mod Loader plugin exports incomplete for %s: GetLoaderVersion=%u GetPluginData=%u.",
+            module_path.c_str(), get_version ? 1u : 0u, get_data ? 1u : 0u);
         FreeLibrary(module);
         status = StatusMissingExport;
         return false;
@@ -686,6 +689,9 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     get_version(&major, &minor, &revision);
     if (minor < 2 || major > MODLOADER_VERSION_MAJOR ||
         (major == MODLOADER_VERSION_MAJOR && minor > MODLOADER_VERSION_MINOR)) {
+        WorkerLog("Original Mod Loader plugin version rejected for %s: %u.%u.%u (worker API %u.%u).",
+            module_path.c_str(), major, minor, revision,
+            MODLOADER_VERSION_MAJOR, MODLOADER_VERSION_MINOR);
         FreeLibrary(module);
         status = StatusUnsupportedVersion;
         return false;
@@ -702,6 +708,7 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     }
     PluginInstance& instance = inserted.first->second;
     instance.module = module;
+    instance.module_path = module_path;
     instance.plugin = {};
     instance.plugin.major = major;
     instance.plugin.minor = minor;
@@ -727,6 +734,8 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.version = instance.version.c_str();
 
     if (instance.identifier.empty() || !BuildPluginInfo(instance.plugin, info)) {
+        WorkerLog("Original Mod Loader plugin metadata rejected for %s (identifier length=%u).",
+            module_path.c_str(), static_cast<unsigned>(instance.identifier.size()));
         FreeLibrary(instance.module);
         g_plugins.erase(inserted.first);
         status = StatusPluginRejected;
@@ -823,8 +832,21 @@ CallbackResult Execute(const RequestPayload& request, const unsigned char* trail
     modloader_plugin_t& plugin = it->second.plugin;
     if (request.operation == OperationUnloadPlugin) return UnloadPlugin(request.plugin_id);
     if (request.operation == OperationStartup) {
+        WorkerLog("Calling original Mod Loader OnStartup for plugin %s (module=%s, callback=%u).",
+            it->second.identifier.c_str(), it->second.module_path.c_str(),
+            plugin.OnStartup ? 1u : 0u);
         result.callback_result = plugin.OnStartup ? plugin.OnStartup(&plugin) : 0;
-        if (result.callback_result == 0) plugin.has_started = 1;
+        if (result.callback_result == 0) {
+            plugin.has_started = 1;
+            WorkerLog("Original Mod Loader OnStartup succeeded for plugin %s (module=%s, result=%d).",
+                it->second.identifier.c_str(), it->second.module_path.c_str(),
+                result.callback_result);
+        } else {
+            WorkerLog("Original Mod Loader OnStartup rejected plugin %s (module=%s, result=%d / 0x%08lX).",
+                it->second.identifier.c_str(), it->second.module_path.c_str(),
+                result.callback_result,
+                static_cast<unsigned long>(static_cast<uint32_t>(result.callback_result)));
+        }
         return result;
     }
     if (request.operation == OperationShutdown) {

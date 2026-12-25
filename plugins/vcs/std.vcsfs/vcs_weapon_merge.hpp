@@ -41,6 +41,24 @@ struct Traits : gta3::data_traits {
 using Store = gta3::data_store<Traits,
     std::map<typename Traits::key_type, typename Traits::value_type>>;
 
+// Original std.data adds README records one reader result at a time and
+// force-merges those stores in README listing order. Parsing all README lines
+// into one map would keep the first duplicate because data_store::insert uses
+// emplace; replaying one line per store preserves the original last-reader-wins
+// behavior inside the aggregated README store.
+inline bool ParseReadmeEntries(const std::string& source, Store& entries) {
+    std::istringstream lines(source);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.empty()) continue;
+        Store one_line;
+        std::istringstream input(line + "\\n");
+        if (!gta3::parse_from_stream()(one_line, input)) return false;
+        entries.force_merge(one_line);
+    }
+    return true;
+}
+
 inline bool IsReadmeNumber(const std::string& token) {
     char* end = nullptr;
     std::strtod(token.c_str(), &end);
@@ -111,7 +129,7 @@ inline bool MergeTexts(
         if (!gta3::parse_from_stream()(current, input)) return false;
 
         if (i == readme_source_index) {
-            readme_entries = std::move(current);
+            if (!ParseReadmeEntries(filtered, readme_entries)) return false;
             has_readme_store = true;
         } else {
             ordinary_stores.push_back(std::move(current));
@@ -160,7 +178,7 @@ inline bool MergeFiles(
         if (!gta3::parse_from_stream()(current, input)) continue;
 
         if (i == readme_source_index) {
-            readme_entries = std::move(current);
+            if (!ParseReadmeEntries(filtered, readme_entries)) continue;
             has_readme_store = true;
         } else {
             if (i == default_source_index)

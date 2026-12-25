@@ -39,6 +39,14 @@ int main() {
     assert(readme_only.find("Python INSTANT_HIT 40") != std::string::npos);
     assert(readme_only.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos);
 
+    const std::string later_readme =
+        "ReadmeWeapon INSTANT_HIT 31.0 160 360 11 16 81.0 0.2 0.9 0.0 0.0 0.0 0.0 pistol 0.2 0.3 0.4 0.5 0.6 0.7 0.8 110 111 2469 4\\n";
+    std::string duplicate_readme;
+    assert(vcs_weapon_merge::MergeTexts(
+        {stock, readme + later_readme}, duplicate_readme, 1));
+    assert(duplicate_readme.find("ReadmeWeapon INSTANT_HIT 31") != std::string::npos);
+    assert(duplicate_readme.find("ReadmeWeapon INSTANT_HIT 30") == std::string::npos);
+
     const std::size_t eof = merged.find("ENDWEAPONDATA");
     assert(eof != std::string::npos);
     assert(merged.find("ENDWEAPONDATA", eof + 1) == std::string::npos);

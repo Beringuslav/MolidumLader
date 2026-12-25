@@ -1031,9 +1031,9 @@ void TestReadmeDatDirectiveMerge() {
     Require(FindWeaponCachePathA("data\\weapon.dat", weapon_cache),
         "The VCS weapon merger did not build a cache from readme-only entries.");
     const std::string merged_weapon = ReadText(weapon_cache);
-    Require(merged_weapon.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos &&
-            merged_weapon.find("ReadmeWeapon INSTANT_HIT 99") == std::string::npos,
-        "VCS weapon README data did not retain original std.data priority over ordinary mod files.");
+    Require(merged_weapon.find("ReadmeWeapon INSTANT_HIT 99") != std::string::npos &&
+            merged_weapon.find("ReadmeWeapon INSTANT_HIT 30") == std::string::npos,
+        "VCS weapon merge did not apply original std.data's first-store tie break between ordinary mod and README data.");
 
     Require(RemoveReadmeOverlay(readme_path),
         "Uninstalling a readme file did not remove its cached DAT directives.");

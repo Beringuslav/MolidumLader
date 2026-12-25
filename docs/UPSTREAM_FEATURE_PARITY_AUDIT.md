@@ -60,9 +60,15 @@ The common upstream stream classes are DFF, TXD, COL and IFP. VCS additionally h
 
 ### Data merge parity
 
-The original `std.data` supports merging more data types than the current dedicated VCS merge helpers. Some original names have VCS filename overrides, but override is not the same as merge. In particular, the source audit has not found equivalent merge implementations for every original merge-capable type, including candidates such as `ar_stats.dat`, `animgrp.dat`, `carmods.dat`, `plants.dat`, `melee.dat`, `water.dat`, `cargrp.dat`, `statdisp.dat`, `shopping.dat`, `fistfite.dat`, and `stream.ini`.
+The original `std.data` documentation lists many merge-capable names, but its source registers several of those mergers only for a particular game. The pinned source confirms, for example:
 
-These files must first be checked against the actual VCS data set and parser semantics. GTA III/VC/SA merge logic must not be copied blindly into VCS when the game format or load path differs.
+- `ar_stats.dat`, `animgrp.dat`, `melee.dat`, `water.dat`, and `stream.ini` are registered only when `gvm.IsSA()` is true.
+- `carmods.dat` is registered only when `gvm.IsSA()` is false (the original III/VC targets).
+- `fistfite.dat` is registered only for GTA III or Vice City.
+
+Consequently, the upstream feature table alone is not evidence that these mergers belong in VCS. Some of these filenames are currently recognized by the VCS named-file override index, but override is not merge and recognition does not establish that the VCS executable loads the file or uses the same record schema. The same per-game source-gating check is required for `plants.dat`, `cargrp.dat`, `statdisp.dat`, `shopping.dat`, and other candidates before any VCS port is considered.
+
+For every candidate, first establish that the file exists in the target VCS data set, identify the actual VCS load path and record semantics, and only then decide whether an independent VCS merger is appropriate. Do not copy GTA III/VC/SA merger code or hard-coded reload addresses into VCS merely to match the upstream documentation table.
 
 ### Optional audio and movie hooks
 

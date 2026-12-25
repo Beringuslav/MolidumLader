@@ -2461,11 +2461,13 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
             ReleaseSRWLockExclusive(&g_ide_cache_lock);
             return false;
         }
-        source_paths.push_back(extended_readme_path);
     }
 
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+    // The original std.data merges README stores after every ordinary mod file.
+    if (!readme_source_path.empty())
+        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
 
     cache_path = cache_directory + "\\vcsml_" +
         std::to_string(HashPath(relative_key)) + "_" +
@@ -2623,11 +2625,13 @@ bool FindCarcolsCachePathA(
             ReleaseSRWLockExclusive(&g_carcols_cache_lock);
             return false;
         }
-        source_paths.push_back(extended_readme_path);
     }
 
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+    // The original std.data merges README stores after every ordinary mod file.
+    if (!readme_source_path.empty())
+        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
 
     cache_path = cache_directory + "\\vcsml_" +
         std::to_string(HashPath(relative_key)) + "_" +
@@ -2764,11 +2768,13 @@ bool FindHandlingCachePathA(
             ReleaseSRWLockExclusive(&g_handling_cache_lock);
             return false;
         }
-        source_paths.push_back(extended_readme_path);
     }
 
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+    // The original std.data merges README stores after every ordinary mod file.
+    if (!readme_source_path.empty())
+        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
 
     cache_path = cache_directory + "\\vcsml_" +
         std::to_string(HashPath(relative_key)) + "_" +
@@ -3368,10 +3374,11 @@ bool FindWeaponCachePathA(
     source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
         (readme_source_path.empty() ? 0u : 1u));
     if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
-    if (!readme_source_path.empty())
-        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
+    // The original std.data merges README stores after every ordinary mod file.
+    if (!readme_source_path.empty())
+        source_paths.push_back(ExtendedLengthPathA(readme_source_path));
 
     cache_path = cache_directory + "\\vcsml_" +
         std::to_string(HashPath(relative_key)) + "_" +

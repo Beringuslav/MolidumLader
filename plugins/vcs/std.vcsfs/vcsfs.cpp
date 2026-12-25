@@ -2393,13 +2393,11 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
 
     std::vector<OverlayEntry> overlays;
     AcquireSRWLockShared(&g_overlay_lock);
-    for (const auto& item : g_overlay) {
-        if (!IsIdeRelativePath(item.first)) continue;
-        const std::size_t item_slash = item.first.find_last_of("\\/");
-        const std::string item_basename = item_slash == std::string::npos
-            ? item.first : item.first.substr(item_slash + 1);
-        if (_stricmp(item_basename.c_str(), basename.c_str()) != 0) continue;
-        for (const auto& candidate : item.second)
+    // Upstream AddMerger<ide_store>(..., complete_path=true) matches the
+    // requested relative path, not every IDE file sharing the same basename.
+    const auto exact_path = g_overlay.find(relative_key);
+    if (exact_path != g_overlay.end()) {
+        for (const auto& candidate : exact_path->second)
             overlays.push_back(candidate.second);
     }
     ReleaseSRWLockShared(&g_overlay_lock);

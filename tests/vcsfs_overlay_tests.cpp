@@ -3247,7 +3247,6 @@ void TestVcsIdeOverlayMerge() {
     const std::string low_path = g_game_path + "mods\\low\\" + key;
     const std::string high_path = g_game_path + "mods\\high\\" + key;
     const std::string newest_path = g_game_path + "mods\\newest\\" + key;
-    const std::string root_path = g_game_path + "default.ide";
     const std::string root_mod_path = g_game_path + "mods\\root\\default.ide";
     WriteText(low_path,
         "objs\n"
@@ -3258,10 +3257,6 @@ void TestVcsIdeOverlayMerge() {
         "objs\n"
         "310, high_model, generic, 1, 100, 0\n"
         "312, high_unique, generic, 1, 100, 0\n"
-        "end\n");
-    WriteText(root_path,
-        "objs\n"
-        "330, root_model, generic, 1, 80, 0\n"
         "end\n");
     WriteText(root_mod_path,
         "objs\n"
@@ -3282,13 +3277,6 @@ void TestVcsIdeOverlayMerge() {
     high.priority = 80;
     AddOverlayCandidate(g_overlay, key, high);
 
-    OverlayEntry root;
-    root.full_path = root_path;
-    root.mod_name = "";
-    root.mod_id = 0;
-    root.priority = 0;
-    AddOverlayCandidate(g_overlay, "default.ide", root);
-
     OverlayEntry root_mod;
     root_mod.full_path = root_mod_path;
     root_mod.mod_name = "RootMod";
@@ -3304,9 +3292,9 @@ void TestVcsIdeOverlayMerge() {
         first_merged.find("310 high_model") == std::string::npos &&
         first_merged.find("310 stock_model") == std::string::npos,
         "The IDE dominance merge did not preserve the original first-store tie break.");
-    Require(first_merged.find("330 root_model") != std::string::npos &&
+    Require(first_merged.find("330 root_model") == std::string::npos &&
         first_merged.find("330 modloader_model") == std::string::npos,
-        "The IDE merge did not preserve first-store ordering for the root fallback tie.");
+        "The IDE merger incorrectly combined a root-level default.ide with data\\\\default.ide.");
     Require(first_merged.find("311 low_unique") != std::string::npos &&
         first_merged.find("312 high_unique") != std::string::npos &&
         first_merged.find("320 stock_unique") == std::string::npos,

@@ -5214,6 +5214,21 @@ void RecordLoadedTxd(int txd_slot, const char* logical_path, const char* resolve
     ReleaseSRWLockExclusive(&g_loaded_txd_lock);
 }
 
+bool MayAffectLoadedTxd(const std::string& key) {
+    using modloader::vcs_x64::StreamResourceType;
+    const StreamResourceType type =
+        modloader::vcs_x64::ClassifyStreamResourcePath(key);
+    if (type == StreamResourceType::TextureDictionary ||
+        type == StreamResourceType::ImgArchive)
+        return true;
+
+    std::string directory_path;
+    std::string image_path;
+    std::string archive_id;
+    return GetArchivePairInfo(
+        key, directory_path, image_path, archive_id);
+}
+
 void CheckLoadedTxdOverlayChanges() {
     struct Snapshot {
         int txd_slot = -1;
@@ -6274,7 +6289,7 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
     if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     if (IsExtendedDataMergeRelativePath(key)) InvalidateExtendedDataCachePaths();
-    CheckLoadedTxdOverlayChanges();
+    if (MayAffectLoadedTxd(key)) CheckLoadedTxdOverlayChanges();
     return 0;
 }
 
@@ -6451,7 +6466,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
     if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     if (IsExtendedDataMergeRelativePath(key)) InvalidateExtendedDataCachePaths();
-    CheckLoadedTxdOverlayChanges();
+    if (MayAffectLoadedTxd(key)) CheckLoadedTxdOverlayChanges();
     return 0;
 }
 

@@ -6298,7 +6298,13 @@ int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
     if (result == 0) {
         std::string key;
         std::string full_path;
-        if (GetRelativeKeyFromFile(file, key) && BuildModFilePath(file, full_path))
+        // ReinstallFile can be called for every changed mod file. Keep the
+        // loaded-TXD comparison limited to TXD resources and IMG pairs so
+        // large AutoRefresh batches do not scan every loaded TXD for DFF,
+        // COL, audio, DAT and unrelated files.
+        if (GetRelativeKeyFromFile(file, key) &&
+            MayAffectLoadedTxd(key) &&
+            BuildModFilePath(file, full_path))
             MarkLoadedTxdContentChanged(key, full_path);
     }
     return result;

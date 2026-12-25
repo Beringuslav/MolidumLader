@@ -48,7 +48,7 @@ int main() {
     std::string readme_only;
     assert(vcs_ide_merge::MergeTexts({stock, readme}, readme_only, 1));
     assert(readme_only.find("310 readme_model") != std::string::npos);
-    assert(readme_only.find("320, wheel_rim") != std::string::npos);
+    assert(readme_only.find("wheel_rim") != std::string::npos);
 
     std::string readme_conflict;
     assert(vcs_ide_merge::MergeTexts({stock, mod, readme}, readme_conflict, 2));

@@ -572,24 +572,6 @@ int main(int argc, char** argv) {
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
         return 1;
 
-    // The worker reads plugins.ini on its first plugin load. Prepare the
-    // priority override before launching that worker so Windows' per-process
-    // INI cache sees the same startup-time configuration as the original loader.
-    const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
-    DeleteFileA(priority_ini_path.c_str());
-    {
-        std::ofstream priority_ini(priority_ini_path.c_str(),
-            std::ios::binary | std::ios::trunc);
-        priority_ini << "[Priority]\r\n"
-            << "vcs_legacy_plugin_priority_override_x86=50\r\n";
-        priority_ini.close();
-        if (!Check(priority_ini.good(),
-                "could not prepare original Mod Loader plugins.ini before worker startup") ||
-            !Check(GetFileAttributesA(priority_ini_path.c_str()) != INVALID_FILE_ATTRIBUTES,
-                "original Mod Loader plugins.ini was not created"))
-            return 1;
-    }
-
     // Exercise the same PE-machine detector used by the patched original loader:
     // the plugin fixture must be recognized as x86, while this host test is x64.
     if (!Check(modloader::vcs_bridge::ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
@@ -701,19 +683,6 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "legacy x86 worker diagnostic log was not created.\n");
         }
         return 1;
-    }
-
-    // The original loader reads plugins.ini once at plugin-system startup.
-    // Changing the file after the first worker has started must not change the
-    // already-loaded priority table for later plugins in the same session.
-    {
-        std::ofstream changed_priority_ini(priority_ini_path.c_str(),
-            std::ios::binary | std::ios::trunc);
-        changed_priority_ini << "[Priority]\r\n";
-        changed_priority_ini.close();
-        if (!Check(changed_priority_ini.good(),
-                "could not change plugins.ini after worker startup"))
-            return 1;
     }
 
     const LegacyPluginWorker::PluginInfo& info = worker->GetInfo();
@@ -906,52 +875,27 @@ int main(int argc, char** argv) {
     }
 
 
-    // The original plugins.ini [Priority] override must be applied after
-    // GetPluginData and before the priority-zero rejection.
-    const std::string priority_override_path =
-        std::string(cwd) + "\\vcs_legacy_plugin_priority_override_x86.dll";
-    const std::string priority_disabled_path =
-        std::string(cwd) + "\\vcs_legacy_plugin_priority_disabled_x86.dll";
-    DeleteFileA(priority_override_path.c_str());
-    DeleteFileA(priority_disabled_path.c_str());
+    // A priority of zero must be returned to the original x64 core intact.
+    // The core's PluginInformation constructor applies plugins.ini and its
+    // ValidatePlugin() owns the final accept/reject decision.
+    const std::string priority_fixture_path =
+        std::string(cwd) + "\\vcs_legacy_plugin_priority_fixture_x86.dll";
+    DeleteFileA(priority_fixture_path.c_str());
     if (okay) {
-        okay = Check(CopyFileA(argv[9], priority_override_path.c_str(), FALSE) != FALSE &&
-                CopyFileA(argv[9], priority_disabled_path.c_str(), FALSE) != FALSE,
-            "could not create priority override/disabled plugin fixture copies") && okay;
+        okay = Check(CopyFileA(argv[9], priority_fixture_path.c_str(), FALSE) != FALSE,
+            "could not create original plugin priority fixture copy") && okay;
     }
-    std::shared_ptr<LegacyPluginWorker> priorityOverrideWorker;
-    modloader_plugin_t priorityOverrideProxy{};
+    std::shared_ptr<LegacyPluginWorker> priorityFixtureWorker;
     if (okay) {
-        priorityOverrideWorker = LegacyPluginWorker::Start(
-            argv[1], priority_override_path, cwd, cwd, "", "", logPath, true, error);
-        okay = Check(static_cast<bool>(priorityOverrideWorker),
-            error.empty() ? "plugins.ini priority override did not load the plugin" : error.c_str()) &&
-            Check(priorityOverrideWorker && priorityOverrideWorker->GetInfo().priority == 50,
-                "plugins.ini priority override was not applied after GetPluginData") && okay;
+        priorityFixtureWorker = LegacyPluginWorker::Start(
+            argv[1], priority_fixture_path, cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(priorityFixtureWorker),
+            error.empty() ? "legacy worker rejected priority-zero metadata before the original core could validate it" : error.c_str()) &&
+            Check(priorityFixtureWorker && priorityFixtureWorker->GetInfo().priority == 0,
+                "legacy worker changed the priority supplied by GetPluginData before original core validation") && okay;
     }
-    if (okay) {
-        priorityOverrideProxy.pThis = &priorityOverrideProxy;
-        LegacyPluginWorker::Bind(&priorityOverrideProxy, priorityOverrideWorker);
-        priorityOverrideProxy.OnStartup = &LegacyPluginWorker::ProxyStartup;
-        priorityOverrideProxy.OnShutdown = &LegacyPluginWorker::ProxyShutdown;
-        okay = Check(priorityOverrideProxy.OnStartup(&priorityOverrideProxy) == 0,
-            "priority-overridden plugin OnStartup failed") && okay;
-        okay = Check(priorityOverrideProxy.OnShutdown(&priorityOverrideProxy) == 0,
-            "priority-overridden plugin OnShutdown failed") && okay;
-        LegacyPluginWorker::Unbind(&priorityOverrideProxy);
-        priorityOverrideWorker.reset();
-    }
-
-    std::shared_ptr<LegacyPluginWorker> priorityDisabledWorker;
-    if (okay) {
-        priorityDisabledWorker = LegacyPluginWorker::Start(
-            argv[1], priority_disabled_path, cwd, cwd, "", "", logPath, true, error);
-        okay = Check(!priorityDisabledWorker,
-            "plugin with priority zero and no plugins.ini override was not rejected") && okay;
-    }
-    DeleteFileA(priority_ini_path.c_str());
-    DeleteFileA(priority_override_path.c_str());
-    DeleteFileA(priority_disabled_path.c_str());
+    priorityFixtureWorker.reset();
+    DeleteFileA(priority_fixture_path.c_str());
 
     LegacyPluginWorker::Unbind(&proxy);
     worker.reset();
@@ -1064,15 +1008,10 @@ int main(int argc, char** argv) {
         "nonzero OnStartup did not return to the original loader's UnloadPlugin path") && okay;
     okay = Check(logContents.find("legacy startup-failure fixture OnShutdown SHOULD NOT RUN") == std::string::npos,
         "OnShutdown was incorrectly called after rejected startup") && okay;
-    okay = Check(logContents.find("Applied original Mod Loader plugin priority override vcs_legacy_plugin_priority_override_x86=50") != std::string::npos,
-        "original plugins.ini priority override was not applied") && okay;
-    okay = Check(logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_override_x86 with priority 50") != std::string::npos &&
-        logContents.find("priority fixture OnShutdown called for vcs_legacy_plugin_priority_override_x86") != std::string::npos,
-        "priority-overridden plugin did not complete its lifecycle") && okay;
-    okay = Check(logContents.find("priority fixture GetVersion called for vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
-        logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
-        logContents.find("Original Mod Loader plugin vcs_legacy_plugin_priority_disabled_x86 will not be loaded because its priority is zero") != std::string::npos,
-        "priority-zero plugin was not rejected before metadata/startup callbacks") && okay;
+    okay = Check(logContents.find("priority fixture GetVersion called for vcs_legacy_plugin_priority_fixture_x86") != std::string::npos &&
+        logContents.find("priority fixture GetAuthor called for vcs_legacy_plugin_priority_fixture_x86") != std::string::npos &&
+        logContents.find("priority fixture OnStartup called for vcs_legacy_plugin_priority_fixture_x86") == std::string::npos,
+        "worker did not return priority-zero metadata to the original core without starting the plugin") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());
     DeleteFileA(adapter_dependency_destination.c_str());

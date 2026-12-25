@@ -50,6 +50,25 @@ int main() {
             sizeof(RequestPayload) + sizeof(FileRecord) + 12))
         return Fail("unknown operation accepted");
 
+    RequestPayload setPriority{};
+    setPriority.operation = OperationSetPriority;
+    setPriority.plugin_id = 1;
+    setPriority.trailing_data_size = sizeof(int32_t);
+    if (!ValidateRequest(setPriority, sizeof(RequestPayload) + sizeof(int32_t)))
+        return Fail("valid original-core priority synchronization request rejected");
+    setPriority.trailing_data_size = sizeof(int32_t) - 1;
+    if (ValidateRequest(setPriority, sizeof(RequestPayload) + sizeof(int32_t) - 1))
+        return Fail("truncated original-core priority synchronization request accepted");
+
+    RequestPayload getMetadata{};
+    getMetadata.operation = OperationGetMetadata;
+    getMetadata.plugin_id = 1;
+    if (!ValidateRequest(getMetadata, sizeof(RequestPayload)))
+        return Fail("valid deferred plugin metadata request rejected");
+    getMetadata.trailing_data_size = 1;
+    if (ValidateRequest(getMetadata, sizeof(RequestPayload) + 1))
+        return Fail("deferred plugin metadata request with unexpected payload accepted");
+
     FileRecord file{};
     file.path_size = 12;
     file.hash = 0x12345678u;

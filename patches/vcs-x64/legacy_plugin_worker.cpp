@@ -765,7 +765,7 @@ bool LegacyPluginWorker::EnsureMetadata() {
     if (!session_ || !plugin_id_) return false;
     std::string error;
     if (!session_->GetMetadata(plugin_id_, info_, error)) {
-        std::fprintf(stderr, "legacy worker metadata request failed: %s\\n", error.c_str());
+        std::fprintf(stderr, "legacy worker metadata request failed: %s\n", error.c_str());
         return false;
     }
     return true;

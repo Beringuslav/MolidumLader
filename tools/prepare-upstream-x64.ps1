@@ -223,7 +223,7 @@ $newLegacyLoadAnchor = @'
         this->plugins.emplace_back(legacyWorker, modulename);
         PluginInformation& data = this->plugins.back();
         if (ValidatePlugin(data)) {
-            if (!LegacyPluginWorker::FinalizeMetadataForPlugin(&data)) {
+            if (!modloader::vcs_legacy_plugin::LegacyPluginWorker::FinalizeMetadataForPlugin(&data)) {
                 Log("\tFailed to finalize legacy x86 plugin metadata for \"%s\".", data.identifier.c_str());
                 this->UnloadPlugin(data);
                 return false;

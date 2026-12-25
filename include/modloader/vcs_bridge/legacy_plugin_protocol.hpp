@@ -6,8 +6,8 @@ namespace modloader {
 namespace vcs_legacy_plugin {
 
 static const uint32_t kMagic = 0x31504C4Du;
-static const uint16_t kMajorVersion = 1u;
-static const uint16_t kMinorVersion = 1u;
+static const uint16_t kMajorVersion = 2u;
+static const uint16_t kMinorVersion = 0u;
 static const uint32_t kMaxPayloadBytes = 1024u * 1024u;
 static const uint32_t kMaxPathBytes = 32768u;
 static const uint32_t kMaxTextBytes = 4096u;

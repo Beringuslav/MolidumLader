@@ -26,19 +26,25 @@ DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
     return 0;
 }
 
-LONG g_version_callback_count = 0;
-LONG g_author_callback_count = 0;
-const char* GetVersion(modloader_plugin_t*) {
-    return InterlockedIncrement(&g_version_callback_count) == 1
-        ? "1.2.3" : "duplicate GetVersion callback";
+LONG g_metadata_callback_order = 0;
+const char* GetVersion(modloader_plugin_t* data) {
+    if (!data || !data->name ||
+        std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0)
+        return "GetVersion saw an uninitialized plugin name";
+    return InterlockedIncrement(&g_metadata_callback_order) == 1
+        ? "1.2.3" : "duplicate or out-of-order GetVersion callback";
 }
-const char* GetAuthor(modloader_plugin_t*) {
-    return InterlockedIncrement(&g_author_callback_count) == 1
-        ? "MolidumLader test fixture" : "duplicate GetAuthor callback";
+const char* GetAuthor(modloader_plugin_t* data) {
+    if (!data || !data->name ||
+        std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0)
+        return "GetAuthor saw an uninitialized plugin name";
+    return InterlockedIncrement(&g_metadata_callback_order) == 2
+        ? "MolidumLader test fixture" : "duplicate or out-of-order GetAuthor callback";
 }
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader) return 1;
-    if (!data->author || std::strcmp(data->author, "MolidumLader test fixture") != 0 ||
+    if (!data->name || std::strcmp(data->name, "build.vcs_legacy_plugin_fixture_x86") != 0 ||
+        !data->author || std::strcmp(data->author, "MolidumLader test fixture") != 0 ||
         !data->version || std::strcmp(data->version, "1.2.3") != 0)
         return 1;
     if (data->loader->Log)

@@ -566,7 +566,7 @@ bool TestLegacyOverlayOwnerRegistry() {
 }
 
 int main(int argc, char** argv) {
-    if (!Check(argc == 9, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL, adapter dependency DLL and startup-failure fixture"))
+    if (!Check(argc == 10, "expected worker executable, three x86 plugin fixtures, dependency DLL, adapter DLL, adapter dependency DLL, startup-failure fixture and priority fixture"))
         return 1;
     char cwd[MAX_PATH]{};
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
@@ -584,6 +584,8 @@ int main(int argc, char** argv) {
             "x86 adapter dependency DLL was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[8]) == IMAGE_FILE_MACHINE_I386,
             "x86 startup-failure fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
+        !Check(modloader::vcs_bridge::ReadPeMachineType(argv[9]) == IMAGE_FILE_MACHINE_I386,
+            "x86 priority fixture was not identified as IMAGE_FILE_MACHINE_I386") ||
         !Check(modloader::vcs_bridge::ReadPeMachineType(argv[0]) == IMAGE_FILE_MACHINE_AMD64,
             "x64 host executable was not identified as IMAGE_FILE_MACHINE_AMD64"))
         return 1;
@@ -871,6 +873,64 @@ int main(int argc, char** argv) {
         rejectedWorker.reset();
     }
 
+
+    // The original plugins.ini [Priority] override must be applied after
+    // GetPluginData and before the priority-zero rejection.
+    const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
+    const std::string priority_override_path =
+        std::string(cwd) + "\\build\\vcs_legacy_plugin_priority_override_x86.dll";
+    const std::string priority_disabled_path =
+        std::string(cwd) + "\\build\\vcs_legacy_plugin_priority_disabled_x86.dll";
+    DeleteFileA(priority_ini_path.c_str());
+    DeleteFileA(priority_override_path.c_str());
+    DeleteFileA(priority_disabled_path.c_str());
+    if (okay) {
+        okay = Check(CopyFileA(argv[9], priority_override_path.c_str(), FALSE) != FALSE &&
+                CopyFileA(argv[9], priority_disabled_path.c_str(), FALSE) != FALSE,
+            "could not create priority override/disabled plugin fixture copies") && okay;
+    }
+    if (okay) {
+        okay = Check(WritePrivateProfileStringA("Priority",
+                "build.vcs_legacy_plugin_priority_override_x86", "50",
+                priority_ini_path.c_str()) != FALSE,
+            "could not write original Mod Loader plugins.ini priority override") && okay;
+    }
+
+    std::shared_ptr<LegacyPluginWorker> priorityOverrideWorker;
+    modloader_plugin_t priorityOverrideProxy{};
+    if (okay) {
+        priorityOverrideWorker = LegacyPluginWorker::Start(
+            argv[1], priority_override_path, cwd, cwd, "", "", logPath, true, error);
+        okay = Check(static_cast<bool>(priorityOverrideWorker),
+            error.empty() ? "plugins.ini priority override did not load the plugin" : error.c_str()) &&
+            Check(priorityOverrideWorker && priorityOverrideWorker->GetInfo().priority == 50,
+                "plugins.ini priority override was not applied after GetPluginData") && okay;
+    }
+    if (okay) {
+        priorityOverrideProxy.pThis = &priorityOverrideProxy;
+        LegacyPluginWorker::Bind(&priorityOverrideProxy, priorityOverrideWorker);
+        priorityOverrideProxy.OnStartup = &LegacyPluginWorker::ProxyStartup;
+        priorityOverrideProxy.OnShutdown = &LegacyPluginWorker::ProxyShutdown;
+        okay = Check(priorityOverrideProxy.OnStartup(&priorityOverrideProxy) == 0,
+            "priority-overridden plugin OnStartup failed") && okay;
+        okay = Check(priorityOverrideProxy.OnShutdown(&priorityOverrideProxy) == 0,
+            "priority-overridden plugin OnShutdown failed") && okay;
+        LegacyPluginWorker::Unbind(&priorityOverrideProxy);
+        priorityOverrideWorker.reset();
+    }
+
+    std::shared_ptr<LegacyPluginWorker> priorityDisabledWorker;
+    if (okay) {
+        priorityDisabledWorker = LegacyPluginWorker::Start(
+            argv[1], priority_disabled_path, cwd, cwd, "", "", logPath, true, error);
+        okay = Check(!priorityDisabledWorker,
+            "plugin with priority zero and no plugins.ini override was not rejected") && okay;
+    }
+    WritePrivateProfileStringA(nullptr, nullptr, nullptr, priority_ini_path.c_str());
+    DeleteFileA(priority_ini_path.c_str());
+    DeleteFileA(priority_override_path.c_str());
+    DeleteFileA(priority_disabled_path.c_str());
+
     LegacyPluginWorker::Unbind(&proxy);
     worker.reset();
 
@@ -883,14 +943,14 @@ int main(int argc, char** argv) {
                 if (unloaded_id == loaded_id) found_unload = true;
             if (!found_unload) lifecycle_ids_match = false;
         }
-        okay = Check(g_adapter_lifecycle_probe.loaded_plugin_ids.size() == 4 &&
-                g_adapter_lifecycle_probe.unloaded_plugin_ids.size() == 4 &&
+        okay = Check(g_adapter_lifecycle_probe.loaded_plugin_ids.size() == 5 &&
+                g_adapter_lifecycle_probe.unloaded_plugin_ids.size() == 5 &&
                 lifecycle_ids_match,
             "legacy adapter plugin load/unload callbacks were not paired by plugin ID") && okay;
-        okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 4,
+        okay = Check(g_adapter_lifecycle_probe.loaded_module_paths.size() == 5,
             "legacy adapter load callback did not receive every plugin module path") && okay;
         okay = Check(!g_adapter_lifecycle_probe.background_service_plugin_ids.empty() &&
-                g_adapter_lifecycle_probe.background_service_rejected_plugin_ids.size() == 4,
+                g_adapter_lifecycle_probe.background_service_rejected_plugin_ids.size() == 5,
             "plugin-scoped background host calls were not drained and rejected on unload") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool background_call_seen = false;
@@ -905,15 +965,15 @@ int main(int argc, char** argv) {
         }
         okay = Check(lifecycle_ids_match,
             "background plugin-scoped service calls were not isolated by plugin ID") && okay;
-        okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 4,
+        okay = Check(g_adapter_lifecycle_probe.cleaned_plugin_ids.size() == 5,
             "legacy worker did not notify the host after each plugin unload") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_attempt_plugin_ids.size() == 4 &&
-                g_adapter_lifecycle_probe.entity_position_service_statuses.size() == 4,
+        okay = Check(g_adapter_lifecycle_probe.entity_position_attempt_plugin_ids.size() == 5 &&
+                g_adapter_lifecycle_probe.entity_position_service_statuses.size() == 5,
             "legacy x86 adapter entity-position calls did not reach the host service handler") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 4 &&
-                g_adapter_lifecycle_probe.entity_position_handles.size() == 4,
+        okay = Check(g_adapter_lifecycle_probe.entity_position_plugin_ids.size() == 5 &&
+                g_adapter_lifecycle_probe.entity_position_handles.size() == 5,
             "legacy x86 adapter host service did not accept all entity-position requests") && okay;
-        okay = Check(g_adapter_lifecycle_probe.entity_position_api_success_plugin_ids.size() == 4 &&
+        okay = Check(g_adapter_lifecycle_probe.entity_position_api_success_plugin_ids.size() == 5 &&
                 g_adapter_lifecycle_probe.entity_position_api_failed_plugin_ids.empty(),
             "legacy x86 entity API failed to decode the host's typed position response") && okay;
         for (uint32_t status : g_adapter_lifecycle_probe.entity_position_service_statuses)
@@ -931,11 +991,11 @@ int main(int argc, char** argv) {
         for (uint64_t handle : g_adapter_lifecycle_probe.entity_position_handles)
             okay = Check(handle == kLegacyEntityProbeHandle,
                 "legacy entity adapter changed the opaque entity handle") && okay;
-        okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 4 &&
-                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 3 &&
+        okay = Check(g_adapter_lifecycle_probe.overlay_registered_plugin_ids.size() == 5 &&
+                g_adapter_lifecycle_probe.overlay_unregistered_plugin_ids.size() == 4 &&
                 g_adapter_lifecycle_probe.overlay_auto_cleaned_plugin_ids.size() == 1 &&
                 g_adapter_lifecycle_probe.active_overlay_plugin_ids.empty() &&
-                g_adapter_lifecycle_probe.overlay_z_orders.size() == 4,
+                g_adapter_lifecycle_probe.overlay_z_orders.size() == 5,
             "legacy overlay owner cleanup did not reclaim both explicit and abandoned registrations") && okay;
         for (uint64_t loaded_id : g_adapter_lifecycle_probe.loaded_plugin_ids) {
             bool found_register = false;
@@ -982,6 +1042,15 @@ int main(int argc, char** argv) {
         "nonzero OnStartup did not trigger immediate original-loader cleanup") && okay;
     okay = Check(logContents.find("legacy startup-failure fixture OnShutdown SHOULD NOT RUN") == std::string::npos,
         "OnShutdown was incorrectly called after rejected startup") && okay;
+    okay = Check(logContents.find("Applied original Mod Loader plugin priority override build.vcs_legacy_plugin_priority_override_x86=50") != std::string::npos,
+        "original plugins.ini priority override was not applied") && okay;
+    okay = Check(logContents.find("priority fixture OnStartup called for build.vcs_legacy_plugin_priority_override_x86 with priority 50") != std::string::npos &&
+        logContents.find("priority fixture OnShutdown called for build.vcs_legacy_plugin_priority_override_x86") != std::string::npos,
+        "priority-overridden plugin did not complete its lifecycle") && okay;
+    okay = Check(logContents.find("priority fixture GetVersion called for build.vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
+        logContents.find("priority fixture OnStartup called for build.vcs_legacy_plugin_priority_disabled_x86") == std::string::npos &&
+        logContents.find("Original Mod Loader plugin build.vcs_legacy_plugin_priority_disabled_x86 will not be loaded because its priority is zero") != std::string::npos,
+        "priority-zero plugin was not rejected before metadata/startup callbacks") && okay;
     DeleteFileA(logPath.c_str());
     DeleteFileA(adapter_destination.c_str());
     DeleteFileA(adapter_dependency_destination.c_str());

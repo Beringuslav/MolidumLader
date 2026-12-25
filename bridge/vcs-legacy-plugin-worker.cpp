@@ -720,24 +720,61 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     instance.plugin.priority = 50;
     get_data(&instance.plugin);
 
-    // Match the original Mod Loader's PluginInformation constructor: it
-    // assigns the normalized module identifier and resolves author/version
-    // strings before invoking the plugin's OnStartup callback. Several
-    // original plugins inspect these fields during startup.
+    // Match the original PluginInformation constructor and LoadPlugin order:
+    // GetPluginData runs first, then the normalized name and plugins.ini
+    // priority override are applied, priority zero is rejected, and only then
+    // GetVersion/GetAuthor are called (in that order).
     instance.identifier = BuildPluginIdentifier(module_path);
-    instance.author = instance.plugin.GetAuthor
-        ? CopyPluginString(instance.plugin.GetAuthor(&instance.plugin), kMaxTextBytes)
-        : std::string();
+    if (instance.identifier.empty()) {
+        WorkerLog("Original Mod Loader plugin metadata rejected for %s (empty identifier).",
+            module_path.c_str());
+        FreeLibrary(instance.module);
+        g_plugins.erase(inserted.first);
+        status = StatusPluginRejected;
+        return false;
+    }
+    instance.plugin.name = instance.identifier.c_str();
+
+    char priority_text[64]{};
+    const DWORD priority_length = GetPrivateProfileStringA(
+        "Priority", instance.identifier.c_str(), "", priority_text,
+        static_cast<DWORD>(sizeof(priority_text)), "plugins.ini");
+    if (priority_length != 0) {
+        try {
+            instance.plugin.priority = std::stoi(priority_text);
+            WorkerLog("Applied original Mod Loader plugin priority override %s=%d.",
+                instance.identifier.c_str(), instance.plugin.priority);
+        } catch (...) {
+            WorkerLog("Original Mod Loader plugin priority override rejected for %s (value=%s).",
+                instance.identifier.c_str(), priority_text);
+            FreeLibrary(instance.module);
+            g_plugins.erase(inserted.first);
+            status = StatusPluginRejected;
+            return false;
+        }
+    }
+
+    if (instance.plugin.priority == 0) {
+        WorkerLog("Original Mod Loader plugin %s will not be loaded because its priority is zero.",
+            instance.identifier.c_str());
+        FreeLibrary(instance.module);
+        g_plugins.erase(inserted.first);
+        status = StatusPluginRejected;
+        return false;
+    }
+
     instance.version = instance.plugin.GetVersion
         ? CopyPluginString(instance.plugin.GetVersion(&instance.plugin), kMaxTextBytes)
         : std::string();
-    instance.plugin.name = instance.identifier.c_str();
-    instance.plugin.author = instance.author.c_str();
+    instance.author = instance.plugin.GetAuthor
+        ? CopyPluginString(instance.plugin.GetAuthor(&instance.plugin), kMaxTextBytes)
+        : std::string();
     instance.plugin.version = instance.version.c_str();
+    instance.plugin.author = instance.author.c_str();
 
-    if (instance.identifier.empty() || !BuildPluginInfo(instance.plugin, info)) {
-        WorkerLog("Original Mod Loader plugin metadata rejected for %s (identifier length=%u).",
-            module_path.c_str(), static_cast<unsigned>(instance.identifier.size()));
+    if (!BuildPluginInfo(instance.plugin, info)) {
+        WorkerLog("Original Mod Loader plugin metadata rejected for %s (identifier=%s).",
+            module_path.c_str(), instance.identifier.c_str());
         FreeLibrary(instance.module);
         g_plugins.erase(inserted.first);
         status = StatusPluginRejected;

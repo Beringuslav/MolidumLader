@@ -908,8 +908,8 @@ void TestReadmeDatDirectiveMerge() {
         "180 readme_ped generic PLAYER1 STAT_PLAYER player 0 anim 9 9\r\n"
         "autogyro  1 2\r\n"
         "IMG readme_custom.img\r\n"
-        "infernus 100 200 0.3 1 2 3 80 0.8 0.9 0.5 5 180 20 1 F P 10 0.5 0 35 1.0 0.1 0.2 0.3 -0.2 0.5 0.4 0.2 1.5 10000 0x1234 1 2\r\n"
-        "ReadmeWeapon INSTANT_HIT 30.0 150 350 10 15 80.0 0.1 0.8 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 108 109 2468 3\r\n"
+        "  infernus, 100, 200, 0.3, 1, 2, 3, 80, 0.8, 0.9, 0.5, 5, 180, 20, 1, F, P, 10, 0.5, 0, 35, 1.0, 0.1, 0.2, 0.3, -0.2, 0.5, 0.4, 0.2, 1.5, 10000, 0x1234, 1, 2 ; trailing README comment\r\n"
+        "ReadmeWeapon, INSTANT_HIT, 30.0, 150, 350, 10, 15, 80.0, 0.1, 0.8, 0.0, 0.0, 0.0, 0.0, pistol, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 108, 109, 2468, 3 # weapon README comment\r\n"
         "This is not a DAT directive.\r\n";
     WriteText(readme_path, readme_content);
 
@@ -974,22 +974,50 @@ void TestReadmeDatDirectiveMerge() {
     Require(FindCarcolsCachePathA("data\\carcols.dat", carcols_cache),
         "The VCS carcols merger did not build a cache from readme-only entries.");
     const std::string merged_carcols = ReadText(carcols_cache);
-    Require(merged_carcols.find("autogyro") != std::string::npos,
-        "VCS carcols readme entries were not merged into carcols.dat.");
+    Require(merged_carcols.find("autogyro") != std::string::npos &&
+            merged_carcols.find("3 4") == std::string::npos,
+        "VCS carcols README data did not retain original std.data priority over ordinary mod files.");
+
+    // Ordinary mod files have a higher numeric priority, but the original
+    // std.data deliberately merges README stores after all ordinary files.
+    const std::string priority_mod_dir = g_game_path + "mods\\readme_priority_mod\\data";
+    Require(EnsureDirectoryA(priority_mod_dir),
+        "Could not create README priority fixture folder.");
+    const auto add_priority_overlay = [&](const char* key, const char* filename,
+                                          const std::string& contents) {
+        const std::string path = priority_mod_dir + "\\" + filename;
+        WriteText(path, contents);
+        OverlayEntry overlay;
+        overlay.full_path = path;
+        overlay.mod_name = "readme_priority_mod";
+        overlay.mod_id = 91;
+        overlay.priority = 100;
+        AddOverlayCandidate(g_overlay, key, overlay);
+    };
+    add_priority_overlay("data\\handling.cfg", "handling.cfg",
+        "infernus 999 200 0.3 1 2 3 80 0.8 0.9 0.5 5 180 20 1 F P 10 0.5 0 35 1.0 0.1 0.2 0.3 -0.2 0.5 0.4 0.2 1.5 10000 0x1234 1 2\n");
+    add_priority_overlay("data\\weapon.dat", "weapon.dat",
+        "ReadmeWeapon INSTANT_HIT 99.0 150 350 10 15 80.0 0.1 0.8 0.0 0.0 0.0 0.0 pistol 0.1 0.2 0.3 0.4 0.5 0.6 0.7 108 109 2468 3\n");
+    add_priority_overlay("data\\carcols.dat", "carcols.dat",
+        "car\nautogyro 3 4\nend\n");
+    InvalidateHandlingCachePaths();
+    InvalidateWeaponCachePaths();
 
     std::string handling_cache;
     Require(FindHandlingCachePathA("data\\handling.cfg", handling_cache),
         "The VCS handling merger did not build a cache from readme-only entries.");
     const std::string merged_handling = ReadText(handling_cache);
-    Require(merged_handling.find("infernus 100") != std::string::npos,
-        "VCS handling readme entries were not merged into handling.cfg.");
+    Require(merged_handling.find("infernus 100") != std::string::npos &&
+            merged_handling.find("infernus 999") == std::string::npos,
+        "VCS handling README data did not retain original std.data priority over ordinary mod files.");
 
     std::string weapon_cache;
     Require(FindWeaponCachePathA("data\\weapon.dat", weapon_cache),
         "The VCS weapon merger did not build a cache from readme-only entries.");
     const std::string merged_weapon = ReadText(weapon_cache);
-    Require(merged_weapon.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos,
-        "VCS weapon readme entries were not merged into weapon.dat.");
+    Require(merged_weapon.find("ReadmeWeapon INSTANT_HIT 30") != std::string::npos &&
+            merged_weapon.find("ReadmeWeapon INSTANT_HIT 99") == std::string::npos,
+        "VCS weapon README data did not retain original std.data priority over ordinary mod files.");
 
     Require(RemoveReadmeOverlay(readme_path),
         "Uninstalling a readme file did not remove its cached DAT directives.");

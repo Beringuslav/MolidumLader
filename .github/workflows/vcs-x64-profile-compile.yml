@@ -296,7 +296,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 startup-failure fixture compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT /LD tests\vcs_legacy_plugin_priority_fixture_x86.cpp /I include /link /OUT:build\vcs_legacy_plugin_priority_fixture_x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 priority fixture compilation failed." }
-          cl /nologo /std:c++14 /EHsc /W4 /WX /MT /LD tests\vcs_legacy_plugin_no_data_fixture_x86.cpp /I include /link /OUT:build\vcs_legacy_plugin_no_data_fixture_x86.dll
+          cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT /LD tests\vcs_legacy_plugin_no_data_fixture_x86.cpp /I include /link /OUT:build\vcs_legacy_plugin_no_data_fixture_x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 no-GetPluginData fixture compilation failed." }
           cl /nologo /std:c++14 /EHsc /W4 /WX /wd4201 /MT /LD tests\vcs_legacy_plugin_fixture_peer_x86.cpp /I include /link /OUT:build\vcs_legacy_plugin_fixture_peer_x86.dll
           if ($LASTEXITCODE -ne 0) { throw "Original Mod Loader x86 shared-data peer fixture compilation failed." }

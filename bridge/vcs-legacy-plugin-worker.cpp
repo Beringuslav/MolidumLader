@@ -755,9 +755,11 @@ bool LoadPlugin(uint64_t plugin_id, const std::string& module_path,
     if (get_data) get_data(&instance.plugin);
 
     // Match the original PluginInformation constructor and LoadPlugin order:
-    // GetPluginData runs first, then the normalized name and plugins.ini
-    // priority override are applied, priority zero is rejected, and only then
-    // GetVersion/GetAuthor are called (in that order).
+    // GetPluginData runs first. The original x64 core later assigns its
+    // normalized name, applies plugins.ini priority and validates priority
+    // zero; this worker preserves the plugin's raw priority for that decision.
+    // The worker sets the name for metadata callbacks, then calls
+    // GetVersion/GetAuthor in the original order.
     instance.identifier = BuildPluginIdentifier(module_path);
     if (instance.identifier.empty()) {
         WorkerLog("Original Mod Loader plugin metadata rejected for %s (empty identifier).",

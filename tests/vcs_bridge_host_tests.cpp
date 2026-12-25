@@ -1808,6 +1808,31 @@ bool ServiceRequests(HANDLE pipe, const std::string& game_root,
                             "Generic x86 module did not redirect dynamically resolved CreateFileA.\\n");
                         return false;
                     }
+                    const std::string dynamic_w_marker_path =
+                        module_path.substr(0, slash + 1) +
+                        "legacy_dynamic_path_w_loaded.marker";
+                    bool dynamic_w_probe_ok = false;
+                    for (unsigned int attempt = 0; attempt < 500; ++attempt) {
+                        HANDLE marker = CreateFileA(dynamic_w_marker_path.c_str(),
+                            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+                        if (marker != INVALID_HANDLE_VALUE) {
+                            unsigned char value = 0;
+                            DWORD bytes_read = 0;
+                            const BOOL read_ok = ReadFile(marker, &value,
+                                sizeof(value), &bytes_read, nullptr);
+                            CloseHandle(marker);
+                            dynamic_w_probe_ok = read_ok && bytes_read == 1 &&
+                                value == static_cast<unsigned char>('m');
+                            break;
+                        }
+                        Sleep(10);
+                    }
+                    if (!dynamic_w_probe_ok) {
+                        std::fprintf(stderr,
+                            "Generic x86 module did not redirect dynamically resolved CreateFileW.\\n");
+                        return false;
+                    }
                     Sleep(50);
                     got_ready = true;
                     return true;

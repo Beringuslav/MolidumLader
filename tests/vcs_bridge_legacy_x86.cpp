@@ -4,6 +4,8 @@
 using DependencyProbe = unsigned char (__cdecl *)();
 using DynamicCreateFileA = HANDLE (WINAPI *)(LPCSTR, DWORD, DWORD,
     LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using DynamicCreateFileW = HANDLE (WINAPI *)(LPCWSTR, DWORD, DWORD,
+    LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 
 DWORD WINAPI ProbeLegacyDependency(LPVOID) {
     // Let LoadLibrary return to the worker so its DLL notifications and
@@ -37,22 +39,50 @@ DWORD WINAPI ProbeLegacyDependency(LPVOID) {
         dynamic_result != static_cast<unsigned char>('m'))
         return 5;
 
+    const auto dynamic_create_file_w = kernel32
+        ? reinterpret_cast<DynamicCreateFileW>(
+            GetProcAddress(kernel32, "CreateFileW"))
+        : nullptr;
+    if (!dynamic_create_file_w) return 6;
+    HANDLE dynamic_probe_w = dynamic_create_file_w(
+        L"bridge_dependency_probe.txt", GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (dynamic_probe_w == INVALID_HANDLE_VALUE) return 7;
+    unsigned char dynamic_result_w = 0;
+    DWORD dynamic_bytes_read_w = 0;
+    const BOOL dynamic_read_ok_w = ReadFile(dynamic_probe_w, &dynamic_result_w,
+        sizeof(dynamic_result_w), &dynamic_bytes_read_w, nullptr);
+    CloseHandle(dynamic_probe_w);
+    if (!dynamic_read_ok_w || dynamic_bytes_read_w != 1 ||
+        dynamic_result_w != static_cast<unsigned char>('m'))
+        return 8;
+
     HANDLE marker = CreateFileA("legacy_dependency_loaded.marker",
         GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (marker == INVALID_HANDLE_VALUE) return 6;
+    if (marker == INVALID_HANDLE_VALUE) return 9;
     DWORD written = 0;
     const BOOL okay = WriteFile(marker, &result, sizeof(result), &written, nullptr);
     CloseHandle(marker);
-    if (!okay || written != sizeof(result)) return 7;
+    if (!okay || written != sizeof(result)) return 10;
 
     HANDLE dynamic_marker = CreateFileA("legacy_dynamic_path_loaded.marker",
         GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (dynamic_marker == INVALID_HANDLE_VALUE) return 8;
+    if (dynamic_marker == INVALID_HANDLE_VALUE) return 11;
     DWORD dynamic_written = 0;
     const BOOL dynamic_marker_ok = WriteFile(dynamic_marker, &dynamic_result,
         sizeof(dynamic_result), &dynamic_written, nullptr);
     CloseHandle(dynamic_marker);
-    return dynamic_marker_ok && dynamic_written == sizeof(dynamic_result) ? 0 : 9;
+    if (!dynamic_marker_ok || dynamic_written != sizeof(dynamic_result)) return 12;
+
+    HANDLE dynamic_marker_w = CreateFileW(
+        L"legacy_dynamic_path_w_loaded.marker", GENERIC_WRITE, 0, nullptr,
+        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (dynamic_marker_w == INVALID_HANDLE_VALUE) return 13;
+    DWORD dynamic_written_w = 0;
+    const BOOL dynamic_marker_ok_w = WriteFile(dynamic_marker_w,
+        &dynamic_result_w, sizeof(dynamic_result_w), &dynamic_written_w, nullptr);
+    CloseHandle(dynamic_marker_w);
+    return dynamic_marker_ok_w && dynamic_written_w == sizeof(dynamic_result_w) ? 0 : 14;
 }
 
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {

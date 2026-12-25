@@ -6,9 +6,12 @@
 namespace modloader {
 namespace vcs_x64 {
 
-// Common resource classes follow upstream std.stream; standalone .anim is a
-// VCS-specific extension confirmed by GAME.DTZ extraction. This deliberately
-// does not enable unverified IPL/DAT/RRR/SCM streaming behaviours for VCS.
+// Common resource classes follow upstream std.stream (DFF/TXD/COL/IFP).
+// Standalone .anim is a VCS-specific extension confirmed by GAME.DTZ extraction.
+// The upstream streamed IPL, nodes%d.dat, RRR and SCM resource classes are
+// gated to San Andreas in GetResTypeFromExtension and are intentionally not
+// enabled here. This does not disable separate std.data IPL merging or the
+// filename-based std.scm override path; those are distinct mechanisms.
 enum class StreamResourceType {
     None,
     ImgArchive,

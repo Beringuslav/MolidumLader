@@ -22,7 +22,7 @@ int main() {
     assert(merged.find("obj_a") != std::string::npos);
     assert(merged.find("110") != std::string::npos);
     assert(merged.find("100") == std::string::npos);
-    assert(merged.find("obj_b") != std::string::npos);
+    assert(merged.find("obj_b") == std::string::npos);
     assert(merged.find("obj_c") != std::string::npos);
     assert(merged.find("27") != std::string::npos);
     assert(merged.find("28") != std::string::npos);

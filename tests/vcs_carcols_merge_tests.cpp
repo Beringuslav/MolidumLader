@@ -35,9 +35,15 @@ int main() {
     assert(merged.find("202 202 202") == std::string::npos);
     assert(merged.find("autogyro 1 2") != std::string::npos);
     assert(merged.find("autogyro -15 -16") == std::string::npos);
-    assert(merged.find("biplane -15 -16 -15 -16") != std::string::npos);
-    assert(merged.find("admiral 10 10 74 74") != std::string::npos);
+    assert(merged.find("biplane -15 -16 -15 -16") == std::string::npos);
+    assert(merged.find("admiral 10 10 74 74") == std::string::npos);
     assert(merged.find("newcar 3 4") != std::string::npos);
+
+    const std::string readme = "car\nreadme_car, 7,8\nend\n";
+    std::string with_readme;
+    assert(vcs_carcols_merge::MergeTexts({stock, mod, readme}, with_readme, 2));
+    assert(with_readme.find("readme_car 7 8") != std::string::npos);
+    assert(with_readme.find("biplane -15 -16 -15 -16") == std::string::npos);
 
     return 0;
 }

@@ -26,10 +26,11 @@ int main() {
     assert(merged.find("CIVMALE 1") == std::string::npos);
     assert(merged.find("Threat COP") != std::string::npos);
     assert(merged.find("Threat COP GANG1") == std::string::npos);
-    assert(merged.find("Avoid CIVFEMALE") != std::string::npos);
+    assert(merged.find("Avoid CIVFEMALE") == std::string::npos);
     assert(merged.find("Avoid CIVMALE") != std::string::npos);
-    assert(merged.find("CIVFEMALE 2") != std::string::npos);
+    assert(merged.find("CIVFEMALE 2") == std::string::npos);
     assert(merged.find("COP 3") != std::string::npos);
+    assert(merged.find("Threat GANG2") == std::string::npos);
 
     return 0;
 }

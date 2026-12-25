@@ -17,6 +17,7 @@
 #include <boost/optional.hpp>
 
 #include "vcs_data_common.hpp"
+#include "vcs_data_dominance.hpp"
 
 namespace vcs_carcols_merge {
 
@@ -120,45 +121,73 @@ bool WriteStore(const Store& store, Stream& output) {
     return output.good();
 }
 
-inline bool MergeTexts(
-    const std::vector<std::string>& sources, std::string& output_text) {
-    Store merged;
-
-    for (const std::string& source : sources) {
-        Store current;
-        std::istringstream input(source);
-        if (!gta3::parse_from_stream()(current, input)) return false;
-        merged.force_merge(current);
+inline bool ParseReadmeEntries(const std::string& source, Store& entries) {
+    std::istringstream lines(source); std::string line; bool in_car_section = false;
+    while (std::getline(lines, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+        if (line == "car") { in_car_section = true; continue; }
+        if (line == "end") { in_car_section = false; continue; }
+        if (!in_car_section || line.empty()) continue;
+        Store one_line;
+        std::istringstream input(std::string("car\n") + line + "\nend\n");
+        if (!gta3::parse_from_stream()(one_line, input)) return false;
+        entries.force_merge(one_line);
     }
-
-    std::ostringstream output;
-    if (!WriteStore(merged, output)) return false;
-    output_text = output.str();
     return true;
 }
 
-inline bool MergeFiles(
-    const std::vector<std::string>& source_paths,
-    const std::string& output_path) {
-    Store merged;
-    bool loaded_any = false;
-
-    for (const std::string& source_path : source_paths) {
-        Store current;
-        if (!gta3::parse_from_file()(current, source_path.c_str())) continue;
-        merged.force_merge(current);
-        loaded_any = true;
+inline bool MergeTexts(
+    const std::vector<std::string>& sources, std::string& output_text,
+    std::size_t readme_source_index = vcs_data_dominance::kNoSource,
+    std::size_t default_source_index = 0) {
+    std::vector<Store> ordinary_stores; Store readme_entries; bool has_readme_store = false;
+    std::size_t compact_default_index = vcs_data_dominance::kNoSource;
+    for (std::size_t i = 0; i < sources.size(); ++i) {
+        if (i == readme_source_index) {
+            if (!ParseReadmeEntries(sources[i], readme_entries)) return false;
+            has_readme_store = true; continue;
+        }
+        Store current; std::istringstream input(sources[i]);
+        if (!gta3::parse_from_stream()(current, input)) return false;
+        if (i == default_source_index) compact_default_index = ordinary_stores.size();
+        ordinary_stores.push_back(std::move(current));
     }
-
-    if (!loaded_any || merged.container().empty()) return false;
-
-    std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
-    if (!output) return false;
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(ordinary_stores, compact_default_index,
+            has_readme_store ? &readme_entries : nullptr, merged)) return false;
+    std::ostringstream output;
     if (!WriteStore(merged, output)) return false;
-    output.flush();
-    if (!output) return false;
-    output.close();
-    return !output.fail();
+    output_text = output.str(); return true;
+}
+
+inline bool MergeFiles(
+    const std::vector<std::string>& source_paths, const std::string& output_path,
+    std::size_t readme_source_index = vcs_data_dominance::kNoSource,
+    std::size_t default_source_index = 0) {
+    std::vector<Store> ordinary_stores; Store readme_entries; bool has_readme_store = false;
+    std::size_t compact_default_index = vcs_data_dominance::kNoSource;
+    for (std::size_t i = 0; i < source_paths.size(); ++i) {
+        std::ifstream input_file(source_paths[i].c_str(), std::ios::binary);
+        if (!input_file) continue;
+        std::ostringstream source; source << input_file.rdbuf();
+        if (!input_file.good() && !input_file.eof()) continue;
+        if (i == readme_source_index) {
+            if (!ParseReadmeEntries(source.str(), readme_entries)) return false;
+            has_readme_store = true; continue;
+        }
+        Store current; std::istringstream input(source.str());
+        if (!gta3::parse_from_stream()(current, input)) continue;
+        if (i == default_source_index) compact_default_index = ordinary_stores.size();
+        ordinary_stores.push_back(std::move(current));
+    }
+    if (ordinary_stores.empty()) return false;
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(ordinary_stores, compact_default_index,
+            has_readme_store ? &readme_entries : nullptr, merged) || merged.container().empty())
+        return false;
+    std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
+    if (!output || !WriteStore(merged, output)) return false;
+    output.flush(); if (!output) return false; output.close(); return !output.fail();
 }
 
 } // namespace vcs_carcols_merge

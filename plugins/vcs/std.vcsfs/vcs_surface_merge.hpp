@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "vcs_data_common.hpp"
+#include "vcs_data_dominance.hpp"
 
 namespace vcs_surface_merge {
 
@@ -37,55 +38,50 @@ using Store = gta3::data_store<Traits,
 
 inline bool MergeTexts(
     const std::vector<std::string>& sources, std::string& output_text) {
-    Store merged;
-
+    std::vector<Store> stores; stores.reserve(sources.size());
     for (const std::string& source : sources) {
-        Store current;
+        
         std::istringstream input(source);
+        Store current;
         if (!gta3::parse_from_stream()(current, input)) return false;
-        merged.force_merge(current);
+        stores.push_back(std::move(current));
     }
-
-    std::ostringstream output;
-    std::string line;
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(stores,
+            stores.empty() ? vcs_data_dominance::kNoSource : 0, nullptr, merged)) return false;
+    std::ostringstream output; std::string line;
     for (const auto& item : merged.container()) {
         if (!Store::getline(item.first, item.second, line)) return false;
         output << line << '\n';
     }
-
+    
     if (!output.good()) return false;
-    output_text = output.str();
-    return true;
+    output_text = output.str(); return true;
 }
 
 inline bool MergeFiles(
-    const std::vector<std::string>& source_paths,
-    const std::string& output_path) {
-    Store merged;
-    bool loaded_any = false;
-
-    for (const std::string& source_path : source_paths) {
+    const std::vector<std::string>& source_paths, const std::string& output_path) {
+    std::vector<Store> stores; stores.reserve(source_paths.size());
+    std::size_t default_source_index = vcs_data_dominance::kNoSource;
+    for (std::size_t i = 0; i < source_paths.size(); ++i) {
         Store current;
-        if (!gta3::parse_from_file()(current, source_path.c_str())) continue;
-        merged.force_merge(current);
-        loaded_any = true;
+        if (!gta3::parse_from_file()(current, source_paths[i].c_str())) continue;
+        if (i == 0) default_source_index = stores.size();
+        stores.push_back(std::move(current));
     }
-
-    if (!loaded_any || merged.container().empty()) return false;
-
+    if (stores.empty()) return false;
+    Store merged;
+    if (!vcs_data_dominance::MergeStores(stores, default_source_index, nullptr, merged) ||
+        merged.container().empty()) return false;
     std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
     if (!output) return false;
-
     std::string line;
     for (const auto& item : merged.container()) {
         if (!Store::getline(item.first, item.second, line)) return false;
         output << line << '\n';
     }
-
-    output.flush();
-    if (!output) return false;
-    output.close();
-    return !output.fail();
+    
+    output.flush(); if (!output) return false; output.close(); return !output.fail();
 }
 
 } // namespace vcs_surface_merge

@@ -1032,6 +1032,13 @@ IatHook g_bass_sample_load_hook;
 IatHook g_mpg123_open_hook;
 modloader::vcs_x64::InlineHook g_txd_load_from_path_hook;
 PVOID volatile g_txd_load_from_path_trampoline = nullptr;
+struct LoadedTxdEntry {
+    std::string logical_path;
+    std::string resolved_path;
+    bool restart_log_sent = false;
+};
+SRWLOCK g_loaded_txd_lock = SRWLOCK_INIT;
+std::unordered_map<int, LoadedTxdEntry> g_loaded_txd_slots;
 using BinkOpenFn = void* (__cdecl*)(LPCSTR, unsigned int);
 using BassStreamCreateFileFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, ULONGLONG, DWORD);
 using BassMusicLoadFn = DWORD (WINAPI*)(BOOL, const void*, ULONGLONG, DWORD, DWORD, DWORD);
@@ -5197,6 +5204,107 @@ int __cdecl HookMpg123Open(void* mpg123_handle, const char* path) {
     return original(mpg123_handle, path);
 }
 
+void RecordLoadedTxd(int txd_slot, const char* logical_path, const char* resolved_path) {
+    if (!logical_path || !*logical_path) return;
+    LoadedTxdEntry entry;
+    entry.logical_path = logical_path;
+    entry.resolved_path = resolved_path ? resolved_path : logical_path;
+    AcquireSRWLockExclusive(&g_loaded_txd_lock);
+    g_loaded_txd_slots[txd_slot] = std::move(entry);
+    ReleaseSRWLockExclusive(&g_loaded_txd_lock);
+}
+
+void CheckLoadedTxdOverlayChanges() {
+    struct Snapshot {
+        int txd_slot = -1;
+        LoadedTxdEntry entry;
+    };
+    std::vector<Snapshot> entries;
+    AcquireSRWLockShared(&g_loaded_txd_lock);
+    entries.reserve(g_loaded_txd_slots.size());
+    for (const auto& item : g_loaded_txd_slots) {
+        if (!item.second.restart_log_sent)
+            entries.push_back({item.first, item.second});
+    }
+    ReleaseSRWLockShared(&g_loaded_txd_lock);
+
+    for (const Snapshot& snapshot : entries) {
+        std::string current_path = snapshot.entry.logical_path;
+        std::string redirected_path;
+        if (FindOverlayPathA(snapshot.entry.logical_path.c_str(), redirected_path))
+            current_path = std::move(redirected_path);
+        if (_stricmp(current_path.c_str(), snapshot.entry.resolved_path.c_str()) == 0)
+            continue;
+
+        bool should_log = false;
+        AcquireSRWLockExclusive(&g_loaded_txd_lock);
+        const auto loaded = g_loaded_txd_slots.find(snapshot.txd_slot);
+        if (loaded != g_loaded_txd_slots.end() &&
+            !loaded->second.restart_log_sent &&
+            _stricmp(loaded->second.resolved_path.c_str(),
+                snapshot.entry.resolved_path.c_str()) == 0) {
+            loaded->second.restart_log_sent = true;
+            should_log = true;
+        }
+        ReleaseSRWLockExclusive(&g_loaded_txd_lock);
+        if (should_log) {
+            LogVcsfs("std.vcsfs: TXD slot %d (%s) is already loaded and its selected overlay changed; restart required until a verified VCS live-reload adapter is available.",
+                snapshot.txd_slot, snapshot.entry.logical_path.c_str());
+        }
+    }
+}
+
+void MarkLoadedTxdContentChanged(
+    const std::string& changed_key, const std::string& changed_full_path) {
+    std::string changed_filename;
+    if (!GetLooseStreamResourceName(changed_key, changed_filename)) return;
+    const std::string normalized_changed_path =
+        NormalizeAbsolutePathKey(changed_full_path);
+
+    struct Snapshot {
+        int txd_slot = -1;
+        LoadedTxdEntry entry;
+    };
+    std::vector<Snapshot> entries;
+    AcquireSRWLockShared(&g_loaded_txd_lock);
+    entries.reserve(g_loaded_txd_slots.size());
+    for (const auto& item : g_loaded_txd_slots)
+        if (!item.second.restart_log_sent)
+            entries.push_back({item.first, item.second});
+    ReleaseSRWLockShared(&g_loaded_txd_lock);
+
+    for (const Snapshot& snapshot : entries) {
+        std::string loaded_filename;
+        if (!GetLooseStreamResourceName(
+                snapshot.entry.logical_path, loaded_filename) ||
+            _stricmp(loaded_filename.c_str(), changed_filename.c_str()) != 0)
+            continue;
+
+        std::string current_path = snapshot.entry.logical_path;
+        std::string redirected_path;
+        if (FindOverlayPathA(snapshot.entry.logical_path.c_str(), redirected_path))
+            current_path = std::move(redirected_path);
+        if (NormalizeAbsolutePathKey(current_path) != normalized_changed_path)
+            continue;
+
+        bool should_log = false;
+        AcquireSRWLockExclusive(&g_loaded_txd_lock);
+        const auto loaded = g_loaded_txd_slots.find(snapshot.txd_slot);
+        if (loaded != g_loaded_txd_slots.end() &&
+            !loaded->second.restart_log_sent &&
+            _stricmp(loaded->second.resolved_path.c_str(),
+                snapshot.entry.resolved_path.c_str()) == 0) {
+            loaded->second.restart_log_sent = true;
+            should_log = true;
+        }
+        ReleaseSRWLockExclusive(&g_loaded_txd_lock);
+        if (should_log) {
+            LogVcsfs("std.vcsfs: loaded TXD slot %d (%s) was modified in place; restart required until a verified VCS live-reload adapter is available.",
+                snapshot.txd_slot, snapshot.entry.logical_path.c_str());
+        }
+    }
+}
+
 bool __fastcall HookTxdLoadFromPath(int txd_slot, const char* path) {
     const PVOID trampoline = InterlockedCompareExchangePointer(
         &g_txd_load_from_path_trampoline, nullptr, nullptr);
@@ -5204,12 +5312,15 @@ bool __fastcall HookTxdLoadFromPath(int txd_slot, const char* path) {
         reinterpret_cast<TxdLoadFromPathFn>(trampoline);
     if (!original) return false;
 
-    if (path) {
-        std::string redirected_path;
-        if (FindOverlayPathA(path, redirected_path))
-            return original(txd_slot, redirected_path.c_str());
-    }
-    return original(txd_slot, path);
+    std::string redirected_path;
+    const char* selected_path = path;
+    if (path && FindOverlayPathA(path, redirected_path))
+        selected_path = redirected_path.c_str();
+
+    const bool loaded = original(txd_slot, selected_path);
+    if (loaded && path)
+        RecordLoadedTxd(txd_slot, path, selected_path);
+    return loaded;
 }
 
 bool CanRedirectRead(DWORD desired_access, DWORD creation_disposition) {
@@ -6157,11 +6268,19 @@ int InstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
     if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     if (IsExtendedDataMergeRelativePath(key)) InvalidateExtendedDataCachePaths();
+    CheckLoadedTxdOverlayChanges();
     return 0;
 }
 
 int ReinstallFile(modloader_plugin_t* data, const modloader_file_t* file) {
-    return InstallFile(data, file);
+    const int result = InstallFile(data, file);
+    if (result == 0) {
+        std::string key;
+        std::string full_path;
+        if (GetRelativeKeyFromFile(file, key) && BuildModFilePath(file, full_path))
+            MarkLoadedTxdContentChanged(key, full_path);
+    }
+    return result;
 }
 
 int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
@@ -6326,6 +6445,7 @@ int UninstallFile(modloader_plugin_t*, const modloader_file_t* file) {
     if (IsPedgrpRelativePath(key)) InvalidatePedgrpCachePaths();
     if (IsGxtOrFxtRelativePath(key)) InvalidateGxtCachePaths();
     if (IsExtendedDataMergeRelativePath(key)) InvalidateExtendedDataCachePaths();
+    CheckLoadedTxdOverlayChanges();
     return 0;
 }
 

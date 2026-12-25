@@ -4657,18 +4657,30 @@ int Run(const char* pipe_name, const char* module_path) {
     {
         const std::string module_load_path =
             vcsml_module_path::ExtendedLengthPathA(g_module_path);
+        HostLog("x86 bridge load stage: calling LoadLibraryExA for '%s'.",
+            g_module_path.c_str());
         ScopedPendingTranslationDirectory pending(&g_translation_directory);
+        SetLastError(ERROR_SUCCESS);
         g_module = LoadLibraryExA(
             module_load_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     }
     if (!g_module) {
+        const DWORD load_error = GetLastError();
+        HostLog("x86 bridge load stage failed: LoadLibraryExA returned NULL "
+            "for '%s' (Win32 error %lu / 0x%08lX).",
+            g_module_path.c_str(), static_cast<unsigned long>(load_error),
+            static_cast<unsigned long>(load_error));
         UnregisterDllNotifications();
-        send_ready_error(GetLastError());
+        send_ready_error(load_error);
         StopRpcReader();
         CloseHandle(g_pipe);
         g_pipe = INVALID_HANDLE_VALUE;
         return 14;
     }
+
+    HostLog("x86 bridge load stage succeeded: module '%s' mapped at %p; "
+        "DllMain completed successfully.", g_module_path.c_str(),
+        static_cast<void*>(g_module));
 
     // Patch the plugin and its game-root dependencies before bridge
     // initialization starts issuing Win32/CRT file operations.
@@ -4713,6 +4725,15 @@ int Run(const char* pipe_name, const char* module_path) {
         host.unregister_hook = &HostUnregisterHook;
     }
 
+    const bool initialize_export_present = initialize != nullptr;
+    const bool tick_export_present = g_tick != nullptr;
+    const bool shutdown_export_present = g_shutdown != nullptr;
+    HostLog("x86 bridge ABI probe: initialize=%u tick=%u shutdown=%u; "
+        "complete_abi=%u.", initialize_export_present ? 1u : 0u,
+        tick_export_present ? 1u : 0u,
+        shutdown_export_present ? 1u : 0u,
+        has_bridge_exports ? 1u : 0u);
+
     bool initialize_called = false;
     int init_result = 0;
     if (!SetCurrentDirectoryA(translation_directory_path.c_str())) {
@@ -4722,7 +4743,13 @@ int Run(const char* pipe_name, const char* module_path) {
         PatchLoadedGameModules();
         if (has_bridge_exports && initialize) {
             initialize_called = true;
+            HostLog("x86 bridge initialization stage: calling VCSML_BridgeInitialize "
+                "for '%s'.", g_module_path.c_str());
             init_result = initialize(&host);
+            HostLog("x86 bridge initialization stage returned %d (0x%08lX) "
+                "for '%s'.", init_result,
+                static_cast<unsigned long>(static_cast<uint32_t>(init_result)),
+                g_module_path.c_str());
         } else {
             // Ordinary legacy ASI/DLL modules keep their native x86 DllMain
             // lifecycle and Mod Loader path translation. They do not receive

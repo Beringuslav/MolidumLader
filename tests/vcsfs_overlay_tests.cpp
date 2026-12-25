@@ -1715,9 +1715,36 @@ bool __fastcall FakeTxdLoadFromPath(int txd_slot, const char* path) {
     return true;
 }
 
+void ClearLoadedTxdSlotsForTests() {
+    AcquireSRWLockExclusive(&g_loaded_txd_lock);
+    g_loaded_txd_slots.clear();
+    ReleaseSRWLockExclusive(&g_loaded_txd_lock);
+}
+
+bool IsLoadedTxdSlotForTests(
+    int slot, const std::string& logical_path, const std::string& resolved_path) {
+    AcquireSRWLockShared(&g_loaded_txd_lock);
+    const auto found = g_loaded_txd_slots.find(slot);
+    const bool matches = found != g_loaded_txd_slots.end() &&
+        found->second.logical_path == logical_path &&
+        found->second.resolved_path == resolved_path;
+    ReleaseSRWLockShared(&g_loaded_txd_lock);
+    return matches;
+}
+
+bool IsLoadedTxdRestartSentForTests(int slot) {
+    AcquireSRWLockShared(&g_loaded_txd_lock);
+    const auto found = g_loaded_txd_slots.find(slot);
+    const bool sent = found != g_loaded_txd_slots.end() &&
+        found->second.restart_log_sent;
+    ReleaseSRWLockShared(&g_loaded_txd_lock);
+    return sent;
+}
+
 void TestStreamFilenamePriorityAcrossPaths() {
     g_overlay.clear();
     g_stream_resource_overlays.clear();
+    ClearLoadedTxdSlotsForTests();
 
     OverlayEntry exact;
     exact.full_path = g_game_path + "modloader\\exact_path\\models\\shared.txd";
@@ -1746,6 +1773,9 @@ void TestStreamFilenamePriorityAcrossPaths() {
             g_test_txd_load_slot == 7 &&
             g_test_txd_load_path == streamed.full_path,
         "The VCS TXD loader hook did not use the higher-priority stream overlay.");
+    Require(IsLoadedTxdSlotForTests(
+                7, "models\\shared.txd", streamed.full_path),
+        "The TXD loader hook did not record the successfully loaded slot and resolved path.");
 
     exact.priority = 100;
     AddOverlayCandidate(g_overlay, "models\\shared.txd", exact);
@@ -1757,6 +1787,9 @@ void TestStreamFilenamePriorityAcrossPaths() {
             g_test_txd_load_slot == 8 &&
             g_test_txd_load_path == exact.full_path,
         "The VCS TXD loader hook did not honor the higher-priority exact-path overlay.");
+    Require(IsLoadedTxdSlotForTests(
+                8, "models\\shared.txd", exact.full_path),
+        "The TXD loader hook did not update the recorded path when a slot loaded a replacement dictionary.");
 
     Require(HookTxdLoadFromPath(9, "models\\unmodded.txd") &&
             g_test_txd_load_slot == 9 &&
@@ -1768,6 +1801,72 @@ void TestStreamFilenamePriorityAcrossPaths() {
 
     g_overlay.clear();
     g_stream_resource_overlays.clear();
+    ClearLoadedTxdSlotsForTests();
+}
+
+void TestLoadedTxdOverlayChangeTracking() {
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
+    ClearLoadedTxdSlotsForTests();
+
+    const std::string low_path =
+        g_game_path + "modloader\\loaded_txd_low\\fronten1.txd";
+    const std::string high_path =
+        g_game_path + "modloader\\loaded_txd_high\\fronten1.txd";
+    Require(EnsureDirectoryA(g_game_path + "modloader\\loaded_txd_low") &&
+            EnsureDirectoryA(g_game_path + "modloader\\loaded_txd_high"),
+        "Could not create loaded-TXD tracking fixture folders.");
+    WriteText(low_path, "LOW TXD");
+    WriteText(high_path, "HIGH TXD");
+
+    OverlayEntry low;
+    low.full_path = low_path;
+    low.mod_name = "loaded_txd_low";
+    low.mod_id = 801;
+    low.priority = 40;
+    AddStreamResourceCandidate(g_stream_resource_overlays, "fronten1.txd", low);
+
+    std::string selected_path;
+    Require(FindOverlayPathA("models\\fronten1.txd", selected_path) &&
+            selected_path == low_path,
+        "The loaded-TXD tracking fixture did not select its initial overlay.");
+    RecordLoadedTxd(41, "models\\fronten1.txd", selected_path.c_str());
+    CheckLoadedTxdOverlayChanges();
+    Require(!IsLoadedTxdRestartSentForTests(41),
+        "An unchanged loaded TXD was incorrectly marked as requiring restart.");
+
+    OverlayEntry high = low;
+    high.full_path = high_path;
+    high.mod_name = "loaded_txd_high";
+    high.mod_id = 802;
+    high.priority = 100;
+    AddStreamResourceCandidate(g_stream_resource_overlays, "fronten1.txd", high);
+    CheckLoadedTxdOverlayChanges();
+    Require(IsLoadedTxdRestartSentForTests(41),
+        "Changing the selected overlay for an already loaded TXD did not flag restart.");
+
+    ClearLoadedTxdSlotsForTests();
+    g_stream_resource_overlays.clear();
+    AddStreamResourceCandidate(g_stream_resource_overlays, "fronten1.txd", high);
+    RecordLoadedTxd(42, "models\\fronten1.txd", high_path.c_str());
+    MarkLoadedTxdContentChanged("models\\fronten1.txd", high_path);
+    Require(IsLoadedTxdRestartSentForTests(42),
+        "Modifying the selected loaded TXD in place did not flag restart.");
+
+    ClearLoadedTxdSlotsForTests();
+    g_stream_resource_overlays.clear();
+    AddStreamResourceCandidate(g_stream_resource_overlays, "fronten1.txd", low);
+    AddStreamResourceCandidate(g_stream_resource_overlays, "fronten1.txd", high);
+    RecordLoadedTxd(43, "models\\fronten1.txd", high_path.c_str());
+    MarkLoadedTxdContentChanged("models\\fronten1.txd", low_path);
+    Require(!IsLoadedTxdRestartSentForTests(43),
+        "Changing a shadowed lower-priority TXD incorrectly flagged the loaded dictionary.");
+
+    ClearLoadedTxdSlotsForTests();
+    g_overlay.clear();
+    g_stream_resource_overlays.clear();
+    g_loose_stream_resource_overlays.clear();
 }
 
 void TestVcsStreamResourceClassification() {
@@ -3440,6 +3539,7 @@ int main() {
         TestOverlayPriorityAndFallback();
         TestModLoaderPriorityTieOrder();
         TestStreamFilenamePriorityAcrossPaths();
+        TestLoadedTxdOverlayChangeTracking();
         TestVcsExtendedStandardDataMergers();
         TestVcsExtendedDataMergeCache();
         TestVcsViceGxtCodecAndFxtInjection();

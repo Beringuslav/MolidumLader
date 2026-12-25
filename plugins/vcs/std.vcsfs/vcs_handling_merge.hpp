@@ -156,12 +156,17 @@ inline bool MergeVehicleStores(
     if (ordinary_stores.empty()) return false;
 
     std::vector<Store> stores = ordinary_stores;
-    if (readme_entries && !readme_entries->container().empty()) {
+    // Upstream MakeReadmeStore() appends a clone for every real merge
+    // (multiple ordinary files), even when there are no README records.
+    // README records, when present, are force-merged into that clone.
+    if (ordinary_stores.size() > 1 ||
+        (readme_entries && !readme_entries->container().empty())) {
         const std::size_t clone_index =
             default_source_index < ordinary_stores.size()
                 ? default_source_index : 0;
         Store readme_store = ordinary_stores[clone_index];
-        readme_store.force_merge(*readme_entries);
+        if (readme_entries && !readme_entries->container().empty())
+            readme_store.force_merge(*readme_entries);
         readme_store.set_as_ready(true);
         readme_store.set_as_default(false);
         stores.push_back(std::move(readme_store));

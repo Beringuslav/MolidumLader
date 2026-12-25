@@ -140,9 +140,20 @@ inline bool MergeTexts(
         }
         stores.push_back(std::move(current));
     }
+    const std::size_t default_source_index =
+        stores.empty() ? vcs_data_dominance::kNoSource : 0;
+    // Match caching_stream::MakeReadmeStore(): a real multi-file merge gets
+    // one additional custom store cloned from the default, even without
+    // README records.
+    if (stores.size() > 1) {
+        const std::size_t clone_index =
+            default_source_index < stores.size() ? default_source_index : 0;
+        stores.push_back(stores[clone_index]);
+    }
+
     Map merged;
-    if (!vcs_data_dominance::SelectDominantMaps(stores,
-            stores.empty() ? vcs_data_dominance::kNoSource : 0, merged)) return false;
+    if (!vcs_data_dominance::SelectDominantMaps(
+            stores, default_source_index, merged)) return false;
     std::ostringstream output; std::string line;
     for (const auto& item : merged) {
         if (!item.second.get(line)) return false;

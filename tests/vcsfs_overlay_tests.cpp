@@ -1982,6 +1982,19 @@ void TestStandardMoviesFxAndSpritesRouting() {
     Require(GetNamedFileOverlayKey("data\\fonts_pol.dat", key) &&
         key == "dat\\fonts_pol.dat",
         "The VCS localized Polish font data file was not recognized.");
+    const char* const vcs_data_names[] = {
+        "animviewer.dat", "caps.dat", "carcols_s.dat", "chinese.dat",
+        "empire.dat", "fistfite.dat", "flight.dat", "fonts.dat",
+        "fonts_pes.dat", "fonts_por.dat", "fonts_ru.dat", "fonts_slk.dat",
+        "fonts_ua.dat", "pedcols.dat", "placgrp.dat", "texturefx.dat",
+        "timecyc.dat", "timecycpsp.dat", "water.dat", "waterpro.dat"
+    };
+    for (const char* name : vcs_data_names) {
+        const std::string path = std::string("data\\") + name;
+        const std::string expected = std::string("dat\\") + name;
+        Require(GetNamedFileOverlayKey(path, key) && key == expected,
+            "A VCS executable-backed DAT filename was not routed by filename.");
+    }
     Require(GetNamedFileOverlayKey("data\\paths\\spath17.dat", key) &&
         key == "dat\\spath17.dat",
         "The numbered VCS path data file was not recognized by filename.");

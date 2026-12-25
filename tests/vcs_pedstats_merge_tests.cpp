@@ -77,6 +77,8 @@ int main() {
         std::istringstream second_input(value_b);
         assert(gta3::parse_from_stream()(first_mod, first_input));
         assert(gta3::parse_from_stream()(second_mod, second_input));
+        first_mod.set_as_ready(true);
+        second_mod.set_as_ready(true);
         std::vector<Store> source_stores;
         source_stores.push_back(first_unready);
         source_stores.push_back(first_mod);

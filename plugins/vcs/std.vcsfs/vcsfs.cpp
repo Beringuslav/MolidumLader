@@ -2432,9 +2432,9 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+    source_paths.reserve(overlays.size() + 1u +
         (readme_text.empty() ? 0u : 1u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2599,9 +2599,9 @@ bool FindCarcolsCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+    source_paths.reserve(overlays.size() + 1u +
         (readme_text.empty() ? 0u : 1u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2745,9 +2745,9 @@ bool FindHandlingCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+    source_paths.reserve(overlays.size() + 1u +
         (readme_text.empty() ? 0u : 1u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2892,8 +2892,8 @@ bool FindPedstatsCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3004,8 +3004,8 @@ bool FindSurfaceCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3116,8 +3116,8 @@ bool FindPedCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3228,8 +3228,8 @@ bool FindPedgrpCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3378,9 +3378,9 @@ bool FindWeaponCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
+    source_paths.reserve(overlays.size() + 1u +
         (readme_source_path.empty() ? 0u : 1u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
     // The original std.data merges README stores after every ordinary mod file.
@@ -3499,8 +3499,8 @@ bool FindObjectCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3611,8 +3611,8 @@ bool FindParticleCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
-    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + 1u);
+    source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3980,8 +3980,13 @@ bool FindExtendedDataMergeCachePathA(
 
     std::vector<std::string> sources;
     std::string source_text;
+    // The original caching_stream always reserves store.front() for the
+    // stock path, even when the file is absent. Keep an empty source slot so
+    // the first mod is not accidentally treated as the default store.
     if (IsRegularFileA(base_path) && ReadExtendedDataTextFile(base_path, source_text))
         sources.push_back(source_text);
+    else
+        sources.emplace_back();
     for (const OverlayEntry& overlay : overlays) {
         source_text.clear();
         if (ReadExtendedDataTextFile(overlay.full_path, source_text))

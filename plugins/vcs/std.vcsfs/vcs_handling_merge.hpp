@@ -174,8 +174,12 @@ inline bool MergeVehicleStores(
 
     std::vector<VehicleMap> vehicle_stores;
     vehicle_stores.reserve(stores.size());
-    for (const Store& store : stores)
-        vehicle_stores.push_back(BuildVehicleMap(store));
+    for (const Store& store : stores) {
+        if (store.ready())
+            vehicle_stores.push_back(BuildVehicleMap(store));
+        else
+            vehicle_stores.emplace_back();
+    }
 
     return vcs_data_dominance::SelectDominantMaps(
         vehicle_stores, default_source_index, merged);

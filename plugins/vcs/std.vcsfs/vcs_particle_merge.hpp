@@ -77,15 +77,18 @@ inline bool MergeFiles(
     std::vector<Store> stores; stores.reserve(source_paths.size());
     std::size_t default_source_index = vcs_data_dominance::kNoSource;
     for (std::size_t i = 0; i < source_paths.size(); ++i) {
+        Store current;
+        bool parsed = false;
         std::ifstream input_file(source_paths[i].c_str(), std::ios::binary);
-        if (!input_file) continue;
-        std::ostringstream source; source << input_file.rdbuf();
-        if (!input_file.good() && !input_file.eof()) continue;
-        const std::string filtered = WithoutEofMarker(source.str());
-        std::istringstream input(filtered); Store current;
-        if (!gta3::parse_from_stream()(current, input)) continue;
-        if (i == 0) default_source_index = stores.size();
-        stores.push_back(std::move(current));
+        if (input_file) {
+            std::ostringstream source; source << input_file.rdbuf();
+            if (input_file.good() || input_file.eof()) {
+                std::istringstream input(WithoutEofMarker(source.str()));
+                parsed = gta3::parse_from_stream()(current, input);
+            }
+        }
+        vcs_data_dominance::AppendSourceStore(
+            stores, current, parsed, i, 0, default_source_index);
     }
     if (stores.empty()) return false;
     Store merged;

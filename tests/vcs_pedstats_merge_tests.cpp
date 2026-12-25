@@ -1,6 +1,9 @@
 #include "../plugins/vcs/std.vcsfs/vcs_pedstats_merge.hpp"
 
 #include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -31,6 +34,45 @@ int main() {
     const std::size_t cop = merged.find("COP 90");
     const std::size_t gang = merged.find("GANG1 75");
     assert(male < female && female < cop && cop < gang);
+
+    // A missing stock file still occupies the default store slot upstream.
+    // With no default values, two later stores carrying the same value must
+    // outvote the first custom store; cloning that first mod would create a
+    // false tie and select the wrong record.
+    const std::string missing_base = "vcs_pedstats_missing_default_base.tmp";
+    const std::string mod_a_path = "vcs_pedstats_missing_default_a.tmp";
+    const std::string mod_b1_path = "vcs_pedstats_missing_default_b1.tmp";
+    const std::string mod_b2_path = "vcs_pedstats_missing_default_b2.tmp";
+    const std::string output_path = "vcs_pedstats_missing_default_merged.tmp";
+    std::remove(missing_base.c_str());
+    std::remove(output_path.c_str());
+
+    const auto write_test_file = [](const std::string& path, const std::string& text) {
+        std::ofstream file(path.c_str(), std::ios::binary | std::ios::trunc);
+        file << text;
+        return file.good();
+    };
+    const std::string value_a =
+        "CIVMALE 100.0 10.0 1 2 3 4 5.0 6.0 7\n";
+    const std::string value_b =
+        "CIVMALE 120.0 11.0 4 3 2 1 7.0 8.0 9\n";
+    assert(write_test_file(mod_a_path, value_a));
+    assert(write_test_file(mod_b1_path, value_b));
+    assert(write_test_file(mod_b2_path, value_b));
+    assert(vcs_pedstats_merge::MergeFiles(
+        {missing_base, mod_a_path, mod_b1_path, mod_b2_path}, output_path));
+
+    std::ifstream merged_file(output_path.c_str(), std::ios::binary);
+    const std::string merged_from_files(
+        (std::istreambuf_iterator<char>(merged_file)),
+        std::istreambuf_iterator<char>());
+    assert(merged_from_files.find("CIVMALE 120") != std::string::npos);
+    assert(merged_from_files.find("CIVMALE 100") == std::string::npos);
+
+    std::remove(mod_a_path.c_str());
+    std::remove(mod_b1_path.c_str());
+    std::remove(mod_b2_path.c_str());
+    std::remove(output_path.c_str());
 
     return 0;
 }

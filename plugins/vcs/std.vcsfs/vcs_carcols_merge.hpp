@@ -167,18 +167,29 @@ inline bool MergeFiles(
     std::vector<Store> ordinary_stores; Store readme_entries; bool has_readme_store = false;
     std::size_t compact_default_index = vcs_data_dominance::kNoSource;
     for (std::size_t i = 0; i < source_paths.size(); ++i) {
-        std::ifstream input_file(source_paths[i].c_str(), std::ios::binary);
-        if (!input_file) continue;
-        std::ostringstream source; source << input_file.rdbuf();
-        if (!input_file.good() && !input_file.eof()) continue;
         if (i == readme_source_index) {
-            if (!ParseReadmeEntries(source.str(), readme_entries)) return false;
-            has_readme_store = true; continue;
+            std::ifstream readme_file(source_paths[i].c_str(), std::ios::binary);
+            if (!readme_file) continue;
+            std::ostringstream readme_text; readme_text << readme_file.rdbuf();
+            if (!readme_file.good() && !readme_file.eof()) continue;
+            if (!ParseReadmeEntries(readme_text.str(), readme_entries)) return false;
+            has_readme_store = true;
+            continue;
         }
-        Store current; std::istringstream input(source.str());
-        if (!gta3::parse_from_stream()(current, input)) continue;
-        if (i == default_source_index) compact_default_index = ordinary_stores.size();
-        ordinary_stores.push_back(std::move(current));
+
+        Store current;
+        bool parsed = false;
+        std::ifstream input_file(source_paths[i].c_str(), std::ios::binary);
+        if (input_file) {
+            std::ostringstream source; source << input_file.rdbuf();
+            if (input_file.good() || input_file.eof()) {
+                std::istringstream input(source.str());
+                parsed = gta3::parse_from_stream()(current, input);
+            }
+        }
+        vcs_data_dominance::AppendSourceStore(
+            ordinary_stores, current, parsed, i,
+            default_source_index, compact_default_index);
     }
     if (ordinary_stores.empty()) return false;
     Store merged;

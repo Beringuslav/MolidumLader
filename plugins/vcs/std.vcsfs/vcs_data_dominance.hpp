@@ -26,7 +26,6 @@ void AppendSourceStore(
     std::size_t& compact_default_index) {
     if (source_index == default_source_index) {
         compact_default_index = stores.size();
-        if (!parsed) current.clear();
         stores.push_back(std::move(current));
     } else if (parsed) {
         stores.push_back(std::move(current));
@@ -167,8 +166,12 @@ bool MergeStores(
     using map_type = typename Store::container_type;
     std::vector<map_type> maps;
     maps.reserve(stores.size());
-    for (const Store& store : stores)
-        maps.push_back(store.container());
+    for (const Store& store : stores) {
+        if (store.ready())
+            maps.push_back(store.container());
+        else
+            maps.emplace_back();
+    }
 
     if (!SelectDominantMaps(
             maps, default_source_index, output.container(), flags))

@@ -1,5 +1,6 @@
 #include <modloader/vcs_x64/entity_vtables.hpp>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>

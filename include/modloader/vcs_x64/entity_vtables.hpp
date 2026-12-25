@@ -349,6 +349,44 @@ inline bool TrySetProfiledEntityPosition(
     return true;
 }
 
+inline bool TrySetProfiledEntityHeading(
+    const TargetProfile& profile, void* object, float heading) {
+    if (!std::isfinite(heading) ||
+        !IsReadableRange(object, sizeof(std::uintptr_t)) ||
+        !IsProfiledEntityObject(profile, object))
+        return false;
+
+    const std::uintptr_t object_address =
+        reinterpret_cast<std::uintptr_t>(object);
+    const std::uintptr_t max_value =
+        static_cast<std::uintptr_t>(~std::uintptr_t(0));
+    if (kCEntityPlaceableOffset > max_value - object_address)
+        return false;
+    void* matrix = reinterpret_cast<void*>(
+        object_address + kCEntityPlaceableOffset);
+    static_assert(kCMatrixRightOffset + sizeof(VcsVector3) <= kCMatrixSize,
+        "VCS right vector must fit in the profiled matrix");
+    static_assert(kCMatrixUpOffset + sizeof(VcsVector3) <= kCMatrixSize,
+        "VCS forward vector must fit in the profiled matrix");
+    static_assert(kCMatrixAtOffset + sizeof(VcsVector3) <= kCMatrixSize,
+        "VCS up vector must fit in the profiled matrix");
+    if (!IsWritableRange(matrix, kCMatrixSize))
+        return false;
+
+    // Mirrors CPlaceable::SetHeading: reset the three basis vectors to a Z
+    // rotation while preserving position and the matrix's fourth components.
+    const float cosine = std::cos(heading);
+    const float sine = std::sin(heading);
+    const VcsVector3 right{cosine, sine, 0.0f};
+    const VcsVector3 forward{-sine, cosine, 0.0f};
+    const VcsVector3 up{0.0f, 0.0f, 1.0f};
+    auto* matrix_bytes = static_cast<unsigned char*>(matrix);
+    std::memcpy(matrix_bytes + kCMatrixRightOffset, &right, sizeof(right));
+    std::memcpy(matrix_bytes + kCMatrixUpOffset, &forward, sizeof(forward));
+    std::memcpy(matrix_bytes + kCMatrixAtOffset, &up, sizeof(up));
+    return true;
+}
+
 inline bool IsProfiledPedObject(
     const TargetProfile& profile, const void* object) {
     const ProfiledEntityKind kind = ClassifyProfiledEntity(profile, object);

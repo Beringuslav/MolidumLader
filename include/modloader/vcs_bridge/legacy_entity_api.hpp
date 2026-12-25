@@ -141,6 +141,27 @@ static inline uint32_t VCSML_LegacyEntitySetPosition(
         arguments, argument_size, nullptr, 0, &result_size);
 }
 
+static inline uint32_t VCSML_LegacyEntitySetHeading(
+    const VCSML_LegacyHostAPI* host, uint64_t plugin_id, uint64_t handle,
+    float heading) {
+    if (!handle) return 0;
+    uint8_t arguments[
+        2 * sizeof(vcsml_bridge::rpc::ValueHeader) +
+        sizeof(handle) + sizeof(heading)] = {};
+    uint32_t argument_size = 0;
+    if (!VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_size, 1, vcsml_bridge::rpc::ValueUInt64,
+            &handle, (uint32_t)sizeof(handle)) ||
+        !VCSML_EntityAppendValue(arguments, (uint32_t)sizeof(arguments),
+            &argument_size, 2, vcsml_bridge::rpc::ValueFloat32,
+            &heading, (uint32_t)sizeof(heading)))
+        return 0;
+    uint32_t result_size = 0;
+    return VCSML_LegacyEntityInvoke(host, plugin_id,
+        vcsml_bridge::rpc::ServiceEntitySetHeading,
+        arguments, argument_size, nullptr, 0, &result_size);
+}
+
 static inline uint32_t VCSML_LegacyEntityGetTransform(
     const VCSML_LegacyHostAPI* host, uint64_t plugin_id, uint64_t handle,
     VCSML_EntityTransform* transform) {

@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <modloader/vcs_x64/entity_registry.hpp>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 

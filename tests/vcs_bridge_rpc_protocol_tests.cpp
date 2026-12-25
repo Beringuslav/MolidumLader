@@ -814,6 +814,7 @@ struct LegacyEntityInvokeProbe {
     uint32_t service_id = 0;
     uint64_t entity_handle = 0;
     VCSML_EntityVector3 position{};
+    float heading = 0.0f;
     bool malformed_snapshot = false;
 };
 LegacyEntityInvokeProbe g_legacy_entity_probe{};
@@ -904,6 +905,22 @@ uint32_t __cdecl FakeLegacyEntityInvokeService(
             }
             if (offset != input_size)
                 return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+        } else if (method == ServiceEntitySetHeading) {
+            const unsigned char* bytes =
+                static_cast<const unsigned char*>(input);
+            uint32_t offset = sizeof(ValueHeader) + sizeof(uint64_t);
+            ValueHeader header{};
+            std::memcpy(&header, bytes + offset, sizeof(header));
+            offset += sizeof(header);
+            if (header.field_id != 2 ||
+                header.value_type != ValueFloat32 ||
+                header.value_size != sizeof(float))
+                return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
+            std::memcpy(&g_legacy_entity_probe.heading,
+                bytes + offset, sizeof(float));
+            offset += sizeof(float);
+            if (offset != input_size)
+                return VCSML_LEGACY_HOST_SERVICE_INVALID_ARGUMENT;
         } else {
             return VCSML_LEGACY_HOST_SERVICE_UNAVAILABLE;
         }
@@ -956,6 +973,18 @@ bool TestLegacyEntityHostAdapter() {
             g_legacy_entity_probe.position.y == requested_position.y &&
             g_legacy_entity_probe.position.z == requested_position.z,
             "legacy entity setter must preserve plugin identity, handle and typed coordinates"))
+        return false;
+
+    const float requested_heading = 1.25f;
+    if (!Check(VCSML_LegacyEntitySetHeading(
+            &legacy, plugin_id, entity_handle, requested_heading) != 0,
+            "legacy x86 adapter should set entity heading through plugin-scoped host service") ||
+        !Check(g_legacy_entity_probe.plugin_id == plugin_id &&
+            g_legacy_entity_probe.service_id ==
+                VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntitySetHeading) &&
+            g_legacy_entity_probe.entity_handle == entity_handle &&
+            g_legacy_entity_probe.heading == requested_heading,
+            "legacy entity heading setter must preserve plugin identity, handle and angle"))
         return false;
 
     VCSML_EntityTransform transform{};
@@ -1290,6 +1319,73 @@ bool TestEntitySetPositionApi() {
     return true;
 }
 
+struct EntitySetHeadingInvokeProbe {
+    uint32_t calls = 0;
+    uint64_t handle = 0;
+    float heading = 0.0f;
+};
+
+EntitySetHeadingInvokeProbe g_entity_set_heading_probe{};
+
+uint32_t __cdecl FakeEntitySetHeadingInvokeService(
+    uint32_t service_id, uint16_t descriptor_version,
+    uint16_t argument_count, const void* arguments, uint32_t arguments_size,
+    uint16_t result_count, void* result, uint32_t result_capacity,
+    uint32_t* result_size) {
+    if (result_size) *result_size = 0;
+    if (service_id != ServiceEntitySetHeading ||
+        descriptor_version != kServiceDescriptorVersion ||
+        argument_count != 2 || result_count != 0 ||
+        !arguments || result || result_capacity != 0 || !result_size ||
+        !ValidateServiceArguments(service_id, arguments, arguments_size))
+        return 0;
+
+    const unsigned char* bytes = static_cast<const unsigned char*>(arguments);
+    uint32_t offset = 0;
+    ValueHeader header{};
+    std::memcpy(&header, bytes + offset, sizeof(header));
+    offset += sizeof(header);
+    if (header.field_id != 1 || header.value_type != ValueUInt64 ||
+        header.value_size != sizeof(uint64_t))
+        return 0;
+    std::memcpy(&g_entity_set_heading_probe.handle,
+        bytes + offset, sizeof(g_entity_set_heading_probe.handle));
+    offset += sizeof(g_entity_set_heading_probe.handle);
+    std::memcpy(&header, bytes + offset, sizeof(header));
+    offset += sizeof(header);
+    if (header.field_id != 2 || header.value_type != ValueFloat32 ||
+        header.value_size != sizeof(float))
+        return 0;
+    std::memcpy(&g_entity_set_heading_probe.heading,
+        bytes + offset, sizeof(g_entity_set_heading_probe.heading));
+    offset += sizeof(g_entity_set_heading_probe.heading);
+    if (offset != arguments_size || !g_entity_set_heading_probe.handle)
+        return 0;
+    ++g_entity_set_heading_probe.calls;
+    return 1;
+}
+
+bool TestEntitySetHeadingApi() {
+    VCSML_BridgeHostAPI host{};
+    host.size = sizeof(host);
+    host.abi_version = VCSML_BRIDGE_ABI_VERSION;
+    host.invoke_service = &FakeEntitySetHeadingInvokeService;
+    const uint64_t handle = 0x1234567800000043ull;
+    const float requested_heading = 2.125f;
+    g_entity_set_heading_probe = {};
+    if (!Check(VCSML_EntitySetHeading(&host, handle, requested_heading) != 0,
+            "entity heading setter should send a typed angle to the host") ||
+        !Check(g_entity_set_heading_probe.calls == 1 &&
+            g_entity_set_heading_probe.handle == handle &&
+            g_entity_set_heading_probe.heading == requested_heading,
+            "entity heading setter should preserve the opaque handle and angle"))
+        return false;
+    if (!Check(!VCSML_EntitySetHeading(&host, 0, requested_heading),
+            "entity heading setter must reject a zero handle"))
+        return false;
+    return true;
+}
+
 bool TestServiceSchemas() {
     if (!Check(IsServiceMethod(ServiceWriteModuleMemory) &&
             IsServiceMethod(ServiceOverlayRegister) &&
@@ -1303,7 +1399,8 @@ bool TestServiceSchemas() {
             IsServiceMethod(ServiceEntityGetPosition) &&
             IsServiceMethod(ServiceEntityGetTransform) &&
             IsServiceMethod(ServiceEntitySetPosition) &&
-            !IsServiceMethod(ServiceEntitySetPosition + 1) &&
+            IsServiceMethod(ServiceEntitySetHeading) &&
+            !IsServiceMethod(ServiceEntitySetHeading + 1) &&
             IsOverlayServiceMethod(ServiceOverlaySubmitDrawList) &&
             IsOverlayServiceMethod(ServiceOverlayCreateTexture) &&
             IsOverlayServiceMethod(ServiceOverlayWriteTexture) &&
@@ -1314,6 +1411,7 @@ bool TestServiceSchemas() {
             IsEntityServiceMethod(ServiceEntityGetPosition) &&
             IsEntityServiceMethod(ServiceEntityGetTransform) &&
             IsEntityServiceMethod(ServiceEntitySetPosition) &&
+            IsEntityServiceMethod(ServiceEntitySetHeading) &&
             !IsEntityServiceMethod(ServiceOverlayRegister) &&
             VCSML_LEGACY_HOST_SERVICE_ENTITY(ServiceEntitySnapshot) ==
                 (VCSML_LEGACY_HOST_SERVICE_ENTITY_BASE | ServiceEntitySnapshot),
@@ -1332,7 +1430,8 @@ bool TestServiceSchemas() {
             FindServiceSchema(ServiceEntityGetBasicInfo) != nullptr &&
             FindServiceSchema(ServiceEntityGetPosition) != nullptr &&
             FindServiceSchema(ServiceEntityGetTransform) != nullptr &&
-            FindServiceSchema(ServiceEntitySetPosition) != nullptr,
+            FindServiceSchema(ServiceEntitySetPosition) != nullptr &&
+            FindServiceSchema(ServiceEntitySetHeading) != nullptr,
             "overlay and entity services must expose typed schemas"))
         return false;
 
@@ -1402,6 +1501,21 @@ bool TestServiceSchemas() {
             set_position_arguments, set_position_argument_size) &&
             ValidateServiceResults(ServiceEntitySetPosition, nullptr, 0),
             "entity set-position schema should accept a handle and three float coordinates with no result payload"))
+        return false;
+
+    unsigned char set_heading_arguments[
+        2 * sizeof(ValueHeader) + sizeof(uint64_t) + sizeof(float)] = {};
+    uint32_t set_heading_argument_size = 0;
+    const uint64_t set_heading_handle = 0x8877665544332211ull;
+    const float set_heading_value = -0.75f;
+    AppendSchemaTestValue(set_heading_arguments, set_heading_argument_size, 1,
+        ValueUInt64, &set_heading_handle, sizeof(set_heading_handle));
+    AppendSchemaTestValue(set_heading_arguments, set_heading_argument_size, 2,
+        ValueFloat32, &set_heading_value, sizeof(set_heading_value));
+    if (!Check(ValidateServiceArguments(ServiceEntitySetHeading,
+            set_heading_arguments, set_heading_argument_size) &&
+            ValidateServiceResults(ServiceEntitySetHeading, nullptr, 0),
+            "entity set-heading schema should accept a handle and one float angle with no result payload"))
         return false;
 
     const uint64_t address = 0x123456789ABCDEF0ull;
@@ -1650,7 +1764,8 @@ static_assert(sizeof(void*) == 4 || sizeof(void*) == 8,
 int main() {
     if (!TestNegotiation() || !TestHeaderValidation() ||
         !TestTypedValues() || !TestEntityGetPositionApi() ||
-        !TestEntitySetPositionApi() || !TestEntityGetTransformApi() ||
+        !TestEntitySetPositionApi() || !TestEntitySetHeadingApi() ||
+        !TestEntityGetTransformApi() ||
         !TestEntityEnumerateApi() || !TestLegacyOverlayHostAdapter() ||
         !TestLegacyEntityHostAdapter() || !TestServiceSchemas() ||
         !TestEveryRegisteredServiceSchema() || !TestServiceCallPrefix() ||

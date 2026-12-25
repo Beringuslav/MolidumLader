@@ -572,6 +572,22 @@ int main(int argc, char** argv) {
     if (!Check(GetCurrentDirectoryA(MAX_PATH, cwd) != 0, "could not get current directory"))
         return 1;
 
+    // The worker reads plugins.ini on its first plugin load. Prepare the
+    // priority override before launching that worker so Windows' per-process
+    // INI cache sees the same startup-time configuration as the original loader.
+    const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
+    DeleteFileA(priority_ini_path.c_str());
+    if (!Check(WritePrivateProfileStringA("Priority",
+            "vcs_legacy_plugin_priority_override_x86", "50",
+            priority_ini_path.c_str()) != FALSE,
+        "could not prepare original Mod Loader plugins.ini before worker startup") ||
+        !Check(WritePrivateProfileStringA(nullptr, nullptr, nullptr,
+            priority_ini_path.c_str()) != FALSE,
+        "could not flush original Mod Loader plugins.ini before worker startup") ||
+        !Check(GetFileAttributesA(priority_ini_path.c_str()) != INVALID_FILE_ATTRIBUTES,
+            "original Mod Loader plugins.ini was not created"))
+        return 1;
+
     // Exercise the same PE-machine detector used by the patched original loader:
     // the plugin fixture must be recognized as x86, while this host test is x64.
     if (!Check(modloader::vcs_bridge::ReadPeMachineType(argv[2]) == IMAGE_FILE_MACHINE_I386,
@@ -877,12 +893,10 @@ int main(int argc, char** argv) {
 
     // The original plugins.ini [Priority] override must be applied after
     // GetPluginData and before the priority-zero rejection.
-    const std::string priority_ini_path = std::string(cwd) + "\\plugins.ini";
     const std::string priority_override_path =
         std::string(cwd) + "\\vcs_legacy_plugin_priority_override_x86.dll";
     const std::string priority_disabled_path =
         std::string(cwd) + "\\vcs_legacy_plugin_priority_disabled_x86.dll";
-    DeleteFileA(priority_ini_path.c_str());
     DeleteFileA(priority_override_path.c_str());
     DeleteFileA(priority_disabled_path.c_str());
     if (okay) {
@@ -890,13 +904,6 @@ int main(int argc, char** argv) {
                 CopyFileA(argv[9], priority_disabled_path.c_str(), FALSE) != FALSE,
             "could not create priority override/disabled plugin fixture copies") && okay;
     }
-    if (okay) {
-        okay = Check(WritePrivateProfileStringA("Priority",
-                "vcs_legacy_plugin_priority_override_x86", "50",
-                priority_ini_path.c_str()) != FALSE,
-            "could not write original Mod Loader plugins.ini priority override") && okay;
-    }
-
     std::shared_ptr<LegacyPluginWorker> priorityOverrideWorker;
     modloader_plugin_t priorityOverrideProxy{};
     if (okay) {

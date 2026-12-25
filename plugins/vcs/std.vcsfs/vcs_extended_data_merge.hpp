@@ -36,21 +36,26 @@ using Store = gta3::data_store<Traits,
 
 inline bool MergeTexts(
     const std::vector<std::string>& sources, std::string& output_text) {
-    std::vector<Store> stores; stores.reserve(sources.size());
-    for (const std::string& source : sources) {
-        Store current; std::istringstream input(source);
-        if (!gta3::parse_from_stream()(current, input)) return false;
-        stores.push_back(std::move(current));
-    }
+    // Upstream registers procobj.dat only for SA. VCS has no equivalent
+    // verified trait contract, so keep its VCS-specific exact-record union
+    // rather than applying unverified upstream dominance semantics.
     Store merged;
-    if (!vcs_data_dominance::MergeStores(stores,
-            stores.empty() ? vcs_data_dominance::kNoSource : 0, nullptr, merged)) return false;
-    std::ostringstream output; std::string line;
+    for (const std::string& source : sources) {
+        Store current;
+        std::istringstream input(source);
+        if (!gta3::parse_from_stream()(current, input)) return false;
+        merged.force_merge(current);
+    }
+
+    std::ostringstream output;
+    std::string line;
     for (const auto& item : merged.container()) {
         if (!Store::getline(item.first, item.second, line)) return false;
         output << line << '\n';
     }
-    if (!output.good()) return false; output_text = output.str(); return true;
+    if (!output.good()) return false;
+    output_text = output.str();
+    return true;
 }
 
 } // namespace vcs_procobj_merge

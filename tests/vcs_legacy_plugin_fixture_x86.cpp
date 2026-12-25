@@ -26,10 +26,21 @@ DWORD WINAPI InvokeHostServiceFromPluginThread(void* context) {
     return 0;
 }
 
-const char* GetVersion(modloader_plugin_t*) { return "1.2.3"; }
-const char* GetAuthor(modloader_plugin_t*) { return "MolidumLader test fixture"; }
+LONG g_version_callback_count = 0;
+LONG g_author_callback_count = 0;
+const char* GetVersion(modloader_plugin_t*) {
+    return InterlockedIncrement(&g_version_callback_count) == 1
+        ? "1.2.3" : "duplicate GetVersion callback";
+}
+const char* GetAuthor(modloader_plugin_t*) {
+    return InterlockedIncrement(&g_author_callback_count) == 1
+        ? "MolidumLader test fixture" : "duplicate GetAuthor callback";
+}
 int OnStartup(modloader_plugin_t* data) {
     if (!data || !data->loader) return 1;
+    if (!data->author || std::strcmp(data->author, "MolidumLader test fixture") != 0 ||
+        !data->version || std::strcmp(data->version, "1.2.3") != 0)
+        return 1;
     if (data->loader->Log)
         data->loader->Log("legacy fixture game-state probe: started=%u loaded=%u",
             static_cast<unsigned>(data->loader->has_game_started),

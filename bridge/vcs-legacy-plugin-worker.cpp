@@ -555,10 +555,12 @@ std::string BuildPluginIdentifier(const std::string& module_path) {
 }
 bool BuildPluginInfo(modloader_plugin_t& plugin, std::vector<unsigned char>& output) {
     const std::string name = CopyPluginString(plugin.name, kMaxTextBytes);
-    const std::string author = plugin.GetAuthor
-        ? CopyPluginString(plugin.GetAuthor(&plugin), kMaxTextBytes) : std::string();
-    const std::string version = plugin.GetVersion
-        ? CopyPluginString(plugin.GetVersion(&plugin), kMaxTextBytes) : std::string();
+    // LoadPlugin has already invoked GetAuthor/GetVersion once and stored
+    // their values in the stable PluginInstance strings, matching the
+    // original Mod Loader's metadata initialization. Do not call these
+    // plugin callbacks again while serializing the host-side metadata.
+    const std::string author = CopyPluginString(plugin.author, kMaxTextBytes);
+    const std::string version = CopyPluginString(plugin.version, kMaxTextBytes);
 
     PluginInfoPrefix info{};
     info.major = plugin.major;

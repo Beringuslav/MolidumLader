@@ -2432,9 +2432,9 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u +
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
         (readme_text.empty() ? 0u : 1u));
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2479,7 +2479,7 @@ bool FindIdeCachePathA(const std::string& relative_key, std::string& cache_path)
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_ide_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, 0);
+        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -2599,9 +2599,9 @@ bool FindCarcolsCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u +
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
         (readme_text.empty() ? 0u : 1u));
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2646,7 +2646,7 @@ bool FindCarcolsCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_carcols_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, 0);
+        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -2745,9 +2745,9 @@ bool FindHandlingCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u +
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
         (readme_text.empty() ? 0u : 1u));
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
 
     std::string readme_source_path;
     if (!readme_text.empty()) {
@@ -2792,7 +2792,7 @@ bool FindHandlingCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_handling_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, 0);
+        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -2892,8 +2892,8 @@ bool FindPedstatsCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -2906,7 +2906,8 @@ bool FindPedstatsCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_pedstats_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3004,8 +3005,8 @@ bool FindSurfaceCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3018,7 +3019,8 @@ bool FindSurfaceCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_surface_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3116,8 +3118,8 @@ bool FindPedCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3130,7 +3132,8 @@ bool FindPedCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_ped_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3228,8 +3231,8 @@ bool FindPedgrpCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3242,7 +3245,8 @@ bool FindPedgrpCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_pedgrp_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3378,9 +3382,9 @@ bool FindWeaponCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u +
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u) +
         (readme_source_path.empty() ? 0u : 1u));
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
     // The original std.data merges README stores after every ordinary mod file.
@@ -3399,7 +3403,7 @@ bool FindWeaponCachePathA(
         ? vcs_data_dominance::kNoSource : source_paths.size() - 1;
     const bool merged = vcs_weapon_merge::MergeFiles(
         source_paths, ExtendedLengthPathA(temporary_path),
-        readme_source_index, 0);
+        readme_source_index, has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!readme_source_path.empty())
         DeleteFileA(ExtendedLengthPathA(readme_source_path).c_str());
     if (!merged) {
@@ -3499,8 +3503,8 @@ bool FindObjectCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3513,7 +3517,8 @@ bool FindObjectCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_object_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3611,8 +3616,8 @@ bool FindParticleCachePathA(
     }
 
     std::vector<std::string> source_paths;
-    source_paths.reserve(overlays.size() + 1u);
-    source_paths.push_back(ExtendedLengthPathA(base_path));
+    source_paths.reserve(overlays.size() + (has_base ? 1u : 0u));
+    if (has_base) source_paths.push_back(ExtendedLengthPathA(base_path));
     for (const OverlayEntry& candidate : overlays)
         source_paths.push_back(ExtendedLengthPathA(candidate.full_path));
 
@@ -3625,7 +3630,8 @@ bool FindParticleCachePathA(
     DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
 
     const bool merged = vcs_particle_merge::MergeFiles(
-        source_paths, ExtendedLengthPathA(temporary_path));
+        source_paths, ExtendedLengthPathA(temporary_path),
+        has_base ? 0 : vcs_data_dominance::kNoSource);
     if (!merged) {
         DeleteFileA(ExtendedLengthPathA(temporary_path).c_str());
         cache_path.clear();
@@ -3978,19 +3984,28 @@ bool FindExtendedDataMergeCachePathA(
             return OverlayOutranks(right, left);
         });
 
+    const bool has_base = IsRegularFileA(base_path);
+    if (!has_base && overlays.size() == 1) {
+        cache_path = overlays.front().full_path;
+        g_extended_data_cache_paths[relative_key] = cache_path;
+        ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
+        return true;
+    }
+
     std::vector<std::string> sources;
+    std::vector<bool> source_ready;
     std::string source_text;
-    // The original caching_stream always reserves store.front() for the
-    // stock path, even when the file is absent. Keep an empty source slot so
-    // the first mod is not accidentally treated as the default store.
-    if (IsRegularFileA(base_path) && ReadExtendedDataTextFile(base_path, source_text))
-        sources.push_back(source_text);
-    else
-        sources.emplace_back();
+    if (has_base) {
+        source_text.clear();
+        const bool loaded = ReadExtendedDataTextFile(base_path, source_text);
+        sources.push_back(loaded ? source_text : std::string());
+        source_ready.push_back(loaded);
+    }
     for (const OverlayEntry& overlay : overlays) {
         source_text.clear();
-        if (ReadExtendedDataTextFile(overlay.full_path, source_text))
-            sources.push_back(source_text);
+        const bool loaded = ReadExtendedDataTextFile(overlay.full_path, source_text);
+        sources.push_back(loaded ? source_text : std::string());
+        source_ready.push_back(loaded);
     }
     if (sources.empty()) {
         ReleaseSRWLockExclusive(&g_extended_data_cache_lock);
@@ -4003,13 +4018,17 @@ bool FindExtendedDataMergeCachePathA(
     std::string merged_text;
     bool merged = false;
     if (_stricmp(filename.c_str(), "procobj.dat") == 0) {
-        merged = vcs_procobj_merge::MergeTexts(sources, merged_text);
+        merged = vcs_procobj_merge::MergeTexts(sources, merged_text, &source_ready);
     } else if (_stricmp(filename.c_str(), "surfaud.dat") == 0 ||
                _stricmp(filename.c_str(), "surfaceaudio.dat") == 0) {
-        merged = vcs_surfaceaudio_merge::MergeTexts(sources, merged_text);
+        merged = vcs_surfaceaudio_merge::MergeTexts(
+            sources, merged_text,
+            has_base ? 0 : vcs_data_dominance::kNoSource, &source_ready);
     } else if (_stricmp(filename.c_str(), "surfinfo.dat") == 0 ||
                _stricmp(filename.c_str(), "surfaceinfo.dat") == 0) {
-        merged = vcs_surfaceinfo_merge::MergeTexts(sources, merged_text);
+        merged = vcs_surfaceinfo_merge::MergeTexts(
+            sources, merged_text,
+            has_base ? 0 : vcs_data_dominance::kNoSource, &source_ready);
     }
     if (!merged || merged_text.empty()) {
         const std::string message =

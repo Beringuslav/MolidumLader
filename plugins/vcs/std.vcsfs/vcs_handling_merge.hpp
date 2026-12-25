@@ -155,30 +155,30 @@ inline bool MergeVehicleStores(
     VehicleMap& merged) {
     if (ordinary_stores.empty()) return false;
 
-    std::vector<Store> stores = ordinary_stores;
-    // Upstream MakeReadmeStore() appends a clone for every real merge
-    // (multiple ordinary files), even when there are no README records.
-    // README records, when present, are force-merged into that clone.
+    std::vector<VehicleMap> vehicle_stores;
+    vehicle_stores.reserve(ordinary_stores.size() + 1);
+    std::size_t ready_default_index = vcs_data_dominance::kNoSource;
+    for (std::size_t i = 0; i < ordinary_stores.size(); ++i) {
+        if (!ordinary_stores[i].ready())
+            continue;
+        if (i == default_source_index)
+            ready_default_index = vehicle_stores.size();
+        vehicle_stores.push_back(BuildVehicleMap(ordinary_stores[i]));
+    }
+
+    // MakeReadmeStore clones store.front(), even when the stock file is absent.
     if (ordinary_stores.size() > 1 ||
         (readme_entries && !readme_entries->container().empty())) {
-        const std::size_t clone_index =
-            default_source_index < ordinary_stores.size()
-                ? default_source_index : 0;
-        Store readme_store = ordinary_stores[clone_index];
+        Store readme_store = ordinary_stores.front();
         if (readme_entries && !readme_entries->container().empty())
             readme_store.force_merge(*readme_entries);
         readme_store.set_as_ready(true);
         readme_store.set_as_default(false);
-        stores.push_back(std::move(readme_store));
+        vehicle_stores.push_back(BuildVehicleMap(readme_store));
     }
 
-    std::vector<VehicleMap> vehicle_stores;
-    vehicle_stores.reserve(stores.size());
-    for (const Store& store : stores)
-        vehicle_stores.push_back(BuildVehicleMap(store));
-
     return vcs_data_dominance::SelectDominantMaps(
-        vehicle_stores, default_source_index, merged);
+        vehicle_stores, ready_default_index, merged);
 }
 
 inline bool IsNumericToken(const std::string& token) {

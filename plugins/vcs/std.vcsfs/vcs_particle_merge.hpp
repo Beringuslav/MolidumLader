@@ -73,9 +73,10 @@ inline bool MergeTexts(
 }
 
 inline bool MergeFiles(
-    const std::vector<std::string>& source_paths, const std::string& output_path) {
+    const std::vector<std::string>& source_paths, const std::string& output_path,
+    std::size_t default_source_index = 0) {
     std::vector<Store> stores; stores.reserve(source_paths.size());
-    std::size_t default_source_index = vcs_data_dominance::kNoSource;
+    std::size_t compact_default_index = vcs_data_dominance::kNoSource;
     for (std::size_t i = 0; i < source_paths.size(); ++i) {
         Store current;
         bool parsed = false;
@@ -88,11 +89,11 @@ inline bool MergeFiles(
             }
         }
         vcs_data_dominance::AppendSourceStore(
-            stores, current, parsed, i, 0, default_source_index);
+            stores, current, parsed, i, default_source_index, compact_default_index);
     }
     if (stores.empty()) return false;
     Store merged;
-    if (!vcs_data_dominance::MergeStores(stores, default_source_index, nullptr, merged) ||
+    if (!vcs_data_dominance::MergeStores(stores, compact_default_index, nullptr, merged) ||
         merged.container().empty()) return false;
     std::ofstream output(output_path.c_str(), std::ios::binary | std::ios::trunc);
     if (!output) return false;

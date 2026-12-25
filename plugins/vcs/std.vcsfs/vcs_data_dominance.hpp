@@ -1,9 +1,9 @@
 #pragma once
 
 // Reproduces the original Mod Loader datalib::find_dominant_data rules for
-// VCS data stores. Each ordinary source remains an independent store; README
-// records are merged into one additional custom store cloned from the default
-// store before dominance is evaluated.
+// VCS data stores. Every file actually listed by the cache keeps its own slot.
+// A missing stock file is not listed; an existing but unreadable file remains
+// unready. The README store is cloned from the first listed store.
 
 #include <algorithm>
 #include <cstddef>
@@ -13,9 +13,9 @@
 
 namespace vcs_data_dominance {
 
-// Keep the stock source slot even when its file is absent or unreadable.
-// Upstream caching_stream keeps an unready default store in position zero;
-// it is ignored during dominance, but MakeReadmeStore still clones it.
+// Preserve every source that was actually listed by the upstream cache.
+// Missing paths are omitted by the caller; a listed but unreadable file keeps
+// an unready slot so MakeReadmeStore can still clone store.front() faithfully.
 template<class Store>
 void AppendSourceStore(
     std::vector<Store>& stores,
@@ -24,13 +24,11 @@ void AppendSourceStore(
     std::size_t source_index,
     std::size_t default_source_index,
     std::size_t& compact_default_index) {
-    if (source_index == default_source_index) {
+    if (source_index == default_source_index)
         compact_default_index = stores.size();
-        if (!parsed) current.clear();
-        stores.push_back(std::move(current));
-    } else if (parsed) {
-        stores.push_back(std::move(current));
-    }
+    if (!parsed)
+        current.clear();
+    stores.push_back(std::move(current));
 }
 
 constexpr int kRemoveIfNotExistInOneCustomButInDefault = 0x0001;
@@ -145,18 +143,22 @@ bool MergeStores(
     if (ordinary_stores.empty())
         return false;
 
-    std::vector<Store> stores = ordinary_stores;
+    // Unready source slots do not vote in dominance. Keep their original
+    // positions until after the README clone has been made from store.front().
+    std::vector<Store> stores;
+    stores.reserve(ordinary_stores.size() + 1);
+    std::size_t ready_default_index = kNoSource;
+    for (std::size_t i = 0; i < ordinary_stores.size(); ++i) {
+        if (!ordinary_stores[i].ready())
+            continue;
+        if (i == default_source_index)
+            ready_default_index = stores.size();
+        stores.push_back(ordinary_stores[i]);
+    }
 
-    // Upstream caching_stream::MakeReadmeStore() always appends a custom
-    // store cloned from store.front() for a real merge (two or more ordinary
-    // files), even when no README records were recognized. If README records
-    // exist, they are force-merged into that clone in reader order.
     if (ordinary_stores.size() > 1 ||
         (readme_entries && !readme_entries->container().empty())) {
-        const std::size_t clone_index =
-            default_source_index < ordinary_stores.size()
-                ? default_source_index : 0;
-        Store readme_store = ordinary_stores[clone_index];
+        Store readme_store = ordinary_stores.front();
         if (readme_entries && !readme_entries->container().empty())
             readme_store.force_merge(*readme_entries);
         readme_store.set_as_ready(true);
@@ -171,7 +173,7 @@ bool MergeStores(
         maps.push_back(store.container());
 
     if (!SelectDominantMaps(
-            maps, default_source_index, output.container(), flags))
+            maps, ready_default_index, output.container(), flags))
         return false;
 
     output.set_as_ready(true);

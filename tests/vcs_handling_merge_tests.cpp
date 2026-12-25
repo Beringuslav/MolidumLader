@@ -49,15 +49,12 @@ int main() {
     assert(eof != std::string::npos);
     assert(merged.find(";the end", eof + 8) == std::string::npos);
 
-    // Missing stock handling data must retain its own default-store slot.
-    // Two conflicting custom stores tie and the first store wins. Cloning the
-    // first mod instead would double its count and let the less-common second
-    // vehicle record incorrectly win.
-    const std::string missing_base = "vcs_handling_missing_default_base.tmp";
+    // With no stock file, the first mod is store.front() upstream. The README
+    // store clones it, so the first vehicle bundle has weight two; the
+    // less-common conflicting bundle from the second mod is dominant.
     const std::string mod_a_path = "vcs_handling_missing_default_a.tmp";
     const std::string mod_b_path = "vcs_handling_missing_default_b.tmp";
     const std::string output_path = "vcs_handling_missing_default_merged.tmp";
-    std::remove(missing_base.c_str());
     std::remove(output_path.c_str());
 
     const auto write_test_file = [](const std::string& path, const std::string& text) {
@@ -73,14 +70,15 @@ int main() {
     assert(write_test_file(mod_a_path, handling_a));
     assert(write_test_file(mod_b_path, handling_b));
     assert(vcs_handling_merge::MergeFiles(
-        {missing_base, mod_a_path, mod_b_path}, output_path));
+        {mod_a_path, mod_b_path}, output_path,
+        vcs_data_dominance::kNoSource));
 
     std::ifstream merged_file(output_path.c_str(), std::ios::binary);
     const std::string merged_from_files(
         (std::istreambuf_iterator<char>(merged_file)),
         std::istreambuf_iterator<char>());
-    assert(merged_from_files.find("INFERNUS 110") != std::string::npos);
-    assert(merged_from_files.find("INFERNUS 120") == std::string::npos);
+    assert(merged_from_files.find("INFERNUS 120") != std::string::npos);
+    assert(merged_from_files.find("INFERNUS 110") == std::string::npos);
 
     std::remove(mod_a_path.c_str());
     std::remove(mod_b_path.c_str());

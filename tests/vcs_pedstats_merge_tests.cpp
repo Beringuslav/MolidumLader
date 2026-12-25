@@ -35,15 +35,12 @@ int main() {
     const std::size_t gang = merged.find("GANG1 75");
     assert(male < female && female < cop && cop < gang);
 
-    // A missing stock file still occupies the default store slot upstream.
-    // With no default values, two conflicting custom stores tie and the first
-    // store wins. Cloning the first mod instead would double its count and let
-    // the less-common second value incorrectly win.
-    const std::string missing_base = "vcs_pedstats_missing_default_base.tmp";
+    // With no stock file, the first mod is store.front() upstream. The README
+    // store clones it, so the first value has weight two; the less-common
+    // conflicting value from the second mod is dominant.
     const std::string mod_a_path = "vcs_pedstats_missing_default_a.tmp";
     const std::string mod_b_path = "vcs_pedstats_missing_default_b.tmp";
     const std::string output_path = "vcs_pedstats_missing_default_merged.tmp";
-    std::remove(missing_base.c_str());
     std::remove(output_path.c_str());
 
     const auto write_test_file = [](const std::string& path, const std::string& text) {
@@ -58,14 +55,40 @@ int main() {
     assert(write_test_file(mod_a_path, value_a));
     assert(write_test_file(mod_b_path, value_b));
     assert(vcs_pedstats_merge::MergeFiles(
-        {missing_base, mod_a_path, mod_b_path}, output_path));
+        {mod_a_path, mod_b_path}, output_path,
+        vcs_data_dominance::kNoSource));
 
     std::ifstream merged_file(output_path.c_str(), std::ios::binary);
     const std::string merged_from_files(
         (std::istreambuf_iterator<char>(merged_file)),
         std::istreambuf_iterator<char>());
-    assert(merged_from_files.find("CIVMALE 100") != std::string::npos);
-    assert(merged_from_files.find("CIVMALE 120") == std::string::npos);
+    assert(merged_from_files.find("CIVMALE 120") != std::string::npos);
+    assert(merged_from_files.find("CIVMALE 100") == std::string::npos);
+
+    // An existing but unreadable first source remains store.front(). It is
+    // ignored by dominance, but the README clone must still copy that empty
+    // first slot rather than the first successfully parsed mod.
+    {
+        using Store = vcs_pedstats_merge::Store;
+        Store first_unready;
+        Store first_mod;
+        Store second_mod;
+        std::istringstream first_input(value_a);
+        std::istringstream second_input(value_b);
+        assert(gta3::parse_from_stream()(first_mod, first_input));
+        assert(gta3::parse_from_stream()(second_mod, second_input));
+        std::vector<Store> source_stores;
+        source_stores.push_back(first_unready);
+        source_stores.push_back(first_mod);
+        source_stores.push_back(second_mod);
+        Store merged_store;
+        assert(vcs_data_dominance::MergeStores(
+            source_stores, vcs_data_dominance::kNoSource,
+            nullptr, merged_store));
+        std::string merged_line;
+        assert(Store::getline(0, merged_store.container().at(0), merged_line));
+        assert(merged_line.find("CIVMALE 100") != std::string::npos);
+    }
 
     std::remove(mod_a_path.c_str());
     std::remove(mod_b_path.c_str());

@@ -9,8 +9,29 @@
 #include <cstddef>
 #include <limits>
 #include <vector>
+#include <utility>
 
 namespace vcs_data_dominance {
+
+// Keep the stock source slot even when its file is absent or unreadable.
+// Upstream caching_stream keeps an unready default store in position zero;
+// it is ignored during dominance, but MakeReadmeStore still clones it.
+template<class Store>
+void AppendSourceStore(
+    std::vector<Store>& stores,
+    Store& current,
+    bool parsed,
+    std::size_t source_index,
+    std::size_t default_source_index,
+    std::size_t& compact_default_index) {
+    if (source_index == default_source_index) {
+        compact_default_index = stores.size();
+        if (!parsed) current.clear();
+        stores.push_back(std::move(current));
+    } else if (parsed) {
+        stores.push_back(std::move(current));
+    }
+}
 
 constexpr int kRemoveIfNotExistInOneCustomButInDefault = 0x0001;
 constexpr int kRemoveIfNotExistInAnyCustom = 0x0002;

@@ -65,9 +65,10 @@ inline bool MergeFiles(
     std::size_t default_source_index = vcs_data_dominance::kNoSource;
     for (std::size_t i = 0; i < source_paths.size(); ++i) {
         Store current;
-        if (!gta3::parse_from_file()(current, source_paths[i].c_str())) continue;
-        if (i == 0) default_source_index = stores.size();
-        stores.push_back(std::move(current));
+        const bool parsed =
+            gta3::parse_from_file()(current, source_paths[i].c_str());
+        vcs_data_dominance::AppendSourceStore(
+            stores, current, parsed, i, 0, default_source_index);
     }
     if (stores.empty()) return false;
     Store merged;

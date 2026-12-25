@@ -140,7 +140,36 @@ jobs:
           $imguiCommit = "f5befd2d29e66809cd1110a152e375a7f1981f06"
           $imguiFiles = @("imgui.h", "imconfig.h", "imgui_internal.h", "imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp", "imstb_rectpack.h", "imstb_textedit.h", "imstb_truetype.h")
           foreach ($file in $imguiFiles) {
-            Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ocornut/imgui/$imguiCommit/$file" -OutFile (Join-Path $imguiRoot $file)
+            $destination = Join-Path $imguiRoot $file
+            $mirrors = @(
+              "https://raw.githubusercontent.com/ocornut/imgui/$imguiCommit/$file",
+              "https://cdn.jsdelivr.net/gh/ocornut/imgui@$imguiCommit/$file",
+              "https://fastly.jsdelivr.net/gh/ocornut/imgui@$imguiCommit/$file"
+            )
+            $downloaded = $false
+            $lastError = "no mirror returned a usable file"
+            for ($attempt = 1; $attempt -le 4 -and -not $downloaded; $attempt++) {
+              foreach ($uri in $mirrors) {
+                Remove-Item $destination -Force -ErrorAction SilentlyContinue
+                try {
+                  Invoke-WebRequest -Uri $uri -OutFile $destination -TimeoutSec 45 -MaximumRedirection 5 -ErrorAction Stop
+                  if ((Test-Path $destination) -and (Get-Item $destination).Length -gt 0) {
+                    $downloaded = $true
+                    break
+                  }
+                  throw "Downloaded file was empty: $uri"
+                } catch {
+                  $lastError = $_.Exception.Message
+                  Remove-Item $destination -Force -ErrorAction SilentlyContinue
+                }
+              }
+              if (-not $downloaded -and $attempt -lt 4) {
+                Start-Sleep -Seconds ([Math]::Min(2 * $attempt, 8))
+              }
+            }
+            if (-not $downloaded) {
+              throw "Could not download pinned Dear ImGui file $file after retries. Last error: $lastError"
+            }
           }
           foreach ($file in $imguiFiles) {
             if (!(Test-Path (Join-Path $imguiRoot $file))) { throw "Pinned upstream Dear ImGui file $file was not downloaded." }

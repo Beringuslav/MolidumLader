@@ -876,6 +876,16 @@ void __cdecl HostLog(const char* message) {
     SendMessage(Log, message, static_cast<uint32_t>(length + 1), ignored);
 }
 
+void HostLogFormat(const char* format, ...) {
+    char message[4096]{};
+    va_list args;
+    va_start(args, format);
+    _vsnprintf_s(message, sizeof(message), _TRUNCATE,
+        format ? format : "(null)", args);
+    va_end(args);
+    HostLog(message);
+}
+
 uint32_t __cdecl HostGetGameRoot(char* buffer, uint32_t buffer_size) {
     if (!buffer || buffer_size == 0) return 0;
     std::vector<unsigned char> response;
@@ -4657,7 +4667,7 @@ int Run(const char* pipe_name, const char* module_path) {
     {
         const std::string module_load_path =
             vcsml_module_path::ExtendedLengthPathA(g_module_path);
-        HostLog("x86 bridge load stage: calling LoadLibraryExA for '%s'.",
+        HostLogFormat("x86 bridge load stage: calling LoadLibraryExA for '%s'.",
             g_module_path.c_str());
         ScopedPendingTranslationDirectory pending(&g_translation_directory);
         SetLastError(ERROR_SUCCESS);
@@ -4666,7 +4676,7 @@ int Run(const char* pipe_name, const char* module_path) {
     }
     if (!g_module) {
         const DWORD load_error = GetLastError();
-        HostLog("x86 bridge load stage failed: LoadLibraryExA returned NULL "
+        HostLogFormat("x86 bridge load stage failed: LoadLibraryExA returned NULL "
             "for '%s' (Win32 error %lu / 0x%08lX).",
             g_module_path.c_str(), static_cast<unsigned long>(load_error),
             static_cast<unsigned long>(load_error));
@@ -4678,7 +4688,7 @@ int Run(const char* pipe_name, const char* module_path) {
         return 14;
     }
 
-    HostLog("x86 bridge load stage succeeded: module '%s' mapped at %p; "
+    HostLogFormat("x86 bridge load stage succeeded: module '%s' mapped at %p; "
         "DllMain completed successfully.", g_module_path.c_str(),
         static_cast<void*>(g_module));
 
@@ -4728,7 +4738,7 @@ int Run(const char* pipe_name, const char* module_path) {
     const bool initialize_export_present = initialize != nullptr;
     const bool tick_export_present = g_tick != nullptr;
     const bool shutdown_export_present = g_shutdown != nullptr;
-    HostLog("x86 bridge ABI probe: initialize=%u tick=%u shutdown=%u; "
+    HostLogFormat("x86 bridge ABI probe: initialize=%u tick=%u shutdown=%u; "
         "complete_abi=%u.", initialize_export_present ? 1u : 0u,
         tick_export_present ? 1u : 0u,
         shutdown_export_present ? 1u : 0u,
@@ -4743,10 +4753,10 @@ int Run(const char* pipe_name, const char* module_path) {
         PatchLoadedGameModules();
         if (has_bridge_exports && initialize) {
             initialize_called = true;
-            HostLog("x86 bridge initialization stage: calling VCSML_BridgeInitialize "
+            HostLogFormat("x86 bridge initialization stage: calling VCSML_BridgeInitialize "
                 "for '%s'.", g_module_path.c_str());
             init_result = initialize(&host);
-            HostLog("x86 bridge initialization stage returned %d (0x%08lX) "
+            HostLogFormat("x86 bridge initialization stage returned %d (0x%08lX) "
                 "for '%s'.", init_result,
                 static_cast<unsigned long>(static_cast<uint32_t>(init_result)),
                 g_module_path.c_str());

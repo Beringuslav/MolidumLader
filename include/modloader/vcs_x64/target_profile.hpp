@@ -34,6 +34,8 @@ struct TargetProfile {
     std::uintptr_t gta3_img_pair_loader = 0;
     std::uintptr_t txd_img_directory_loader = 0;
     std::uintptr_t txd_img_archive_loader = 0;
+    // Verified VCS path-based TXD loader (txd index, filename).
+    std::uintptr_t txd_load_from_path = 0;
     std::uintptr_t entity_constructor = 0;
     std::uintptr_t entity_destructor = 0;
     std::uintptr_t entity_vtable = 0;
@@ -748,6 +750,25 @@ inline bool ValidateTarget(HMODULE module, TargetProfile& output) {
         detail::FindImportSlot(base, nt, "libmpg123-0.dll", "mpg123_open");
     if (candidate.mpg123_open_iat && !*candidate.mpg123_open_iat)
         candidate.mpg123_open_iat = nullptr;
+
+    // This VCS x64 function is called with (TXD slot, const char* path).
+    // Only expose it when its complete 18-byte prologue matches; std.vcsfs
+    // treats the hook as optional and keeps the Win32 path hooks as fallback.
+    static const std::uint8_t txd_load_from_path_signature[] = {
+        0x48, 0x89, 0x54, 0x24, 0x10,
+        0x89, 0x4C, 0x24, 0x08,
+        0x55, 0x57,
+        0x48, 0x81, 0xEC, 0x28, 0x01, 0x00, 0x00
+    };
+    constexpr std::uint32_t txd_load_from_path_rva = 0x87B830;
+    if (detail::RvaRangeValid(txd_load_from_path_rva,
+            sizeof(txd_load_from_path_signature), image_size)) {
+        const std::uintptr_t address = base + txd_load_from_path_rva;
+        if (std::memcmp(reinterpret_cast<const void*>(address),
+                txd_load_from_path_signature,
+                sizeof(txd_load_from_path_signature)) == 0)
+            candidate.txd_load_from_path = address;
+    }
 
     const std::uint32_t entity_prefix[] = {0x3AA94F, 0x3B121D, 0x3A8965, 0x3A7588};
     const std::uint32_t building_prefix[] = {0x3AA94F, 0x3AF93B, 0x3A8965, 0x3A7588};
